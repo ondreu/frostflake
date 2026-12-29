@@ -77,3 +77,13 @@ test("bytes of a later write are not remembered under the time of the listing", 
   assert.deepEqual(await listing.list(), [["note.md", await hex(new Uint8Array(3).fill(1))]]);
   assert.deepEqual(await listing.list(), [["note.md", await hex(new Uint8Array(3))]]);
 });
+
+test("a file that is gone for a moment does not pass for deleted", async () => {
+  // Its deletion would go out to the other devices.
+  let away = 1;
+  const file = { path: "note.md", size: 2, modified: 2 };
+  const vault = { files: async () => [file], readBytes: async () => away-- > 0 ? null : new Uint8Array(2) };
+  assert.deepEqual((await revisions(vault, null).list()).map(([path]) => path), ["note.md"]);
+  away = 9;
+  await assert.rejects(revisions(vault, null).list(), /changing right now/);
+});

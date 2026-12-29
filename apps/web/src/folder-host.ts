@@ -221,14 +221,14 @@ async function undo(session: FolderSession, id: string): Promise<FolderReceipt> 
 type FolderMethods = Pick<NoteHost, "planFolder" | "moveFolder" | "renameFolder" | "deleteFolder" | "undoFolder">;
 
 export function folderMethods(
-  core: Core, store: NoteStore, onWrite: () => void, moved: (from: string, to: string) => void = () => {},
+  core: Core, store: NoteStore, onWrite: () => void, moved: (from: string, to: string) => void | Promise<void> = () => {},
 ): FolderMethods {
   if (!store.withFolders) return {};
   const run: NonNullable<NoteStore["withFolders"]> = store.withFolders.bind(store);
   const perform = async (plan: FolderPlan, kind: FolderAction["kind"]) => {
     if (plan.action.kind !== kind) throw new Error("This folder plan is for a different action.");
     const receipt = await run((session) => apply(core, session, plan));
-    moved(receipt.from, receipt.to);
+    await moved(receipt.from, receipt.to);
     onWrite();
     return receipt;
   };
@@ -239,7 +239,7 @@ export function folderMethods(
     deleteFolder: (plan) => perform(plan, "delete"),
     async undoFolder(id) {
       const receipt = await run((session) => undo(session, id));
-      moved(receipt.from, receipt.to);
+      await moved(receipt.from, receipt.to);
       onWrite();
       return receipt;
     },

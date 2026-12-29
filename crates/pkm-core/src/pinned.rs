@@ -257,6 +257,27 @@ impl Pinned {
         true
     }
 
+    /// Rewrites every entry in the folder `from` (or the file `from` itself)
+    /// after it moved to `to`, each in its place. One that is pinned there
+    /// already is not kept twice. Returns whether an entry changed.
+    pub fn rename_folder(&mut self, from: &str, to: &str) -> bool {
+        let moved = |path: &str| {
+            let rest = path.strip_prefix(from)?;
+            (rest.is_empty() || rest.starts_with('/')).then(|| format!("{to}{rest}"))
+        };
+        let before = std::mem::take(&mut self.paths);
+        let mut changed = false;
+        for path in &before {
+            let next = moved(path).filter(|next| is_pinnable_path(next));
+            changed |= next.is_some();
+            let next = next.unwrap_or_else(|| path.clone());
+            if !self.paths.contains(&next) {
+                self.paths.push(next);
+            }
+        }
+        changed
+    }
+
     /// Removes the entry for a deleted note. Returns whether one was removed.
     pub fn remove(&mut self, path: &str) -> bool {
         let Some(index) = self.paths.iter().position(|pinned| pinned == path) else {

@@ -62,6 +62,10 @@ async function attempt(label, fn) {
 const FILES = {
   "Hub.md": "---\nstatus: active\n---\n# Hub\n\nSee [[Leaf]] for more.\n",
   "Leaf.md": "# Leaf\n\nBack to [[Hub]] with a few more words here.\n",
+  "Near.md": "# Near\n\nSee [[Deep/Far]] there.\n",
+  "Twin.md": "# Twin\n\nThe near twin.\n",
+  "Deep/Far.md": "# Far\n\nIts own [twin](Twin.md) is here.\n",
+  "Deep/Twin.md": "# Twin\n\nThe far twin.\n",
   "Lonely.md": "# Lonely\n\nNo links at all in this note.\n",
   // A 1×1 PNG; "base64:" values are written as bytes.
   "Chart.png": "base64:iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
@@ -392,6 +396,17 @@ try {
           assert.equal((await gripRange(page)).now, 520, `${label}: the peek width is remembered apart`);
           await shot(page, "desktop-peek");
           return "480 default, 520 remembered, normal 300 kept";
+        });
+
+        await attempt(`${label} links of the note beside`, async () => {
+          // Each folder has its own Twin.md: the link means the one next to its note.
+          await openNote(page, "Near.md");
+          await peekLink(page, "Far");
+          await page.locator(".beside-editor button.wikilink, .beside-editor [data-menu-link]", { hasText: "twin" }).first().click({ button: "right" });
+          await page.locator('.app-context-menu [data-menu-command="openLinkBeside"]').click();
+          await page.locator(".beside-editor .preview", { hasText: "The far twin" }).waitFor({ timeout: 10000 });
+          await openNote(page, "Hub.md");
+          return "resolved from the note they stand in";
         });
 
         await attempt(`${label} main note under a peek`, async () => {
