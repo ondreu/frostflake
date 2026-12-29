@@ -3,6 +3,7 @@
 // are validated with the same rule as a ZIP name before a wasm call, so the
 // planner never sees an unsafe destination path.
 
+import { companionOwner } from "../../../packages/ui/src/companion.ts";
 import type { Choices } from "../../../packages/ui/src/import-model.ts";
 
 export type PickEntry = { path: string; size: number; bytes?: Uint8Array; skip?: string };
@@ -35,7 +36,8 @@ const SETTINGS = /^\.obsidian\/(daily-notes|templates|types|plugins\/(periodic-n
 /** Whether the planner reads this file's text; every other file is only copied. */
 export function isRead(path: string, size: number): boolean {
   if (size > MAX_NOTE_BYTES) return false;
-  if (path.split("/").some((part) => part.startsWith("."))) return SETTINGS.test(path);
+  // The properties of a canvas, drawing or table are read as it is, though their note is hidden.
+  if ((companionOwner(path) ?? path).split("/").some((part) => part.startsWith("."))) return SETTINGS.test(path);
   return READ.test(path);
 }
 

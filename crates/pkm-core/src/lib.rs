@@ -7,6 +7,7 @@ pub mod blocks;
 pub mod blocks_edit;
 pub mod canvas;
 pub mod comments;
+pub mod companion;
 pub mod compare;
 pub mod conventions;
 pub mod csv_block;

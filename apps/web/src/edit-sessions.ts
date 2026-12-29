@@ -12,7 +12,11 @@ type NotePatch = Parameters<Core["applyPatches"]>[2][number];
 const QUIET = 30 * 60 * 1000;
 
 /** What decides which dates a note has. */
-export type DateRules = { templates: [string, string][]; registry: string | null };
+export type DateRules = {
+  templates: [string, string][]; registry: string | null;
+  /** The texts that say which notes are daily notes: the vault's rules, then Obsidian's settings. */
+  rules?: string | null; daily_notes?: string | null; periodic_notes?: string | null;
+};
 export type StampedEdit = {
   patches: NotePatch[];
   /** The time to report with `saved`; null when the save wrote none. */
@@ -33,6 +37,9 @@ export function noteTime(now = new Date()): string {
 
 /** Whether a text can have a type at all; spares plain notes the check. */
 const typed = (source: string) => /^\uFEFF?---\r?\n/.test(source) && /^["']?type["']?\s*:/m.test(source);
+
+/** Whether the note may be a day's page: every name of one says a number. */
+const mayBeDay = (path: string) => /\d/.test(path);
 
 export class EditSessions {
   #open = new Map<string, { last: number; stamped: string | null }>();
@@ -63,16 +70,16 @@ export class EditSessions {
     if (!/\.md$/i.test(path) || session?.stamped === null) return plain;
     // Almost every later save: the time this session wrote is still there.
     if (session?.stamped && source.includes(`\nupdated: ${session.stamped}`)) return plain;
-    if (!typed(source) && !patches.some(({ replacement }) => replacement.includes("type"))) return plain;
+    if (!mayBeDay(path) && !typed(source) && !patches.some(({ replacement }) => replacement.includes("type"))) return plain;
     try {
       const now = noteTime();
-      const stamped = await this.#core.notebook<{ at: number; by: number; patches: { start_byte: number; end_byte: number; replacement: string }[] } | null>({
+      const stamped = await this.#core.notebook<{ at: number; by: number; timed: boolean; patches: { start_byte: number; end_byte: number; replacement: string }[] } | null>({
         op: "stamp", path, source, now, stamped: session?.stamped ?? null, ...(rules ?? await this.#rules()),
         patches: patches.map(({ startByte, endByte, replacement }) => ({ start_byte: startByte, end_byte: endByte, replacement })),
       });
       if (!stamped) return plain;
       return {
-        time: now,
+        time: stamped.timed ? now : null,
         at: (byte) => byte >= stamped.at ? byte + stamped.by : byte,
         patches: stamped.patches.map(({ start_byte, end_byte, replacement }) => ({ startByte: start_byte, endByte: end_byte, replacement })),
       };

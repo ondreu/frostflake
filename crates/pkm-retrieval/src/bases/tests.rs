@@ -108,7 +108,14 @@ fn paged_alike(
                 ..PageAsk::default()
             };
             let found = views.page(&id, &ask).unwrap().row.unwrap();
-            prop_assert_eq!((found.group, found.at, &found.row), (at, place, row));
+            // A note in the groups of several links is found where it stands first.
+            let first = whole.groups.iter().enumerate().find_map(|(at, group)| {
+                let place = group.rows.iter().position(|other| other.path == row.path)?;
+                Some((at, place))
+            });
+            prop_assert!(first <= Some((at, place)));
+            prop_assert_eq!(Some((found.group, found.at)), first);
+            prop_assert_eq!(&found.row, row);
         }
     }
     let ask = PageAsk {
@@ -756,4 +763,91 @@ fn values_that_are_equal_are_looked_for_together() {
         }
     }
     assert!(pairs > values.len() + 40, "{pairs}");
+}
+
+/// A meeting stands under each person it names, and is still one meeting:
+/// counted, summed up and found once, with its whole value to write back.
+#[test]
+fn several_links_put_a_note_in_each_group() {
+    let meeting = |path: &str, who: &str, minutes: u32| {
+        note(path, &format!("---\nminutes: {minutes}\nwho:{who}\n---\n"))
+    };
+    let notes = in_order(vec![
+        meeting("a.md", "\n  - \"[[People/Ada|Ada]]\"\n  - \"[[Bo]]\"", 10),
+        meeting("b.md", "\n  - \"[[bo]]\"\n  - \"[[Bo]]\"\n  - Someone", 20),
+        meeting("c.md", " []", 30),
+        meeting("d.md", "\n  - red\n  - blue", 40),
+    ]);
+    let source = "views:\n  - type: table\n    name: T\n    order: [file.name]\n    groupBy: who\n    summaries:\n      minutes: Sum\n";
+    let rows = Rows::of_notes(&notes);
+    let views = Views::default();
+    let answer = views
+        .ask(
+            Asked {
+                source: Some(source),
+                this: None,
+            },
+            &rows,
+            &Ask {
+                rows: 10,
+                ..Ask::default()
+            },
+            Moment {
+                now_ms: NOW,
+                offset_ms: 0,
+            },
+            &|| false,
+        )
+        .unwrap();
+    let mut groups: Vec<(Json, Vec<&str>)> = answer
+        .groups
+        .iter()
+        .map(|group| {
+            let paths = group.rows.iter().map(|row| row.path.as_str());
+            (group.key.clone(), paths.collect())
+        })
+        .collect();
+    groups.sort_by_key(|(key, _)| key.to_string());
+    assert_eq!(
+        groups,
+        [
+            (json!("Someone"), vec!["b.md"]),
+            (json!("[[Bo]]"), vec!["a.md", "b.md"]),
+            (json!("[[People/Ada|Ada]]"), vec!["a.md"]),
+            (json!(["red", "blue"]), vec!["d.md"]),
+            (Json::Null, vec!["c.md"]),
+        ]
+    );
+    assert_eq!((answer.total, answer.shown, answer.notes), (4, 6, 4));
+    assert_eq!(answer.summaries[0].value, json!(100));
+    let ada = &answer
+        .groups
+        .iter()
+        .find(|group| group.key == json!("[[People/Ada|Ada]]"));
+    assert_eq!(
+        ada.unwrap().rows[0].fields["who"],
+        json!(["[[People/Ada|Ada]]", "[[Bo]]"])
+    );
+}
+
+/// The host gives a canvas or table with the text of its properties; what is
+/// in any other file is never read as such.
+#[test]
+fn a_canvas_or_table_shows_the_properties_it_came_with() {
+    let text = "---\nstatus: open\n---\n";
+    let notes = [
+        note("Map.canvas", text),
+        note("Data.csv", text),
+        note("Paper.pdf", text),
+    ];
+    let source =
+        "filters: status == \"open\"\nviews:\n  - type: table\n    order: [file.name, status]\n";
+    let found = Base::parse(source).unwrap().query(0, &notes, 0);
+    let paths: Vec<&str> = found
+        .groups
+        .iter()
+        .flat_map(|group| &group.rows)
+        .map(|row| row.path.as_str())
+        .collect();
+    assert_eq!(paths, ["Data.csv", "Map.canvas"]);
 }

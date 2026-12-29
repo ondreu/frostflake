@@ -1,4 +1,6 @@
+use pkm_core::conventions::daily_from_configs;
 use pkm_daily::DailySettings;
+use pkm_objects::{ObjectType, dates, schema};
 use serde::{Deserialize, Serialize};
 
 use crate::{NoteFacts, Preview, Rule, RuleError};
@@ -98,4 +100,83 @@ pub fn stamp_daily(
         Some(daily) => daily.rule.stamp(source, day),
         None => Ok(source),
     }
+}
+
+/// What a vault says about its daily notes, for a host that only knows a path:
+/// its own rules, then Obsidian's settings, then `Daily/` with the day.
+pub struct DailyPlace<'a> {
+    pub rule: Option<&'a DailyRule>,
+    pub daily_notes: Option<&'a str>,
+    pub periodic_notes: Option<&'a str>,
+}
+
+impl DailyPlace<'_> {
+    /// The day the note at `path` is about, when it is a daily note.
+    pub fn day(&self, path: &str, source: &str) -> Option<String> {
+        let own = DailySettings::default();
+        let found = if self.rule.is_some() {
+            daily_day(self.rule, &own, path).filter(|_| is_daily(self.rule, path, source))
+        } else {
+            daily_from_configs(self.daily_notes, self.periodic_notes)
+                .and_then(|found| {
+                    let settings = DailySettings {
+                        folder: found.folder,
+                        format: found.date_format,
+                        ..DailySettings::default()
+                    };
+                    pkm_daily::daily_date(path, &settings)
+                })
+                .or_else(|| pkm_daily::daily_date(path, &own))
+        };
+        found.or_else(|| {
+            // A page of the type Daily is one wherever it was moved to.
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let anywhere = DailySettings {
+                folder: String::new(),
+                ..own
+            };
+            pkm_daily::daily_date(name, &anywhere)
+                .filter(|_| dates::type_of(source).as_deref() == Some(dates::DAILY))
+        })
+    }
+}
+
+/// What the app adds to the text an edit turned `before` into: `updated` of an
+/// object whose type keeps it, and in a daily note the day it is about and
+/// `created` where they are missing. A value the edit itself changed stays.
+pub fn plan_saved(
+    before: &str,
+    after: &str,
+    kind: Option<&ObjectType>,
+    day: Option<&str>,
+    now: &str,
+) -> Option<schema::ByteSplice> {
+    if before == after {
+        return None;
+    }
+    let mut text = after.to_owned();
+    let put = |text: &mut String, splice: Option<schema::ByteSplice>| {
+        if let Some(splice) = splice {
+            text.replace_range(splice.start_byte..splice.end_byte, &splice.replacement);
+        }
+    };
+    if let Some(day) = day
+        && dates::same_value(before, after, dates::DAY)
+    {
+        text = pkm_daily::with_date(text, day);
+    }
+    if let Some(kind) = kind {
+        if let Some(day) = day
+            && dates::keeps(kind, dates::CREATED)
+            && dates::same_value(before, after, dates::CREATED)
+        {
+            let splice = dates::plan_created(&text, day);
+            put(&mut text, splice);
+        }
+        if dates::keeps(kind, dates::UPDATED) && dates::same_value(before, after, dates::UPDATED) {
+            let splice = dates::plan_updated(&text, &text, now);
+            put(&mut text, splice);
+        }
+    }
+    (text != after).then(|| schema::difference(after, &text))
 }

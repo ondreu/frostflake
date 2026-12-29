@@ -3400,3 +3400,17 @@ before anything is deleted, and a removal cut short is finished later.
 **Not run**: a real phone, a real camera, a Mac, a Windows PC by hand, the public
 relay, Firefox and Safari. A browser cannot tell whether the file with the
 recovery kit was really kept.
+
+## December 29, 2026: review of properties
+
+The data-safety review of the properties work (branch `claude/hopeful-einstein-9jweu0`) found two blockers and five smaller faults. The new tests were run on the code before the fixes and failed there, except two: the browser's test of the links a delete names passes there too, and the test of the notice's words was not run there.
+
+- **Import** left the hidden properties notes out. They now come with their file from a folder and a ZIP, follow it to a new name and into objects, and are never notes or objects. `crates/pkm-mcp/tests/export_import.rs` exports a vault and imports it again both ways; `apps/web/tests/real-core/companions.test.ts` does it in the browser's code, also with objects. "Import a folder" into an open vault takes them along too.
+- **Leftovers**: a canvas, drawing, table or File made where another left its properties sets them aside in the Trash first, on every write path a person starts. A write by sync leaves them, since they may arrive before their file.
+- **Delete forever** removes the file first; a stop between the two leaves no file without its properties.
+- **A link to the file itself** follows its rename, also after a stop halfway and after Undo.
+- **Deleting** names the links in properties that break, those of notes included.
+- **A link YAML would misread** is left as it was, and a notice that stays until it is closed names the file.
+- **A task added** while its daily note is open shows in it at once.
+
+`web_properties_probe.mjs` has the last two, and a drawing over a leftover, in the browser on desktop and phone, light and dark. Not checked: moving through the Inbox or the AI assistant does not name links that were left; importing a vault has no YAML check of the links it rewrites, as before.

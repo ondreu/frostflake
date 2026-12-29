@@ -1,5 +1,6 @@
 // Earlier versions, the Trash, and taking the last change back: the same
 // snapshots, sync history and Trash the app's own views use.
+import { companionOwner } from "./companion.ts";
 import { changeId, needs, record, rewriteChange, str, type ProposedChange } from "./ai-change.ts";
 import { allFiles, changedLines, namesOf, localTime, noteNamed, oneFile, type AreaContext, type AreaModule } from "./ai-tool-kit.ts";
 import { mergeDeleted } from "./deleted-model.ts";
@@ -113,7 +114,7 @@ export const propose: AreaModule["propose"] = async (call, context) => {
       const path = oneFile(await allFiles(host, namesOf(call.args.path)), str(call.args.path), "file");
       const revision = await revisionOf(host, path);
       const broken = await host.planDelete?.(path).catch(() => []) ?? [];
-      const linking = [...new Set(broken.map((link) => link.path))];
+      const linking = [...new Set(broken.map((link) => companionOwner(link.path) ?? link.path))];
       return {
         id: changeId(), title: `Move ${path} to the Trash`, ask: true, noOpen: true, reversible: !!host.restoreFromTrash,
         preview: { path, before: path, after: linking.length ? `In the Trash. Links to it will break in: ${linking.slice(0, 10).join(", ")}` : "In the Trash" },

@@ -49,7 +49,12 @@ fn add_task_appends_one_line_and_preserves_every_other_byte() {
         .unwrap();
     assert_eq!(receipt.path, "Daily/2026-12-10.md");
     let after = fs::read_to_string(root.path().join(&receipt.path)).unwrap();
-    let expected = format!("{before}\r\n- [ ] Call Ada #task\r\n");
+    // A daily note says its day from its first edit on.
+    let expected = format!("{before}\r\n- [ ] Call Ada #task\r\n").replacen(
+        "tags: [daily]\r\n",
+        "tags: [daily]\r\ndate: 2026-12-10\r\n",
+        1,
+    );
     assert_eq!(after, expected);
 }
 

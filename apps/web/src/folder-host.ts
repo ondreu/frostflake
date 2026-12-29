@@ -1,9 +1,11 @@
 import type { FolderAction, FolderPlanEntry, FolderPlan, FolderReceipt, NoteHost } from "../../../packages/ui/src/host.ts";
+import { companionOwner, companionPath } from "../../../packages/ui/src/companion.ts";
 import { trashMetaPath, trashMetaText } from "../../../packages/ui/src/trash.ts";
 import type { Patch } from "../../../packages/ui/src/units.ts";
 import type { Core } from "./core.ts";
 import type { FolderChange, FolderNode, FolderSession, FolderValue } from "./folder-storage.ts";
 import { sameValue } from "./folder-storage.ts";
+import { asidePath, sameBytes } from "./companions.ts";
 import { type NoteStore, sha256 } from "./storage.ts";
 
 const encoder = new TextEncoder();
@@ -16,6 +18,8 @@ const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")
 const mapped = (path: string, from: string, to: string) => inside(path, from) ? to + path.slice(from.length) : path;
 const visible = (path: string) => path.split("/").every((component) => !component.startsWith("."));
 const extension = (path: string) => /[^/]\.([^./]+)$/.exec(path)?.[1].toLowerCase() ?? "";
+/** A path as the core checks it: the properties of a canvas, drawing or table are where it is. */
+const plain = (path: string) => companionOwner(path) ?? path;
 const stale = () => Object.assign(new Error("The folder changed while it was being reviewed."), { kind: "failed", code: "stale_revision" });
 
 function destinationCollisions(nodes: FolderNode[], from: string, to: string): string[] {
@@ -41,7 +45,7 @@ async function prepare(core: Core, session: FolderSession, action: FolderAction)
   const names = new Set<string>();
   for (const entry of nodes.filter((entry) => inside(entry.path, from))) {
     const key = folded(entry.path);
-    if (!core.validFolderPath(entry.path) || names.has(key)) {
+    if (!core.validFolderPath(entry.directory ? entry.path : plain(entry.path)) || names.has(key)) {
       throw new Error("The folder contains a hidden, invalid or colliding path.");
     }
     names.add(key);
@@ -55,7 +59,11 @@ async function prepare(core: Core, session: FolderSession, action: FolderAction)
   let collisions: string[] = [];
   let links: FolderPlan["links"] = [];
   let problems: FolderPlan["problems"] = [];
-  const observed: [path: string, revision: string][] = [];
+  let unwritten: FolderPlan["unwritten"];
+  // The properties kept beside a single file go where it goes.
+  const kept = source.directory ? null : companionPath(from);
+  const properties = kept ? await session.readBytes(kept) : null;
+  const observed: [path: string, revision: string][] = kept && properties ? [[kept, await sha256(properties)]] : [];
   let paths: string[] = [];
   if (action.kind === "move") {
     to = action.new_path;
@@ -72,10 +80,12 @@ async function prepare(core: Core, session: FolderSession, action: FolderAction)
       paths = nodes.filter((entry) => !entry.directory && visible(entry.path)).map((entry) => entry.path);
       const notes: { path: string; source: string }[] = [];
       const canvases: typeof notes = [];
-      for (const path of paths.filter((path) => /\.(md|canvas)$/i.test(path))) {
+      // Properties may link to what moves; no link leads to them.
+      const companions = nodes.filter((entry) => !entry.directory && companionOwner(entry.path) !== null && visible(plain(entry.path)));
+      for (const path of [...paths, ...companions.map((entry) => entry.path)].filter((path) => /\.(md|canvas)$/i.test(path))) {
         const value = bytes.get(path) ?? await session.readBytes(path);
         if (!value) throw stale();
-        observed.push([path, await sha256(value)]);
+        if (path !== kept) observed.push([path, await sha256(value)]);
         try {
           (/\.md$/i.test(path) ? notes : canvases).push({ path, source: decoder.decode(value) });
           bytes.set(path, value);
@@ -84,6 +94,7 @@ async function prepare(core: Core, session: FolderSession, action: FolderAction)
       const result = core.planFolderLinks(notes, paths, from, to, canvases);
       links = result.edits;
       problems = result.problems;
+      unwritten = result.unwritten;
     }
   } else {
     if (indexed.get(".trash")?.directory === false) throw new Error("The Trash path is occupied.");
@@ -92,21 +103,22 @@ async function prepare(core: Core, session: FolderSession, action: FolderAction)
     const dot = source.directory ? -1 : leaf.lastIndexOf(".");
     const [stem, ending] = dot > 0 ? [leaf.slice(0, dot), leaf.slice(dot)] : [leaf, ""];
     let name = leaf;
-    for (let count = 2; destinationCollisions(nodes, from, `.trash/${name}`).length; count += 1) {
+    const taken = (path: string | null) => path !== null && destinationCollisions(nodes, from, path).length > 0;
+    for (let count = 2; taken(`.trash/${name}`) || kept && taken(companionPath(`.trash/${name}`)); count += 1) {
       name = `${stem} (${count})${ending}`;
     }
     if (!core.validFolderPath(name)) throw new Error("The Trash destination name is too long.");
     to = `.trash/${name}`;
   }
-  const plan = { action, from, to, entries, links, problems, collisions };
+  const plan = { action, from, to, entries, links, problems, ...(unwritten ? { unwritten } : {}), collisions };
   const revision = await sha256(encoder.encode(JSON.stringify([plan, observed, paths])));
-  return { plan: { ...plan, revision }, nodes, bytes };
+  return { plan: { ...plan, revision }, nodes, bytes, properties };
 }
 
 async function apply(
   core: Core, session: FolderSession, reviewed: FolderPlan,
 ): Promise<FolderReceipt> {
-  const { plan, bytes, nodes } = await prepare(core, session, reviewed.action);
+  const { plan, bytes, nodes, properties } = await prepare(core, session, reviewed.action);
   if (plan.revision !== reviewed.revision) throw stale();
   if (plan.collisions.length || plan.problems.length) {
     throw new Error("The folder plan has unresolved collisions or link problems.");
@@ -145,7 +157,7 @@ async function apply(
     changes.set(destination, { path: destination, before: null, after: rewrite(destination, before) });
     changes.set(entry.path, { path: entry.path, before, after: null });
     byPath.delete(destination);
-    if (plan.action.kind === "delete" && before !== "directory") {
+    if (plan.action.kind === "delete" && before !== "directory" && companionOwner(entry.path) === null) {
       const sidecar = trashMetaPath(destination)!;
       if (nodes.some((node) => folded(node.path) === folded(sidecar))) {
         throw new Error("The Trash metadata destination is occupied.");
@@ -153,6 +165,19 @@ async function apply(
       const text = trashMetaText({ original_path: entry.path, deleted_at_ms: deletedAt });
       changes.set(sidecar, { path: sidecar, before: null, after: encoder.encode(text) });
     }
+  }
+  const old = companionPath(from), next = companionPath(to);
+  if (nodes.some((node) => node.path === from && !node.directory) && old && next) {
+    const spelled = nodes.find((node) => !node.directory && node.path !== old && folded(node.path) === folded(next))?.path;
+    const there = spelled ? await session.readBytes(spelled) : null;
+    if (spelled && there && !sameBytes(there, properties)) {
+      const aside = asidePath(next, nodes.map((node) => node.path));
+      changes.set(aside, { path: aside, before: null, after: there });
+    }
+    if (spelled && spelled !== next && there) changes.set(spelled, { path: spelled, before: there, after: null });
+    if (there || properties) changes.set(next, { path: next, before: spelled === next ? there : null, after: properties && rewrite(next, properties) });
+    byPath.delete(next);
+    if (properties) changes.set(old, { path: old, before: properties, after: null });
   }
   for (const path of byPath.keys()) {
     const before = bytes.get(path);
@@ -181,7 +206,15 @@ async function undo(session: FolderSession, id: string): Promise<FolderReceipt> 
     if (!sameValue(current, change.after)) throw stale();
   }
   const receipt = { id: `${id}-undo`, from: to, to: from };
-  await session.commit({ receipt, changes: original.changes.map(({ path, before, after }) => ({ path, before: after, after: before })) });
+  // Properties first written after the move go back with the file too.
+  const now = companionPath(to), then = companionPath(from);
+  const written: FolderChange[] = [];
+  if (now && then && indexed.get(to) === "file" && indexed.has(now) && !original.changes.some((change) => change.path === now)) {
+    if (indexed.has(then)) throw new Error("The original folder path is occupied.");
+    const bytes = await session.readBytes(now);
+    if (bytes) written.push({ path: then, before: null, after: bytes }, { path: now, before: bytes, after: null });
+  }
+  await session.commit({ receipt, changes: [...written, ...original.changes.map(({ path, before, after }) => ({ path, before: after, after: before }))] });
   return receipt;
 }
 

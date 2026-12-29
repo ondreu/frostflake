@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage, type BrokenLink, type NoteHost, type Snapshot } from "./host";
+import { companionOwner } from "./companion.ts";
 import { withDrawingDeleted, withDrawingSaved } from "./drawing-model";
 import { t } from "./i18n";
 import { initialNoteFolder, moveTargetPath } from "./note-actions-model";
@@ -150,7 +151,7 @@ export function DeleteNoteDialog({ host, note, onClose, onDeleted }: {
           <div role="status">
             <p>{t("note.deleteBreaks", "These links to it will stop working:")}</p>
             <ul className="batch-items">
-              {links.map((link, index) => <li key={`${link.path}:${index}`}>{link.path}: {link.link}</li>)}
+              {links.map((link, index) => <li key={`${link.path}:${index}`}>{companionOwner(link.path) ?? link.path}: {link.link}</li>)}
             </ul>
           </div>
         )}

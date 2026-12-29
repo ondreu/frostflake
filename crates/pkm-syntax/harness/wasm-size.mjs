@@ -166,8 +166,12 @@ const MODEL_BROTLI_CAP = 3_180_000;
 // that joins a device group. Measured in a session container on December 26,
 // 2026 (opt-level "z"): 4,398,590 raw / 1,205,026 Brotli bytes,
 // of which iroh alone is 667,870. The cap is that plus ~5%. Unlike the others
-// it is loaded through wasm-bindgen, so it has imports.
-const MESH_BROTLI_CAP = 1_262_000;
+// it is loaded through wasm-bindgen, so it has imports. Raised by 1% on
+// December 29, 2026: pairing in both directions took the module to 1,260,953
+// bytes in CI, and the rule that a canvas's, drawing's or table's properties
+// sync exactly when the file does adds about 1,000. It has to be the core's
+// own rule here too, or one device would keep half of the two files.
+const MESH_BROTLI_CAP = 1_275_000;
 const CAPS = {
   "pkm_mesh_web_bg.wasm": MESH_BROTLI_CAP,
   "pkm_model.wasm": MODEL_BROTLI_CAP,

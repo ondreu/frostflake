@@ -15,6 +15,19 @@ test("a value that is one Markdown link shows its words and leads where it says"
   for (const plain of ["", "[[Note]]", "see [a](b) and more", "[a]", "![a]"]) assert.equal(markdownLink(plain), null, plain);
 });
 
+test("a move says which links it could not update, by the file a person knows", async () => {
+  const { movedCopy } = await import("../src/display-copy.ts");
+  const { groupMessage } = await import("../src/explorer-pick.ts");
+  assert.equal(movedCopy(t, "B.md"), "Moved to B.md. Links to it were updated.");
+  assert.equal(movedCopy(t, "B.md", [], true), "Renamed to B.md.");
+  const left = ["A/.Map.canvas.properties.md", "A/.Map.canvas.properties.md", "C.md"];
+  const said = "A link to it in A/Map.canvas, C.md could not be updated. Change it there by hand.";
+  assert.equal(movedCopy(t, "B.md", left), `Moved to B.md. ${said}`);
+  assert.equal(movedCopy(t, "B.md", left, true), `Renamed to B.md. ${said}`);
+  assert.equal(groupMessage("move", 2, [], "A", left), "Moved 2 items to A. Links to them in A/Map.canvas, C.md could not be updated. Change them there by hand.");
+  assert.equal(groupMessage("move", 2, [], "A"), "Moved 2 items to A. Links to them were updated.");
+});
+
 test("a Base cell keeps raw text and turns wikilinks into note links", () => {
   assert.deepEqual(cellParts("Hi [[Ada]], see [[Projects/Plan|the plan]]."), [
     { kind: "text", text: "Hi " },
@@ -89,4 +102,11 @@ test("every kind of file with a list of its own opens from it", () => {
     assert.ok(opensHere(path), path);
   }
   assert.equal(opensHere("Attachments/page.html"), false);
+});
+
+test("a Markdown link among words is a link, and nothing of its brackets is shown", () => {
+  assert.deepEqual(cellParts("See [the plan](Notes/Plan%20A.md) and [site](https://example.org/a)."), [
+    { kind: "text", text: "See " }, { kind: "link", text: "the plan", path: "Notes/Plan A.md" }, { kind: "text", text: " and " },
+    { kind: "web", text: "site", target: "https://example.org/a" }, { kind: "text", text: "." }]);
+  assert.deepEqual(cellParts("[x](javascript:alert)"), [{ kind: "text", text: "x" }]);
 });

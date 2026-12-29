@@ -5,6 +5,10 @@
 //! skip reasons and named limits are decided by one implementation. An
 //! unsafe entry path is a refusal, never a skip-and-continue.
 
+use std::collections::HashSet;
+
+use pkm_core::companion::companion_owner;
+
 use crate::{ImportError, ImportPlan, Probe, Skip, objects::Choices, plan, source};
 
 /// Reject absolute, backslash, NUL and traversal/empty segments. The rule is
@@ -39,9 +43,14 @@ pub fn build_snapshot(
     let mut all_names = names;
     let mut kept = Vec::with_capacity(entries.len());
     let mut configs = Vec::new();
+    let mut companions = Vec::new();
     for entry in entries {
         validate_path(&entry.path)?;
         all_names.push(entry.path.clone());
+        if companion_owner(&entry.path).is_some() {
+            companions.push(entry);
+            continue;
+        }
         if entry
             .path
             .split('/')
@@ -74,10 +83,23 @@ pub fn build_snapshot(
         }
         kept.push(entry);
     }
+    // The properties of a canvas, drawing or table come exactly when it does.
+    let mut waiting: HashSet<String> = kept.iter().map(|entry| entry.path.clone()).collect();
+    companions.retain(|entry| {
+        let comes = companion_owner(&entry.path).is_some_and(|owner| waiting.remove(&owner));
+        if !comes {
+            skipped.push(Skip {
+                path: entry.path.clone(),
+                reason: "hidden_or_system".to_owned(),
+            });
+        }
+        comes
+    });
     let kind = source::detect(&kept, &all_names, zip_source);
     Ok(source::Snapshot {
         kind,
         entries: kept,
+        companions,
         skipped,
         configs,
     })

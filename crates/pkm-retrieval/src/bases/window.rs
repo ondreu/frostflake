@@ -19,8 +19,8 @@ use super::rows::{Chosen, Loaded, Needs, Shape, Shown, in_pieces, sort};
 use super::{
     Base, Column, DAY_MS, Definition, Expr, Filter, Formulas, Group, MAX_CHOICE_CHARS, MAX_CHOICES,
     Parser, PropertyInfo, QueryResult, ResultRow, RowRef, Rows, Scope, Stopped, Summary, Value,
-    View, ViewInfo, column_expr, column_name, equal, format_date, is_wikilink, link_target,
-    parse_date, sort_order, summary,
+    View, ViewInfo, column_expr, column_name, equal, format_date, group_keys, is_wikilink,
+    link_target, parse_date, sort_order, summary,
 };
 
 type Stop<'a> = &'a (dyn Fn() -> bool + Sync);
@@ -217,7 +217,10 @@ pub struct Answer {
     /// Matching notes before the view's limit and [`MOST_ROWS`].
     pub total: usize,
     /// Rows in the view: those within its limit that have the words searched for.
+    /// A note that stands in several groups counts in each.
     pub shown: usize,
+    /// The notes and files among those rows, each counted once.
+    pub notes: usize,
     /// Another one when the rows are others or stand in another order; what
     /// was selected by its place is then no longer there.
     pub order: String,
@@ -632,9 +635,12 @@ impl Plan {
         } else {
             view.order.iter().map(|id| Cell::of(id)).collect()
         };
+        // A row has the whole value it is grouped by: with several links the
+        // group's key is only one of them.
         let hidden: Vec<Cell> = [&view.date_field, &view.end_field, &view.cover_image]
             .into_iter()
             .flatten()
+            .chain(view.group_by.iter().map(|(id, _)| id))
             .filter(|id| !columns.iter().any(|column| column.id == **id))
             .map(|id| Cell::of(id))
             .collect();
@@ -826,13 +832,16 @@ impl Plan {
         let mut groups: Vec<(&Value, Vec<u32>)> = Vec::new();
         let mut marks: HashMap<u64, Vec<usize>> = HashMap::new();
         for (at, slot) in order.iter().zip(slots) {
-            let key = &matching.groups[*at as usize];
-            let alike = marks.entry(group_mark(key)).or_default();
-            match alike.iter().find(|at| equal(groups[**at].0, key)) {
-                Some(at) => groups[*at].1.push(slot),
-                None => {
-                    alike.push(groups.len());
-                    groups.push((key, vec![slot]));
+            for key in group_keys(&matching.groups[*at as usize]) {
+                let alike = marks.entry(group_mark(key)).or_default();
+                match alike.iter().find(|at| equal(groups[**at].0, key)) {
+                    // Someone who is named twice in one note has it once.
+                    Some(at) if groups[*at].1.last() == Some(&slot) => {}
+                    Some(at) => groups[*at].1.push(slot),
+                    None => {
+                        alike.push(groups.len());
+                        groups.push((key, vec![slot]));
+                    }
                 }
             }
         }
@@ -1655,6 +1664,17 @@ struct Shot {
     calendar: Option<Calendar>,
 }
 
+/// The rows, each one time: a note stands in the group of every object that a
+/// list of links in it names.
+fn once(slots: &[u32]) -> Vec<u32> {
+    let mut seen = std::collections::HashSet::with_capacity(slots.len());
+    slots
+        .iter()
+        .copied()
+        .filter(|slot| seen.insert(*slot))
+        .collect()
+}
+
 /// The days of the rows of a calendar or a timeline.
 #[derive(Default)]
 struct Calendar {
@@ -2025,7 +2045,7 @@ impl Views {
             };
             let properties = self.asked_properties(ask, &plan, stop)?;
             let mut answer = Answer::of(&plan, properties);
-            (answer.total, answer.shown) = (total, total);
+            (answer.total, answer.shown, answer.notes) = (total, total, total);
             return Ok(answer);
         }
         let question = Question {
@@ -2079,6 +2099,7 @@ impl Views {
         answer.group_count = shot.keys.len();
         answer.total = shot.total;
         answer.shown = shot.slots.len();
+        answer.notes = once(&shot.slots).len();
         answer.order = format!("{:x}", shot.order);
         answer.summaries.clone_from(&shot.summaries);
         answer.unsupported.clone_from(&shot.unsupported);
@@ -2200,7 +2221,7 @@ impl Views {
         let unsupported = plan.base.unsupported.iter().chain(&view.unsupported);
         said.0 = unsupported.cloned().collect();
         said.append(matching.said);
-        let summaries = plan.summaries(&slots, &mut said, &mut problems, stop)?;
+        let summaries = plan.summaries(&once(&slots), &mut said, &mut problems, stop)?;
         said.append(problems);
         let calendar = plan.calendar(&slots, stop)?;
         let order = plan.order_of(&slots, &starts, stop)?;
@@ -2282,6 +2303,7 @@ impl Answer {
             summaries: Vec::new(),
             total: 0,
             shown: 0,
+            notes: 0,
             order: String::new(),
             old: false,
             unsupported: [&plan.base.unsupported[..], &view.unsupported[..]].concat(),

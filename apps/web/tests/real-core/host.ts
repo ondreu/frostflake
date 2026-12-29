@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { register } from "node:module";
 import { fileURLToPath } from "node:url";
+import type { NoteStore } from "../../src/storage.ts";
 
 const HOOKS = `
 import { existsSync, readFileSync } from "node:fs";
@@ -46,12 +47,38 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   return new Response(readFileSync(fileURLToPath(new URL(name, wasm))), { headers: { "content-type": "application/wasm" } });
 }) as typeof fetch;
 
-export async function realVault(files: Record<string, string | Uint8Array>) {
+/** Folder moves over the store in memory: each commit is one step, as the journal of a real store makes it. */
+function folderMoves(store: Pick<NoteStore, "list" | "readBytes" | "put" | "remove">): NonNullable<NoteStore["withFolders"]> {
+  const receipts = new Map<string, unknown>();
+  /** Folders that stay when their last file goes. */
+  const made = new Set<string>();
+  return (run) => run({
+    async inventory() {
+      const files = await store.list();
+      const folders = new Set([...made, ...files.flatMap((path) => path.split("/").slice(0, -1).map((_, at, parts) => parts.slice(0, at + 1).join("/")))]);
+      return [...[...folders].map((path) => ({ path, directory: true })), ...files.map((path) => ({ path, directory: false }))];
+    },
+    readBytes: (path) => store.readBytes(path),
+    receipt: async (id) => receipts.get(id) ?? null,
+    async commit(transaction) {
+      for (const { path, before, after } of transaction.changes) if (after === null && before instanceof Uint8Array) await store.remove(path);
+      for (const { path, after } of transaction.changes) {
+        if (after instanceof Uint8Array) await store.put(path, after);
+        else if (after === "directory") made.add(path);
+        else made.delete(path);
+      }
+      receipts.set(transaction.receipt.id, transaction);
+    },
+  } as Parameters<typeof run>[0]);
+}
+
+export async function realVault(files: Record<string, string | Uint8Array>, { folders = false } = {}) {
   const { loadCore } = await import("../../src/core.ts");
   const { MemoryStore } = await import("../../src/memory-store.ts");
   const { browserHost } = await import("../../src/browser-host.ts");
   const core = await loadCore("pkm_web.wasm");
   const store = new MemoryStore("test", core);
+  if (folders) (store as NoteStore).withFolders = folderMoves(store);
   const encoder = new TextEncoder();
   for (const [path, content] of Object.entries(files)) await store.writeIf(path, typeof content === "string" ? encoder.encode(content) : content, null);
   const { MemoryBackend, WebSnapshotStore } = await import("../../src/snapshots.ts");

@@ -20,7 +20,11 @@ pub struct FolderScope {
 /// is not one a client may name: it is hidden, holds a backslash or a colon
 /// (Windows alternate streams and drives), or has a segment that is not
 /// portable (a reserved device name, a trailing dot, and so on).
+///
+/// The hidden note with a file's properties is where the file is.
 fn components(path: &str) -> Option<Vec<String>> {
+    let owner = pkm_core::companion::companion_owner(path);
+    let path = owner.as_deref().unwrap_or(path);
     if path.contains(['\\', ':']) {
         return None;
     }
