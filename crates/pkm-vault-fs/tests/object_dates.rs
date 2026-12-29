@@ -497,3 +497,69 @@ fn positions_in_answers_are_those_of_the_saved_note() {
     is_now(&value(&text, "updated"));
     assert!(text[put.cursor_byte..].starts_with("after"));
 }
+
+const DAY_PAGE: &str = "---\r\ntype: Daily\r\n# mine\r\n---\r\n# Thursday\r\n\r\nNothing.\r\n";
+
+fn with_days() -> Notebook {
+    let book = notebook();
+    fs::create_dir_all(book.root.join("Daily")).unwrap();
+    fs::write(
+        book.root.join("Templates/Daily.md"),
+        pkm_objects::generated_template(pkm_objects::object_notebook_types().get("Daily").unwrap()),
+    )
+    .unwrap();
+    fs::write(book.root.join("Daily/2026-03-05.md"), DAY_PAGE).unwrap();
+    fs::write(book.root.join("Daily/2026-03-06.md"), DAY_PAGE).unwrap();
+    book
+}
+
+/// An old page has neither its day nor its dates: they come with an edit of
+/// that page, and no other page is written to.
+#[test]
+fn an_edited_daily_note_gets_its_day_and_both_dates() {
+    let book = with_days();
+    let source = book.insert("Daily/2026-03-05.md", "Nothing.", " Much.");
+    assert_eq!(value(&source, "date"), "2026-03-05");
+    assert_eq!(value(&source, "created"), "2026-03-05");
+    is_now(&value(&source, "updated"));
+    assert!(source.contains("# mine\r\n"), "{source}");
+    assert!(source.ends_with("---\r\n# Thursday\r\n\r\nNothing. Much.\r\n"));
+    assert_eq!(book.text("Daily/2026-03-06.md"), DAY_PAGE);
+}
+
+/// What the note says itself stays, also when it names another day.
+#[test]
+fn an_edited_daily_note_keeps_the_day_it_has() {
+    let book = with_days();
+    let own = DAY_PAGE.replace("# mine", "date: 2020-01-01\r\ncreated: 2020-02-02");
+    fs::write(book.root.join("Daily/2026-03-05.md"), &own).unwrap();
+    let source = book.insert("Daily/2026-03-05.md", "Nothing.", " Much.");
+    assert_eq!(value(&source, "date"), "2020-01-01");
+    assert_eq!(value(&source, "created"), "2020-02-02");
+}
+
+/// `updated` is a moment and `created` may be a day; neither is a value of
+/// the wrong kind, and the registry calls them dates.
+#[test]
+fn the_apps_own_dates_are_no_type_conflict() {
+    let book = with_days();
+    book.insert("Daily/2026-03-05.md", "Nothing.", " Much.");
+    let registry = |kind: &str| {
+        fs::create_dir_all(book.root.join(".obsidian")).unwrap();
+        fs::write(
+            book.root.join(".obsidian/types.json"),
+            format!("{{\"types\":{{\"created\":\"{kind}\",\"updated\":\"{kind}\"}}}}"),
+        )
+        .unwrap();
+    };
+    for kind in ["date", "datetime"] {
+        registry(kind);
+        for key in ["created", "updated"] {
+            assert_eq!(
+                book.vault.property_type_mismatches(key, kind),
+                Vec::<String>::new()
+            );
+        }
+        assert_eq!(book.vault.property_type_conflicts(), Vec::<String>::new());
+    }
+}

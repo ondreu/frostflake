@@ -16,6 +16,7 @@ import { ColumnPanel, FilterChips, FilterPanel, GroupPanel, layoutEdit, LayoutPa
 import { noteEdits, type CellEdit } from "./base-cells.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import { editorKind, ValueEditor } from "./base-values";
+import { companionOwner, hasProperties } from "./companion.ts";
 import { applyPatch, composeBase, createRow, definitionEdit, notePaths, named, undoNotice, partlyDone, notConfirmed, undoSteps, forMany, writeProperties, writeProperty, writeView, type UndoStep } from "./base-write.ts";
 import { errorMessage, type BaseLayout, type BaseResult, type BaseViewEdit, type Json, type NoteHost, type ObjectType, type PropertyEdit } from "./host";
 import { csvText, downloadGrid } from "./grid-controls";
@@ -320,7 +321,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     }
     flushSync(() => {
       if (ofView) setFiltered((count) => count + 1);
-      refreshRows(steps.map((step) => step.path));
+      refreshRows(steps.map((step) => companionOwner(step.path) ?? step.path));
     });
   }
 
@@ -716,7 +717,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         </NameForm>, { title: newLabel });
       }
       case "bulk": return pop(t("bases.setPropertyOn", "Set a property…"), <BulkPanel host={host} choices={choices} flush={flush}
-        onSet={(id, value) => { const paths = [...selected].filter((path) => /\.md$/i.test(path)); close(); setSelected(new Set()); void setValues(paths, id, value); }} />, { title: t("bases.setOn", "Set on {count} notes", { count: selected.size }) });
+        onSet={(id, value) => { const paths = [...selected].filter(hasProperties); close(); setSelected(new Set()); void setValues(paths, id, value); }} />, { title: t("bases.setOn", "Set on {count} notes", { count: selected.size }) });
       case "cell": {
         const choice = choices.find((item) => sameColumn(item.id, open.id)) ?? { id: open.id, name: columnProperty(open.id) ?? open.id, kind: "text" as ValueKind, values: [] };
         const value = cellOf(fresh!, open.row, open.id) ?? (definition.groupBy && sameColumn(definition.groupBy, open.id) ? loaded!.rows.groups[loaded!.rows.find(open.row.path)?.group ?? -1]?.key ?? null : null);

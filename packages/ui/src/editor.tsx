@@ -10,6 +10,7 @@ import { keptMine } from "./text-hunks.ts";
 import { visibleSource } from "./selection";
 import { type DraftItem } from "./batch-item";
 import { BaseView, type BaseTarget } from "./bases";
+import { hasProperties } from "./companion.ts";
 import { AttachmentSections, CustomiseSections, InfoSection, NoteSections, PeekMain, PropertiesSection } from "./context-panel";
 import { jumpInSource, OutlineSection } from "./outline-section";
 import { BacklinkChip, BacklinkCount, linksAndInfo, NoteSheet } from "./note-sheet";
@@ -176,6 +177,7 @@ export type EditorProps = {
 
 // The drawing editor (and Excalidraw behind it) loads when a drawing opens.
 // The canvas editor is its own chunk, loaded when a canvas opens.
+const FileProperties = lazy(() => import("./file-properties"));
 const InboxRules = lazy(() => import("./rules-settings").then((module) => ({ default: module.InboxRules })));
 const CanvasView = lazy(() => import("./canvas-view").then((module) => ({ default: module.CanvasView })));
 const ArtifactPage = lazy(() => import("./artifact-page"));
@@ -2263,7 +2265,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             const markdown = /\.md$/i.test(note.path) && !isCanvas(note.path) && !drawing;
             const sections = <NoteSections host={host} path={note.path} revision={note.revision} refresh={filesVersion}
               onOpen={(next) => void openPath(next)}
-              properties={!markdown ? undefined : view === "source" ? <PropertiesSection host={host} source={note.source} onOpen={(next) => void openPath(next)} />
+              properties={hasProperties(note.path) && !markdown ? <PropertiesSection><Suspense fallback={null}>
+                <FileProperties key={note.path} host={host} path={note.path} revision={note.revision} refresh={filesVersion} canWrite={canWrite}
+                  onOpen={(next) => void openPath(next)} onImported={refreshFiles} onChanged={() => {
+                    refreshFiles();
+                    // A drawing that is a note has another text now.
+                    if (/\.md$/i.test(note.path)) void host.readNote(note.path).then((saved) => setNote((current) => current?.path === saved.path ? saved : current), () => {});
+                  }} /></Suspense></PropertiesSection>
+                : !markdown ? undefined : view === "source" ? <PropertiesSection host={host} source={note.source} onOpen={(next) => void openPath(next)} />
                 : <PropertiesSection target={setPropertiesTarget} />}
               outline={!markdown ? undefined : <OutlineSection source={note.source} view={view === "source" ? "source" : "preview"}
                 onJump={(item) => {

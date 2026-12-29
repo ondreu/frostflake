@@ -292,6 +292,82 @@ fn plan_mapped_links(
     files: &[String],
     moved: impl Fn(&str) -> String,
 ) -> LinkPlan {
+    plan_note_links(notes, files, moved, true)
+}
+
+/// The links in the properties of one note that are to be written anew.
+///
+/// Only whole values that stay what they are but for the link are touched: a
+/// name that YAML would read otherwise leaves the properties as they were.
+fn property_edits(source: &str, plan: LinkPlan) -> Vec<LinkEdit> {
+    let holds = || {
+        let before = metadata::frontmatter(source)?.value?;
+        let edits: Vec<&LinkEdit> = plan.edits.iter().collect();
+        let after = metadata::frontmatter(&apply_link_edits(source, &edits))?.value?;
+        let links: Vec<(String, String)> = plan
+            .edits
+            .iter()
+            .filter_map(|edit| {
+                let open = source[..edit.start_byte].rfind("[[")?;
+                let close = edit.end_byte + source[edit.end_byte..].find("]]")?;
+                let (head, tail) = (&source[open..edit.start_byte], &source[edit.end_byte..close]);
+                Some((
+                    format!("{head}{}{tail}]]", edit.removed),
+                    format!("{head}{}{tail}]]", edit.inserted),
+                ))
+            })
+            .collect();
+        (renamed(&before, &links) == after).then_some(())
+    };
+    if plan.edits.is_empty() || holds().is_none() {
+        return Vec::new();
+    }
+    plan.edits
+}
+
+/// `value` with the links in its texts replaced.
+fn renamed(value: &serde_json::Value, links: &[(String, String)]) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => Value::String(
+            links
+                .iter()
+                .find(|(old, _)| text.contains(old.as_str()))
+                .map_or_else(
+                    || text.clone(),
+                    |_| {
+                        let mut left = text.as_str();
+                        let mut done = String::new();
+                        while let Some((at, (old, new))) = links
+                            .iter()
+                            .filter_map(|link| Some((left.find(link.0.as_str())?, link)))
+                            .min_by_key(|(at, _)| *at)
+                        {
+                            done.push_str(&left[..at]);
+                            done.push_str(new);
+                            left = &left[at + old.len()..];
+                        }
+                        done + left
+                    },
+                ),
+        ),
+        Value::Array(items) => items.iter().map(|item| renamed(item, links)).collect(),
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| (key.clone(), renamed(value, links)))
+            .collect(),
+        other => other.clone(),
+    }
+}
+
+/// `properties`: the links in frontmatter follow too. What cannot be written
+/// there is left as it is and never refuses the move.
+fn plan_note_links(
+    notes: &[(&str, &str, &[Link])],
+    files: &[String],
+    moved: impl Fn(&str) -> String,
+    properties: bool,
+) -> LinkPlan {
     let paths = || {
         notes
             .iter()
@@ -305,13 +381,24 @@ fn plan_mapped_links(
             .map(&moved)
             .collect::<std::collections::BTreeSet<_>>(),
     );
-    mapped_links(
-        notes,
-        MOVABLE_EXTENSIONS,
-        &|path, link| before.resolve(path, link),
-        &after,
-        &moved,
-    )
+    let resolve = |path: &str, link: &Link| before.resolve(path, link);
+    let mut plan = mapped_links(notes, MOVABLE_EXTENSIONS, &resolve, &after, &moved);
+    for &(path, source, _) in notes.iter().filter(|_| properties) {
+        // A note without a link in its properties costs a look at its start.
+        if !source.trim_start_matches('\u{feff}').starts_with("---") || !source.contains("[[") {
+            continue;
+        }
+        let Some(block) = pkm_syntax::front::block(source) else {
+            continue;
+        };
+        let links = raw_wikilinks(&source[block.body.clone()], block.body.start);
+        if !links.is_empty() {
+            let note = [(path, source, links.as_slice())];
+            let found = mapped_links(&note, MOVABLE_EXTENSIONS, &resolve, &after, &moved);
+            plan.edits.extend(property_edits(source, found));
+        }
+    }
+    plan
 }
 
 fn mapped_links(
@@ -952,7 +1039,7 @@ pub fn plan_merge_links(
                 (path.as_str(), source.as_str(), links)
             })
             .collect();
-        plan_mapped_links(&shown, &files, moved)
+        plan_note_links(&shown, &files, moved, false)
     };
     let mut plan = side(false);
     let mut own = side(true);

@@ -130,9 +130,10 @@ export function movedValue(value: Json | undefined, from: Json, to: Json, many =
   if (!links && !many) return isBlank(to) ? null : to;
   const items = Array.isArray(value) ? value : isBlank(value) ? [] : [value!];
   const same = (a: Json, b: Json) => typeof a === "string" && typeof b === "string" && isLink(a) && isLink(b) ? target(a) === target(b) : JSON.stringify(a) === JSON.stringify(b);
+  // The new one takes the place of the old one, or comes last.
   const at = items.findIndex((item) => same(item, from));
-  const rest = items.filter((item) => !same(item, from) && !same(item, to));
-  if (!isBlank(to)) rest.splice(at < 0 ? rest.length : at, 0, to);
+  const rest = items.flatMap((item, index) => index === at ? isBlank(to) ? [] : [to] : same(item, from) || same(item, to) ? [] : [item]);
+  if (at < 0 && !isBlank(to)) rest.push(to);
   return rest.length ? rest : null;
 }
 

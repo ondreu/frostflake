@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { BaseDefinition, BaseFilter } from "../src/host.ts";
 import {
-  addMonths, countFilters, dateLabel, filterLabel, freeName, isChoice, layoutDefaults, markdownHead, markdownRow, monthDays, newNoteLabel,
+  addMonths, countFilters, dateLabel, filterLabel, filterValue, movedValue, freeName, isChoice, layoutDefaults, markdownHead, markdownRow, monthDays, newNoteLabel,
   numberLabel, operatorsFor, planNewNote, propertyExpression, readExpression, readFilter, writeFilter, writeRow,
   type FilterRow, type PropertyChoice, type ValueKind,
 } from "../src/base-model.ts";
@@ -147,4 +147,24 @@ test("conditions joined by && in one line are read one by one, and a new note me
   for (const whole of ['a == 1 && b == 2 || c == 3', 'title == "a && b"', "(a && b)", "/&&\"/.matches(title)", "a &&"]) {
     assert.equal(readFilter(whole).items.length, 1, whole);
   }
+});
+
+test("a card dropped on another person changes only the one it was under", () => {
+  const who = ["[[People/Ada|Ada]]", "[[Bo]]", "Someone"];
+  assert.deepEqual(movedValue(who, "[[Bo]]", "[[Cy]]", true), ["[[People/Ada|Ada]]", "[[Cy]]", "Someone"]);
+  assert.deepEqual(movedValue(who, "[[Bo]]", "[[people/ada]]", true), ["[[people/ada]]", "Someone"]);
+  assert.deepEqual(movedValue(who, "[[Bo]]", null, true), ["[[People/Ada|Ada]]", "Someone"]);
+  assert.deepEqual(movedValue(["[[Bo]]"], "[[Bo]]", null, true), null);
+  assert.deepEqual(movedValue(null, null, "[[Bo]]", true), ["[[Bo]]"]);
+  assert.equal(movedValue("Idea", "Idea", "Done"), "Done");
+  assert.deepEqual(movedValue(["red", "blue"], ["red", "blue"], ["red"]), ["red"]);
+});
+
+test("a filter by a linked note takes its name", () => {
+  const values = ["[[People/Ada|Ada]]", "[[Bo]]"];
+  assert.equal(filterValue("ada", values), "[[People/Ada|Ada]]");
+  assert.equal(filterValue("Bo", values, true), "[[Bo]]");
+  assert.equal(filterValue("New one", values, true), "[[New one]]");
+  assert.equal(filterValue("New one", values), "New one");
+  assert.deepEqual(operatorsFor("note.who", "link", true), ["contains", "notContains", "empty", "notEmpty"]);
 });

@@ -9,7 +9,7 @@ use std::path::Path;
 
 use pkm_core::canvas;
 
-use crate::{Vault, VaultError, search::visit_files};
+use crate::{Vault, VaultError, search::visit_files_and_companions};
 
 pub use pkm_retrieval::link_update::{
     BrokenLink, LinkEdit, LinkPlan, LinkProblem, MOVABLE_EXTENSIONS, plan_attachment_updates,
@@ -155,13 +155,16 @@ impl Vault {
         // Every file, for which file a canvas card shows.
         let mut paths = Vec::new();
         let mut visited: Vec<String> = Vec::new();
-        visit_files(
+        let own = pkm_core::companion::companion_path(from);
+        visit_files_and_companions(
             &self.root,
-            "",
-            &crate::access::Access::default(),
-            false,
             &mut |directory, name, path| {
-                paths.push(path.to_owned());
+                // Properties may link to what moves; no link leads to them.
+                if !name.starts_with('.') {
+                    paths.push(path.to_owned());
+                } else if own.as_deref() == Some(path) {
+                    return Ok(());
+                }
                 let extension = Path::new(name)
                     .extension()
                     .and_then(|extension| extension.to_str())

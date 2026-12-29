@@ -50,7 +50,9 @@ use std::{
 
 use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
-use pkm_core::{EditError, Note, Revision, paths::path_key, trash::TrashMeta};
+use pkm_core::{
+    EditError, Note, Revision, companion::companion_owner, paths::path_key, trash::TrashMeta,
+};
 use pkm_retrieval::link_update::{
     apply_link_edits, folder_destination, plan_folder_links, valid_folder_path,
 };
@@ -58,7 +60,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     SAVE_LOCK, Vault, VaultError, batch::BatchStore, commit_note, crash_point, durable, load_note,
-    rename::rename_no_replace, search::visit_files, stage_note, staging::StagedFile,
+    rename::rename_no_replace, search::visit_files_and_companions, stage_note, staging::StagedFile,
 };
 
 type Documents = BTreeMap<String, String>;
@@ -286,12 +288,16 @@ impl Vault {
             for entry in directory.entries()? {
                 let entry = entry?;
                 let name = entry.file_name();
+                let kind = entry.file_type()?;
                 let child = join_path(
                     path,
                     name.to_str()
                         .ok_or_else(|| invalid("non-Unicode entry in folder"))?,
                 );
-                if !valid_folder_path(name.to_str().unwrap_or_default()) {
+                let shown = name.to_str().unwrap_or_default();
+                // The properties of a canvas, drawing or table go along.
+                let companion = companion_owner(shown).filter(|_| kind.is_file());
+                if !valid_folder_path(companion.as_deref().unwrap_or(shown)) {
                     return Err(invalid("hidden, system or nonportable entry in folder"));
                 }
                 if !keys.insert(path_key(name.to_str().unwrap_or_default())) {
@@ -304,7 +310,6 @@ impl Vault {
                         return Err(invalid("hidden or system entry in folder"));
                     }
                 }
-                let kind = entry.file_type()?;
                 if kind.is_dir() {
                     let child_dir = directory.open_dir_nofollow(&name)?;
                     walk(&child_dir, &child, entries)?;
@@ -357,13 +362,13 @@ impl Vault {
     fn link_documents(&self, canvases: bool) -> Result<LinkInputs, VaultError> {
         let mut notes = BTreeMap::new();
         let mut paths = Vec::new();
-        visit_files(
+        visit_files_and_companions(
             &self.root,
-            "",
-            &crate::access::Access::default(),
-            false,
             &mut |directory, name, path| {
-                paths.push(path.to_owned());
+                // Properties may link to what moves; no link leads to them.
+                if !name.starts_with('.') {
+                    paths.push(path.to_owned());
+                }
                 let canvas = canvases && is_canvas(path);
                 if canvas || extension(path).as_deref() == Some("md") {
                     let mut file = read_file(directory, OsStr::new(name))?;
@@ -594,7 +599,11 @@ impl Vault {
                 .map_or(0, |time| {
                     i64::try_from(time.as_millis()).unwrap_or(i64::MAX)
                 });
-            for entry in plan.entries.iter().filter(|entry| entry.revision.is_some()) {
+            for entry in plan
+                .entries
+                .iter()
+                .filter(|entry| entry.revision.is_some() && companion_owner(&entry.path).is_none())
+            {
                 let path = folder_destination(&entry.path, &plan.from, &plan.to);
                 let path =
                     pkm_core::trash::trash_meta_path(&path).ok_or(VaultError::InvalidTrashPath)?;

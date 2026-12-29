@@ -24,6 +24,7 @@ use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use pkm_core::{
     Revision,
+    companion::companion_path,
     paths::path_key,
     trash::{
         TrashEntry, TrashMeta, free_restore_target, free_trash_path, is_trash_path,
@@ -111,7 +112,8 @@ impl Vault {
         let target = free_restore_target(&original, |candidate| names.contains(self, candidate));
         let taken = target != original;
         let (to_dir, to_name) = self.open_parent(&target, true)?;
-        self.audited(
+        self.bring_companion(trash_path, &target)?;
+        let moved = self.audited(
             crate::audit::PlannedWrite {
                 kind: "restore",
                 batch: None,
@@ -136,7 +138,14 @@ impl Vault {
                 Ok(())
             },
             |_| None,
-        )?;
+        );
+        if let Err(error) = moved {
+            if !error.is_sync_failed() {
+                self.leave_companion(trash_path, &target);
+            }
+            return Err(error);
+        }
+        self.settle_companion(trash_path, &target);
         self.remove_trash_meta(trash_path);
         Ok(RestoreReceipt {
             path: target,
@@ -161,6 +170,7 @@ impl Vault {
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
         let (directory, name) = self.open_parent(trash_path, false)?;
         let bytes = read_in(&directory, &name)?;
+        self.delete_companion(trash_path)?;
         self.audited(
             crate::audit::PlannedWrite {
                 kind: "delete_forever",
@@ -279,7 +289,11 @@ impl Vault {
         for path in held {
             taken.hold(self, path);
         }
-        free_trash_path(path, |candidate| taken.contains(self, candidate))
+        // Properties left in the Trash are not those of what comes there.
+        free_trash_path(path, |candidate| {
+            taken.contains(self, candidate)
+                || companion_path(candidate).is_some_and(|path| taken.contains(self, &path))
+        })
     }
 
     /// Every file path in the vault: a plain recursive listing without

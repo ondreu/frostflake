@@ -347,6 +347,7 @@ export const tauriHost: NoteHost = {
   createObject: (request: CreateObjectRequest) => invoke<ObjectReceipt>("create_object", { request }),
   createTypeTemplate: (typeName, name) => invoke("create_type_template", { typeName, name }),
   ensureObjectBase: (typeName) => invoke("ensure_object_base", { typeName }),
+  createCompanion: (path, source) => invoke<Snapshot>("create_companion", { path, source }),
   createNote: ({ templatePath, ...request }: CreateNoteRequest) => invoke<NoteReceipt>("create_note", {
     request: { ...request, template_path: templatePath },
   }),

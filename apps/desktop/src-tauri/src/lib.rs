@@ -1777,6 +1777,27 @@ struct CreateNoteRequest {
 /// Creates one plain note through the shared core (the same planner and
 /// bytes as MCP `create_note`), and reports its path. A second create of
 /// the same note is `exists`.
+/// Writes the first properties of a canvas, drawing or table into the hidden
+/// note beside it, which is then an ordinary note to read and edit.
+#[tauri::command]
+async fn create_companion(
+    session: tauri::State<'_, Session>,
+    path: String,
+    source: String,
+) -> Result<Snapshot, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    let vault = Arc::clone(&session.vault);
+    let result = vault_task(move || {
+        let receipt = vault.create_companion(&path, &source)?;
+        let note = vault.read_note(&receipt.path)?;
+        Ok(Snapshot::new(receipt.path, note))
+    })
+    .await;
+    session.wrote();
+    result
+}
+
 #[tauri::command]
 async fn create_note(
     session: tauri::State<'_, Session>,
@@ -5796,6 +5817,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         create_object,
         create_type_template,
         ensure_object_base,
+        create_companion,
         create_note,
         list_templates,
         insert_template,

@@ -1226,6 +1226,7 @@ impl Vault {
                     && self.read_movable(&item.path).is_err()
                     && self.read_movable(item.written_path()).is_ok() =>
                 {
+                    self.settle_companion(&item.path, item.written_path());
                     // The rename happened; finish the link updates still due.
                     let BatchOperation::Move { link_updates, .. } = &item.operation else {
                         unreachable!("matched a move");
@@ -1296,6 +1297,9 @@ impl Vault {
                             .find(|entry| entry.original_path == item.path)
                             .map(|entry| entry.trash_path)
                     });
+                    if let Some(trash_path) = &trash_path {
+                        self.settle_companion(&item.path, trash_path);
+                    }
                     Some(BatchOutcome::Applied {
                         revision: after_revision.clone(),
                         recovery_id: None,
@@ -1680,6 +1684,10 @@ impl Vault {
                 .any(|segment| segment.starts_with('.') && segment != "." && segment != "..")
         };
         match &item.operation {
+            // The properties of a canvas, drawing or table that is there.
+            BatchOperation::Create { .. }
+                if pkm_core::companion::companion_owner(&item.path)
+                    .is_some_and(|owner| self.read_movable(owner).is_ok()) => {}
             BatchOperation::Create { .. } if hidden_segment(&item.path) => {
                 return Err(item.rejected("invalid_note_path", None, None));
             }
@@ -1777,9 +1785,11 @@ impl Vault {
                 source,
                 create_folders,
             } => {
-                if let Some(related) = self
-                    .equivalent_path(name)
-                    .map_err(|error| item.failure(error))?
+                // A companion is named after its file, whatever else is there.
+                if pkm_core::companion::companion_owner(&item.path).is_none()
+                    && let Some(related) = self
+                        .equivalent_path(name)
+                        .map_err(|error| item.failure(error))?
                 {
                     // Name a related note only when this client may read it.
                     let visible = self.access.can_read(&related.path).then_some(related.path);
@@ -2048,7 +2058,8 @@ impl Vault {
                 .to_owned();
             (parent_dir, file_name)
         };
-        self.audited(
+        self.bring_companion(path, &trash_path)?;
+        let moved = self.audited(
             crate::audit::PlannedWrite {
                 kind: "delete",
                 batch: Some(batch),
@@ -2078,7 +2089,15 @@ impl Vault {
                 Ok(())
             },
             |_| None,
-        )?;
+        );
+        if let Err(error) = moved {
+            if !error.is_sync_failed() {
+                self.leave_companion(path, &trash_path);
+            }
+            return Err(error);
+        }
+        crate::crash_point("delete_moved");
+        self.settle_companion(path, &trash_path);
         self.write_trash_meta(&trash_path, path);
         // The pin entry for the deleted note, when it was pinned: one
         // audited, revision-checked config write before the outcome is

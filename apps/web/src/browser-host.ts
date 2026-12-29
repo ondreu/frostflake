@@ -1,3 +1,5 @@
+import { companionOwner, companionPath } from "../../../packages/ui/src/companion.ts";
+import { removeCompanion, withCompanion } from "./companions.ts";
 import type { BulkChange, BulkPlan, ByteSplice, NotebookKind, ObjectOperationReceipt, SchemaChange, SchemaChangePlan, TypeChangeMode, TypeChangePlan } from "../../../packages/ui/src/host.ts";
 import { sameValue, type FolderChange, type FolderSession } from "./folder-storage.ts";
 import { sha256 } from "./storage.ts";
@@ -1070,8 +1072,10 @@ export function browserHost(
     const files: string[] = [];
     const canvases: { path: string; source: string }[] = [];
     const allPaths: string[] = [];
-    const visible = (await store.list()).filter((path) => !path.split("/").some((part) => part.startsWith(".")));
-    const texts = visible.filter((path) => /\.md$/i.test(path));
+    const stored = await store.list();
+    const visible = stored.filter((path) => !hidden(path));
+    // Properties kept beside a canvas, drawing or table may link to what moves.
+    const texts = [...visible.filter((path) => /\.md$/i.test(path)), ...stored.filter((path) => { const owner = companionOwner(path); return owner !== null && !hidden(owner); })];
     // Always the stored bytes, never what is kept in memory: links are rewritten in them.
     for (let from = 0; from < texts.length; from += 256) {
       const paths = texts.slice(from, from + 256);
@@ -1358,6 +1362,21 @@ export function browserHost(
       if (result.error === "conflict") throw { kind: "conflict", current_revision: result.current_revision };
       throw failed(result.error, messages[result.error]);
     },
+    async createCompanion(path: string, source: string) {
+      const companion = companionPath(path);
+      if (!companion || hidden(path)) throw failed("invalid_path", `${path} keeps no properties beside it.`);
+      if (await store.readBytes(path) === null) throw notFound(path);
+      const bytes = new TextEncoder().encode(source);
+      try {
+        await store.writeIf(companion, bytes, null);
+      } catch (error) {
+        if ((error as { code?: string })?.code === "read_only") throw error;
+        if (await store.readBytes(companion) !== null) throw failed("exists", "The properties were written meanwhile.");
+        throw failed("storage_failed", `The browser could not save the properties. ${describe(error)}`);
+      }
+      onWrite();
+      return snapshot(companion, bytes, core.revision(bytes));
+    },
     async putDraft(draft: NoteDraft) {
       const side = await drafts();
       if (!side) throw failed("draft_unavailable", "This session keeps no persistent drafts.");
@@ -1426,7 +1445,7 @@ export function browserHost(
         const current = await store.read(path);
         if (current.revision !== revision) throw { kind: "conflict", current_revision: current.revision };
         if ((await store.readBytes(newPath)) !== null) throw failed("exists", `${newPath} already exists.`);
-        await store.renameIf(path, newPath, revision);
+        await withCompanion(store, path, newPath, () => store.renameIf(path, newPath, revision));
         sessions.moved(path, newPath);
         onWrite();
         const done = await store.read(newPath);
@@ -1538,9 +1557,9 @@ export function browserHost(
       // file refuses the delete before the note is moved.
       const pinnedUpdate = await pinnedAfter(request.path, null);
       const taken = await store.list();
-      const trashPath = trashPathFor(request.path, taken);
+      const trashPath = trashPathFor(request.path, taken, companionPath);
       try {
-        await store.renameIf(request.path, trashPath, request.expectedRevision);
+        await withCompanion(store, request.path, trashPath, () => store.renameIf(request.path, trashPath, request.expectedRevision));
       } catch (error) {
         throw failed("delete_failed", `The note could not be deleted: ${describe(error)}`);
       }
@@ -1597,7 +1616,7 @@ export function browserHost(
       if (blocked) throw failed("restore_failed", `The file could not be restored: ${blocked.path} is in the place of its folder.`);
       const isTaken = target !== originalPath;
       try {
-        await store.renameIf(trashPath, target, await sha256(bytes));
+        await withCompanion(store, trashPath, target, async () => store.renameIf(trashPath, target, await sha256(bytes)));
       } catch (error) {
         throw failed("restore_failed", `The note could not be restored: ${describe(error)}`);
       }
@@ -1613,6 +1632,7 @@ export function browserHost(
       const bytes = await store.readBytes(trashPath);
       if (!bytes) throw failed("not_found", "That trashed file is gone.");
       try {
+        await removeCompanion(store, trashPath);
         await store.removeIf(trashPath, await sha256(bytes));
       } catch (error) {
         throw failed("delete_failed", `The note could not be deleted forever: ${describe(error)}`);

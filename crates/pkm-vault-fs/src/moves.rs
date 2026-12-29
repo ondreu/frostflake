@@ -275,7 +275,8 @@ impl Vault {
         }
         let (from_dir, from_name) = self.movable_location(Path::new(&planned.from))?;
         let (to_dir, to_name) = self.movable_location(Path::new(&planned.to))?;
-        self.audited(
+        self.bring_companion(&planned.from, &planned.to)?;
+        let moved = self.audited(
             PlannedWrite {
                 kind: "move",
                 batch: Some(batch),
@@ -302,9 +303,16 @@ impl Vault {
                 Ok(())
             },
             |_| None,
-        )?;
+        );
+        if let Err(error) = moved {
+            if !error.is_sync_failed() {
+                self.leave_companion(&planned.from, &planned.to);
+            }
+            return Err(error);
+        }
         self.edit_sessions.moved(&planned.from, &planned.to);
         crate::crash_point("move_renamed");
+        self.settle_companion(&planned.from, &planned.to);
         let mut grouped: BTreeMap<&str, Vec<&LinkUpdate>> = BTreeMap::new();
         for update in &planned.updates {
             grouped.entry(&update.path).or_default().push(update);

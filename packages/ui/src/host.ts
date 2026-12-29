@@ -1173,6 +1173,12 @@ export interface NoteHost {
   /** Applies every patch of the request or none; a conflict or an invalid patch changes nothing. */
   editNote(request: EditRequest): Promise<Snapshot>;
   /**
+   * Writes the first properties of the canvas, drawing or table at `path`
+   * into the hidden note beside it (companion.ts) and gives that note, which
+   * is then read and edited by its own path. Throws `exists` when it is there.
+   */
+  createCompanion?(path: string, source: string): Promise<Snapshot>;
+  /**
    * Stores one unsaved editor draft outside the vault (never inside it):
    * the web keeps it in a side IndexedDB area, the desktop in the app data
    * folder. One draft per note path; a newer write replaces the older.

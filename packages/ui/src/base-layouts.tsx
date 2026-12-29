@@ -1,3 +1,4 @@
+import { hasProperties } from "./companion.ts";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { isImageName } from "./attachment-paths.ts";
 import {
@@ -73,7 +74,7 @@ const iconOf = (choices: PropertyChoice[], id: string, kind: ValueKind) => {
 };
 const kindOf = (choices: PropertyChoice[], id: string): ValueKind => choices.find((choice) => sameColumn(choice.id, id))?.kind ?? "text";
 export const canEdit = (row: Row, column: string, value: Json | undefined): boolean =>
-  /\.md$/i.test(row.path) && columnProperty(column) !== null && editable(value);
+  hasProperties(row.path) && columnProperty(column) !== null && editable(value);
 const keyOf = (key: Json): string => key === null || key === "" ? "" : JSON.stringify(key);
 
 function Title({ row, onOpen }: { row: Row; onOpen: (path: string) => void }) {

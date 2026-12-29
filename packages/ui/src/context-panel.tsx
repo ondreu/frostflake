@@ -134,13 +134,15 @@ export function PanelSection({ id, title, count, label, busy, children }: {
  * target; in the Source view the panel shows them read-only.
  */
 export function PropertiesSection(props: { target: (element: HTMLDivElement | null) => void }
-  | { host: NoteHost; source: string; onOpen?: (path: string) => void }) {
+  | { host: NoteHost; source: string; onOpen?: (path: string) => void } | { children: ReactNode }) {
   const { settings } = useSettings();
   const objects = useNotebook() === "objects";
-  if ((objects ? settings.objectProperties : settings.propertyPlacement) !== "side") return null;
+  const placement = objects ? settings.objectProperties : settings.propertyPlacement;
+  // A canvas, drawing or table has no other place for them than here.
+  if (placement !== "side" && !("children" in props && placement !== "hidden")) return null;
   return (
     <PanelSection id="properties" title={t("panel.properties", "Properties")}>
-      {"target" in props ? <div ref={props.target} className="properties-target" />
+      {"children" in props ? props.children : "target" in props ? <div ref={props.target} className="properties-target" />
         : <SourceProperties host={props.host} source={props.source} onOpen={props.onOpen} relativeDates={settings.relativeDates} />}
     </PanelSection>
   );

@@ -90,3 +90,10 @@ test("every kind of file with a list of its own opens from it", () => {
   }
   assert.equal(opensHere("Attachments/page.html"), false);
 });
+
+test("a Markdown link among words is a link, and nothing of its brackets is shown", () => {
+  assert.deepEqual(cellParts("See [the plan](Notes/Plan%20A.md) and [site](https://example.org/a)."), [
+    { kind: "text", text: "See " }, { kind: "link", text: "the plan", path: "Notes/Plan A.md" }, { kind: "text", text: " and " },
+    { kind: "web", text: "site", target: "https://example.org/a" }, { kind: "text", text: "." }]);
+  assert.deepEqual(cellParts("[x](javascript:alert)"), [{ kind: "text", text: "x" }]);
+});
