@@ -607,9 +607,10 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
    * Saves one change list after any earlier one, as one undo step; the
    * drafts of `drafted` go once it is saved (or refused).
    */
-  function save(changes: CanvasChange[], drafted: string[] = [], done?: () => void) {
+  function save(changes: CanvasChange[], drafted: string[] = [], done?: (saved: boolean) => void) {
     if (!changes.length) return;
     onStatus(t("canvas.saving", "Saving…"));
+    let kept = false;
     queue.current = queue.current.then(async () => {
       try {
         const before = latest.current;
@@ -619,6 +620,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
           setHistoryTick((tick) => tick + 1);
         }
         latest.current = written;
+        kept = true;
         onNote(written);
         onStatus(t("canvas.saved", "Saved."));
       } catch (error) {
@@ -627,7 +629,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
         if (drafted.length) {
           setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !drafted.includes(id))));
         }
-        done?.();
+        done?.(kept);
       }
     });
   }
@@ -1721,7 +1723,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
             )}
             {single && selectedEdges[0] && (
               <EdgeLabelField key={selectedEdges[0].id} label={selectedEdges[0].label ?? ""}
-                onSave={(label) => save([{ op: "edit_edge", id: selectedEdges[0]!.id, label: label === "" ? null : label }])} />
+                onSave={(label) => new Promise((done) => save([{ op: "edit_edge", id: selectedEdges[0]!.id, label: label === "" ? null : label }], [], done))} />
             )}
             {panel === "color" && <ColorSwatches color={selectionColor} onChange={applyColor} />}
           </SelectionBar>

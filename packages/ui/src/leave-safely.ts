@@ -51,9 +51,12 @@ const KEPT = [
   ".ProseMirror *", ".source-input", ".block-source *", ".grid-cell-input", ".cell-bar *", ".grid-popout *", "[data-mermaid-source]", "[data-mermaid-quick]", ".annotate-text", ".annotate-card *",
 ].join(", ");
 
-/** Text that nothing keeps over a restart: a comment, a new task, a message to the AI, a form. */
+/** Marks the field or the value whose last save was refused, as long as it shows what was typed. */
+export const UNSAVED = "data-unsaved";
+
+/** Text that nothing keeps over a restart: a comment, a new task, a message to the AI, a form, a value the file refused. */
 export function typedAndOpen(page: Document): boolean {
-  return [...page.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+  return !!page.querySelector(`[${UNSAVED}]`) || [...page.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
     "textarea, input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'])",
   )].some((field) => typed.has(field) && field.value.trim() !== ""
     // A field that could not be saved says so.

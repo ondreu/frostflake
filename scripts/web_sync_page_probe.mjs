@@ -34,6 +34,8 @@ import { SyncRules } from "${ui}/sync-rules.tsx";
 import { OutsideNetwork } from "${ui}/outside-network.tsx";
 import { DeviceMapView } from "${ui}/device-map.tsx";
 import { offGlance, serverGlance, meshGlance } from "${ui}/sync-view.ts";
+import { readyToLeave } from "${ui}/leave-safely.ts";
+window.readyToLeave = () => readyToLeave();
 const query = new URLSearchParams(location.search), state = query.get("state"), phone = query.has("phone");
 const words = Array.from({ length: 24 }, (_, at) => "sample" + (at + 1));
 const pair = query.get("pair");
@@ -331,6 +333,9 @@ try {
       await choose(tab, "Continue");
       await tab.getByText(text).first().waitFor();
       if (step) assert.equal(await tab.locator(".sync-steps [aria-current=step]").textContent().then((shown) => shown.includes(step)), true, `${show}: the step that failed is marked`);
+      // A restart for a new version waits while the notes come, and only then.
+      if (["confirm", "copying"].includes(show)) assert.match(await tab.evaluate(() => window.readyToLeave()) ?? "", /joining your notebook/, `${show}: a restart waits`);
+      if (["expired", "declined"].includes(show)) assert.doesNotMatch(await tab.evaluate(() => window.readyToLeave()) ?? "", /joining/, `${show}: nothing to wait for`);
       if (show === "confirm") {
         // Whose device it is comes first, and nothing is chosen beforehand.
         assert.equal(await tab.getByRole("radio", { checked: true }).count(), 0);
