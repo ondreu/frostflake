@@ -4,7 +4,7 @@ import { FileIcon, KnownObjects, useKnownObjects } from "./file-icon";
 import { appMenu } from "./menu-targets";
 import { movesAsNote } from "./context-menu-model.ts";
 import { newId } from "./id.ts";
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorMessage, type Capabilities, type FileKind, type Json, type NoteHost, type ObjectType, type PinnedEntry, type Snapshot } from "./host";
 import { keptMine } from "./text-hunks.ts";
 import { visibleSource } from "./selection";
@@ -90,6 +90,7 @@ import { blankTab, nextOpen } from "./phone-tabs-model.ts";
 import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, navigateTab, QUICK, readWorkspace, SEARCH, tabLabel, WorkspaceTabs, type Tab, type Workspace } from "./workspace-tabs";
 import { t } from "./i18n";
 import { readHomeStart, useSettings, type SettingsSection } from "./settings";
+import { readSettings, setSettingsVault } from "./settings-store.ts";
 import { readPhoneHome, resolveHomeView } from "./home-choice";
 import { Hearth, hearthLabel, hearthSymbol, type HearthSession } from "./hearth";
 import { hearthUsage, recordNoteOpen } from "./hearth-history";
@@ -381,6 +382,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const hearthSession = useRef<{ key: string | undefined; state: HearthSession }>({ key: vaultKey, state: { cards: new Map() } });
   if (hearthSession.current.key !== vaultKey) hearthSession.current = { key: vaultKey, state: { cards: new Map() } };
   const hearthAvailable = Boolean(vaultKey && host.hearthRead);
+  // Each notebook has its own folders in the settings.
+  setSettingsVault(vaultKey ?? vaultLocation);
+  useLayoutEffect(() => {
+    setSettingsVault(vaultKey ?? vaultLocation);
+    return () => setSettingsVault(null);
+  }, [vaultKey, vaultLocation]);
   const [homePreference, setHomePreference] = useState(readHomeStart);
   const [phoneHome, setPhoneHome] = useState(readPhoneHome);
   useEffect(() => {
@@ -537,8 +544,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     // The event is the contract; the handler is intentionally re-bound only when its dependencies change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshFiles, host]);
-  /** The vault's object types (Settings → Objects, New object, the explorer's Objects list). */
-  const { settings: settingsState } = useSettings();
+  // The settings' provider is further in, so what is saved is read.
+  const drawingFolder = () => readSettings().excalidrawFolder.trim() || "Excalidraw";
   /** Shell publishes the live Settings close callback here (N7). */
   const settingsBridge = useRef<SettingsBridge>({});
   /** The type whose settings were asked for from its row; a new object each time. */
@@ -738,7 +745,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     ...(aiVisible ? [{ id: "ai-connections", label: t("connections.open", "AI connections"), icon: "link" as const, run: () => openAi({ page: "connections" }) }] : []),
   );
   if (canWrite && host.createDrawing) switcherCommands.push(
-    { id: "new-drawing", label: "New drawing", icon: "drawing", run: () => void newDrawingIn(settingsState.excalidrawFolder || "Excalidraw") },
+    { id: "new-drawing", label: "New drawing", icon: "drawing", run: () => void newDrawingIn(drawingFolder()) },
   );
   if (canWrite && host.importAttachment) switcherCommands.push(
     { id: "new-artifact", label: t("objects.newArtifact", "New artifact"), icon: "artifact", run: () => void newFileObject("artifact") },
@@ -803,7 +810,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   function newEntry(entry: NewEntry) {
     if (entry.kind === "type") { rememberObjectType(entry.type); setCreating({ type: entry.type, template: entry.template }); return; }
     if (entry.kind === "newType") { setAddingType(true); return; }
-    if (entry.kind === "drawing") { void newDrawingIn(objectShell ? "Drawings" : settingsState.excalidrawFolder || "Excalidraw"); return; }
+    if (entry.kind === "drawing") { void newDrawingIn(objectShell ? "Drawings" : drawingFolder()); return; }
     void newFileObject(entry.kind);
   }
 

@@ -145,7 +145,7 @@ export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHos
         {canWrite && <button type="button" className="secondary" disabled={busy} onClick={() => void reset()}>{t("tasks.filterReset", "Reset the task settings")}</button>}</div>
     </SetCard>}
     {host.saveTaskFilter && host.taskFilter && !problem && <Suspense fallback={null}><TaskRule host={host} canWrite={canWrite} onSaved={onSaved} /></Suspense>}
-    {host.addTaskNote && host.convertTask && <SetCard title={t("tasks.newCard", "New tasks")} scope={SCOPE.device}>
+    {host.addTaskNote && host.convertTask && <SetCard title={t("tasks.newCard", "New tasks")} scope={SCOPE.travels}>
       <SettingRow title={t("tasks.newTasks", "A new task is")} hint={settings.newTasks === "object"
         ? t("tasks.newObjectHint", "Each new task gets a page of its own. One written in a note becomes an object as soon as you leave its line, and a link stays there.")
         : t("tasks.newLineHint", "Goes into today’s daily note, or stays where you write it.")}>
@@ -155,7 +155,7 @@ export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHos
         </select>
       </SettingRow>
     </SetCard>}
-    <SetCard title={t("tasks.workspacePreferences", "Workspace")} scope={SCOPE.device}>
+    <SetCard title={t("tasks.workspacePreferences", "Workspace")} scope={SCOPE.travels}>
       <SettingRow title={labels.view}>
         <select aria-label={labels.view} value={settings.tasksView} onChange={(event) => update({ tasksView: event.currentTarget.value as TaskMode })}>
           {MODES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}

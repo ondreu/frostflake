@@ -9,7 +9,9 @@
 //   tauri-driver &   # listens on 127.0.0.1:4444
 //   node scripts/own_devices.mjs apps/desktop/src-tauri/target/debug/pkm-desktop target/debug/examples/local_relay [--shots DIR]
 //
-// The AI setup, its keys and the chats arrive without a question; a changed
+// The settings, the AI setup, its keys and the chats arrive without a question,
+// and a setting changed later follows on the other, also after the desk was off;
+// what stays on a device stays, and a phone with its own settings keeps them. A changed
 // address asks first, and its key waits. The phone lists the versions kept only
 // on the desk, and says so when the desk is off. A removed device gets nothing.
 // No key may be in a file, a log, the page or readable storage of either side.
@@ -195,6 +197,16 @@ try {
   };
   await setUp(first.url, KEYS.first);
   await desk.shot("ai");
+  // Settings: some that travel, the notebook's own line width, and one that stays on the desk.
+  const pick = async (page, group, choice) => {
+    await desk.settings(page);
+    await desk.click(`${AI}//*[@role='group' and @aria-label='${group}']//button[normalize-space()='${choice}']`);
+  };
+  assert.equal(await desk.run("return document.body.innerText.includes('shared with your other devices')"), false, "with one device nothing is shared");
+  await pick("Editor", "Note font", "Serif");
+  await pick("Editor", "Writing column", "Full width");
+  await pick("Appearance", "Spacing", "Comfortable");
+  await pick("Appearance", "Interface text size", "15");
   const setSearch = async (searcher, key) => {
     await desk.settings("Workspace");
     await desk.until("the search service", "const list = document.querySelector('select[aria-label=\"Search service\"]'); if (!list || list.value === arguments[0]) return list?.value; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(list, arguments[0]); list.dispatchEvent(new Event('change', { bubbles: true }))", searcher);
@@ -240,6 +252,46 @@ try {
   await phone.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 60_000 });
   say("the phone joined");
 
+  // It looks like the desk, without setting anything up.
+  const phoneLook = () => phone.evaluate(() => { const { noteFont, density, uiSize, accent, bodySize, mode } = JSON.parse(localStorage.getItem("pkm-settings")); return { noteFont, density, uiSize, accent, bodySize, mode, shown: document.documentElement.dataset.density }; });
+  const deskLook = () => desk.run("return JSON.parse(localStorage.getItem('pkm-settings'))");
+  const look = await until("the desk's look on the phone", async () => { const now = await phoneLook(); return now.noteFont === "serif" && now; });
+  assert.deepEqual([look.density, look.shown, look.uiSize], ["comfortable", "comfortable", 13], "the interface size stays each device's own");
+  assert.ok(await phone.evaluate(() => Object.keys(localStorage).some((name) => name.startsWith("pkm-line-mode:") && localStorage[name] === "full")), "the notebook's line width");
+  const settings = async (section) => {
+    await openPhoneSettings(phone);
+    const dialog = phone.getByRole("dialog", { name: "Settings", exact: true });
+    await dialog.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: section, exact: true }).click();
+    return dialog;
+  };
+  const closeSettings = (dialog) => dialog.getByRole("button", { name: "Close settings" }).first().click();
+  let dialog = await settings("Appearance");
+  await dialog.getByText("Your settings are shared with your other devices.").waitFor();
+  await shot("settings-shared");
+  // A change on either follows by itself.
+  await dialog.getByRole("radio", { name: "Teal" }).first().click();
+  await until("the phone's accent on the desk", async () => (await deskLook()).accent === "teal");
+  await desk.settings("Appearance");
+  await desk.until("the shared line", "return document.querySelector('.settings-workspace').innerText.includes('Your settings are shared with your other devices.')");
+  await desk.shot("settings-shared");
+  assert.equal((await deskLook()).uiSize, 15);
+  await pick("Appearance", "Spacing", "Compact");
+  await until("the desk's spacing on the phone", async () => (await phoneLook()).shown === "compact");
+  // Settings of its own, and back.
+  const own = dialog.getByRole("switch", { name: "Use own settings on this device" });
+  await own.click();
+  await dialog.getByRole("radio", { name: "Clay" }).first().click();
+  await pick("Appearance", "Spacing", "Comfortable");
+  await sleep(5000);
+  assert.equal((await deskLook()).accent, "teal", "a phone with its own settings tells nobody");
+  assert.deepEqual([(await phoneLook()).accent, (await phoneLook()).density], ["clay", "compact"], "and takes nothing");
+  await shot("settings-own");
+  await own.click();
+  await until("the shared settings back on the phone", async () => { const now = await phoneLook(); return now.accent === "teal" && now.density === "comfortable"; });
+  await closeSettings(dialog);
+  await desk.closeSettings();
+  say("the phone has the desk's settings, a change on either follows, and its own stay its own while it wants them");
+
   // And simply goes on: the AI answers there, with the desk's key.
   await openScreen(phone, "AI");
   const message = phone.getByRole("textbox", { name: "Message" });
@@ -256,13 +308,7 @@ try {
   await talk("Hello from the phone", 1);
   assert.deepEqual([...new Set(first.calls.filter((call) => call.phone).map((call) => call.key))], [KEYS.first]);
   await shot("chat");
-  const settings = async (section) => {
-    await openPhoneSettings(phone);
-    const dialog = phone.getByRole("dialog", { name: "Settings", exact: true });
-    await dialog.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: section, exact: true }).click();
-    return dialog;
-  };
-  let dialog = await settings("AI");
+  dialog = await settings("AI");
   assert.match(await dialog.innerText(), /was set up on Desk/, "an address on the desk itself may not work on the phone");
   await shot("ai");
   await dialog.getByRole("button", { name: "Close settings" }).first().click();
@@ -370,12 +416,16 @@ try {
   await history.getByRole("button", { name: "Close" }).first().click();
   await openScreen(phone, "AI");
   await talk("The desk is off", 4);
+  dialog = await settings("Editor");
+  await dialog.getByRole("group", { name: "Text size" }).getByRole("button", { name: "18" }).click();
+  await closeSettings(dialog);
   say("with the desk off the phone says so, and its AI goes on");
 
   // Back on, the desk catches up. Then the phone is removed.
   await desk.launch();
   await desk.until("the notebook", "return document.querySelector('header .subtitle')?.textContent === 'Garden'");
   await until("the chat written meanwhile", () => desk.run("return Object.keys(localStorage).some((name) => name.startsWith('pkm-ai-chats:') && localStorage[name].includes('The desk is off'))"), 90_000);
+  await until("the text size set meanwhile", async () => (await deskLook()).bodySize === 18);
   await desk.settings("Sync");
   await desk.button("Mesh sync");
   await desk.until("whose the phone is", "return document.querySelector('.device-owner')?.textContent.includes('Yours.')");
@@ -386,6 +436,8 @@ try {
   await desk.button("Remove device");
   await desk.until("the removal", "return document.querySelector('.device-list li[data-status=removed]') !== null");
   await setUp(second.url, KEYS.late);
+  await pick("Editor", "Note font", "Mono");
+  assert.equal(await desk.run("return document.body.innerText.includes('Shared with your other devices')"), false, "nobody is left to share with");
   await phone.evaluate(() => dispatchEvent(new Event("online")));
   await sleep(8000);
   await phone.reload();
@@ -400,7 +452,9 @@ try {
   await openScreen(phone, "AI");
   await talk("Do I have the new key?", 5);
   assert.deepEqual([...new Set(second.calls.map((call) => call.key))], [KEYS.second], "a key made after the removal does not reach the phone");
-  say("the removed phone gets no versions and not the new key");
+  const left = await phoneLook();
+  assert.deepEqual([left.noteFont, left.bodySize], ["serif", 18], "it keeps the settings it had and gets none set later");
+  say("the removed phone gets no versions, not the new key and no settings");
 
   // Nothing secret is where it could be read.
   heard.push(await phone.evaluate(async () => {

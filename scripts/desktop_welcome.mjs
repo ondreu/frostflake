@@ -339,7 +339,8 @@ try {
     [adopted.daily_folder, adopted.daily_format, adopted.templates_folder, adopted.version],
     ["Diary", "DD.MM.YYYY", null, 1],
   );
-  const appSettings = await window.run("return JSON.parse(localStorage.getItem('pkm-settings'))");
+  // Folders are kept for each notebook.
+  const appSettings = await window.run("return JSON.parse(localStorage.getItem(Object.keys(localStorage).find((name) => name.startsWith('pkm-notebook-settings:'))))");
   assert.equal(appSettings.dailyFolder, "Diary");
   assert.equal(appSettings.dailyFormat, "DD.MM.YYYY");
   const daily = await invoke("daily_note", { date: "2026-12-11", settings: {

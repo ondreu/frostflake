@@ -13,6 +13,7 @@ import { ImportWizard } from "./import-wizard";
 import type { JoinHost } from "./pairing";
 import { ChoiceCards, type ChoiceCard } from "./choice-cards";
 import { useSettings } from "./settings";
+import { leaveShared } from "./settings-store.ts";
 import hexafold from "../../../assets/brand/frostflake.svg?raw";
 import "./welcome.css";
 
@@ -372,6 +373,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
     setMessage("");
     try {
       await (trash ? host.trashVault! : host.forgetVault)(vault.location);
+      leaveShared(vault.id);
       setDeleting(null);
       await refresh();
       requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(".welcome-vault, .welcome-choice")?.focus());

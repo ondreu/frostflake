@@ -18,8 +18,8 @@ export function OwnChoice({ name, value, onChange }: { name: string; value: bool
   return (
     <fieldset className="own-choices">
       <legend>{t("own.whose", "Whose device is {name}?", { name })}</legend>
-      {choice(true, t("own.mine", "Mine"), t("own.mineHint", "It also gets your AI setup with its API keys, and your chats."))}
-      {choice(false, t("own.other", "Someone else's"), t("own.otherHint", "It gets the notes of this vault, and nothing of your AI."))}
+      {choice(true, t("own.mine", "Mine"), t("own.mineHint", "It also gets your settings, your AI setup with its API keys, and your chats."))}
+      {choice(false, t("own.other", "Someone else's"), t("own.otherHint", "It gets the notes of this vault, and nothing of your settings or your AI."))}
     </fieldset>
   );
 }
@@ -41,9 +41,9 @@ export function DeviceOwner({ device }: { device: MapDevice }) {
   );
   return (
     <p className="device-owner">
-      {!own ? t("own.isOther", "Someone else's. It gets the notes, and nothing of your AI.")
-        : says === false ? t("own.oneSided", "Yours. To share the AI setup and chats, say on {name}, too, that this device is yours: Settings → Sync.", { name })
-        : t("own.isMine", "Yours. AI setup, API keys and chats go there, too.")}{" "}
+      {!own ? t("own.isOther", "Someone else's. It gets the notes, and nothing of your settings or your AI.")
+        : says === false ? t("own.oneSided", "Yours. To share the settings, the AI setup and chats, say on {name}, too, that this device is yours: Settings → Sync.", { name })
+        : t("own.isMine", "Yours. Settings, AI setup, API keys and chats go there, too.")}{" "}
       <button type="button" className="link" aria-label={t("own.changeNamed", "Change whose device {name} is", { name })} onClick={() => setOpen(true)}>{t("common.change", "Change")}</button>
     </p>
   );

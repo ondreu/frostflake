@@ -986,6 +986,18 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
 - **Cards and rows.** Related settings share a titled card. A row has a name, a
   hint only where the choice needs one, and its control. Each page, or each
   card where they differ, says whether it applies to this device or this vault.
+- **The same on the user's own devices.** With direct sync, settings go between
+  the devices marked "Mine", never into the vault. Each setting has the time it
+  was chosen and the newest counts, also after both were offline. A device that
+  joins takes over what is there, defaults included. Then the pages say "Shared
+  with your other devices", and Appearance starts with one line and the switch
+  "Use own settings on this device"; turning it off takes over the shared ones.
+  Folders (attachments, drawings, daily notes and their format and template,
+  processed captures) and the writing column are each notebook's own and go only
+  to devices that have it. The start page counts for window and phone once it is
+  chosen; until then each has its own default. Each device keeps to itself:
+  interface text size, Reduce motion, panels, permissions, backups, MCP and the
+  search model. How it works: [your own devices](design/ai-workspace.md#your-own-devices-december-27).
 - **Dates** (Appearance): a short and a long form, each shown as an example.
   The system's locale is the default (`date-format.ts`). They change only what
   is shown, never a file name or a property.

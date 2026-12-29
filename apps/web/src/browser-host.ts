@@ -6,6 +6,7 @@ import { sha256 } from "./storage.ts";
 import { noteSearch, noticing } from "./note-search.ts";
 import { searchModel } from "./search-model.ts";
 import { removeVectors } from "./search-vectors.ts";
+import { attachmentFolder } from "../../../packages/ui/src/settings-store.ts";
 import { searchRequest } from "../../../packages/ui/src/search-request.ts";
 import { noteTexts } from "./note-texts.ts";
 import { baseDesk } from "./base-desk.ts";
@@ -939,12 +940,8 @@ export function browserHost(
    * Returned as app.json-shaped text so the one core planner reads both.
    */
   const deviceAttachmentFolderSetting = (): string | null => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("pkm-settings") ?? "null") as
-        { attachmentFolder?: unknown } | null;
-      const folder = typeof saved?.attachmentFolder === "string" ? saved.attachmentFolder.trim() : "";
-      return folder === "" ? null : JSON.stringify({ attachmentFolderPath: folder });
-    } catch { return null; }
+    const folder = attachmentFolder();
+    return folder && JSON.stringify({ attachmentFolderPath: folder });
   };
   /** The task settings file's text; empty when there is none. */
   const taskConfig = async (): Promise<string> => {

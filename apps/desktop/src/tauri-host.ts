@@ -1,6 +1,7 @@
 import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
 import { otherMembers, type DeviceMap } from "../../../packages/ui/src/devices";
 import type { DeletedEntry, LocalVersion, RestoreResult, FolderAction, FolderPlan, FolderReceipt } from "../../../packages/ui/src/host";
+import { attachmentFolder } from "../../../packages/ui/src/settings-store.ts";
 import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
@@ -364,19 +365,12 @@ export const tauriHost: NoteHost = {
     // The device's attachment-folder setting (Settings → Files), read
     // fresh so a change applies at once. The vault layer uses it only in
     // our own vaults; an external vault's own setting still wins.
-    let deviceSetting: string | null = null;
-    try {
-      const saved = JSON.parse(localStorage.getItem("pkm-settings") ?? "null") as
-        { attachmentFolder?: unknown } | null;
-      const folder = typeof saved?.attachmentFolder === "string" ? saved.attachmentFolder.trim() : "";
-      deviceSetting = folder === "" ? null : folder;
-    } catch { /* unreadable settings: the default folder */ }
     return invoke<ImportedAttachment>("import_attachment", {
       request: {
         name: request.name, folder: request.folder ?? null, notePath: request.notePath ?? null,
         bytesBase64: base64(request.bytes),
       },
-      deviceSetting,
+      deviceSetting: attachmentFolder(),
     });
   },
   async readAttachment(path) {
