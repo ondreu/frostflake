@@ -673,33 +673,3 @@ fn a_file_renamed_by_the_import_keeps_its_own_properties() {
         assert_eq!(kept, format!("---\nstatus: {status}\n---\n"), "{name}");
     }
 }
-
-#[test]
-fn an_exported_vault_that_is_imported_has_the_same_properties() {
-    let source = Fixture::new();
-    source.write("Ada.md", b"# Ada\n");
-    source.write("A/Map.canvas", br#"{"nodes":[],"edges":[]}"#);
-    source.write("A/Sketch.excalidraw", b"{}");
-    source.write("Data.csv", b"a,b\n");
-    let vault = pkm_vault_fs::Vault::open(source.path()).unwrap();
-    for file in ["A/Map.canvas", "A/Sketch.excalidraw", "Data.csv"] {
-        let text = format!("---\nis: {file}\nwho: \"[[Ada]]\"\n---\n");
-        vault.create_companion(file, &text).unwrap();
-    }
-    let out = Fixture::new();
-    let archive = out.path().join("export.zip");
-    pkm_vault_fs::export_vault(source.path(), &archive, true, &mut |_| true).unwrap();
-    for (name, from) in [("folder", source.path()), ("zip", archive.as_path())] {
-        let target = out.path().join(name);
-        run_import(&plan_import(from, &target).unwrap()).unwrap();
-        for (path, bytes) in tree_hash(source.path()) {
-            if !path.starts_with(".frostflake") {
-                assert_eq!(
-                    fs::read(target.join(&path)).ok(),
-                    Some(bytes),
-                    "{name}: {path}"
-                );
-            }
-        }
-    }
-}

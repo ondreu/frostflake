@@ -3405,7 +3405,7 @@ recovery kit was really kept.
 
 The data-safety review of the properties work (branch `claude/hopeful-einstein-9jweu0`) found two blockers and five smaller faults. The new tests were run on the code before the fixes and failed there, except two: the browser's test of the links a delete names passes there too, and the test of the notice's words was not run there.
 
-- **Import** left the hidden properties notes out. They now come with their file from a folder and a ZIP, follow it to a new name and into objects, and are never notes or objects. `crates/pkm-import/tests/import.rs` exports a vault and imports it again both ways; `apps/web/tests/real-core/companions.test.ts` does it in the browser's code, also with objects. "Import a folder" into an open vault takes them along too.
+- **Import** left the hidden properties notes out. They now come with their file from a folder and a ZIP, follow it to a new name and into objects, and are never notes or objects. `crates/pkm-mcp/tests/export_import.rs` exports a vault and imports it again both ways; `apps/web/tests/real-core/companions.test.ts` does it in the browser's code, also with objects. "Import a folder" into an open vault takes them along too.
 - **Leftovers**: a canvas, drawing, table or File made where another left its properties sets them aside in the Trash first, on every write path a person starts. A write by sync leaves them, since they may arrive before their file.
 - **Delete forever** removes the file first; a stop between the two leaves no file without its properties.
 - **A link to the file itself** follows its rename, also after a stop halfway and after Undo.
