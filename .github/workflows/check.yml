@@ -191,11 +191,11 @@ jobs:
     # docs/windows.md. The tests take a few minutes on a warm cache but a
     # cold or contended runner needs over 15 (December 13: three runs
     # cancelled at 15, the timeout only ever fired during the post-job
-    # cache save after every suite had passed), so the limit was 25. On
-    # December 29 main took up to 23, and a cold cache was cancelled at 25
-    # with every test so far passed: now 35.
+    # cache save after every suite had passed). On December 29 two runs
+    # were cut at 25 in the middle of passing suites, after 15 minutes of
+    # compiling, so the limit is 40.
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
     steps:
       # Keep fixture bytes (LF, CRLF, BOM) exactly as committed.
       - run: git config --global core.autocrlf false
