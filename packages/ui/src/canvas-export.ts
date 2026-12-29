@@ -1,4 +1,4 @@
-import { arrowPath, canvasColor, drawCurve, edgeCurve, groupsInOrder, pictureBounds, type Canvas, type CanvasNode, type Rect } from "./canvas";
+import { arrowPath, canvasColor, drawCurve, edgeCurve, groupsInOrder, LABEL_LINE, labelLines, pictureBounds, type Canvas, type CanvasNode, type Rect } from "./canvas";
 import { hasScheme, isRemoteSource, imageSrcToVaultPath } from "./attachment-paths";
 import { plain } from "./canvas-words";
 import { soleFence } from "./canvas-embed";
@@ -127,12 +127,18 @@ async function canvasSvg(host: NoteHost, path: string, board: Board, style: CSSS
   function label(value: string, x: number, y: number, center: boolean) {
     const size = center ? 14 : 15;
     ctx!.font = `${size}px ${font}`;
-    const width = Math.ceil(ctx!.measureText(value).width) + 16;
+    // Broken into lines as the board shows it, around the middle of its line.
+    const lines = center ? labelLines(value) : [value], step = size * LABEL_LINE;
+    if (!lines.length) return;
+    const width = Math.ceil(Math.max(...lines.map((line) => ctx!.measureText(line).width))) + 16;
+    y -= (lines.length - 1) / 2 * step;
     const start = center ? x - width / 2 : x;
     left = Math.min(left, start);
     right = Math.max(right, start + width);
-    add(svg, "rect", { x: start, y: y - 17, width, height: 24, rx: 6, fill: center ? ground : panel });
-    add(svg, "text", { x: start + 8, y, "font-size": size, fill: token("--ink-2") }).textContent = value;
+    add(svg, "rect", { x: start, y: y - 17, width, height: 24 + (lines.length - 1) * step, rx: 6, fill: center ? ground : panel });
+    lines.forEach((line, at) => {
+      add(svg, "text", { x: center ? x : start + 8, y: y + at * step, "font-size": size, fill: token("--ink-2"), ...(center ? { "text-anchor": "middle" } : {}) }).textContent = line;
+    });
   }
 
   let index = 0;

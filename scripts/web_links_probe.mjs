@@ -16,6 +16,8 @@ await mkdir(evidence, { recursive: true });
 const SEED = {
   "Start.md": "# Start\n\nRead here.\n\nSee [[Other]] and a fact[^1].\n\n[^1]: Snow is **white**, mostly.\n",
   "Other.md": "# Other\n\nText.\n",
+  "Trips/Plain.md": "# Plain\n\nGo to [the lake](../Lakes/Big%20lake.md#Way%20in) and (https://example.com/map).\n\n`https://example.com/code`\n",
+  "Lakes/Big lake.md": "# Big lake\n\n## Way in\n\nBy boat.\n",
   "Views/Books.base": "views:\n  - type: table\n    name: Table\n",
   "Board.canvas": '{"nodes":[{"id":"a","type":"text","text":"Card","x":0,"y":0,"width":200,"height":80}],"edges":[]}',
 };
@@ -47,6 +49,20 @@ async function run(name, settings, phone) {
     node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
   }, text);
   const file = (path) => page.locator(`nav[aria-label="Files"] button[title="${path}"]`);
+  if (phone) await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
+  // A plain Markdown file: its link to another note and its written address can be followed, and it stays as it is.
+  const folder = page.locator('nav[aria-label="Files"] [data-explorer-folder="Trips"]').first();
+  if (!await file("Trips/Plain.md").isVisible()) await folder.click();
+  await file("Trips/Plain.md").click();
+  const written = page.locator('.ProseMirror a[href="https://example.com/map"]');
+  await written.waitFor();
+  assert.equal(await written.innerText(), "https://example.com/map");
+  assert.equal(await page.locator('.ProseMirror a[href*="code"]').count(), 0, "code stays code");
+  await shot("plain-links");
+  await page.locator(".ProseMirror .link-note", { hasText: "the lake" }).click();
+  await page.locator(".ProseMirror", { hasText: "By boat." }).waitFor();
+  assert.equal(await stored("Trips/Plain.md"), SEED["Trips/Plain.md"]);
+  if (phone) { await page.goto(url); await page.waitForFunction(() => window.pkmSpike); }
   if (phone) await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" }).click();
   await file("Start.md").click();
   await page.locator(".ProseMirror", { hasText: "Read here." }).waitFor();

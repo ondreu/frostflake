@@ -402,6 +402,23 @@ try {
     await csvCard.getByText("Streak: 2 days").waitFor();
     await capture(`vault-api-habits-${values.store}`);
 
+    // Another device of the vault knows nothing of these cards: the built-in ones start there too.
+    // One that was stopped here afterwards stays stopped.
+    const forget = (prefixes) => vpage.evaluate((prefixes) => {
+      for (const key of Object.keys(localStorage)) if (prefixes.some((prefix) => key.startsWith(prefix))) localStorage.removeItem(key);
+    }, prefixes);
+    await forget(["frostflake.hearth.templates.", "frostflake.hearth.started.", "frostflake-artifact-permissions:"]);
+    await vpage.reload();
+    await dailyCard.getByText("Streak: 2 days").waitFor();
+    await csvCard.getByText("Streak: 2 days").waitFor();
+    const allowed = await vpage.evaluate(() => Object.entries(localStorage).filter(([key]) => key.startsWith("frostflake-artifact-permissions:")));
+    await forget(["frostflake-artifact-permissions:"]);
+    await vpage.reload();
+    await csvCard.getByRole("button", { name: "Run artifact" }).waitFor();
+    await vpage.evaluate((allowed) => { for (const [key, value] of allowed) localStorage.setItem(key, value); }, allowed);
+    await vpage.reload();
+    await csvCard.getByText("Streak: 2 days").waitFor();
+
     // The same card with one changed byte is somebody else's code: it starts
     // inert, asks once in plain words, and a no is not asked again by itself.
     const copies = await vpage.evaluate(async () => {
