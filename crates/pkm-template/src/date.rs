@@ -236,7 +236,7 @@ pub fn iso_week((year, month, day): (i32, u32, u32)) -> u32 {
 
 /// A time written with a moment-style format: `HH`, `H`, `hh`, `h`, `mm`, `A`.
 pub fn format_time(hour: u8, minute: u8, format: &str) -> Result<String, DateFormatError> {
-    let twelve = if hour % 12 == 0 { 12 } else { hour % 12 };
+    let twelve = if hour.is_multiple_of(12) { 12 } else { hour % 12 };
     let mut output = String::new();
     let mut rest = format;
     while let Some(character) = rest.chars().next() {
