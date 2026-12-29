@@ -93,7 +93,11 @@ const TABLES_BROTLI_CAP = 325_000;
 // Raised from 420,000 on December 24, 2026: a module of the very same
 // 1,601,612 raw bytes measured 417,705 and 421,260 Brotli bytes, as a change
 // elsewhere in the shared core puts its functions in another order.
-const TASKS_BROTLI_CAP = 426_000;
+// Raised from 426,000 on December 29, 2026: links in properties follow a move
+// and keep their note when another gets its name, in the shared link code.
+// Measured at 1,614,961 raw / 426,080 Brotli bytes in CI; the rest is the
+// spread of about 3,500 seen above.
+const TASKS_BROTLI_CAP = 430_000;
 // The workflows module is lazily loaded like Mermaid (fetched only when a
 // Bases view, daily note, object type, tag tree, graph, conflict, or table
 // recalculation is used). Measured after the split from pkm_web
