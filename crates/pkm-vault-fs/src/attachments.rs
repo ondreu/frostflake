@@ -8,7 +8,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
 use pkm_core::{
     companion::{companion_owner, companion_path},
@@ -124,6 +124,19 @@ pub(crate) fn stage_stream<'dir>(
     }
     crate::durable::sync_file(staged.as_file(), "created_file")?;
     Ok((staged, revision))
+}
+
+/// Refuses when the folder a long file was copied into is no longer the one
+/// at its path: renamed meanwhile, it would take the file along.
+pub(crate) fn same_folder(copied_into: &Dir, now: &Dir) -> Result<(), VaultError> {
+    let (one, other) = (copied_into.dir_metadata()?, now.dir_metadata()?);
+    if (one.dev(), one.ino()) == (other.dev(), other.ino()) {
+        return Ok(());
+    }
+    Err(attachment_error(
+        "copy_incomplete",
+        "The folder was moved while the file was copied into it, so the file was not added.",
+    ))
 }
 
 /// The segments of a vault-relative path that names a file: relative, made of
@@ -551,6 +564,7 @@ impl Vault {
                 reason: Some("imported attachment"),
             },
             || {
+                same_folder(&directory, &self.sync_location(path)?.0)?;
                 self.clear_leftover(path)?;
                 staged.commit_new(name).map_err(|error| {
                     if error.kind() == std::io::ErrorKind::AlreadyExists {
@@ -1483,6 +1497,34 @@ mod tests {
             assert_eq!(made, if objects { 4 } else { 2 }, "with a File object each");
             let hidden = fs::read_dir(root.path().join("Attachments")).unwrap();
             assert_eq!(hidden.count(), 2, "no staged file is left");
+        }
+    }
+
+    /// Renames a folder once the copy is under way.
+    struct Renaming<'a>(&'a Path, std::io::Take<std::io::Repeat>);
+
+    impl Read for Renaming<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let _ = fs::rename(self.0.join("Attachments"), self.0.join("Moved"));
+            self.1.read(buffer)
+        }
+    }
+
+    #[test]
+    fn a_file_whose_folder_moved_during_the_copy_goes_nowhere() {
+        for objects in [false, true] {
+            let (root, state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+            if objects {
+                let seed = pkm_objects::seed::object_seed_plan("2026-12-20", false);
+                vault.seed_with("2026-12-20", &seed).unwrap();
+            }
+            let mut source = Renaming(root.path(), std::io::repeat(7).take(1000));
+            let brought =
+                vault.import_attachment_from(&mut source, 1000, "Film.mp4", None, None, None);
+            assert!(brought.is_err());
+            let there = vault.list_files().unwrap();
+            assert!(!there.iter().any(|path| path.contains("Film")), "{there:?}");
         }
     }
 }

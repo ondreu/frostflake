@@ -1748,14 +1748,17 @@ class NoteController {
     if (!host.importAttachment) return;
     const embeds: string[] = [];
     // A long file takes a while to copy. What is written meanwhile moves the place, or takes it away.
-    let gone = false, wrote = false;
+    let gone = false, wrote = false, over = false, replaced = view.state.doc.textBetween(from, to, "\n", "\ufffc");
     const follow = ({ transaction }: { transaction: Transaction }) => {
       if (!transaction.docChanged) return;
       wrote = true;
       // Only what stood there is replaced: words written at either end stay outside.
-      const [start, end] = [transaction.mapping.mapResult(from, from === to ? -1 : 1), transaction.mapping.mapResult(to, -1)];
-      gone ||= start.deletedAcross || end.deletedAcross || end.pos < start.pos;
-      [from, to] = [start.pos, end.pos];
+      const [start, end] = [transaction.mapping.mapResult(from, from === to && !over ? -1 : 1), transaction.mapping.mapResult(to, over ? 1 : -1)];
+      gone ||= end.deletedAcross;
+      const same = end.pos >= start.pos && transaction.doc.textBetween(start.pos, end.pos, "\n", "\ufffc") === replaced;
+      // Written over or into it: that is what the user wants now, and the link goes after it.
+      if (same) [from, to] = [start.pos, end.pos];
+      else { from = to = transaction.mapping.map(to, 1); replaced = ""; over = true; }
     };
     this.editor.on("transaction", follow);
     for (const file of files) {
@@ -1781,8 +1784,9 @@ class NoteController {
       this.env.onStatus(t("files.dropNoteChanged", "The files were imported. The note changed before their links could be inserted."));
       return;
     }
-    const next = view.state.doc.resolve(to).nodeAfter?.text ?? "";
-    view.dispatch(view.state.tr.insertText(embeds.join(" ") + (wrote && /^\S/.test(next) ? " " : ""), from, to));
+    const [before, after] = [view.state.doc.resolve(from).nodeBefore?.text ?? "", view.state.doc.resolve(to).nodeAfter?.text ?? ""];
+    const space = (beside: boolean) => wrote && beside ? " " : "";
+    view.dispatch(view.state.tr.insertText(space(/\S$/.test(before)) + embeds.join(" ") + space(/^\S/.test(after)), from, to));
     view.focus();
   }
 

@@ -21,7 +21,7 @@ use serde_json::Value;
 
 use crate::{
     SAVE_LOCK, Vault, VaultError,
-    attachments::{Incoming, copy_hashed, stage_stream},
+    attachments::{Incoming, copy_hashed, same_folder, stage_stream},
     batch::{
         BatchItem, BatchOperation, BatchOutcome, BatchStore, batch_fingerprint, journal_name,
         valid_id,
@@ -1056,7 +1056,10 @@ impl Vault {
         }
         let directory;
         let (staged, revision) = match incoming {
-            Ok(staged) => staged,
+            Ok(staged) => {
+                same_folder(staged.0.directory(), &self.folder_directory(parent, false)?)?;
+                staged
+            }
             Err(bytes) => {
                 directory = self.folder_directory(parent, true)?;
                 let mut staged = crate::staging::StagedFile::new(&directory)?;
@@ -1374,11 +1377,14 @@ impl Vault {
         }
         if let Some(binary) = &transaction.binary {
             self.check_write(Path::new(&binary.path))?;
-            if self
-                .read_vault_file(&binary.path, 64 * 1024 * 1024)?
-                .is_some()
-            {
-                return Err(stale());
+            let (parent, name) = binary
+                .path
+                .rsplit_once('/')
+                .ok_or(VaultError::InvalidNotePath)?;
+            match self.folder_directory(parent, false)?.symlink_metadata(name) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Ok(_) => return Err(stale()),
+                Err(error) => return Err(error.into()),
             }
         }
         let pending = pending_name(store);

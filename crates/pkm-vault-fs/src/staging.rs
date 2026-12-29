@@ -96,6 +96,10 @@ impl<'dir> StagedFile<'dir> {
         staged.commit_new(destination)
     }
 
+    pub(crate) fn directory(&self) -> &'dir Dir {
+        self.directory
+    }
+
     pub(crate) fn as_file(&self) -> &File {
         &self.file
     }

@@ -259,17 +259,18 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
    * `[path, bytes]` (the web picker) or through `importFolderPath` below. */
   async function importChosen(files: File[]) {
     if (!files.length || !host.importFolder || !editable) return;
-    const list: [string, Uint8Array][] = [], long: [string, File][] = [];
+    const list: [string, Uint8Array][] = [], long: [string, File][] = [], hidden: [string, string][] = [];
     for (const file of files) {
       const relative = (file as File & { webkitRelativePath?: string }).webkitRelativePath
         || file.name;
       const bytes = await bytesOf(file);
-      // A hidden folder's file goes with the others, which names it as left out.
-      if (bytes instanceof Blob && host.importAttachment && !relative.split("/").some((part) => part.startsWith("."))) long.push([relative, file]);
-      else list.push([relative, bytes instanceof Blob ? new Uint8Array(await bytes.arrayBuffer()) : bytes]);
+      if (!(bytes instanceof Blob)) list.push([relative, bytes]);
+      else if (relative.split("/").some((part) => part.startsWith("."))) hidden.push([relative, "hidden"]);
+      else long.push([relative, file]);
     }
     try {
       const report = await host.importFolder(list);
+      report.skipped.push(...hidden);
       // One too long for memory is copied by itself, into the same folder.
       for (const [relative, file] of long) {
         onImported?.(copying(file));
