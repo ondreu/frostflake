@@ -40,6 +40,8 @@ export interface NoteStore {
   renameIf(from: string, to: string, expected: string): Promise<void>;
   /** Writes `bytes` if the file still has the `expected` revision (null: must not exist); throws otherwise. `kept`: the caller saw to the version it replaces. */
   writeIf(path: string, bytes: Uint8Array, expected: string | null, kept?: boolean): Promise<void>;
+  /** Copies a file too long for memory to a path where there is none; throws when something is there. */
+  createFile?(path: string, file: Blob): Promise<void>;
   /** Removes the file if it still has the `expected` revision; throws otherwise. */
   removeIf(path: string, expected: string): Promise<void>;
   /** Reads, checks the revision, and writes as one critical section. */
@@ -381,7 +383,7 @@ export class OpfsStore implements NoteStore {
     return { path, bytes, revision: this.core.revision(bytes), modified: file.lastModified };
   }
 
-  private async writeUnlocked(path: string, bytes: Uint8Array) {
+  private async writeUnlocked(path: string, bytes: Uint8Array | Blob) {
     const { directory, name } = await this.parent(path, true);
     let made = false;
     const handle = await directory.getFileHandle(name).catch((error) => {
@@ -393,7 +395,7 @@ export class OpfsStore implements NoteStore {
     try {
       // The writable stream stages into a swap file and replaces the file on close.
       writable = await handle.createWritable({ keepExistingData: false });
-      await writable.write(bytes as Uint8Array<ArrayBuffer>);
+      await writable.write(bytes as Uint8Array<ArrayBuffer> | Blob);
       await writable.close();
     } catch (error) {
       // Discard the swap file so the stored note keeps its previous bytes.
@@ -490,6 +492,18 @@ export class OpfsStore implements NoteStore {
     return this.lock(() => noteLock(path, async () => {
       await this.check(path, expected);
       await this.writeUnlocked(path, bytes);
+    }));
+  }
+
+  createFile(path: string, file: Blob) {
+    return this.lock(() => noteLock(path, async () => {
+      const { directory, name } = await this.parent(path, true);
+      const there = await directory.getFileHandle(name).catch((error) => {
+        if (isMissingFile(error)) return null;
+        throw error;
+      });
+      if (there) throw new Error("Something with this name is there already; nothing was written.");
+      await this.writeUnlocked(path, file);
     }));
   }
 

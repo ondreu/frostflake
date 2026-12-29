@@ -64,6 +64,68 @@ fn attachment_error(code: &'static str, message: impl Into<String>) -> VaultErro
     }
 }
 
+/// What an import brings: bytes already in memory, or a source of `size`
+/// bytes that is read once, piece by piece.
+pub(crate) enum Incoming<'a> {
+    Bytes(&'a [u8]),
+    Stream { source: &'a mut dyn Read, size: u64 },
+}
+
+impl Incoming<'_> {
+    pub(crate) fn size(&self) -> u64 {
+        match self {
+            Self::Bytes(bytes) => bytes.len() as u64,
+            Self::Stream { size, .. } => *size,
+        }
+    }
+}
+
+/// The revision of everything `source` gives, and how much that was; each
+/// piece goes to `target` too.
+pub(crate) fn copy_hashed(
+    source: &mut dyn Read,
+    target: &mut dyn Write,
+) -> std::io::Result<(pkm_core::Revision, u64)> {
+    let mut hash = sha2::Sha256::new();
+    let mut buffer = vec![0; 256 * 1024];
+    let mut copied = 0;
+    loop {
+        let read = match source.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        hash.update(&buffer[..read]);
+        target.write_all(&buffer[..read])?;
+        copied += read as u64;
+    }
+    let revision = format!("{:x}", hash.finalize())
+        .parse()
+        .map_err(std::io::Error::other)?;
+    Ok((revision, copied))
+}
+
+/// Copies `source` into a hidden staged file in `directory` and syncs it.
+/// One that gives more or less than `size` bytes was cut off or changed
+/// while it was read, and leaves nothing.
+pub(crate) fn stage_stream<'dir>(
+    directory: &'dir Dir,
+    source: &mut dyn Read,
+    size: u64,
+) -> Result<(crate::staging::StagedFile<'dir>, pkm_core::Revision), VaultError> {
+    let mut staged = crate::staging::StagedFile::new(directory)?;
+    let (revision, copied) = copy_hashed(&mut source.take(size.saturating_add(1)), &mut staged)?;
+    if copied != size {
+        return Err(attachment_error(
+            "copy_incomplete",
+            "The file changed or stopped being readable while it was copied, so it was not added.",
+        ));
+    }
+    crate::durable::sync_file(staged.as_file(), "created_file")?;
+    Ok((staged, revision))
+}
+
 /// The segments of a vault-relative path that names a file: relative, made of
 /// normal components only, with no empty, `.`, `..`, or hidden segment, and
 /// no backslash or NUL. The path must also be portable (see
@@ -208,7 +270,14 @@ impl Vault {
         folder: Option<&str>,
         note_path: Option<&str>,
     ) -> Result<AttachmentReceipt, VaultError> {
-        self.plan_and_write_attachment(bytes, name, folder, note_path, 64 * 1024 * 1024, None)
+        self.plan_and_write_attachment(
+            Incoming::Bytes(bytes),
+            name,
+            folder,
+            note_path,
+            64 * 1024 * 1024,
+            None,
+        )
     }
 
     /// Like [`Vault::import_attachment`] with the caller's size limit
@@ -221,7 +290,7 @@ impl Vault {
         note_path: Option<&str>,
         limit: u64,
     ) -> Result<AttachmentReceipt, VaultError> {
-        self.plan_and_write_attachment(bytes, name, folder, note_path, limit, None)
+        self.plan_and_write_attachment(Incoming::Bytes(bytes), name, folder, note_path, limit, None)
     }
 
     /// Like [`Vault::import_attachment_limited`] with the device's
@@ -238,12 +307,36 @@ impl Vault {
         limit: u64,
         device_setting: Option<&str>,
     ) -> Result<AttachmentReceipt, VaultError> {
-        self.plan_and_write_attachment(bytes, name, folder, note_path, limit, device_setting)
+        self.plan_and_write_attachment(
+            Incoming::Bytes(bytes),
+            name,
+            folder,
+            note_path,
+            limit,
+            device_setting,
+        )
+    }
+
+    /// Like [`Vault::import_attachment_with_setting`] for a file of any
+    /// length: `source` is copied piece by piece, never held in memory, and
+    /// notes can be saved meanwhile. It must give exactly `size` bytes;
+    /// otherwise nothing is left in the vault.
+    pub fn import_attachment_from(
+        &self,
+        source: &mut dyn Read,
+        size: u64,
+        name: &str,
+        folder: Option<&str>,
+        note_path: Option<&str>,
+        device_setting: Option<&str>,
+    ) -> Result<AttachmentReceipt, VaultError> {
+        let incoming = Incoming::Stream { source, size };
+        self.plan_and_write_attachment(incoming, name, folder, note_path, u64::MAX, device_setting)
     }
 
     fn plan_and_write_attachment(
         &self,
-        bytes: &[u8],
+        incoming: Incoming<'_>,
         name: &str,
         folder: Option<&str>,
         note_path: Option<&str>,
@@ -252,11 +345,9 @@ impl Vault {
     ) -> Result<AttachmentReceipt, VaultError> {
         pkm_core::attachments::check_attachment_name(name)
             .map_err(|error| attachment_error(error.code(), error.to_string()))?;
-        if bytes.len() as u64 > limit {
-            let error = pkm_core::attachments::AttachmentError::TooLarge {
-                size: bytes.len() as u64,
-                limit,
-            };
+        let size = incoming.size();
+        if size > limit {
+            let error = pkm_core::attachments::AttachmentError::TooLarge { size, limit };
             return Err(attachment_error(error.code(), error.to_string()));
         }
         let notebook = self.notebook_kind()?;
@@ -267,7 +358,7 @@ impl Vault {
             let taken = self.attachment_taken_names(folder)?;
             let plan = pkm_core::attachments::plan_attachment(
                 name,
-                bytes.len() as u64,
+                size,
                 limit,
                 None,
                 Some(folder),
@@ -276,9 +367,9 @@ impl Vault {
             )
             .map_err(|error| attachment_error(error.code(), error.to_string()))?;
             if folder == "Attachments" {
-                self.create_file_object(&plan.path, bytes)?;
+                self.create_file_object_from(&plan.path, incoming)?;
             } else {
-                self.write_attachment_file(&plan.path, bytes)?;
+                self.write_incoming(&plan.path, incoming)?;
             }
             return Ok(AttachmentReceipt {
                 path: plan.path,
@@ -318,7 +409,7 @@ impl Vault {
         let taken = self.attachment_taken_names(&target_folder)?;
         let plan = pkm_core::attachments::plan_attachment(
             name,
-            bytes.len() as u64,
+            size,
             limit,
             None,
             Some(&target_folder),
@@ -326,7 +417,7 @@ impl Vault {
             &taken,
         )
         .map_err(|error| attachment_error(error.code(), error.to_string()))?;
-        self.write_attachment_file(&plan.path, bytes)?;
+        self.write_incoming(&plan.path, incoming)?;
         Ok(AttachmentReceipt {
             path: plan.path,
             embed: plan.embed,
@@ -408,6 +499,71 @@ impl Vault {
         );
         drop(guard);
         result
+    }
+
+    fn write_incoming(&self, path: &str, incoming: Incoming<'_>) -> Result<(), VaultError> {
+        match incoming {
+            Incoming::Bytes(bytes) => self.write_attachment_file(path, bytes),
+            Incoming::Stream { source, size } => self.write_attachment_stream(path, source, size),
+        }
+    }
+
+    /// [`Vault::write_attachment_file`] for a source read piece by piece. It
+    /// is staged before the save lock is taken: a long copy keeps no note
+    /// from being saved. What refuses the path refuses it before the copy,
+    /// and is asked again after it.
+    fn write_attachment_stream(
+        &self,
+        path: &str,
+        source: &mut dyn Read,
+        size: u64,
+    ) -> Result<(), VaultError> {
+        self.check_write(Path::new(path))?;
+        let locked = || {
+            crate::SAVE_LOCK
+                .lock()
+                .map_err(|_| std::io::Error::other("vault save lock is poisoned"))
+        };
+        {
+            let _guard = locked()?;
+            self.keep_links_locked(path)?;
+        }
+        let (directory, name) = self.sync_location(path)?;
+        let (staged, planned) = stage_stream(&directory, source, size)?;
+        let _guard = locked()?;
+        let _journal = self
+            .batch_store
+            .as_ref()
+            .map(crate::batch::BatchStore::lock)
+            .transpose()?;
+        self.keep_links_locked(path)?;
+        self.audited(
+            crate::audit::PlannedWrite {
+                kind: "create",
+                batch: None,
+                path,
+                new_path: None,
+                base: None,
+                planned,
+                start: 0,
+                end: 0,
+                inserted: usize::try_from(size).unwrap_or(usize::MAX),
+                reason: Some("imported attachment"),
+            },
+            || {
+                self.clear_leftover(path)?;
+                staged.commit_new(name).map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::AlreadyExists {
+                        attachment_error("exists", "the file already exists")
+                    } else {
+                        VaultError::from(error)
+                    }
+                })?;
+                crate::durable::sync_directory_after(&directory, "created_directory")?;
+                Ok(())
+            },
+            |()| None,
+        )
     }
 
     /// Replaces an attachment's bytes (an annotated PDF, a picture edited
@@ -1287,5 +1443,46 @@ mod tests {
             vault.file_kind("Attachments/a b.pdf"),
             Err(VaultError::OutOfScope)
         ));
+    }
+
+    /// Gives `size` bytes without holding them.
+    fn long(size: u64) -> impl Read {
+        std::io::repeat(7).take(size)
+    }
+
+    #[test]
+    fn a_file_over_64_mb_is_copied_whole_and_a_cut_off_one_leaves_nothing() {
+        const SIZE: u64 = 70 * 1024 * 1024;
+        for objects in [false, true] {
+            let (root, state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+            if objects {
+                let seed = pkm_objects::seed::object_seed_plan("2026-12-20", false);
+                vault.seed_with("2026-12-20", &seed).unwrap();
+            }
+            let bring = |given: u64| {
+                vault.import_attachment_from(&mut long(given), SIZE, "Film.mp4", None, None, None)
+            };
+            let before = vault.list_files().unwrap();
+            for wrong in [SIZE - 1, SIZE + 1] {
+                assert_eq!(bring(wrong).unwrap_err().code(), "copy_incomplete");
+            }
+            assert_eq!(vault.list_files().unwrap(), before);
+            let first = bring(SIZE).unwrap();
+            assert_eq!(first.path, "Attachments/Film.mp4");
+            assert_eq!(first.embed, "![[Attachments/Film.mp4]]");
+            // The second one never replaces the first.
+            assert_eq!(bring(SIZE).unwrap().path, "Attachments/Film 1.mp4");
+            let mut file = fs::File::open(root.path().join(&first.path)).unwrap();
+            let there = copy_hashed(&mut file, &mut std::io::sink()).unwrap();
+            assert_eq!(
+                there,
+                copy_hashed(&mut long(SIZE), &mut std::io::sink()).unwrap()
+            );
+            let made = vault.list_files().unwrap().len() - before.len();
+            assert_eq!(made, if objects { 4 } else { 2 }, "with a File object each");
+            let hidden = fs::read_dir(root.path().join("Attachments")).unwrap();
+            assert_eq!(hidden.count(), 2, "no staged file is left");
+        }
     }
 }

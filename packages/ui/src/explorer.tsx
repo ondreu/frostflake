@@ -1,3 +1,4 @@
+import { bytesOf, copying } from "./file-upload";
 import { FileIcon } from "./file-icon";
 import { unansweredDraftKey } from "./draft-store";
 import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -256,16 +257,29 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   /** Imports a chosen folder's files, keeping its shape; the core plans the
    * paths and nothing is overwritten. Called with the folder's files as
    * `[path, bytes]` (the web picker) or through `importFolderPath` below. */
-  async function importChosen(files: FileList | null) {
-    if (!files?.length || !host.importFolder || !editable) return;
-    const list: [string, Uint8Array][] = [];
-    for (const file of Array.from(files)) {
+  async function importChosen(files: File[]) {
+    if (!files.length || !host.importFolder || !editable) return;
+    const list: [string, Uint8Array][] = [], long: [string, File][] = [];
+    for (const file of files) {
       const relative = (file as File & { webkitRelativePath?: string }).webkitRelativePath
         || file.name;
-      list.push([relative, new Uint8Array(await file.arrayBuffer())]);
+      const bytes = await bytesOf(file);
+      // A hidden folder's file goes with the others, which names it as left out.
+      if (bytes instanceof Blob && host.importAttachment && !relative.split("/").some((part) => part.startsWith("."))) long.push([relative, file]);
+      else list.push([relative, bytes instanceof Blob ? new Uint8Array(await bytes.arrayBuffer()) : bytes]);
     }
     try {
       const report = await host.importFolder(list);
+      // One too long for memory is copied by itself, into the same folder.
+      for (const [relative, file] of long) {
+        onImported?.(copying(file));
+        try {
+          const { path } = await host.importAttachment!({ bytes: file, name: file.name, folder: relative.split("/").slice(0, -1).join("/") });
+          report.copied.push(path);
+        } catch {
+          report.skipped.push([relative, "failed"]);
+        }
+      }
       const skipped = report.skipped.length;
       onImported?.(t("files.folderImported", "Imported {copied} files from the folder.", {
         copied: report.copied.length,
@@ -304,7 +318,8 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       if (!importer || !editable) return;
       for (const file of files) {
         try {
-          const bytes = new Uint8Array(await file.arrayBuffer());
+          if (copying(file)) onImported?.(copying(file));
+          const bytes = await bytesOf(file);
           const imported = await importer({ bytes, name: file.name, folder });
           onImported?.(t("files.importedTo", "Imported {path} to {folder}.", {
             path: imported.path,
@@ -992,7 +1007,8 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
         {...({ webkitdirectory: "" } as Record<string, string>)}
         aria-label={t("files.importFolder", "Import a folder")}
         onChange={(event) => {
-          const files = event.currentTarget.files;
+          // Emptying the field empties its list too, so the files are taken out first.
+          const files = Array.from(event.currentTarget.files ?? []);
           event.currentTarget.value = "";
           void importChosen(files);
         }} />}

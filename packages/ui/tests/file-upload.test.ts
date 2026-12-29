@@ -37,3 +37,13 @@ test("a file that is refused is named, and the others are still added", async ()
   assert.deepEqual(done.paths, ["Files/a.md"]);
   assert.match(done.problem, /^big\.mov: The file is too large/);
 });
+
+test("a file over 64 MB is handed over as it is, and never read whole", async () => {
+  const long = new File(["x"], "Film.mp4");
+  Object.defineProperty(long, "size", { value: 70 * 2 ** 20 });
+  long.arrayBuffer = async () => { throw new Error("read whole"); };
+  let given: unknown;
+  const host = { async importAttachment(asked: { bytes: unknown }) { given = asked.bytes; return { path: "Film.mp4", embed: "" }; } } as unknown as NoteHost;
+  assert.equal((await importFiles(host, [long], say)).problem, "");
+  assert.equal(given, long);
+});

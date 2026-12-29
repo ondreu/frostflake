@@ -44,6 +44,27 @@ function base64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+const PIECE = 4 * 1024 * 1024;
+
+/** Brings a long file into the vault piece by piece; no more than a few pieces are in memory. */
+async function upload({ name, folder, notePath }: ImportAttachmentRequest, file: Blob): Promise<ImportedAttachment> {
+  const id = await invoke<number>("upload_start", {
+    request: { name, folder: folder ?? null, notePath: notePath ?? null, size: file.size }, deviceSetting: attachmentFolder(),
+  });
+  try {
+    for (let at = 0; at < file.size; at += PIECE) {
+      const bytes = new Uint8Array(await file.slice(at, at + PIECE).arrayBuffer());
+      // The copy has stopped, as with a full disk: the end says why.
+      if (!await invoke<boolean>("upload_piece", { id, bytesBase64: base64(bytes) })) break;
+    }
+  } catch (error) {
+    // Cut off, so nothing of it stays in the vault.
+    await invoke("upload_finish", { id }).catch(() => undefined);
+    throw error;
+  }
+  return invoke<ImportedAttachment>("upload_finish", { id });
+}
+
 /** A file's revision, as the native side computes it. */
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -362,6 +383,7 @@ export const tauriHost: NoteHost = {
     },
   }),
   async importAttachment(request: ImportAttachmentRequest): Promise<ImportedAttachment> {
+    if (request.bytes instanceof Blob) return upload(request, request.bytes);
     // The device's attachment-folder setting (Settings → Files), read
     // fresh so a change applies at once. The vault layer uses it only in
     // our own vaults; an external vault's own setting still wins.

@@ -477,7 +477,7 @@ fn a_refused_file_does_not_hold_up_the_capture_and_waits_for_the_user() {
     let text = note(&vault, "Inbox/202612221405.md");
     assert!(text.contains("![[") && text.contains("Photo.jpg"), "{text}");
     assert!(
-        text.contains("Big.jpg is not in this notebook: it is over 64 MB."),
+        text.contains("Big.jpg is not in this notebook: it is over 2 GB."),
         "{text}"
     );
     assert!(big.is_file());

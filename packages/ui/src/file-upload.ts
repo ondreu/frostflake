@@ -14,6 +14,15 @@ export type Uploaded = {
   problem: string;
 };
 
+const LONG = 64 * 1024 * 1024;
+
+/** What `importAttachment` gets of a file: its bytes, or the file itself when it is too long to hold in memory. */
+export const bytesOf = async (file: File): Promise<Uint8Array | Blob> =>
+  file.size > LONG ? file : new Uint8Array(await file.arrayBuffer());
+
+/** What to say while a long file is copied; nothing for one that is there at once. */
+export const copying = (file: File) => file.size > LONG ? t("files.copying", "Copying {name} into the vault…", { name: file.name }) : "";
+
 /** Asks for files with the device's own dialog; none when it is closed without a choice. */
 export function pickFiles(camera = false): Promise<File[]> {
   return new Promise((done) => {
@@ -39,7 +48,7 @@ export async function importFiles(host: NoteHost, files: readonly File[], say: (
   let problem = "";
   for (const file of files) {
     try {
-      const { path } = await host.importAttachment!({ bytes: new Uint8Array(await file.arrayBuffer()), name: file.name });
+      const { path } = await host.importAttachment!({ bytes: await bytesOf(file), name: file.name });
       const object = await host.findFileWrapper?.(path).catch(() => null);
       paths.push(object ?? path);
       if (object && Object.keys(properties).length) await writeProperty(host, object, { set: properties });

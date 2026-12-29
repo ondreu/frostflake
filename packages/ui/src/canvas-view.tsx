@@ -1,3 +1,4 @@
+import { bytesOf } from "./file-upload";
 import {
   lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState,
   type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
@@ -768,7 +769,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
       const cards: { file: string; width: number; height: number }[] = [];
       for (const item of found) {
         const file = typeof item === "string" ? item
-          : (await host.importAttachment!({ bytes: new Uint8Array(await item.arrayBuffer()), name: item.name, notePath: note.path })).path;
+          : (await host.importAttachment!({ bytes: await bytesOf(item), name: item.name, notePath: note.path })).path;
         cards.push({ file, ...(typeof item === "string" ? null : await pictureSize(item)) ?? fileCardSize(file) });
       }
       calls.current.onVaultChanged?.();

@@ -23,7 +23,8 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
-    fs, io,
+    fs,
+    io::{self, BufRead},
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
 };
@@ -44,8 +45,9 @@ const INCOMING: &str = "incoming";
 const DONE: &str = ".done-";
 /// The device settings a save needs while the app's page is not running.
 const SETTINGS: &str = "capture-settings.json";
-/// The import cap every other attachment path uses.
-pub const MAX_FILE: u64 = 64 * 1024 * 1024;
+/// The largest shared file: it is on the phone twice until it is in the notebook.
+/// `CaptureQueue.kt` has the same.
+pub const MAX_FILE: u64 = 2 * 1024 * 1024 * 1024;
 /// How much of a first line becomes the title: all of any title somebody types,
 /// but not a whole shared article. The body keeps all of it.
 const TITLE_CHARS: usize = 500;
@@ -789,7 +791,7 @@ impl From<pkm_vault_fs::VaultError> for Problem {
     }
 }
 
-const TOO_LARGE: &str = "it is over 64 MB.";
+const TOO_LARGE: &str = "it is over 2 GB.";
 
 /// Imports one file once: the state names it before the import and keeps the
 /// embed after it, so a repeated save neither imports it twice nor drops it.
@@ -806,14 +808,15 @@ fn import(
     if let Some(embed) = state.embeds.get(&key) {
         return Ok(embed.clone());
     }
-    // Before reading it: a phone may not have the memory for what is refused anyway.
-    if fs::metadata(file).map_err(unreadable)?.len() > MAX_FILE {
+    // Copied piece by piece: a phone may not have the memory for a whole video.
+    let mut source = fs::File::open(file).map_err(unreadable)?;
+    let size = source.metadata().map_err(unreadable)?.len();
+    if size > MAX_FILE {
         return Err(Problem::Refused(TOO_LARGE.into()));
     }
-    let bytes = fs::read(file).map_err(unreadable)?;
     let name = portable_name(&plain_name(file));
     let earlier = (state.importing.as_deref() == Some(&key))
-        .then(|| imported_before(vault, &name, &bytes))
+        .then(|| imported_before(vault, &name, file))
         .flatten();
     let embed = match earlier {
         Some(path) => format!("![[{path}]]"),
@@ -821,12 +824,12 @@ fn import(
             state.importing = Some(key.clone());
             write_state(entry, state).map_err(Problem::Later)?;
             vault
-                .import_attachment_with_setting(
-                    &bytes,
+                .import_attachment_from(
+                    &mut source,
+                    size,
                     &name,
                     None,
                     note,
-                    MAX_FILE,
                     settings.attachment_folder.as_deref(),
                 )?
                 .embed
@@ -840,7 +843,7 @@ fn import(
 
 /// The file an interrupted import left in the vault: same bytes under the
 /// name it was asked for, or a numbered one.
-fn imported_before(vault: &Vault, name: &str, bytes: &[u8]) -> Option<String> {
+fn imported_before(vault: &Vault, name: &str, brought: &Path) -> Option<String> {
     let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
     vault
         .list_files()
@@ -852,9 +855,29 @@ fn imported_before(vault: &Vault, name: &str, bytes: &[u8]) -> Option<String> {
         })
         .find(|path| {
             vault
-                .read_attachment(path, MAX_FILE)
-                .is_ok_and(|found| found.as_slice() == bytes)
+                .external_path(path)
+                .is_ok_and(|found| same_bytes(&found, brought).unwrap_or(false))
         })
+}
+
+fn same_bytes(one: &Path, other: &Path) -> io::Result<bool> {
+    let (one, other) = (fs::File::open(one)?, fs::File::open(other)?);
+    if one.metadata()?.len() != other.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut one, mut other) = (io::BufReader::new(one), io::BufReader::new(other));
+    loop {
+        let (left, right) = (one.fill_buf()?, other.fill_buf()?);
+        let length = left.len().min(right.len());
+        if length == 0 {
+            return Ok(left.len() == right.len());
+        }
+        if left[..length] != right[..length] {
+            return Ok(false);
+        }
+        one.consume(length);
+        other.consume(length);
+    }
 }
 
 /// Takes a saved entry out of the queue. The rename is what counts: after it

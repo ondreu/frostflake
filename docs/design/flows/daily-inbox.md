@@ -425,7 +425,7 @@ happens to it, and leaves its queue only once its note is in the vault.
 6. A capture belongs to the notebook the sheet names: the writable one opened
    last when it began. While that one is away or read-only it waits; only when
    it was taken off the list does it go to another.
-7. A file the notebook refuses (over 64 MiB, say) does not hold up the rest.
+7. A file the notebook refuses (over 2 GiB, say) does not hold up the rest.
    The note names it and why; the file stays in the queue, and the sheet offers
    to try again, share it to another app, or discard it. A name no vault can
    hold (`CON.txt`) is made portable instead.

@@ -37,6 +37,7 @@ mod system_trash;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod task_widget;
 mod updates;
+mod uploads;
 mod vault_export;
 mod vault_trash;
 mod vaults;
@@ -2004,6 +2005,76 @@ async fn import_attachment(
     result
 }
 
+/// What `upload_start` takes: [`ImportAttachmentRequest`] with the length of
+/// the file in place of its bytes.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UploadRequest {
+    name: String,
+    folder: Option<String>,
+    note_path: Option<String>,
+    size: u64,
+}
+
+/// Starts the import of a file too long for one message; its bytes follow
+/// with `upload_piece`. Nothing is in the vault before `upload_finish`.
+#[tauri::command]
+fn upload_start(
+    session: tauri::State<'_, Session>,
+    uploads: tauri::State<'_, uploads::Uploads>,
+    request: UploadRequest,
+    device_setting: Option<String>,
+) -> Result<u64, CommandError> {
+    let session = session.current()?;
+    require_writable(&session)?;
+    uploads
+        .start(move |file| {
+            let receipt = session.vault.import_attachment_from(
+                file,
+                request.size,
+                &request.name,
+                request.folder.as_deref(),
+                request.note_path.as_deref(),
+                device_setting.as_deref(),
+            );
+            if receipt.is_ok() {
+                session.wrote();
+            }
+            receipt
+        })
+        .map_err(|error| CommandError::from(VaultError::from(error)))
+}
+
+/// The next bytes of the file; false when its copy has stopped already.
+#[tauri::command]
+async fn upload_piece(
+    app: tauri::AppHandle,
+    id: u64,
+    bytes_base64: String,
+) -> Result<bool, CommandError> {
+    command_task(move || {
+        let bytes = decode_base64(&bytes_base64)?;
+        Ok(app.state::<uploads::Uploads>().piece(id, bytes))
+    })
+    .await
+}
+
+/// The file is whole, or the page could not read on: where it went, or why
+/// it is not in the vault.
+#[tauri::command]
+async fn upload_finish(
+    app: tauri::AppHandle,
+    id: u64,
+) -> Result<pkm_vault_fs::AttachmentReceipt, CommandError> {
+    command_task(move || {
+        app.state::<uploads::Uploads>()
+            .finish(id)
+            .unwrap_or_else(|| Err(std::io::Error::other("the copy stopped").into()))
+            .map_err(CommandError::from)
+    })
+    .await
+}
+
 /// What `replace_attachment` takes: a picture's or PDF's new bytes as base64
 /// and the revision of the file they were made from.
 #[derive(serde::Deserialize)]
@@ -2095,8 +2166,8 @@ struct ImportPathsRequest {
 /// Imports files given by absolute system path (desktop drag and drop): each
 /// file's bytes are read natively without following a symbolic link, its
 /// base name must be a plain attachment name, and the core picks the folder
-/// and unique name. Refused while read-only; a file over 64 MiB is
-/// `too_large`.
+/// and unique name. Refused while read-only. A file of any length is copied
+/// piece by piece.
 #[tauri::command]
 async fn import_paths(
     session: tauri::State<'_, Session>,
@@ -2130,26 +2201,18 @@ async fn import_paths(
                     message: format!("The dropped file {name} is not a regular file."),
                 });
             }
-            if metadata.len() > 64 * 1024 * 1024 {
-                return Err(VaultError::Attachment {
-                    code: "too_large",
-                    message: format!(
-                        "The file {name} is {} bytes, more than the {}-byte limit.",
-                        metadata.len(),
-                        64 * 1024 * 1024
-                    ),
-                });
-            }
-            let data = std::fs::read(&absolute).map_err(|error| VaultError::Attachment {
-                code: "invalid_attachment_name",
-                message: format!("The dropped file {name} could not be read."),
-            })?;
-            let receipt = vault.import_attachment_limited(
-                &data,
+            let mut file =
+                std::fs::File::open(&absolute).map_err(|error| VaultError::Attachment {
+                    code: "invalid_attachment_name",
+                    message: format!("The dropped file {name} could not be read."),
+                })?;
+            let receipt = vault.import_attachment_from(
+                &mut file,
+                metadata.len(),
                 &name,
                 request.folder.as_deref(),
                 request.note_path.as_deref(),
-                64 * 1024 * 1024,
+                None,
             )?;
             receipts.push(receipt);
         }
@@ -5646,6 +5709,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
     let builder = video::register(builder)
         .manage(imports::Imports::default())
         .manage(Questions::default())
+        .manage(uploads::Uploads::default())
         .manage(pairing::Joining::default());
     builder.invoke_handler(tauri::generate_handler![
         open_url,
@@ -5838,6 +5902,9 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         replace_attachment,
         import_folder,
         import_paths,
+        upload_start,
+        upload_piece,
+        upload_finish,
         note_blocks,
         note_comments,
         plan_comment_add,

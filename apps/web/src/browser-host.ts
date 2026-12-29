@@ -178,6 +178,8 @@ const RULES_PATH = ".frostflake/rules.json";
 const APP_JSON_PATH = ".obsidian/app.json";
 /** The largest attachment a host imports, as the desktop caps it (64 MiB). */
 const MAX_IMPORT_BYTES = 64 * 1024 * 1024;
+/** The longest file a browser's own folder takes. It is copied piece by piece, but moving or deleting it later reads it whole. */
+const MAX_LONG_FILE = 1024 * 1024 * 1024;
 
 const hidden = (path: string) => path.split("/").some((part) => part.startsWith("."));
 
@@ -3357,9 +3359,12 @@ export function browserHost(
     },
     async importAttachment(request) {
       checkImportName(request.name);
-      if (request.bytes.length > MAX_IMPORT_BYTES) {
-        throw failed("too_large", `The file is ${request.bytes.length} bytes, more than the ${MAX_IMPORT_BYTES}-byte limit.`);
-      }
+      const given = request.bytes;
+      const long = given instanceof Blob && given.size > MAX_IMPORT_BYTES ? given : null;
+      const size = given instanceof Blob ? given.size : given.length;
+      const limit = long && store.createFile ? MAX_LONG_FILE : MAX_IMPORT_BYTES;
+      if (size > limit) throw failed("too_large", `The file is ${size} bytes, more than the ${limit}-byte limit.`);
+      const bytes = long ? null : given instanceof Blob ? new Uint8Array(await given.arrayBuffer()) : given;
       const appBytes = await store.readBytes(APP_JSON_PATH);
       const appText = appBytes === null ? null
         : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(appBytes);
@@ -3395,7 +3400,7 @@ export function browserHost(
           // A first plan names the folder; the taken names follow from it,
           // exactly as the vault layer lists the target folder.
           const probe = await core.planAttachment({
-            name: request.name, size: request.bytes.length, limit: MAX_IMPORT_BYTES,
+            name: request.name, size, limit,
             appJson, folder: explicitFolder, notePath: request.notePath, taken: [],
           });
           const folder = folderOf(probe.path);
@@ -3403,7 +3408,7 @@ export function browserHost(
             .filter((path) => folderOf(path) === folder)
             .map(nameOf);
           plan = await core.planAttachment({
-            name: request.name, size: request.bytes.length, limit: MAX_IMPORT_BYTES,
+            name: request.name, size, limit,
             appJson, folder: explicitFolder, notePath: request.notePath, taken,
           });
         } catch (error) {
@@ -3416,6 +3421,7 @@ export function browserHost(
           continue;
         }
         await keepLinks(plan.path);
+        let copied = "";
         try {
           await clearLeftover(store, plan.path);
           if (objects && explicitFolder === "Attachments") {
@@ -3423,24 +3429,33 @@ export function browserHost(
             const [wrapper, undated] = await core.notebook<[string, string]>({ op: "wrapper", path: plan.path });
             const text = await sessions.fill(undated);
             await keepLinks(wrapper);
+            if (long) { await store.createFile!(plan.path, long); copied = plan.path; }
             await store.withFolders(async (session) => {
               const files = await session.inventory();
-              if (files.some(({ path }) => [plan.path, wrapper].some((target) => sameNameKey(target) === sameNameKey(path)))) {
+              if (files.some(({ path }) => (long ? [wrapper] : [plan.path, wrapper]).some((target) => sameNameKey(target) === sameNameKey(path)))) {
                 throw failed("exists", "The File object path is already taken.");
               }
               await session.commit({
                 receipt: { id: `file-${crypto.randomUUID()}`, from: "", to: "" },
                 changes: [
-                  { path: plan.path, before: null, after: request.bytes },
+                  // A long one is there already: the journal would hold it whole.
+                  ...(bytes ? [{ path: plan.path, before: null, after: bytes }] : []),
                   { path: wrapper, before: null, after: notebookEncoder.encode(text) },
                 ],
               });
             });
           } else {
-            await store.writeIf(plan.path, request.bytes, null);
+            if (long) await store.createFile!(plan.path, long);
+            else await store.writeIf(plan.path, bytes!, null);
           }
         } catch (error) {
+          // Its File object was not made: the copy goes too, and the next try makes both.
+          if (copied) await store.remove(copied).catch(() => undefined);
           lastError = error;
+          // No room for a long file: another try would copy it all again for nothing.
+          if (long && (error as { name?: string })?.name === "QuotaExceededError") {
+            throw failed("storage_full", "This browser has no room for the file.");
+          }
           continue;
         }
         onWrite();

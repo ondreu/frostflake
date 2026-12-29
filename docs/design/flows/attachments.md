@@ -54,8 +54,8 @@ Getting content in today:
   and media. Embedded PDF/audio/video in a note render as a plain link
   (`EmbedSpan` returns "other"), even though the import embed for those kinds
   is `![[...]]`. There is no in-app PDF page or media player.
-- **Large files**: imports cap at 64 MiB everywhere (`too_large` with the
-  limit in the message). Reads cap at 64 MiB; text at 2 MiB. An over-limit
+- **Large files** (changed December 29, 2026; limits in
+  [attachments.md](../../attachments.md)): imports are copied piece by piece. Reads cap at 64 MiB; text at 2 MiB. An over-limit
   import in a multi-file paste stops at the first failure and earlier files
   stay imported with their embeds already inserted.
 - **Share to app (Android)**: text and files open the native capture sheet and

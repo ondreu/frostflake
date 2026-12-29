@@ -1733,13 +1733,23 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
     request: { paths: [join(dropDir, "report.pdf")], folder: "Research" },
   });
   assert.equal(droppedPdf.ok[0].path, "Research/report.pdf");
+  // A file too long for one message comes piece by piece; a cut-off one leaves nothing.
+  const upload = async (name, size, pieces) => {
+    const { ok: id, error } = await t5.invoke("upload_start", { request: { name, size, folder: "Research", notePath: null }, deviceSetting: null });
+    assert.equal(error, undefined, JSON.stringify(error));
+    for (const piece of pieces) assert.equal((await t5.invoke("upload_piece", { id, bytesBase64: Buffer.from(piece).toString("base64") })).ok, true);
+    return t5.invoke("upload_finish", { id });
+  };
+  assert.equal((await upload("cut.bin", 9, ["abc"])).error.code, "copy_incomplete");
+  assert.equal((await upload("long.bin", 6, ["abc", "def"])).ok.path, "Research/long.bin");
+  assert.equal(await readFile(join(t5Vault, "Research/long.bin"), "utf8"), "abcdef");
   // Only the T5 files changed.
   const t5After = await files(t5Vault);
   for (const path of Object.keys(t5Original)) assert.equal(t5After[path], t5Original[path], path);
   const t5New = Object.keys(t5After).filter((path) => !(path in t5Original)).sort();
   assert.deepEqual(t5New, [
     "Attachments/pixel 1.png", "Attachments/pixel.png", "Research/doc.pdf",
-    "Research/drop 1.png", "Research/drop.png", "Research/report.pdf", "T5 plain note.md",
+    "Research/drop 1.png", "Research/drop.png", "Research/long.bin", "Research/report.pdf", "T5 plain note.md",
   ].sort());
 
   // A native drop over the second editor imports once and leaves the main note byte-identical.
