@@ -99,9 +99,8 @@ impl SyncRules {
         }
         // The properties kept beside a canvas, drawing or table sync exactly
         // when the file does: one without the other is of no use there.
-        if let Some(owner) = pkm_core::companion::companion_owner(path) {
-            return self.excluded(&owner);
-        }
+        let owner = pkm_core::companion::companion_owner(path);
+        let path = owner.as_deref().unwrap_or(path);
         if self.settings.include.iter().any(|p| glob(p, path)) {
             return false;
         }

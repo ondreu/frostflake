@@ -29,11 +29,17 @@ pub fn companion_path(path: &str) -> Option<String> {
 
 /// The file whose properties the note at `path` holds.
 pub fn companion_owner(path: &str) -> Option<String> {
-    let (folder, name) = split(path);
-    let owner = name.strip_prefix('.')?.strip_suffix(ENDING)?;
-    let slash = if folder.is_empty() { "" } else { "/" };
-    let owner = format!("{folder}{slash}{owner}");
-    companion_path(&owner).is_some().then_some(owner)
+    // The browser's sync module has little room: no formatting here.
+    let at = path.rfind('/').map_or(0, |slash| slash + 1);
+    let owner = path[at..].strip_prefix('.')?.strip_suffix(ENDING)?;
+    let kind = at + 1 + owner.rfind('.').filter(|dot| *dot > 0)? + 1;
+    let kind = &path[kind..at + 1 + owner.len()];
+    if owner.starts_with('.') || !KINDS.iter().any(|known| kind.eq_ignore_ascii_case(known)) {
+        return None;
+    }
+    let mut whole = String::from(&path[..at]);
+    whole.push_str(owner);
+    Some(whole)
 }
 
 #[cfg(test)]
