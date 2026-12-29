@@ -420,6 +420,69 @@ impl Vault {
         vec![pkm_core::pinned::PINNED_PATH.to_owned()]
     }
 
+    /// Whether the file of an interrupted move is at its new path. The new
+    /// path decides: another file may be at the old one again. It holds the
+    /// text the move was planned for or the one its own links were updated
+    /// to, or a link already follows it, which only happens after the rename.
+    pub(crate) fn move_happened(
+        &self,
+        item: &BatchItem,
+        after_revision: &str,
+        link_revisions: &[(String, String)],
+    ) -> bool {
+        let crate::BatchOperation::Move {
+            expected_revision,
+            new_path,
+            ..
+        } = &item.operation
+        else {
+            return false;
+        };
+        // Where case makes no difference, a file that is still to get its new
+        // spelling can be read under it too.
+        let spelled = |path: &str| self.is_spelled(path).unwrap_or(false);
+        let Ok(there) = self.read_movable(new_path) else {
+            return false;
+        };
+        let revision = there.revision().to_string();
+        (spelled(new_path) || !spelled(&item.path))
+            && (revision == after_revision
+                || revision == *expected_revision
+                || self.a_link_followed(new_path, link_revisions))
+    }
+
+    /// Why an interrupted move whose file is not at its new path must not
+    /// start again: another file has that path, or the links already lead
+    /// there, so what is at the old path is not the file that was moved.
+    /// `None` when the rename is still to be done.
+    pub(crate) fn lost_move(
+        &self,
+        item: &BatchItem,
+        link_revisions: &[(String, String)],
+    ) -> Option<BatchOutcome> {
+        let crate::BatchOperation::Move { new_path, .. } = &item.operation else {
+            return None;
+        };
+        match self.read_movable(&item.path) {
+            Ok(note) if self.a_link_followed(new_path, link_revisions) => {
+                Some(item.stale(&note.revision().to_string()))
+            }
+            Err(_) if self.read_movable(new_path).is_ok() => {
+                Some(item.rejected("exists", None, Some(new_path.clone())))
+            }
+            _ => None,
+        }
+    }
+
+    fn a_link_followed(&self, to: &str, link_revisions: &[(String, String)]) -> bool {
+        link_revisions.iter().any(|(path, planned)| {
+            path != to
+                && self
+                    .read_note(path)
+                    .is_ok_and(|note| note.revision().to_string() == *planned)
+        })
+    }
+
     /// Finishes a move whose rename happened before the process stopped:
     /// applies each note's link updates that are still due, skips notes
     /// already at their planned revision, and reports the others.

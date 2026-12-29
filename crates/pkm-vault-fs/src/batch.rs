@@ -1242,13 +1242,13 @@ impl Vault {
                     })
                 }
                 Some(Entry::Pending {
+                    after_revision,
                     link_revisions,
                     pinned,
                     unwritten,
                     ..
                 }) if matches!(item.operation, BatchOperation::Move { .. })
-                    && self.read_movable(&item.path).is_err()
-                    && self.read_movable(item.written_path()).is_ok() =>
+                    && self.move_happened(&item, after_revision, link_revisions) =>
                 {
                     self.settle_companion(&item.path, item.written_path());
                     let mut own_conflicts = self.follow_own_properties(
@@ -1303,6 +1303,11 @@ impl Vault {
                         }
                         Err(error) => item.failure(error),
                     })
+                }
+                Some(Entry::Pending { link_revisions, .. })
+                    if matches!(item.operation, BatchOperation::Move { .. }) =>
+                {
+                    self.lost_move(&item, link_revisions)
                 }
                 // A delete interrupted after its move: the file left its
                 // path for the trash, so the item applied; report the

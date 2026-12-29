@@ -289,6 +289,10 @@ impl Vault {
             &Access::default(),
             false,
             &mut |_, name, path| {
+                // A file made at the old path since is not the one that moved.
+                if path == from && from != to {
+                    return Ok(());
+                }
                 let extension = Path::new(name)
                     .extension()
                     .and_then(|extension| extension.to_str())

@@ -729,3 +729,95 @@ fn a_move_without_links_that_is_cut_short_is_still_finished() {
         "---\nabout: \"[[Archive/Map, old.canvas]]\"\n---\n"
     );
 }
+
+/// The new path says whether a move that was cut short happened. A file made
+/// at the old one since stays as it is, with properties of its own.
+#[cfg(debug_assertions)]
+#[test]
+fn a_finished_move_leaves_a_new_file_at_the_old_path_alone() {
+    let own = "---\nabout: \"[[Plans/Map.canvas]]\"\n---\n";
+    let new = "---\nstatus: New\n---\n";
+    let to = "Archive/Map, old.canvas";
+    // The same bytes or others; its own properties, or the copy still there.
+    for (text, properties, left) in [
+        (CANVAS, new, Some(new)),
+        ("{}", new, Some(new)),
+        (CANVAS, own, None),
+    ] {
+        let fixture = Fixture::new();
+        fixture.write("Home.md", "---\nsee: [[Plans/Map.canvas]]\n---\n");
+        fixture.write(COMPANION, own);
+        let again = move_request(&fixture.vault(), "m", FILE, to);
+        crash(&fixture, "comma", "move_renamed");
+        fixture.write(FILE, text);
+        fixture.write(COMPANION, properties);
+        let result = fixture.vault().apply_batch(again).unwrap();
+        assert!(applied(&result));
+        let result = serde_json::to_value(&result).unwrap();
+        assert_eq!(
+            result["items"][0]["link_conflicts"],
+            serde_json::json!(["Home.md"])
+        );
+        assert_eq!(fixture.text(FILE).as_deref(), Some(text));
+        assert_eq!(fixture.text(COMPANION).as_deref(), left);
+        assert_eq!(fixture.text(to).as_deref(), Some(CANVAS));
+        assert_eq!(
+            fixture
+                .text("Archive/.Map, old.canvas.properties.md")
+                .unwrap(),
+            "---\nabout: \"[[Archive/Map, old.canvas]]\"\n---\n"
+        );
+    }
+}
+
+/// A link that already follows shows the file moved, wherever it is now.
+#[cfg(debug_assertions)]
+#[test]
+fn a_move_whose_links_follow_never_moves_another_file() {
+    let to = "Archive/Map.canvas";
+    let fixture = Fixture::new();
+    let again = move_request(&fixture.vault(), "m", FILE, to);
+    crash(&fixture, "move", "move_link_updated");
+    let home = fixture.text("Home.md").unwrap();
+    assert!(home.contains("[[Archive/Map.canvas]]"), "{home}");
+    fixture.write(FILE, CANVAS);
+    // Moved on by another program: the file at the old path is a new one.
+    fs::remove_file(fixture.root.path().join(to)).unwrap();
+    let result = fixture.vault().apply_batch(again.clone()).unwrap();
+    let result = serde_json::to_value(&result).unwrap();
+    assert_eq!(result["items"][0]["reason"], "conflict", "{result}");
+    assert_eq!(fixture.text(FILE).as_deref(), Some(CANVAS));
+    assert_eq!(fixture.text(to), None);
+
+    // Changed since at its new path: still the file that moved.
+    let fixture = Fixture::new();
+    crash(&fixture, "move", "move_link_updated");
+    fixture.write(FILE, CANVAS);
+    fixture.write(to, "{}");
+    go(&fixture.vault(), &again);
+    assert_eq!(fixture.text(FILE).as_deref(), Some(CANVAS));
+    assert_eq!(fixture.text(to).as_deref(), Some("{}"));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn an_unrelated_file_at_the_new_path_is_no_finished_move() {
+    let to = "Archive/Map.canvas";
+    for source_stays in [true, false] {
+        let fixture = Fixture::new();
+        let again = move_request(&fixture.vault(), "m", FILE, to);
+        crash(&fixture, "move", "batch_pending");
+        if !source_stays {
+            fs::remove_file(fixture.root.path().join(FILE)).unwrap();
+        }
+        fixture.write(to, "{}");
+        let home = fixture.text("Home.md");
+        let result = fixture.vault().apply_batch(again).unwrap();
+        let result = serde_json::to_value(&result).unwrap();
+        assert_eq!(result["items"][0]["reason"], "exists", "{result}");
+        assert_eq!(fixture.text(to).as_deref(), Some("{}"));
+        assert_eq!(fixture.text("Home.md"), home);
+        assert_eq!(fixture.holders(), [COMPANION]);
+        assert_eq!(fixture.text(FILE).is_some(), source_stays);
+    }
+}
