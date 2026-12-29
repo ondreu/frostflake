@@ -254,7 +254,7 @@ fn type_change_maps_properties_and_updates_links_in_both_directions() {
         .apply_type_change("Notes/A.md", "Person", &mode, &plan.id)
         .unwrap();
     let after = fs::read_to_string(root.join("People/A.md")).unwrap();
-    assert!(after.contains("active: true\r\n"));
+    assert!(after.contains("birthday:\r\n"));
     assert!(!after.contains("organization: active"));
 }
 
@@ -551,7 +551,12 @@ fn renaming_a_type_keeps_links_and_saved_views_and_undoes() {
     let types = vault.object_types().unwrap();
     assert!(types.get("Person").is_none());
     assert_eq!(types.get("Contact").unwrap().base, "Views/Contacts.base");
-    let lead = &types.get("Project").unwrap().properties[3];
+    let project = types.get("Project").unwrap();
+    let lead = project
+        .properties
+        .iter()
+        .find(|property| property.key == "lead")
+        .unwrap();
     assert_eq!(lead.target.as_deref(), Some("Contact"));
     assert_eq!(
         fs::read_to_string(root.join("People/Ada.md")).unwrap(),

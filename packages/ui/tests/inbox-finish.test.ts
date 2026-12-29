@@ -301,3 +301,14 @@ test("links to a capture lead to the note made of it, and come back with it", as
   await convertCapture(host, AT, NOTE, () => appendCapture(host, NOTE, "Other.md", null));
   assert.equal(files.get("Log.md"), LINKS["Log.md"]);
 });
+
+test("another name for a capture leaves nothing of its text out", async () => {
+  const { captureText } = await import("../src/inbox-finish.ts");
+  const at = (body: string) => `---\ninbox: capture\ntitle: x\n---\n${body}`;
+  const line = "Kniha: Duna od Franka Herberta";
+  assert.equal(captureText(at(`# ${line}\n\nMore\n`), line, line), "More");
+  assert.equal(captureText(at(`# ${line}\n\nMore\n`), line, "Duna"), `${line}\n\nMore`, "who wrote it would be lost");
+  assert.equal(captureText(at(`${line}\n`), line, "Duna"), line);
+  assert.equal(captureText(at("Only the text\n"), line, "Duna"), `${line}\n\nOnly the text`);
+  assert.equal(captureText(at("A long first line that goes on and on\n"), "A long first line…", "Long"), "A long first line that goes on and on");
+});

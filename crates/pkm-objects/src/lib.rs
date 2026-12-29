@@ -1441,7 +1441,12 @@ fn picture_of(kind: &ObjectType) -> Option<(&str, bool)> {
 fn day_of(kind: &ObjectType) -> Option<&str> {
     kind.properties
         .iter()
-        .find(|property| property.kind == PropertyKind::Date && !dates::keeps(kind, &property.key))
+        .find(|property| {
+            property.kind == PropertyKind::Date
+                && !dates::keeps(kind, &property.key)
+                // Years back, or never looked up by the day.
+                && !matches!(property.key.as_str(), "birthday" | "bought" | "since")
+        })
         .map(|property| property.key.as_str())
 }
 
@@ -1528,8 +1533,24 @@ fn type_base(kind: &ObjectType, extras: Extras) -> String {
             .collect();
         base_view(out, kind, "gallery", name, &rest, cover);
     };
+    let day = day_of(kind).filter(|_| extras.calendar);
+    let calendar = |out: &mut String| {
+        if let Some(day) = day {
+            let rest: Vec<&str> = columns
+                .iter()
+                .copied()
+                .filter(|column| *column != day)
+                .collect();
+            base_view(out, kind, "calendar", "Calendar", &rest, Some(day));
+        }
+    };
     if picture.is_some_and(|(_, first)| first) {
         gallery(&mut out, "Gallery");
+    }
+    // What starts at some time, and goes through no states, is looked for by its day.
+    let by_day = day == Some("starts") && choice.is_none();
+    if by_day {
+        calendar(&mut out);
     }
     // A file is its own picture.
     let own = (kind.view.kind == ViewKind::Gallery)
@@ -1564,13 +1585,8 @@ fn type_base(kind: &ObjectType, extras: Extras) -> String {
     if picture.is_some_and(|(_, first)| !first) {
         gallery(&mut out, "Gallery");
     }
-    if let Some(day) = day_of(kind).filter(|_| extras.calendar) {
-        let rest: Vec<&str> = columns
-            .iter()
-            .copied()
-            .filter(|column| *column != day)
-            .collect();
-        base_view(&mut out, kind, "calendar", "Calendar", &rest, Some(day));
+    if !by_day {
+        calendar(&mut out);
     }
     out
 }
@@ -1657,15 +1673,6 @@ pub fn default_types() -> TypeSet {
             ..Default::default()
         }
     }
-    fn checkbox(key: &str, default: bool) -> Property {
-        Property {
-            key: key.to_owned(),
-            kind: PropertyKind::Checkbox,
-            target: None,
-            default: Some(Json::Bool(default)),
-            ..Default::default()
-        }
-    }
     fn text(key: &str, default: &str) -> Property {
         Property {
             key: key.to_owned(),
@@ -1690,16 +1697,13 @@ pub fn default_types() -> TypeSet {
             file_name: default_file_name(),
             template: "Templates/Note.md".into(),
             base: "Notes.base".into(),
-            properties: vec![
-                text("status", "active"),
-                Property {
-                    key: "tags".into(),
-                    kind: PropertyKind::List,
-                    target: None,
-                    default: None,
-                    ..Default::default()
-                },
-            ],
+            properties: vec![Property {
+                key: "tags".into(),
+                kind: PropertyKind::List,
+                target: None,
+                default: None,
+                ..Default::default()
+            }],
             view: BaseView::default(),
             template_body: None,
             ..Default::default()
@@ -1721,14 +1725,9 @@ pub fn default_types() -> TypeSet {
                     default: None,
                     ..Default::default()
                 },
-                Property {
-                    key: "met".into(),
-                    kind: PropertyKind::Date,
-                    target: None,
-                    default: None,
-                    ..Default::default()
-                },
-                checkbox("active", true),
+                text("email", ""),
+                text("phone", ""),
+                property("birthday", PropertyKind::Date),
                 property("photo", PropertyKind::Text),
             ],
             view: BaseView::default(),
@@ -1744,15 +1743,12 @@ pub fn default_types() -> TypeSet {
             template: "Templates/Project.md".into(),
             base: "Projects.base".into(),
             properties: vec![
-                choice("status", "Todo", &["Todo", "In progress", "Done"]),
-                Property {
-                    key: "due".into(),
-                    kind: PropertyKind::Date,
-                    target: None,
-                    default: None,
-                    ..Default::default()
-                },
-                checkbox("completed", false),
+                choice(
+                    "status",
+                    "Todo",
+                    &["Todo", "In progress", "On hold", "Done"],
+                ),
+                property("due", PropertyKind::Date),
                 link("lead", "Person"),
             ],
             view: BaseView::default(),
@@ -1772,7 +1768,7 @@ pub fn default_types() -> TypeSet {
                     key: "held_on".into(),
                     kind: PropertyKind::Date,
                     target: None,
-                    default: None,
+                    default: Some(Json::String("{{date}}".into())),
                     ..Default::default()
                 },
                 Property {
@@ -1784,7 +1780,14 @@ pub fn default_types() -> TypeSet {
                 },
                 text("location", ""),
             ],
-            view: BaseView::default(),
+            view: BaseView {
+                // The last one is the one somebody looks for.
+                sort: vec![Sort {
+                    property: "held_on".into(),
+                    descending: true,
+                }],
+                ..BaseView::default()
+            },
             template_body: None,
             ..Default::default()
         },
@@ -1829,7 +1832,7 @@ pub fn default_types() -> TypeSet {
             template: "Templates/Idea.md".into(),
             base: "Ideas.base".into(),
             properties: vec![
-                choice("status", "new", &["new", "exploring", "done"]),
+                choice("status", "New", &["New", "Exploring", "Done"]),
                 Property {
                     key: "tags".into(),
                     kind: PropertyKind::List,
@@ -1851,7 +1854,11 @@ pub fn default_types() -> TypeSet {
             template: "Templates/Task.md".into(),
             base: "Tasks/Task.base".into(),
             properties: vec![
-                text("status", "Todo"),
+                choice(
+                    "status",
+                    "Todo",
+                    &["Todo", "In progress", "Done", "Cancelled"],
+                ),
                 Property {
                     key: "due".into(),
                     kind: PropertyKind::Date,
@@ -1859,7 +1866,10 @@ pub fn default_types() -> TypeSet {
                     default: None,
                     ..Default::default()
                 },
-                text("priority", ""),
+                Property {
+                    choices: Some(["high", "medium", "low"].map(str::to_owned).to_vec()),
+                    ..property("priority", PropertyKind::Text)
+                },
                 link("project", "Project"),
             ],
             view: BaseView::default(),
@@ -1973,7 +1983,8 @@ pub fn object_notebook_types() -> TypeSet {
                 },
                 ..BaseView::default()
             },
-            template_body: None,
+            template_body: (name == "Recipe")
+                .then(|| "# {{title}}\n\n## Ingredients\n\n## Steps\n\n".to_owned()),
             ..Default::default()
         });
     }
@@ -2713,14 +2724,11 @@ frostflake:
   auto:
     created: true
     updated: true
-status: active
 tags: []
 created:
 updated:
 ---
 # {{title}}
-
-## Notes
 
 ";
 
@@ -2735,8 +2743,9 @@ frostflake:
     updated: true
 organization:
 roles: []
-met:
-active: true
+email:
+phone:
+birthday:
 photo:
 created:
 updated:
@@ -2756,13 +2765,12 @@ frostflake:
   links:
     lead: Person
   choices:
-    status: [Todo, In progress, Done]
+    status: [Todo, In progress, On hold, Done]
   auto:
     created: true
     updated: true
 status: Todo
 due:
-completed: false
 lead:
 created:
 updated:
@@ -2781,6 +2789,7 @@ type: Meeting
 frostflake:
   plural: Meetings
   icon: calendar
+  file_name: \"{{date}} {{title}}\"
   auto:
     created: true
     updated: true
@@ -2839,11 +2848,11 @@ frostflake:
   plural: Ideas
   icon: lightbulb
   choices:
-    status: [new, exploring, done]
+    status: [New, Exploring, Done]
   auto:
     created: true
     updated: true
-status: new
+status: New
 tags: []
 created:
 updated:
@@ -2864,6 +2873,9 @@ frostflake:
   icon: check
   links:
     project: Project
+  choices:
+    status: [Todo, In progress, Done, Cancelled]
+    priority: [high, medium, low]
   auto:
     created: true
     updated: true

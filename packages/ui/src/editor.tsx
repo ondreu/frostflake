@@ -1014,8 +1014,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   useEffect(() => setDrawingVault(vaultKey), [vaultKey]);
 
-  /** The title a file had when it was opened, for one whose type adds something to it. */
-  const patternTitle = useRef<{ path: string; title: string } | null>(null);
+  /** The titles files had when they were opened, for those whose type adds something to it. The next note opens before the last is renamed. */
+  const patternTitles = useRef(new Map<string, string>());
   const renameTitleRef = useRef<(path: string, title: string) => Promise<void>>(async () => {});
   renameTitleRef.current = renameTitle;
   /**
@@ -1043,8 +1043,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       // nothing left to rename: stay quiet rather than overwrite that
       // operation's own status. Only the rename's own failure is reported.
       void host.readNote(path).then((latest) => {
-        const before = patternTitle.current?.path === path ? patternTitle.current.title : null;
-        const title = before === null ? titleRenameTarget(latest.source, latest.source, fileStem(path), true)
+        const before = patternTitles.current.get(path);
+        patternTitles.current.delete(path);
+        const title = before === undefined ? titleRenameTarget(latest.source, latest.source, fileStem(path), true)
           : retitledFile(fileStem(path), before, firstTitleHeading(latest.source) ?? "");
         return title ? renameTitleRef.current(path, title).catch((reason) => setStatus(errorMessage(reason))) : undefined;
       }, () => undefined)
@@ -1570,7 +1571,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (titledRef.current !== note.path && titleCommit !== note.path
       && firstBlockIsTitleHeading(note.source, fileStem(note.path))) {
       titledRef.current = note.path;
-      patternTitle.current = null;
+      patternTitles.current.delete(note.path);
       setTitled(note.path);
       return;
     }
@@ -1578,7 +1579,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const heading = firstTitleHeading(note.source);
     if (titledRef.current !== note.path && titleCommit !== note.path && heading && addsToTitle(typePattern) && retitledFile(fileStem(note.path), heading, `${heading} 2`)) {
       titledRef.current = note.path;
-      patternTitle.current = { path: note.path, title: heading };
+      patternTitles.current.set(note.path, heading);
       setTitled(note.path);
     }
   }, [note, canWrite, host, view, titleCommit, typePattern]);

@@ -318,6 +318,9 @@ export type CreateObjectTypeRequest = {
   base?: string;
   properties?: ObjectProperty[];
   body?: string;
+  /** How its files are named; the title when left out. */
+  file_name?: string;
+  view?: ObjectBaseView;
   dry_run?: boolean;
 };
 

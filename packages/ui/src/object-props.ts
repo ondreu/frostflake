@@ -38,6 +38,7 @@ export function typeNameOf(source: string): string {
 
 /** `due_date` reads as "Due date"; the stored name stays as it is. */
 export function propertyLabel(key: string): string {
+  if (key === "url") return t("objects.url", "Web address");
   const words = key.replace(/[_-]+/g, " ").trim() || key;
   return words.charAt(0).toLocaleUpperCase() + words.slice(1);
 }

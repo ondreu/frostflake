@@ -200,6 +200,20 @@ export function captureRest(source: string, title: string): string {
   return rest.join("\n");
 }
 
+/**
+ * All of the capture's text under an object called `chosen`. Its first line is
+ * left out only when that is the name: what a shorter or another name leaves
+ * unsaid stays in the text.
+ */
+export function captureText(source: string, title: string, chosen: string): string {
+  const flat = (text: string) => text.replace(/^#+\s*/, "").split(/\s+/).filter(Boolean).join(" ");
+  const rest = captureRest(source, title);
+  if (flat(chosen) === flat(title) || !flat(title)) return rest;
+  // A long first line gives a title that is only its start.
+  if (flat(rest).startsWith(flat(title).replace(/(?:…|\.\.\.)$/, "").trimEnd())) return rest;
+  return rest ? `${title}\n\n${rest}` : title;
+}
+
 /** The capture's tags, without the one that puts it in the Inbox. */
 export function captureTags(properties: readonly [string, Json][], rules: VaultRules | null): string[] {
   const own = new Set((rules?.inbox?.rule?.conditions ?? []).flatMap((one) => ("tag" in one ? [one.tag.replace(/^#/, "").toLowerCase()] : [])));

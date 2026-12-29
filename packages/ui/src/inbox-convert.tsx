@@ -5,9 +5,12 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Json, NoteHost, ObjectProperty, ObjectType, VaultRules } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
-import { appendCapture, captureRest, captureTags, convertCapture, createTitled, fillNote, typedValue, type Undo } from "./inbox-finish.ts";
+import { appendCapture, captureText, captureTags, convertCapture, createTitled, fillNote, typedValue, type Undo } from "./inbox-finish.ts";
+import { recognise, saidOf } from "./inbox-recognise.ts";
+import { hasVariables } from "./template-variables.ts";
 import type { InboxActions } from "./inbox-actions.ts";
 import { inboxOrder, objectFileTitle, wikilink, type InboxItem } from "./object-shell-model.ts";
+import { propertyLabel } from "./object-props.ts";
 import { captureExcerpt, shownTitle, type InboxNote } from "./inbox-model.ts";
 import { objectErrorMessage } from "./objects-model.ts";
 import { InboxDays, InboxRow } from "./inbox-parts";
@@ -61,7 +64,10 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
   const [folder, setFolder] = useState("");
   const [template, setTemplate] = useState("");
   const [folders, setFolders] = useState<string[]>([]);
-  const [rest, setRest] = useState("");
+  const [source, setSource] = useState<string | null>(null);
+  /** What the window read from the capture; null until it did, or when somebody typed first. */
+  const [read, setRead] = useState<Record<string, string> | null>(null);
+  const touched = useRef(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const templates = useTemplates(host);
@@ -80,9 +86,32 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
   useEffect(() => {
     let live = true;
     foldersOfVault(host).then((all) => { if (live) setFolders(all.filter((path) => !path.startsWith("."))); }, () => {});
-    host.readNote(note.path).then(({ source }) => { if (live) setRest(captureRest(source, note.title)); }, () => {});
+    host.readNote(note.path).then(async ({ source }) => {
+      const tags = captureTags((await host.properties(source)).properties ?? [], null);
+      if (!live) return;
+      setSource(source);
+      if (!types || touched.current) return;
+      const found = recognise(captureText(source, note.title, ""), usable, { made: note.created || null, title: note.title, tags });
+      if (!found.type) return;
+      setTypeName(found.type);
+      setName(found.title);
+      setValues(found.properties);
+      setRead(found.properties);
+    }).catch(() => {});
     return () => { live = false; };
   }, [host, note.path, note.title]);
+
+  const rest = source === null ? "" : captureText(source, note.title, name);
+  /** Another type: its own properties, filled with what the text says of them. What somebody typed stays. */
+  function choose(next: ObjectType) {
+    touched.current = true;
+    setTypeName(next.name);
+    if (source === null) return;
+    const said = saidOf(captureText(source, note.title, ""), next, note.created || null);
+    const typed = Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== (read?.[key] ?? "")));
+    setValues({ ...said, ...typed });
+    setRead(said);
+  }
 
   async function make() {
     if (busy || !name.trim() || (types && !type)) return;
@@ -92,12 +121,14 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
       await actions.run(note.path, () => withDrawingSaved(note.path, async () => {
         const capture = await host.readNote(note.path);
         const tags = captureTags((await host.properties(capture.source)).properties ?? [], rules);
-        const body = captureRest(capture.source, note.title);
         const title = name.trim();
+        const body = captureText(capture.source, note.title, title);
         const made = await convertCapture(host, note.path, capture.source, async () => {
           if (type) {
             const properties = Object.fromEntries(type.properties.flatMap(({ key, auto }) => (!auto && values[key]?.trim() ? [[key, values[key].trim()]] : [])));
             const { path, set } = await createTitled(note.path, title, (name) => host.createObject!({ type: type.name, title: name, properties }));
+            // A day nobody named is not today's: the type fills in the day only for what is new.
+            for (const { key, auto, default: usual } of type.properties) if (!auto && !values[key]?.trim() && typeof usual === "string" && hasVariables(usual)) set[key] = null;
             return fillNote(host, path, { body, set, tags });
           }
           const { path, set } = await createTitled(note.path, title, (name) => host.createNote!({ title: name, folder, templatePath: template || undefined }));
@@ -119,7 +150,7 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
   return <Window label={label} busy={busy} onClose={onClose} onSubmit={() => void make()}>
     <header>
       <textarea className="task-form-title" autoFocus rows={1} required aria-label={t("inbox.makeName", "Name")} value={name} disabled={busy}
-        onChange={(event) => setName(event.currentTarget.value.replace(/\n/g, " "))}
+        onChange={(event) => { touched.current = true; setName(event.currentTarget.value.replace(/\n/g, " ")); }}
         onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void make(); } }} />
       <button type="button" className="icobtn" aria-label={t("common.close", "Close")} disabled={busy} onClick={onClose}><Icon name="x" /></button>
     </header>
@@ -127,12 +158,13 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
       <legend>{t("inbox.makeType", "Type")}</legend>
       <div className="inbox-types" role="radiogroup" aria-label={t("inbox.makeType", "Type")}>
         {usable.map((one) => <button key={one.name} type="button" role="radio" aria-checked={one.name === typeName} aria-pressed={one.name === typeName}
-          onClick={() => setTypeName(one.name)}><Icon name={iconFor(one.icon)} color={typeColor(one)} />{one.name}</button>)}
+          onClick={() => choose(one)}><Icon name={iconFor(one.icon)} color={typeColor(one)} />{one.name}</button>)}
       </div>
     </fieldset>}
+    {read && Object.keys(read).length > 0 && <p className="instruction" role="status" data-inbox-read>{t("inbox.readFrom", "Filled in from the text of the capture. Check it before you make it.")}</p>}
     {type && type.properties.some(({ auto }) => !auto) && <div className="task-form-grid">
       {type.properties.filter(({ auto }) => !auto).map((property) => <PropertyField key={`${type.name} ${property.key}`} property={property} busy={busy}
-        value={values[property.key] ?? ""} onChange={(value) => setValues((all) => ({ ...all, [property.key]: value }))}
+        value={values[property.key] ?? ""} onChange={(value) => { touched.current = true; setValues((all) => ({ ...all, [property.key]: value })); }}
         used={used.type === type.name ? used.values[property.key] : undefined} host={host} target={types?.find(({ name: other }) => other === property.target)} />)}
     </div>}
     {!types && <>
@@ -181,19 +213,19 @@ export function listCompletions(typed: string, used: readonly string[]): string[
 }
 
 /** One property of the new object, asked for in its own kind. */
-function PropertyField({ property: { key, kind, choices, stars }, value, busy, host, target, used = [], onChange }: {
+function PropertyField({ property: { key, kind, choices, stars, default: usual }, value, busy, host, target, used = [], onChange }: {
   property: ObjectProperty; value: string; busy: boolean; host: NoteHost; target?: ObjectType; onChange: (value: string) => void;
   /** Values other objects have here. */
   used?: readonly string[];
 }) {
   const id = useId();
   const links = usePaths(host, kind === "link" ? { endings: [".md"], outside: "Templates", folder: target?.folder } : null, value.replace(/^\[\[|\]\]$/g, "")).paths ?? [];
-  if (kind === "checkbox") return <div className="task-form-field"><span>{key}</span>
+  if (kind === "checkbox") return <div className="task-form-field"><span>{propertyLabel(key)}</span>
     <div className="inbox-toggle"><Toggle label={key} on={value === "true"} onChange={(on) => onChange(String(on))} /></div></div>;
-  return <label className="task-form-field"><span>{key}</span>
+  return <label className="task-form-field"><span>{propertyLabel(key)}</span>
     {choices?.length && kind === "text" ? <select value={value} disabled={busy} onChange={(event) => onChange(event.currentTarget.value)}>
-      <option value="">{t("inbox.empty", "Empty")}</option>{choices.map((choice) => <option key={choice}>{choice}</option>)}</select>
-    : kind === "link" ? <><input list={id} disabled={busy} defaultValue={value.replace(/^\[\[|\]\]$/g, "")} placeholder={t("inbox.pickNote", "Pick a note")}
+      <option value="">{typeof usual === "string" && usual && !hasVariables(usual) ? t("inbox.usual", "{value} (usual)", { value: usual }) : t("inbox.empty", "Empty")}</option>{choices.map((choice) => <option key={choice}>{choice}</option>)}</select>
+    : kind === "link" ? <><input list={id} disabled={busy} key={value === "" || document.activeElement?.id !== `${id}-link` ? value : "typing"} id={`${id}-link`} defaultValue={value.replace(/^\[\[|\]\]$/g, "")} placeholder={t("inbox.pickNote", "Pick a note")}
       onChange={(event) => { const typed = event.currentTarget.value.trim(); onChange(!typed || typed.startsWith("[[") ? typed : wikilink(typed)); }} />
       <datalist id={id}>{links.map((path) => <option key={path} value={path.replace(/\.md$/i, "")} />)}</datalist></>
     : kind === "text" || kind === "list" ? <><input list={id} type="text" disabled={busy} value={value}

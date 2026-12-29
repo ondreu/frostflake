@@ -113,13 +113,13 @@ async function run(kind, browser) {
 
   // Desktop, light theme: all types create at once, once each.
   for (const [name, folder] of [["Person", "People"], ["Book", "Books"], ["Meeting", "Meetings"]]) {
-    await checkType(page, name, folder, `${folder}/New ${name}.md`);
+    await checkType(page, name, folder, `${folder}/Untitled ${name.toLowerCase()}.md`);
   }
   await page.screenshot({ path: join(shots, `${kind}-desktop-light.png`), animations: "disabled" });
 
   // A second pick gets a unique title instead of a duplicate-name refusal.
-  await openType(page, "Person", "People/New Person 2.md");
-  assert.match(await storedText(page, "People/New Person 2.md"), /# New Person 2\n/);
+  await openType(page, "Person", "People/Untitled person 2.md");
+  assert.match(await storedText(page, "People/Untitled person 2.md"), /# Untitled person 2\n/);
 
   // Dark theme: the same direct path renders with no form. Wait for the old
   // page's settings-save effect before writing storage: a write during mount
@@ -131,7 +131,7 @@ async function run(kind, browser) {
   await page.waitForFunction(() => window.pkmSpike);
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark", null, { timeout: 15_000 });
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dark");
-  await checkType(page, "Book", "Books", "Books/New Book 2.md");
+  await checkType(page, "Book", "Books", "Books/Untitled book 2.md");
   await page.screenshot({ path: join(shots, `${kind}-desktop-dark.png`), animations: "disabled" });
 
   // The phone FAB uses the same direct path; the title is selected there too.
@@ -146,9 +146,9 @@ async function run(kind, browser) {
   const menu = await openCreate(page);
   // The types load a moment after the shell.
   await menu.getByRole("menuitem", { name: "Meeting", exact: true }).click({ timeout: 15_000 });
-  await page.locator('.note-header[data-path="Meetings/New Meeting 2.md"]').waitFor({ state: "attached", timeout: 15_000 });
+  await page.locator('.note-header[data-path="Meetings/Untitled meeting 2.md"]').waitFor({ state: "attached", timeout: 15_000 });
   assert.equal(await page.getByRole("dialog", { name: "New object" }).count(), 0, "the phone path has no form either");
-  await page.waitForFunction(() => window.getSelection()?.toString() === "New Meeting 2", null, { timeout: 15_000 });
+  await page.waitForFunction(() => window.getSelection()?.toString() === "Untitled meeting 2", null, { timeout: 15_000 });
   await page.screenshot({ path: join(shots, `${kind}-phone-light.png`), animations: "disabled" });
 
   // Nothing but the created notes changed: the seeded notes and templates are

@@ -34,7 +34,7 @@ test("captures are named by the clock and never share a file", async () => {
 });
 
 test("a finished capture is called what its title says, links follow, and one Undo gives every byte back", async () => {
-  const vault = await realVault({ "Notes/Second thought.md": "Taken.\n" });
+  const vault = await realVault({ "Inbox/Second thought.md": "Taken.\n" });
   const { path } = await vault.host.captureNote!({ title: "Second thought", body: "Body", source: "app" });
   const stem = path.slice(6, -3);
   await vault.store.writeIf("Plan.md", new TextEncoder().encode(`---\nupdated: 2020-01-01\n---\r\nSee [[${stem}]] and [[Inbox/${stem}|this]].\r\n`), null);
@@ -44,7 +44,7 @@ test("a finished capture is called what its title says, links follow, and one Un
   assert.match(await vault.text(made.path), /^processed: true$/m);
   assert.match(await vault.text(made.path), /^title: Second thought$/m);
   assert.match(await vault.text("Plan.md"), /See \[\[Second thought 2\]\] and \[\[Inbox\/Second thought 2\|this\]\]\./);
-  assert.equal(await vault.text("Notes/Second thought.md"), "Taken.\n");
+  assert.equal(await vault.text("Inbox/Second thought.md"), "Taken.\n");
   await made.undo();
   assert.deepEqual(await all(vault), before);
 });
@@ -87,4 +87,19 @@ test("a note made of a capture takes its links over, and Undo gives them back", 
   assert.deepEqual((await vault.host.listTrash!()).map(({ title }) => title), ["Idea"]);
   await made.undo();
   assert.deepEqual(await all(vault), before);
+});
+
+test("a finished capture keeps its title as its name when only another folder has it, and each link keeps its note", async () => {
+  const vault = await realVault({ "Notes/Second thought.md": "Taken.\n", "Old.md": "See [[Second thought]].\n" });
+  const { path } = await vault.host.captureNote!({ title: "Second thought", body: "Body", source: "app" });
+  await vault.store.writeIf("Plan.md", new TextEncoder().encode(`See [[${path.slice(6, -3)}]].\n`), null);
+  const before = await all(vault);
+  const made = await finishCapture(vault.host, path, DONE);
+  assert.equal(made.path, "Inbox/Second thought.md");
+  const leads = async (note: string) => (await vault.host.resolveLink(note, /\[\[([^\]|]+)/.exec(await vault.text(note))![1]))?.path;
+  assert.deepEqual(await leads("Plan.md"), "Inbox/Second thought.md");
+  assert.deepEqual(await leads("Old.md"), "Notes/Second thought.md", "a link that was there still means its note");
+  await made.undo();
+  assert.equal(await vault.text(path), before[path as never] ?? await vault.text(path));
+  assert.equal(await vault.text("Plan.md"), `See [[${path.slice(6, -3)}]].\n`);
 });
