@@ -853,18 +853,24 @@ fn a_file_that_took_the_place_of_a_move_does_not_keep_its_properties() {
 fn a_new_file_at_the_old_spelling_keeps_its_properties() {
     let to = "Plans/map.canvas";
     let new = "---\nstatus: New\n---\n";
-    let fixture = Fixture::new();
-    fixture.write("Home.md", "# Home\n");
-    let again = move_request(&fixture.vault(), "m", FILE, to);
-    crash(&fixture, "case", "move_renamed");
-    fixture.write(FILE, "{}");
-    fixture.write(COMPANION, new);
-    go(&fixture.vault(), &again);
-    assert_eq!(fixture.text(FILE).as_deref(), Some("{}"));
-    assert_eq!(fixture.text(COMPANION).as_deref(), Some(new));
-    assert_eq!(fixture.text(to).as_deref(), Some(CANVAS));
-    assert_eq!(
-        fixture.text("Plans/.map.canvas.properties.md").as_deref(),
-        Some(PROPS)
-    );
+    // The file that moved has properties, or none.
+    for own in [Some(PROPS), None] {
+        let fixture = Fixture::new();
+        fixture.write("Home.md", "# Home\n");
+        if own.is_none() {
+            fs::remove_file(fixture.root.path().join(COMPANION)).unwrap();
+        }
+        let again = move_request(&fixture.vault(), "m", FILE, to);
+        crash(&fixture, "case", "move_renamed");
+        fixture.write(FILE, "{}");
+        fixture.write(COMPANION, new);
+        go(&fixture.vault(), &again);
+        assert_eq!(fixture.text(FILE).as_deref(), Some("{}"));
+        assert_eq!(fixture.text(COMPANION).as_deref(), Some(new));
+        assert_eq!(fixture.text(to).as_deref(), Some(CANVAS));
+        assert_eq!(
+            fixture.text("Plans/.map.canvas.properties.md").as_deref(),
+            own
+        );
+    }
 }

@@ -70,7 +70,8 @@ impl Vault {
         };
         let _ = (|| -> Result<(), VaultError> {
             if self.is_one_file(&old, &new)? {
-                if self.is_spelled(&old)? {
+                // A file that came to the old spelling since keeps its own.
+                if self.is_spelled(&old)? && !self.is_spelled(from)? {
                     let (from, from_name) = self.open_parent(&old, false)?;
                     let (to, to_name) = self.open_parent(&new, false)?;
                     rename_no_replace(&from, from_name.as_ref(), &to, to_name.as_ref())?;
