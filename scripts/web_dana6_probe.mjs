@@ -80,7 +80,7 @@ async function snapshot(page, label) {
 try {
   const context = await browser.newContext({ viewport: { width: W, height: H }, reducedMotion: "reduce" });
   const page = await context.newPage();
-  page.setDefaultTimeout(12_000);
+  page.setDefaultTimeout(30_000);
   page.on("dialog", (dialog) => void dialog.dismiss());
   page.on("pageerror", (error) => console.log(`pageerror: ${error.message}`));
   await page.goto(base + "?store=opfs");

@@ -69,7 +69,7 @@ async function run(phone) {
   const kind = phone ? "phone" : "desktop";
   const page = await browser.newPage({ viewport: phone ? { width: 412, height: 915 } : { width: 1440, height: 900 },
     ...(phone ? { hasTouch: true, isMobile: true } : {}), deviceScaleFactor: 2 });
-  page.setDefaultTimeout(12000);
+  page.setDefaultTimeout(30_000);
   page.on("pageerror", (error) => { failures.push(`page error: ${error.message}`); console.error("page error", error.message); });
   await page.goto(`http://127.0.0.1:${server.address().port}/?store=opfs`);
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 60000 });

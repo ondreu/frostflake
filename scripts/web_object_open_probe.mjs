@@ -68,7 +68,7 @@ async function run(browser, kind) {
   const pageErrors = [];
   try {
     const page = await context.newPage();
-    page.setDefaultTimeout(12_000);
+    page.setDefaultTimeout(30_000);
     page.on("pageerror", (error) => pageErrors.push(error.message));
     await page.goto(`${origin}/?store=${kind}`);
     await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 30_000 });

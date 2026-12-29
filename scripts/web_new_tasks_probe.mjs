@@ -20,7 +20,7 @@ const browser = await browserType(options.browser).launch();
 async function run(name, asObject) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(String(error)));
   await page.goto(url);

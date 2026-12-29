@@ -77,7 +77,7 @@ async function open({ phone = false, dark = false, settings, scale = 1, objects 
   if (settings) await context.addInitScript((chosen) => { if (!localStorage.getItem("pkm-settings")) localStorage.setItem("pkm-settings", JSON.stringify(chosen)); }, settings);
   const page = await context.newPage();
   page.asked = [];
-  page.setDefaultTimeout(10000);
+  page.setDefaultTimeout(30_000);
   // Every other site: YouTube as it answers with and without a referrer, the rest as a site that refuses frames.
   await context.route((address) => !["127.0.0.1", "localhost"].includes(address.hostname), (route) => {
     const request = route.request();

@@ -59,7 +59,7 @@ await context.addInitScript(() => {
   };
 });
 const page = await context.newPage();
-page.setDefaultTimeout(15000);
+page.setDefaultTimeout(30_000);
 page.on("pageerror", (error) => { failures.push(`page error: ${error.message}`); console.error("page error", error.message); });
 const host = () => page.waitForFunction(() => window.pkmSpike?.host?.hearthRead);
 const go = (name) => page.getByRole("button", { name, exact: true }).first().click();

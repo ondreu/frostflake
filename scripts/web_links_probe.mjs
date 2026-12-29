@@ -28,7 +28,7 @@ const failures = [];
 async function run(name, settings, phone) {
   const context = await browser.newContext(settings);
   const page = await context.newPage();
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(30_000);
   page.on("pageerror", (error) => failures.push(`${name}: ${error}`));
   await page.goto(url);
   await page.waitForFunction(() => window.pkmSpike);

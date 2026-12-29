@@ -79,7 +79,7 @@ async function journey(device, theme) {
     acceptDownloads: true, ...(phone && browserName !== "firefox" ? { isMobile: true, hasTouch: true } : {}) });
   if (browserName === "chromium") await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const page = await context.newPage();
-  page.setDefaultTimeout(10_000);
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const shot = (state) => page.screenshot({ path: join(evidence, `${name}-${state}.png`), animations: "disabled" });

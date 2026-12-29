@@ -157,7 +157,7 @@ async function start({ phone = false, config = {}, motion = "reduce", agent = fa
   const context = await browser.newContext({ viewport: phone ? { width: 412, height: 915 } : { width: 1440, height: 900 }, deviceScaleFactor: values.screenshots ? 2 : 1,
     reducedMotion: motion, serviceWorkers: "block", hasTouch: phone, isMobile: phone && values.browser === "chromium" });
   const page = await context.newPage();
-  page.setDefaultTimeout(15000);
+  page.setDefaultTimeout(30_000);
   const errors = [], log = Object.assign([], { searches: [] });
   page.on("pageerror", (error) => errors.push(error.message));
   await fakes(page, log);

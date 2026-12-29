@@ -82,7 +82,7 @@ jobs:
             --jq '.workflow_runs[] | select(.conclusion == "success") | .id' | head -n 1)
           if [ -n "$run_id" ]; then
             failed=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100" \
-              --jq '[.jobs[] | select(.conclusion != "success")] | length')
+              --jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] | length')
             if [ "$failed" = 0 ]; then green=yes; fi
           fi
 

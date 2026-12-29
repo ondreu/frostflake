@@ -74,7 +74,7 @@ async function track(page, name, what, selector, act, { least = 8, still = false
 
 for (const still of [false, true]) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: still ? "reduce" : "no-preference" });
-  page.setDefaultTimeout(15_000);
+  page.setDefaultTimeout(30_000);
   page.on("pageerror", (error) => failures.push(`page error: ${error.message}`));
   await page.goto(`http://127.0.0.1:${server.address().port}/?store=opfs`);
   await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 60000 });

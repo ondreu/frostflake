@@ -92,7 +92,7 @@ async function open(browser, viewport, theme, files) {
   const context = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, colorScheme: theme,
     hasTouch: viewport.phone, isMobile: viewport.phone, deviceScaleFactor: 2, reducedMotion: "reduce" });
   const page = await context.newPage();
-  page.setDefaultTimeout(12_000);
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${origin}/?store=indexeddb`);

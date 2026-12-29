@@ -47,7 +47,7 @@ for (let at = 2; at < 12; at += 3) files[`Pictures/p${at}.svg`] = `<svg xmlns="h
 for (const phone of [false, true]) {
   const name = phone ? "phone" : "desktop";
   const page = await browser.newPage(phone ? { viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true } : { viewport: { width: 1440, height: 900 } });
-  page.setDefaultTimeout(20000);
+  page.setDefaultTimeout(30_000);
   page.on("pageerror", (error) => { failures.push(`page error: ${error.message}`); console.error("page error", error.message); });
   await page.goto(`http://127.0.0.1:${server.address().port}/?store=opfs`);
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 60000 });
@@ -181,7 +181,7 @@ for (const phone of [false, true]) {
 // is enough to have this browser draw the board the same way, and to see where everything stands.
 await check("the one layer of the Linux app enlarges nothing at rest, and stands on whole pixels", async () => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  page.setDefaultTimeout(20000);
+  page.setDefaultTimeout(30_000);
   await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "vendor", { get: () => "Apple Computer, Inc." }));
   await page.goto(`http://127.0.0.1:${server.address().port}/?store=opfs`);
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 60000 });

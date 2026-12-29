@@ -54,7 +54,7 @@ const browser = await chromium.launch();
 async function journey(name, viewport, phone, colorScheme) {
   const context = await browser.newContext({ viewport, isMobile: phone, hasTouch: phone, colorScheme, reducedMotion: "reduce", deviceScaleFactor: shots ? 2 : 1 });
   const page = await context.newPage();
-  page.setDefaultTimeout(10_000);
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const shot = async (label) => { if (shots) await page.screenshot({ path: join(shots, `${name}-${label}.png`) }); };

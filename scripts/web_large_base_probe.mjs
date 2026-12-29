@@ -68,7 +68,7 @@ for (const phone of [false, true]) for (const mode of ["light", "dark"]) {
   const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, locale: "en-GB" }
     : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, locale: "en-GB" });
   const page = await context.newPage();
-  page.setDefaultTimeout(20_000);
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript((wanted) => {

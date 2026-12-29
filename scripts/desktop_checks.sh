@@ -18,6 +18,7 @@
 # by scripts/update_test_builds.sh, in the folder PKM_UPDATE_BUILDS.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/probes.sh
 
 part=all
 args=()
@@ -66,70 +67,70 @@ window_scripts() {
   local desktop=$1
   # The app serves a vault to an AI client by itself, without a window.
   step "MCP server inside the app"
-  python3 scripts/smoke_mcp.py env 'PKM_BATCH_STATE={state}' "$desktop" mcp '{vault}'
+  probe python3 scripts/smoke_mcp.py env 'PKM_BATCH_STATE={state}' "$desktop" mcp '{vault}'
   step "desktop window"
-  node scripts/desktop_window.mjs "$desktop" target/debug/pkm-mcp
-  node scripts/desktop_tags_search.mjs "$desktop"
+  strict node scripts/desktop_window.mjs "$desktop" target/debug/pkm-mcp
+  probe node scripts/desktop_tags_search.mjs "$desktop"
   step "desktop daily quick access"
-  node scripts/desktop_daily_open.mjs "$desktop"
-  node scripts/desktop_folder_operations.mjs "$desktop"
+  probe node scripts/desktop_daily_open.mjs "$desktop"
+  strict node scripts/desktop_folder_operations.mjs "$desktop"
   # V9R-08: WM refuses borderless mode; the window still starts with native
   # chrome and a note can be created and saved (test-only debug switch).
-  node scripts/desktop_native_chrome.mjs "$desktop"
+  probe node scripts/desktop_native_chrome.mjs "$desktop"
   step "desktop settings about"
-  node scripts/desktop_settings_about.mjs "$desktop"
+  probe node scripts/desktop_settings_about.mjs "$desktop"
 }
 
 rest1_scripts() {
   local desktop=$1
   step "desktop safety backup"
-  node scripts/desktop_safety_backup.mjs "$desktop"
+  strict node scripts/desktop_safety_backup.mjs "$desktop"
   step "desktop attachments"
-  node scripts/desktop_attachments.mjs "$desktop"
+  probe node scripts/desktop_attachments.mjs "$desktop"
   step "desktop sound and video over 2 GB"
-  node scripts/desktop_media.mjs "$desktop"
+  probe node scripts/desktop_media.mjs "$desktop"
   step "desktop embeds"
-  node scripts/desktop_embeds.mjs "$desktop"
+  probe node scripts/desktop_embeds.mjs "$desktop"
   step "desktop canvas with web pages and videos: sharp, in place, no lag"
-  node scripts/desktop_canvas_live.mjs "$desktop"
+  probe node scripts/desktop_canvas_live.mjs "$desktop"
   step "desktop csv conversion"
-  node scripts/desktop_csv_convert.mjs "$desktop"
+  probe node scripts/desktop_csv_convert.mjs "$desktop"
   step "desktop PDF and vault export"
-  node scripts/desktop_export.mjs "$desktop"
+  strict node scripts/desktop_export.mjs "$desktop"
   step "desktop full-grid parity"
-  node scripts/desktop_grid_parity.mjs "$desktop"
+  probe node scripts/desktop_grid_parity.mjs "$desktop"
   step "desktop object notebook preview, apply and Undo"
-  node apps/desktop/src-tauri/tests/object-notebook.mjs "$desktop"
+  strict node apps/desktop/src-tauri/tests/object-notebook.mjs "$desktop"
   # Moved here from rest2: rest2 (sync + welcome) was the long pole on the
   # desktop critical path while rest1 had the shortest harness list.
   step "desktop create vault"
-  node scripts/desktop_create_vault.mjs "$desktop" EXTRA=1
+  probe node scripts/desktop_create_vault.mjs "$desktop" EXTRA=1
 }
 
 rest2_scripts() {
   local desktop=$1
   step "desktop sync"
-  node scripts/desktop_sync.mjs "$desktop" target/debug
+  strict node scripts/desktop_sync.mjs "$desktop" target/debug
   step "desktop welcome"
-  node scripts/desktop_welcome.mjs "$desktop"
+  probe node scripts/desktop_welcome.mjs "$desktop"
   step "desktop menus and start"
-  node scripts/desktop_menus.mjs "$desktop"
+  probe node scripts/desktop_menus.mjs "$desktop"
   step "desktop panic log"
-  node scripts/desktop_panic_log.mjs "$desktop"
+  probe node scripts/desktop_panic_log.mjs "$desktop"
 }
 
 rest3_scripts() {
   local desktop=$1
   step "desktop mesh"
-  node scripts/desktop_mesh.mjs "$desktop" target/debug
+  strict node scripts/desktop_mesh.mjs "$desktop" target/debug
   step "desktop mesh setup"
-  node scripts/desktop_mesh_setup.mjs "$desktop" target/debug
+  probe node scripts/desktop_mesh_setup.mjs "$desktop" target/debug
   step "desktop mesh, two app instances"
-  node scripts/desktop_mesh_two_apps.mjs "$desktop" target/debug/examples/local_relay target/debug/pkm-sync-server
+  probe node scripts/desktop_mesh_two_apps.mjs "$desktop" target/debug/examples/local_relay target/debug/pkm-sync-server
   step "desktop live typing, two app instances"
-  node scripts/desktop_live_typing.mjs "$desktop" target/debug
+  strict node scripts/desktop_live_typing.mjs "$desktop" target/debug
   step "desktop server setup"
-  node scripts/desktop_server_setup.mjs "$desktop" target/debug
+  probe node scripts/desktop_server_setup.mjs "$desktop" target/debug
 }
 
 # The desktop app and the web app as two devices of one user. Needs a built
@@ -137,7 +138,7 @@ rest3_scripts() {
 devices_scripts() {
   local desktop=$1
   step "own devices, desktop and web"
-  node scripts/own_devices.mjs "$desktop" target/debug/examples/local_relay
+  probe node scripts/own_devices.mjs "$desktop" target/debug/examples/local_relay
 }
 
 # Each entry point starts one display/driver, then runs its scripts in order.
@@ -208,6 +209,7 @@ case "$part" in
   *) printf 'unknown --ci-part: %s\n' "$part" >&2; exit 2 ;;
 esac
 
+probes_done
 if [[ "$part" == all || "$part" == rest || "$part" == rest1 || "$part" == rest2 || "$part" == rest3 || "$part" == devices ]]; then
   printf '\nDesktop checks passed.\n'
 fi

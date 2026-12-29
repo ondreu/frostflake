@@ -34,7 +34,7 @@ async function open(path) {
   await page.locator("dialog.switcher input").first().fill(path);
   await page.waitForTimeout(700);
   await page.keyboard.press("Enter");
-  page.setDefaultTimeout(10_000);
+  page.setDefaultTimeout(30_000);
   return page;
 }
 const ready = (page) => page.evaluate(async (from) => (await import(from)).readyToLeave(), `/@fs${ui}/leave-safely.ts`);

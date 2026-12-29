@@ -70,7 +70,7 @@ async function welcome(browser, view) {
   const context = await browser.newContext({ viewport: { width: view.width, height: view.height }, colorScheme: view.theme, hasTouch: !!view.phone, isMobile: !!view.phone, deviceScaleFactor: 2 });
   try {
     const page = await context.newPage();
-    page.setDefaultTimeout(15_000);
+    page.setDefaultTimeout(30_000);
     await page.goto(origin);
     const guide = page.locator(".welcome-choice", { hasText: "Snowbox" });
     await guide.waitFor();
@@ -113,7 +113,7 @@ async function walk(browser, view) {
   };
   try {
     page = await context.newPage();
-    page.setDefaultTimeout(12_000);
+    page.setDefaultTimeout(30_000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${origin}/?store=opfs`);

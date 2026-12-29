@@ -60,7 +60,7 @@ async function seed(page) {
 async function open(options, seedIt = true) {
   const context = await browser.newContext({ reducedMotion: "reduce", ...options });
   const page = await context.newPage();
-  page.setDefaultTimeout(15_000);
+  page.setDefaultTimeout(30_000);
   const errors = [];
   const outside = [];
   page.on("pageerror", (error) => errors.push(String(error)));

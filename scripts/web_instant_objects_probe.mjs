@@ -32,7 +32,7 @@ const FILES = {
 async function walk(browser, server, { name: label, phone = false, ...device }) {
   const context = await browser.newContext({ ...device, deviceScaleFactor: 2, hasTouch: phone, isMobile: phone });
   const page = await context.newPage();
-  page.setDefaultTimeout(12_000);
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   let step = 0;

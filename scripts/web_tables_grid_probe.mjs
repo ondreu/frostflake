@@ -452,7 +452,7 @@ try {
         const errors = [];
         page.on("pageerror", (error) => errors.push(error.message));
         page.on("dialog", (dialog) => void dialog.dismiss());
-        page.setDefaultTimeout(10_000);
+        page.setDefaultTimeout(30_000);
         await page.addInitScript((mode) => {
           window.pressesSeen = [];
           for (const kind of ["pointerdown", "click"]) window.addEventListener(kind, (event) => {

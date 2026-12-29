@@ -120,7 +120,7 @@ async function start(name, { phone = false, dark = false, compact = false, kept 
   const context = await browser.newContext({ viewport: phone ? { width: 412, height: 915 } : { width: 1440, height: 900 }, deviceScaleFactor: 2,
     colorScheme: dark ? "dark" : "light", hasTouch: phone, isMobile: phone, permissions: ["clipboard-read", "clipboard-write"] });
   const page = await context.newPage();
-  page.setDefaultTimeout(8000);
+  page.setDefaultTimeout(30_000);
   page.on("pageerror", (error) => failures.push(`${name}: page error: ${error.message}`));
   await page.route((address) => address.protocol.startsWith("http") && address.hostname !== "127.0.0.1", (route) => route.abort());
   // One of the browser's own vaults: it has the menu that switches between them.

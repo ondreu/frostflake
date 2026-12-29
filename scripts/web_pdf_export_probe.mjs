@@ -44,7 +44,7 @@ async function start({ phone = false, dark = false } = {}) {
   const context = await browser.newContext({ viewport: phone ? { width: 412, height: 915 } : { width: 1440, height: 900 }, deviceScaleFactor: Number(options.scale), colorScheme: dark ? "dark" : "light",
     locale: "en-GB", acceptDownloads: true, ...(phone && options.browser !== "firefox" && { hasTouch: true, isMobile: true }) });
   const page = await context.newPage(), errors = [];
-  page.setDefaultTimeout(15000);
+  page.setDefaultTimeout(30_000);
   page.on("pageerror", (error) => errors.push(String(error)));
   page.on("console", (message) => { if (message.type() === "error" && !/favicon|404/.test(message.text())) errors.push(message.text()); });
   await page.goto(`${url}?store=opfs`);

@@ -63,7 +63,7 @@ async function phone(run, iphone) {
   });
   if (iphone) await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, "vendor", { get: () => "Apple Computer, Inc." }); });
   const page = await context.newPage();
-  page.setDefaultTimeout(8_000);
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {

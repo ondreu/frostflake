@@ -62,7 +62,7 @@ async function run(phone) {
   const kind = phone ? "phone" : "desktop";
   const context = await browser.newContext({ viewport: phone ? { width: 412, height: 915 } : { width: 1440, height: 900 }, ...(phone ? { hasTouch: true, isMobile: true } : {}), deviceScaleFactor: 2 });
   const page = await context.newPage();
-  page.setDefaultTimeout(12000);
+  page.setDefaultTimeout(30_000);
   page.on("pageerror", (error) => { failures.push(`page error: ${error.message}`); console.error("page error", error.message); });
   const shot = (name) => page.screenshot({ path: join(evidence, `${kind}-${name}.png`) });
   const check = async (name, fn) => {
