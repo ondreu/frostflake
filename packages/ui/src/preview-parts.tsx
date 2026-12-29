@@ -30,7 +30,7 @@ import { PopMenu, pointBox, type MenuPoint, type PopItem } from "./pop-menu";
 import { cardOf, pageOf } from "./embed-edit";
 import { linkShapes } from "./menu-targets";
 import { plainSnippet } from "./display-copy";
-import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./attachment-paths";
+import { addressesIn, hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource, noteLinkTarget } from "./attachment-paths";
 import { baseViews } from "./base-rows.ts";
 import type { FileKind, NoteHost, PropertyEdit, Snapshot, TableEdit, Unit } from "./host";
 import { csvFromTableFence, noteEol } from "./csv-fence";
@@ -802,6 +802,22 @@ export function cellInline(nodes: Inline[]): Inline[] {
 
 /** Inline nodes as React elements (today's renderInline). */
 /** Text with its HTML tags and entities read: words dressed as the tags say, never the tags. */
+/** Words with the web addresses among them as links; inside a link there are none. */
+function AddressText({ text, ctx }: { text: string; ctx: PartsContext }): ReactNode {
+  const found = addressesIn(text);
+  if (!found.length) return <ReadableText text={text} />;
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const { from, to, href } of found) {
+    const web = webHref(href);
+    if (!web) continue;
+    parts.push(<ReadableText key={at} text={text.slice(at, from)} />,
+      <a key={from} href={web} target="_blank" rel="noreferrer noopener" onClick={(event) => { event.preventDefault(); void ctx.host.openUrl(web); }}>{href}</a>);
+    at = to;
+  }
+  return <>{parts}<ReadableText key="rest" text={text.slice(at)} /></>;
+}
+
 function ReadableText({ text }: { text: string }): ReactNode {
   const found = readings(text);
   if (!found.length) return text;
@@ -827,23 +843,27 @@ function ReadableText({ text }: { text: string }): ReactNode {
   return <>{stack[0].parts}</>;
 }
 
-export function InlineView({ nodes, ctx }: { nodes: Inline[]; ctx: PartsContext }): ReactNode {
+export function InlineView({ nodes, ctx, linked = false }: { nodes: Inline[]; ctx: PartsContext; /** These are the words of a link. */ linked?: boolean }): ReactNode {
   return nodes.map((node, index) => {
     switch (node.t) {
-      case "text": return <ReadableText key={index} text={node.text} />;
+      case "text": return linked ? <ReadableText key={index} text={node.text} /> : <AddressText key={index} text={node.text} ctx={ctx} />;
       case "code": return <code key={index}>{node.text}</code>;
-      case "strong": return <strong key={index}><InlineView nodes={node.children} ctx={ctx} /></strong>;
-      case "em": return <em key={index}><InlineView nodes={node.children} ctx={ctx} /></em>;
-      case "del": return <del key={index}><InlineView nodes={node.children} ctx={ctx} /></del>;
-      case "mark": return <mark key={index}><InlineView nodes={node.children} ctx={ctx} /></mark>;
+      case "strong": return <strong key={index}><InlineView nodes={node.children} ctx={ctx} linked={linked} /></strong>;
+      case "em": return <em key={index}><InlineView nodes={node.children} ctx={ctx} linked={linked} /></em>;
+      case "del": return <del key={index}><InlineView nodes={node.children} ctx={ctx} linked={linked} /></del>;
+      case "mark": return <mark key={index}><InlineView nodes={node.children} ctx={ctx} linked={linked} /></mark>;
       case "link": {
         const href = safeHref(node.href);
         const web = webHref(node.href);
+        const inside = href ? null : noteLinkTarget(ctx.notePath, node.href);
         return href
           ? <a key={index} href={href} target="_blank" rel="noreferrer noopener"
               onClick={web ? (event) => { event.preventDefault(); void ctx.host.openUrl(web); } : undefined}>
-              <InlineView nodes={node.children} ctx={ctx} /></a>
-          : <span key={index} className="link-local" title={node.href}><InlineView nodes={node.children} ctx={ctx} /></span>;
+              <InlineView nodes={node.children} ctx={ctx} linked /></a>
+          : inside ? <a key={index} className="link-note" role="link" tabIndex={0} data-menu-link={inside} title={node.href} onClick={() => void ctx.follow(inside)}
+              onKeyDown={(event) => { if (event.key === "Enter" && event.target === event.currentTarget) { event.preventDefault(); void ctx.follow(inside); } }}>
+              <InlineView nodes={node.children} ctx={ctx} linked /></a>
+          : <span key={index} className="link-local" title={node.href}><InlineView nodes={node.children} ctx={ctx} linked /></span>;
       }
       case "br":
       case "comment":

@@ -445,6 +445,7 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
 svg.icon.link-icon.link-icon { display: inline-block; width: .95em; height: .95em; margin-inline-end: .22em; vertical-align: -.12em; }
 .wikilink:focus-visible { border-radius: 3px; }
 .link-local { color: var(--accent-ink); }
+.link-note { color: var(--accent-ink); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--color-accent-ink) 35%, transparent); text-underline-offset: 3px; cursor: pointer; }
 .unit hr { border: none; border-top: 1px solid var(--line-2); margin: var(--space-4) 0; }
 ::selection { background: color-mix(in srgb, var(--accent) 26%, transparent); }
 /* Markdown tables: an 8px outer outline, hairline rules and one-line empty rows. */

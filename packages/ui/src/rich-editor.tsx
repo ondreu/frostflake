@@ -25,6 +25,7 @@ import { tagProperty } from "./note-tags.ts";
 import { createDrawing, drawingNameFor } from "./drawing-model";
 import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft, unansweredDraftKey } from "./draft-store";
 import { footnoteReads, hasFootnoteText, jumpToFootnote, nextFootnote, planFootnote } from "./footnotes";
+import { addressesIn, noteLinkTarget } from "./attachment-paths";
 import { dateLink, displayMarkers, findUnit, footnoteDefinitions, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
 import { addedBySave, undoPatches } from "./history";
 import { TaskActions, nextKeptText, sameTask, taskEnd, type TaskPlan, type TaskWriter, type Written } from "./task-actions";
@@ -176,6 +177,8 @@ type Env = {
   onDrawingInserted?: (path: string) => void;
   /** The document or the entries changed: redraw. */
   changed: () => void;
+  /** Opens what a link to a file of the vault leads to. */
+  follow: (target: string) => void;
 };
 
 const SAVE_AFTER_MS = 1000;
@@ -916,6 +919,12 @@ class NoteController {
             if (this.clickBelowLast(event)) return true;
             // #14: a web link opens outside the app; other schemes are refused.
             if (!(event.target instanceof Element)) return false;
+            const inside = event.target.closest<HTMLElement>(".link-note[data-menu-link]")?.dataset.menuLink;
+            if (inside) {
+              event.preventDefault();
+              this.env.follow(inside);
+              return true;
+            }
             const anchor = event.target.closest("a[href]");
             if (!anchor) return false;
             const href = webHref(anchor.getAttribute("href") ?? "");
@@ -1122,7 +1131,37 @@ class NoteController {
         })];
       },
     });
-    return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard, highlight, comments, blanks];
+    // A web address written out, and a Markdown link to a file of the vault, can be followed. Only their look changes, never the text.
+    const addresses = Extension.create({
+      name: "frostflakeAddresses",
+      addProseMirrorPlugins() {
+        let of: unknown = null, path = "", drawn = DecorationSet.empty;
+        return [new Plugin({
+          props: {
+            decorations: (state) => {
+              if (of === state.doc && path === (ctl.base?.path ?? "")) return drawn;
+              of = state.doc;
+              path = (ctl.base?.path ?? "");
+              const found: Decoration[] = [];
+              state.doc.descendants((node, pos) => {
+                if (!node.isText || node.marks.some((mark) => mark.type.name === "code")) return;
+                const link = node.marks.find((mark) => mark.type.name === "link");
+                const href = String(link?.attrs.href ?? "");
+                const inside = link && !safeHref(href) ? noteLinkTarget(path, href) : null;
+                if (inside) found.push(Decoration.inline(pos, pos + node.nodeSize, { class: "link-note", "data-menu-link": inside }));
+                if (link) return;
+                for (const each of addressesIn(node.text ?? "")) {
+                  const web = webHref(each.href);
+                  if (web) found.push(Decoration.inline(pos + each.from, pos + each.to, { nodeName: "a", href: web, target: "_blank", rel: "noreferrer noopener" }));
+                }
+              });
+              return drawn = DecorationSet.create(state.doc, found);
+            },
+          },
+        })];
+      },
+    });
+    return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard, highlight, comments, blanks, addresses];
   }
 
   /** Keys for whole blocks, typed Markdown, and a stop for any change that is not an inline edit in one block. */
@@ -5712,6 +5751,7 @@ export default function RichEditor(props: PreviewProps) {
       setMermaidVisual({ index, before: mermaidFenceIndex(base?.source ?? "", Infinity), pending: true });
     },
     onEditSource: (unit) => openBlockSource(unit),
+    follow: (target) => void follow(target),
     onCheckboxMenu: (at, mark, set) => setBoxMenu({ at, mark, set }),
     onDrawingInserted: (path) => openPath(path),
     createEmbedAsset: async (kind) => {
