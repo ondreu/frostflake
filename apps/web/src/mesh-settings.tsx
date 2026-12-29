@@ -3,6 +3,8 @@ import { DeviceMapView } from "../../../packages/ui/src/device-map.tsx";
 import { errorMessage } from "../../../packages/ui/src/host.ts";
 import { t } from "../../../packages/ui/src/i18n.ts";
 import { OutsideNetwork } from "../../../packages/ui/src/outside-network.tsx";
+import { mailboxWorks } from "../../../packages/ui/src/mailbox-view.ts";
+import { OwnServer } from "../../../packages/ui/src/own-server.tsx";
 import { AddDevice } from "../../../packages/ui/src/pairing.tsx";
 import { SetCard } from "../../../packages/ui/src/settings.tsx";
 import type { SyncSetupHost } from "../../../packages/ui/src/sync-setup.tsx";
@@ -34,7 +36,7 @@ export function MeshStatus({ vault }: { vault: MeshVault }) {
   </>;
   if (!status) return <p className="sync-summary" role="status">{t("sync.glance.starting", "Connecting…")}</p>;
   return <>
-    <SyncStatusCard glance={browserGlance(status.map, status.relay)} tooLarge={status.tooLarge} />
+    <SyncStatusCard glance={browserGlance(status.map, status.relay, status.mailbox)} tooLarge={status.tooLarge} />
     {status.refused.length > 0 && <p className="instruction">{t("sync.mesh.refused", "This browser cannot store files with these names, so they are only on your other devices: {names}", { names: status.refused.join(", ") })}</p>}
     {status.map.this_removed && <>
       <p className="instruction">{t("sync.mesh.removedHint", "To sync here again, turn off sync in this browser, then join from another device as before.")}</p>
@@ -56,7 +58,12 @@ export function MeshPage({ rules, setup, pause }: { rules: ReactNode; setup: Syn
     </SetCard>
     {!map.this_removed && (
       <SetCard title={t("sync.relayTitle", "Relay")}>
-        <OutsideNetwork browser host={mesh} refresh={status} />
+        <OutsideNetwork browser server={mailboxWorks(status.mailbox)} host={mesh} refresh={status} />
+      </SetCard>
+    )}
+    {!map.this_removed && (
+      <SetCard title={t("sync.mailbox.title", "Your own server")}>
+        <OwnServer host={mesh} refresh={status} />
       </SetCard>
     )}
     {rules}

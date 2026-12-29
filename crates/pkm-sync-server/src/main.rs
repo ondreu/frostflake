@@ -2,9 +2,13 @@
 //!
 //! Commands:
 //!   setup-code                      prints the one-time first-device code
+//!   mailbox-code                    prints a one-time code, good for an hour, with
+//!                                   which a notebook that syncs between devices
+//!                                   may use this server too
 //!   revoke-device DEVICE
 //!   serve ADDRESS [--allowed-host HOST]... [--allowed-origin ORIGIN]...
 //!                 [--trusted-proxy IP]...
+//!                 [--mailbox-limit-mb MB]
 //!                                   (also PKM_SYNC_ALLOWED_HOSTS and
 //!                                   PKM_SYNC_ALLOWED_ORIGINS, comma-separated);
 //!                                   an origin is a web app's scheme, host, and
@@ -12,7 +16,9 @@
 //!                                   a trusted proxy is the address of a reverse
 //!                                   proxy, such as Caddy on this machine, whose
 //!                                   X-Forwarded-For and X-Forwarded-Proto
-//!                                   headers are believed; other peers' are ignored
+//!                                   headers are believed; other peers' are ignored;
+//!                                   the limit is what one notebook's mailbox may
+//!                                   hold (also PKM_SYNC_MAILBOX_LIMIT_MB; 10240)
 //!
 //! STATE is a private directory (mode 0700 on Unix) on the server's disk.
 
@@ -31,8 +37,9 @@ use pkm_sync_server::{
 fn usage() -> ExitCode {
     eprintln!(
         "usage: pkm-sync-server STATE setup-code\n       \
+         pkm-sync-server STATE mailbox-code\n       \
          pkm-sync-server STATE revoke-device DEVICE\n       \
-         pkm-sync-server STATE serve ADDRESS [--allowed-host HOST]... [--allowed-origin ORIGIN]... [--trusted-proxy IP]..."
+         pkm-sync-server STATE serve ADDRESS [--allowed-host HOST]... [--allowed-origin ORIGIN]... [--trusted-proxy IP]... [--mailbox-limit-mb MB]"
     );
     ExitCode::from(2)
 }
@@ -95,6 +102,10 @@ async fn main() -> ExitCode {
             },
             Err(error) => Err(error),
         },
+        ("mailbox-code", []) => store
+            .mailbox()
+            .new_code(store.now())
+            .map(|code| println!("{code}")),
         ("revoke-device", [device]) => match device.parse::<DeviceId>() {
             Ok(device) => match store.revoke_device(device) {
                 Err(StoreError::NotFound) => {
@@ -122,6 +133,10 @@ async fn main() -> ExitCode {
             let mut hosts = list("PKM_SYNC_ALLOWED_HOSTS");
             let mut origins = list("PKM_SYNC_ALLOWED_ORIGINS");
             let mut proxies = Vec::new();
+            let mut limit = match std::env::var("PKM_SYNC_MAILBOX_LIMIT_MB") {
+                Ok(text) if !text.trim().is_empty() => Some(text),
+                _ => None,
+            };
             let mut options = options.iter();
             while let Some(option) = options.next() {
                 match (option.as_str(), options.next()) {
@@ -131,7 +146,14 @@ async fn main() -> ExitCode {
                         Ok(proxy) => proxies.push(proxy),
                         Err(_) => return usage(),
                     },
+                    ("--mailbox-limit-mb", Some(megabytes)) => limit = Some(megabytes.clone()),
                     _ => return usage(),
+                }
+            }
+            if let Some(limit) = limit {
+                match limit.trim().parse::<u32>() {
+                    Ok(megabytes) => store.mailbox().set_limit(u64::from(megabytes) << 20),
+                    Err(_) => return usage(),
                 }
             }
             if let Err(error) = store.ensure_setup_code() {

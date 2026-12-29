@@ -1,4 +1,5 @@
 import type { DeviceMap } from "../../../packages/ui/src/devices.ts";
+import type { MailboxView } from "../../../packages/ui/src/mailbox-view.ts";
 import type { RelayStanding } from "../../../packages/ui/src/pairing-copy.ts";
 import type { PairingStatus } from "../../../packages/ui/src/pairing.tsx";
 import type { StoreKind } from "./vaults.ts";
@@ -11,6 +12,8 @@ export type MeshStatus = {
   map: DeviceMap;
   /** Null when the group uses no relay. */
   relay: RelayStanding | null;
+  /** Null when the user's own server is not used beside it. */
+  mailbox: MailboxView | null;
   conflicts: number;
   problem: string | null;
   /** Files too large to sync, and those this browser cannot store. */
@@ -33,6 +36,8 @@ export type MeshCalls = {
   deviceVersion(device: string, path: string, revision: string): Uint8Array | null;
   removeDevices(fingerprints: string[]): void;
   setRelay(link: string): void;
+  setMailbox(address: string, code: string): void;
+  leaveMailbox(): void;
   /** Adding a device: with a code shown here, or the one that device shows. */
   addDevice(notebook: string): void;
   callDevice(notebook: string, code: string): void;

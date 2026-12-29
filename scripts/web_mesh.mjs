@@ -24,6 +24,10 @@
 //   ways      a vault that changes between its sync server and the devices
 //             and is turned off, in two tabs, without a network, and with
 //             both tabs gone in the middle (needs target/debug/pkm-sync-server)
+//   mailbox   two browsers that are never open together, through the user's
+//             own server beside sync between devices; the server emptied, then
+//             restored from an old backup, and turned off
+//             (needs target/debug/pkm-sync-server)
 //
 // Nothing that is secret may reach the page's console, its addresses, its
 // text or its plain storage.
@@ -31,7 +35,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { X509Certificate } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { connect, createServer as createTcp } from "node:net";
@@ -187,7 +191,7 @@ async function openBrowser(name, { camera, viewport, relay = own } = {}) {
 }
 
 /** What no picture shows. */
-const SECRET = [".pair-input", ".pairing-code", ".pair-qr", ".kit-words", "input[type=password]", "form[aria-label='Check the recovery kit'] input", "form[aria-label='Set up this server'] input"];
+const SECRET = [".pair-input", ".pairing-code", ".pair-qr", ".kit-words", "input[type=password]", "form[aria-label='Check the recovery kit'] input", "form[aria-label='Set up this server'] input", "form[aria-label='Also use my server'] input[placeholder^=XXXX]"];
 const shot = async (page, name) => {
   if (!options.shots) return;
   await mkdir(options.shots, { recursive: true });
@@ -197,6 +201,12 @@ const shot = async (page, name) => {
     await sleep(150);
     await page.screenshot({ path: join(options.shots, `${name}-${colorScheme}.png`), mask: SECRET.map((secret) => page.locator(secret)) });
   }
+};
+
+/** With the server's card in view. */
+const cardShot = async (page, name) => {
+  await page.locator(".own-server").scrollIntoViewIfNeeded();
+  await shot(page, name);
 };
 
 /** From the welcome screen: `start` gives the code, then both agree. */
@@ -948,6 +958,209 @@ const parts = {
     assert.equal(await native.read("Note.md"), null);
     await secretsOf(page, web);
     say(part, "a notebook whose last note is deleted stays empty, here and on the desk");
+  },
+
+  /** Two browsers of which only one is ever open, with the user's own server between them. */
+  async mailbox(part) {
+    const native = await desk(join(work, "desk-m"));
+    const [a, b] = await Promise.all([openBrowser("M1"), openBrowser("M2", { viewport: { width: 390, height: 844 } })]);
+    const joining = (which) => async (form) => {
+      const { code } = await native.shown(which);
+      await form.locator(".pair-input").fill(code);
+      await form.getByRole("button", { name: "Continue" }).click();
+      await form.getByLabel("Relay link").fill(link);
+      await form.getByRole("button", { name: "Continue" }).click();
+    };
+    let one = await a.tab();
+    await joinAs(one, "First browser", joining(""));
+    let other = await b.tab();
+    await joinAs(other, "Second browser", joining("2"));
+    await both("the first note", () => read(one, "Note.md"), () => read(other, "Note.md"), "from the desk\n", 60_000);
+    // The desk stays a member and is never on again; the relay goes too.
+    native.child.kill("SIGKILL");
+    const [oneAt, otherAt] = [one, other].map((page) => new URL(page.url()).search);
+    for (const { line } of [a, b]) line.cut();
+
+    let state = join(work, "mailbox");
+    await mkdir(state, { mode: 0o700 });
+    const program = join(resolve(positionals[0] ?? "target/debug"), "pkm-sync-server");
+    let server;
+    const serve = async (port) => {
+      server = spawn(program, [state, "serve", `127.0.0.1:${port}`, "--allowed-origin", origin], { stdio: ["ignore", "ignore", "pipe"] });
+      const child = server;
+      child.said = "";
+      child.stderr.on("data", (data) => { child.said += data; });
+      running.push(child);
+      return Number((await until("the server", () => child.said.match(/:(\d+)\n/)))[1]);
+    };
+    const halt = () => new Promise((done) => { server.once("exit", done); server.kill("SIGTERM"); });
+    const newCode = () => {
+      const code = execFileSync(program, [state, "mailbox-code"], { encoding: "utf8" }).trim();
+      secrets.add(code);
+      return code;
+    };
+    const port = await serve(0);
+    const address = `127.0.0.1:${port}`;
+    const standing = (page) => page.evaluate(() => window.pkmSpike.mesh?.current()?.mailbox ?? null);
+    /** Everything written until now is on the server: two whole visits from here. */
+    const left = async (page) => {
+      for (let visit = 0; visit < 2; visit++) {
+        const before = (await standing(page))?.last ?? 0;
+        await page.evaluate(() => window.pkmSpike.mesh.notifyWrite());
+        await until("a visit to the server", async () => { const now = await standing(page); return now?.state === "on" && now.last > before; }, 60_000);
+      }
+    };
+    const open = async (web, at) => { const page = await web.tab(at); await ready(page); return page; };
+    const line = (page) => page.locator(".own-server .relay-state p").textContent();
+    const use = async (page, where, code) => {
+      const again = page.getByRole("button", { name: "Connect again" });
+      await page.getByRole("button", { name: "Also use my server" }).or(again).first().click();
+      const form = page.getByRole("form", { name: "Also use my server" });
+      await form.getByLabel("Server address").fill(where);
+      await form.getByLabel("Code from the server").fill(code);
+      await form.getByRole("button", { name: "Connect", exact: true }).click();
+      return form;
+    };
+
+    await other.close();
+    await meshSettings(one);
+    await cardShot(one, "mailbox-off");
+    let form = await use(one, "http://127.0.0.1:1", "");
+    await form.getByRole("alert").getByText("No answer from there.").waitFor();
+    await form.getByLabel("Server address").fill(`http://${address}`);
+    await form.getByRole("button", { name: "Connect", exact: true }).click();
+    await form.getByRole("alert").getByText("The server does not know this device yet.").waitFor();
+    await form.getByLabel("Code from the server").fill("AAAA-AAAA-AAAA-AAAA");
+    await form.getByRole("button", { name: "Connect", exact: true }).click();
+    await form.getByRole("alert").getByText("This code is not right").waitFor();
+    await cardShot(one, "mailbox-wrong");
+    await form.getByLabel("Code from the server").fill(newCode());
+    await form.getByRole("button", { name: "Connect", exact: true }).click();
+    await until("the server to be on", async () => (await line(one)).startsWith(`On, through http://${address}. Last synced`), 60_000);
+    await cardShot(one, "mailbox-on");
+    assert.equal(await one.locator(".sync-state").textContent(), "Synced", "nobody waits for a device that is off");
+    await write(one, "Letter.md", "for the other browser\n");
+    await write(one, "Attachments/large.bin", "x".repeat(3 * 1024 * 1024));
+    await left(one);
+    await one.close();
+    say(part, "a browser put its changes on the server, and is gone");
+
+    // The other needs the address and no code.
+    other = await open(b, otherAt);
+    assert.equal(await read(other, "Letter.md"), null);
+    await settings(other);
+    await use(other, address.replace("127.0.0.1", "http://127.0.0.1"), "");
+    await until("the letter", async () => await read(other, "Letter.md") === "for the other browser\n" && await size(other, "Attachments/large.bin") === 3 * 1024 * 1024, 60_000);
+    await until("the server to be on", async () => (await line(other)).startsWith("On, through"), 60_000);
+    await cardShot(other, "mailbox-phone");
+    await write(other, "Answer.md", "from the second\n");
+    const letter = (page) => page.evaluate(async () => {
+      const { store } = window.pkmSpike;
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", await store.readBytes("Letter.md")));
+      await store.removeIf("Letter.md", [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join(""));
+    });
+    // An old backup, from before the letter is deleted.
+    await left(other);
+    await halt();
+    const backup = join(work, "mailbox-backup");
+    await cp(state, backup, { recursive: true });
+    await serve(port);
+    await letter(other);
+    await left(other);
+    await other.close();
+    one = await open(a, oneAt);
+    await until("the answer and the deletion", async () => await read(one, "Answer.md") === "from the second\n" && await read(one, "Letter.md") === null, 60_000);
+    await left(one);
+    say(part, "both ways, and a deletion, without ever being open together");
+
+    // What lies on the server tells no name and no text.
+    for (const entry of await readdir(state, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const bytes = await readFile(join(entry.parentPath, entry.name));
+      for (const known of ["Letter", "Answer", "from the second", "for the other browser", "First browser"]) assert.ok(!bytes.includes(known), `the server has ${known}`);
+    }
+
+    // Restored from the old backup: the letter stays deleted, and what is missing comes back.
+    await halt();
+    state = backup;
+    await serve(port);
+    await write(one, "Later.md", "after the restore\n");
+    await left(one);
+    assert.equal(await read(one, "Letter.md"), null, "an old backup brings nothing back");
+    await one.close();
+    other = await open(b, otherAt);
+    await until("what was written after the restore", async () => await read(other, "Later.md") === "after the restore\n", 60_000);
+    await left(other);
+    assert.equal(await read(other, "Letter.md"), null);
+    assert.equal(await read(other, "Answer.md"), "from the second\n");
+    say(part, "a server restored from an old backup brings no deleted note back");
+
+    // Emptied: said so, connected again with a new code, and filled by the devices.
+    await halt();
+    state = join(work, "mailbox-empty");
+    await mkdir(state, { mode: 0o700 });
+    await serve(port);
+    await settings(other);
+    await until("the loss to be told", async () => (await line(other)).includes("no longer knows this notebook"), 60_000);
+    await cardShot(other, "mailbox-gone");
+    form = await use(other, `http://${address}`, newCode());
+    await form.waitFor({ state: "detached", timeout: 60_000 });
+    await write(other, "Refilled.md", "after it was emptied\n");
+    await left(other);
+    await other.close();
+    one = await open(a, oneAt);
+    await until("the other to learn it", async () => ["gone", "on"].includes((await standing(one))?.state), 60_000);
+    if ((await standing(one)).state === "gone") {
+      await meshSettings(one);
+      form = await use(one, `http://${address}`, "");
+      await form.waitFor({ state: "detached", timeout: 60_000 });
+    }
+    await until("the note from the filled server", async () => await read(one, "Refilled.md") === "after it was emptied\n", 60_000);
+    assert.equal(await read(one, "Letter.md"), null);
+    assert.equal(await size(one, "Attachments/large.bin"), 3 * 1024 * 1024);
+    say(part, "an emptied server is filled again");
+
+    // Off again, and it stays off.
+    await meshSettings(one);
+    await one.getByRole("button", { name: "Turn off", exact: true }).click();
+    await one.getByRole("button", { name: "Also use my server" }).waitFor();
+    await one.reload();
+    await ready(one);
+    await until("the device to run", () => one.evaluate(() => Boolean(window.pkmSpike.mesh?.current())));
+    assert.equal(await standing(one), null);
+    assert.equal(await read(one, "Refilled.md"), "after it was emptied\n");
+    say(part, "turned off");
+    await secretsOf(one, a);
+
+    // The list of members is on its way when the lost desk is removed: the
+    // removal waits for it. The next list is without the desk, and without the
+    // other browser, which the desk had added.
+    await one.close();
+    other = await open(b, otherAt);
+    const lists = [];
+    let letGo;
+    const wait = new Promise((done) => { letGo = done; });
+    await b.context.route("**/v1/mailbox/*/keys", async (route) => {
+      if (route.request().method() !== "PUT") return route.continue();
+      lists.push(route.request().postDataJSON().devices.length);
+      if (lists.length === 1) await wait;
+      await route.continue();
+    });
+    await settings(other);
+    await other.getByRole("button", { name: "Turn off", exact: true }).click();
+    form = await use(other, `http://${address}`, newCode());
+    await form.waitFor({ state: "detached", timeout: 60_000 });
+    await until("the first list to go out", () => lists.length === 1, 60_000);
+    await other.getByRole("button", { name: "Remove Desk" }).click();
+    await other.getByRole("button", { name: "Remove device" }).click();
+    const deskIsIn = async () => await other.locator(".device-list li[data-status=removed]").count() === 0;
+    await sleep(2000);
+    assert.equal(await deskIsIn(), true, "a removal waits for a list on its way");
+    letGo();
+    await until("the removal", async () => !await deskIsIn());
+    await until("a list without the desk", () => lists.at(-1) === 1, 60_000);
+    assert.deepEqual(lists, [3, 1]);
+    say(part, "a removal and a list of members never cross");
   },
 
   /** No space for what arrives: nothing is emptied, here or there. */

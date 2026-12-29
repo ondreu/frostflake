@@ -1,11 +1,13 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  OUTLINER_PAGE, addDays, adoptedDailySettings, dailyDayState, dailyErrorMessage, dailySettings, dailySettingsKey, dayKicker, dayLabel, isDay,
-  mergeDailyPage, shouldOpenDailyNote, todayString, wordCount, type DetectedDailyConvention,
+  DAILY_LIST_PAGE, addDays, adoptedDailySettings, dailyDayState, dailyErrorMessage, dailySettings, dailySettingsKey, dayLabel, dayNear, listDays,
+  mergeDailyPage, reaches, shouldOpenDailyNote, todayString, wordCount, type DailyInfo, type DetectedDailyConvention,
 } from "./daily-model";
-import { errorMessage, type DailyNoteEntry, type DailySettings, type NoteHost, type Snapshot } from "./host";
+import type { DailyNoteEntry, DailySettings, NoteHost, Snapshot } from "./host";
+import { Timeline, type TimelineHandle } from "./daily-timeline.tsx";
 import { Icon } from "./icons";
 import { DateStrip } from "./date-strip.tsx";
+import { useIsMobile } from "./mobile";
 import { openTaskDialog } from "./task-dialog.tsx";
 import { Preview, type Anchor, type PreviewProps } from "./preview";
 import { Row, SetCard, Toggle, useSettings } from "./settings";
@@ -19,13 +21,12 @@ import { useVaultRules } from "./use-rules.ts";
 const DailyRules = lazy(() => import("./rules-settings").then((module) => ({ default: module.DailyRules })));
 
 // The Daily view: one note per day. The editor shows one day with the note's
-// normal editor (`Preview`); the outliner lists every daily note in one
-// column, newest on top, each day editable in place. The host opens (and, when
+// normal editor (`Preview`); the Timeline (daily-timeline.tsx) has every day in
+// one column, newest on top, each editable in place. The host opens (and, when
 // missing, creates from the template in one write through the core) the
 // day's note; this file never builds a path.
 
-/** What the context panel shows about the open day. */
-export type DailyInfo = { day: string; path: string; created: boolean; words: number; carried?: number };
+export type { DailyInfo };
 
 /** The local day, refreshed when the window gets focus again or a minute passes (midnight rolls over). */
 export function useToday(): string {
@@ -59,272 +60,167 @@ type Callbacks = {
   onCreated: () => void;
 };
 
-function Problem({ message }: { message: string }) {
+function Problem({ message, onRetry }: { message: string; onRetry?: () => void }) {
   const { open } = useSettings();
   return (
     <div className="daily-problem" role="alert">
       <p>{message}</p>
-      <button type="button" className="secondary" onClick={() => open("daily")}>Daily notes settings</button>
+      <div className="actions">
+        {onRetry && <button type="button" onClick={onRetry}>{t("common.tryAgain", "Try again")}</button>}
+        <button type="button" className="secondary" onClick={() => open("daily")}>{t("daily.openSettings", "Daily notes settings")}</button>
+      </div>
     </div>
   );
 }
 
+const same = (a: readonly DailyNoteEntry[] | null, b: readonly DailyNoteEntry[]) =>
+  !!a && a.length === b.length && a.every((entry, index) => entry.path === b[index].path && entry.date === b[index].date);
+
+/**
+ * Every daily note of the vault, newest first. The first pages show as they
+ * come; later, when the files change, the old list stands until the new one is
+ * whole. It is read again when the other view is chosen. Reading it creates nothing.
+ */
+function useDayList(host: NoteHost, settings: DailySettings, ready: boolean, scope: string, version: string) {
+  const [list, setList] = useState<{ scope: string; notes: DailyNoteEntry[]; whole: boolean } | null>(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const turn = useRef(0);
+  const latest = useRef({ settings, list });
+  latest.current = { settings, list };
+  useEffect(() => {
+    if (!ready || !host.listDailyNotes) return;
+    const mine = ++turn.current, live = () => turn.current === mine;
+    setError("");
+    const old = latest.current.list?.scope === scope && latest.current.list.whole;
+    const keep = (notes: DailyNoteEntry[], whole: boolean) => setList((now) => now?.scope === scope && now.whole === whole && same(now.notes, notes) ? now : { scope, notes, whole });
+    const read = () => listDays((cursor) => host.listDailyNotes!(cursor, DAILY_LIST_PAGE, latest.current.settings), () => !live(),
+      (notes, more) => { if (live() && (!old || !more)) keep(notes, !more); });
+    // A day made or deleted between two pages: the list is asked for again.
+    void read().catch((problem) => { if (!live()) return; return read().catch(() => { throw problem; }); })
+      .catch((problem) => { if (live()) setError(dailyErrorMessage(problem)); });
+    return () => { if (live()) turn.current += 1; };
+  }, [host, ready, scope, version, attempt]);
+  /** A note just made: it is there before the list is read again. */
+  const add = useCallback((entry: DailyNoteEntry) => {
+    turn.current += 1;
+    setList((now) => ({ scope, whole: now?.whole ?? false, notes: mergeDailyPage(now?.notes ?? [], [entry]) }));
+    setAttempt((count) => count + 1);
+  }, [scope]);
+  const retry = useCallback(() => setAttempt((count) => count + 1), []);
+  const now = list?.scope === scope ? list : null;
+  return { notes: now?.notes ?? null, whole: !!now?.whole, error, add, retry };
+}
+
+/** What a day's note says of itself beside its text: its properties, a cover, a picture. */
+export function DetailsToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  const label = open ? t("daily.hideDetails", "Hide details") : t("daily.showDetails", "Show details");
+  return <button type="button" className="icobtn day-details" aria-expanded={open} aria-label={label} title={label} onClick={onToggle}><Icon name="info" /></button>;
+}
+
+/** The day as the page's title: the date, and how near it is. */
+function DayTitle({ day, today, children }: { day: string; today: string; children?: React.ReactNode }) {
+  const near = dayNear(day, today);
+  return <>
+    <h1>{dayLabel(day)}</h1>
+    {near && <p className="crumbs daily-kicker">{near}</p>}
+    {children}
+  </>;
+}
+
 /** One day in the editor: opens its note, creating today's when missing; other missing days are offered, not minted. */
-function DayEditor({ host, canWrite, day, settings, today, onInfo, onStatus, onRecovery, openPath, onCreated, objects, version }: Callbacks & {
-  host: NoteHost; canWrite: boolean; day: string; settings: DailySettings; today: string;
+function DayEditor({ host, canWrite, day, paths, today, isNew, make, onInfo, onStatus, onRecovery, openPath, objects, version }: Omit<Callbacks, "onCreated"> & {
+  host: NoteHost; canWrite: boolean; day: string; today: string;
+  /** The day's notes; null until the list has come as far as this day. */
+  paths: string[] | null;
+  isNew: (path: string) => boolean;
+  /** Creates the day's note, or gives the one the vault's rules mean where there is one. */
+  make: (day: string) => Promise<string>;
   onInfo: (info: DailyInfo | null) => void;
   /** Counts changes of the vault's files. */
   version: number;
 }) {
   const [note, setNote] = useState<Snapshot | null>(null);
-  const [created, setCreated] = useState(false);
   const [error, setError] = useState("");
+  const [details, setDetails] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const root = useRef<HTMLElement>(null);
+  /** It had a note while it was open here: deleted since, it is not made again by itself. */
+  const [had, setHad] = useState(false);
+  const latest = useRef({ onInfo, make });
+  latest.current = { onInfo, make };
+  const path = paths === null ? undefined : paths[0] ?? null;
+  const several = (paths?.length ?? 0) > 1;
   // Browsing must not mint notes: only today is created on open. Another
   // day's note is created by the person's explicit choice below.
-  const [missing, setMissing] = useState<DailyInfo["day"] | null>(null);
-  const [offerLabel, setOfferLabel] = useState("");
-  const [creating, setCreating] = useState(false);
-  const key = dailySettingsKey(settings);
-  const latest = useRef({ onCreated, onInfo, onDay: undefined as ((day: string) => void) | undefined });
-  latest.current = { onCreated, onInfo, onDay: latest.current.onDay };
+  const state = dailyDayState(day, today, (paths ?? []).map((each) => ({ date: day, path: each })));
+  const makes = path === null && state.kind === "create-today" && canWrite && !had;
 
-  const open = useCallback(async (target: string, create: boolean) => {
-    const opened = await host.dailyNote!(target, settings);
-    const read = await host.readNote(opened.path);
-    return { opened, read };
-  }, [host, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Each day is read from its top, wherever the one before was left.
+  useLayoutEffect(() => { root.current?.closest(".doc-scroll, .phone-tab")?.scrollTo({ top: 0, behavior: "instant" }); }, []);
 
   useEffect(() => {
+    if (path === undefined) return;
     let live = true;
-    setNote(null);
-    setMissing(null);
+    if (path === null) {
+      setNote(null);
+      if (makes) latest.current.make(day).catch((problem) => live && setError(dailyErrorMessage(problem)));
+      return () => { live = false; };
+    }
+    setHad(true);
     setError("");
-    latest.current.onInfo(null);
     void (async () => {
-      try {
-        const state = dailyDayState(day, today, (await host.listDailyNotes!(undefined, 366, settings)).notes, settings);
-        if (!live) return;
-        if (state.kind === "missing") {
-          setMissing(day);
-          setOfferLabel(state.createLabel);
-          return;
-        }
-        const { opened, read } = await open(day, state.kind === "create-today");
-        if (!live) return;
-        setCreated(opened.created);
-        setNote(read);
-        if (opened.created) latest.current.onCreated();
-      } catch (problem) {
-        if (live) setError(dailyErrorMessage(problem));
-      }
-    })();
+      const read = await host.readNote(several ? await latest.current.make(day) : path);
+      if (live) setNote((now) => now?.path === read.path && now.revision === read.revision ? now : read);
+    })().catch((problem) => live && setError(dailyErrorMessage(problem)));
     return () => { live = false; };
-    // `settings` is compared by value through its key.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [host, day, key, today]);
+  }, [host, day, path, several, makes, version]);
 
+  const shown = note?.path, words = note ? wordCount(note.source) : 0, created = !!shown && isNew(shown);
   useEffect(() => {
-    if (note) latest.current.onInfo({ day, path: note.path, created, words: wordCount(note.source) });
-  }, [note, day, created]);
-
-  // Deleted while it is open: nobody is left typing into a note that is gone.
-  const path = note?.path;
-  useEffect(() => {
-    if (!path) return;
-    let live = true;
-    void host.listDailyNotes!(undefined, 366, settings).then(({ notes }) => {
-      if (!live || notes.some((entry) => entry.path === path)) return;
-      return host.readNote(path).then(() => {}, () => {
-        if (!live) return;
-        setNote(null);
-        latest.current.onInfo(null);
-        setOfferLabel("");
-        setMissing(day);
-      });
-    }, () => {});
-    return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [host, path, version, day]);
+    if (shown) latest.current.onInfo({ day, path: shown, created, words });
+    else latest.current.onInfo(path === null ? { day, path: null, created: false, words: 0 } : null);
+  }, [day, shown, words, created, path]);
 
   async function createThisDay() {
-    if (!missing || creating) return;
+    if (creating) return;
     setCreating(true);
     setError("");
-    try {
-      const { opened, read } = await open(missing, true);
-      setMissing(null);
-      setCreated(opened.created);
-      setNote(read);
-      if (opened.created) latest.current.onCreated();
-    } catch (problem) {
-      setError(dailyErrorMessage(problem));
-    } finally {
-      setCreating(false);
-    }
+    try { await make(day); } catch (problem) { setError(dailyErrorMessage(problem)); } finally { setCreating(false); }
   }
 
-  if (error) return <Problem message={error} />;
-  if (missing) {
+  if (note && path !== null) {
     return (
-      <div className="daily-problem" role="status">
-        <p>{t("daily.noNoteYet", "There is no note for {day} yet. Looking at a day never creates one.", { day: dayLabel(missing) })}</p>
-        <div className="actions">
-          <button type="button" disabled={creating || !canWrite} onClick={() => void createThisDay()}>
-            {creating ? t("daily.creating", "Creating…") : offerLabel || t("daily.createThisDay", "Create this day's note")}
-          </button>
-        </div>
-      </div>
+      <article className="daily-editor" data-date={day} data-path={note.path} ref={root}>
+        <header className="note-header" data-path={note.path}>
+          <DayTitle day={day} today={today}><DetailsToggle open={details} onToggle={() => setDetails(!details)} /></DayTitle>
+        </header>
+        {error && <p className="instruction" role="alert">{error}</p>}
+        <Preview key={note.path} host={host} note={note} canWrite={canWrite} objects={objects} day={day} dayPage={{ details }}
+          onNote={setNote} onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} />
+      </article>
     );
   }
-  if (!note) return <p className="instruction" role="status">Opening {dayLabel(day)}…</p>;
   return (
-    <article className="daily-editor" data-date={day} data-path={note.path}>
-      <header className="note-header" data-path={note.path}>
-        <p className="crumbs daily-kicker">{dayKicker(day, today)}</p>
-        <h1>{dayLabel(day)}</h1>
-      </header>
-      <Preview key={note.path} host={host} note={note} canWrite={canWrite} objects={objects} day={day}
-        onNote={setNote} onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} />
+    <article className="daily-missing" ref={root} aria-busy={path !== null && !error}>
+      <header className="note-header"><DayTitle day={day} today={today} /></header>
+      {error ? <Problem message={error} /> : path === null && !makes && (
+        <div className="daily-problem" role="status">
+          <p>{t("daily.noNote", "There is no note for this day yet. Looking at a day never creates one.")}</p>
+          {canWrite && <div className="actions">
+            <button type="button" disabled={creating} onClick={() => void createThisDay()}>
+              {creating ? t("daily.creating", "Creating…") : !had && state.kind === "missing" ? state.createLabel : t("daily.createThisDay", "Create this day's note")}
+            </button>
+          </div>}
+        </div>
+      )}
     </article>
   );
 }
 
-/** One day of the outliner: its date, and the note read when the section is drawn, editable in place. */
-function DaySection({ host, canWrite, entry, today, toolbar, onActive, onStatus, onRecovery, openPath, objects }: Omit<Callbacks, "onCreated"> & {
-  host: NoteHost; canWrite: boolean; entry: DailyNoteEntry; today: string;
-  /** The column's one toolbar; null while it serves another day. */
-  toolbar: HTMLElement | null;
-  onActive: (path: string) => void;
-}) {
-  const [note, setNote] = useState<Snapshot | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let live = true;
-    setNote(null);
-    setError("");
-    host.readNote(entry.path).then((read) => live && setNote(read), (problem) => live && setError(errorMessage(problem)));
-    return () => { live = false; };
-  }, [host, entry.path]);
-  return (
-    <section className="daily-day day-block" data-date={entry.date} data-path={entry.path} aria-label={dayLabel(entry.date)}
-      onFocus={() => onActive(entry.path)} onPointerDown={() => onActive(entry.path)}>
-      <header className="day-head">
-        <h2 className="day-date">{dayLabel(entry.date)}</h2>
-        <span className="day-meta">{dayKicker(entry.date, today)}</span>
-      </header>
-      {error && <p className="instruction" role="alert">{error}</p>}
-      {!note && !error && <p className="instruction">Loading…</p>}
-      {note && (
-        <Preview key={note.path} host={host} note={note} canWrite={canWrite} objects={objects} day={entry.date} toolbarTarget={toolbar}
-          onNote={setNote} onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} />
-      )}
-    </section>
-  );
-}
-
-/** Every daily note in one column, newest first; today's note is made first so it is on top. */
-function Outliner({ host, canWrite, settings, today, onStatus, onRecovery, openPath, onCreated, objects }: Callbacks & {
-  host: NoteHost; canWrite: boolean; settings: DailySettings; today: string;
-}) {
-  const [entries, setEntries] = useState<DailyNoteEntry[] | null>(null);
-  const [next, setNext] = useState<string | undefined>();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  const key = dailySettingsKey(settings);
-  const busy = useRef(false);
-  const latest = useRef({ onCreated, settings });
-  latest.current = { onCreated, settings };
-  const sentinel = useRef<HTMLDivElement>(null);
-  // One toolbar stands over the whole column and works for the day that is written in.
-  const [toolbar, setToolbar] = useState<HTMLElement | null>(null);
-  const [active, setActive] = useState<string | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    busy.current = false;
-    setEntries(null);
-    setNext(undefined);
-    setLoading(false);
-    setError("");
-    void (async () => {
-      try {
-        const opened = await host.dailyNote!(today, latest.current.settings);
-        if (opened.created) latest.current.onCreated();
-        const page = await host.listDailyNotes!(undefined, OUTLINER_PAGE, latest.current.settings);
-        if (!live) return;
-        setEntries(mergeDailyPage([], page.notes));
-        setNext(page.next);
-      } catch (problem) {
-        if (live) setError(dailyErrorMessage(problem));
-      }
-    })();
-    return () => { live = false; };
-  }, [host, key, today, attempt]);
-
-  const more = useCallback(async () => {
-    if (!next || busy.current) return;
-    busy.current = true;
-    setLoading(true);
-    try {
-      const page = await host.listDailyNotes!(next, OUTLINER_PAGE, latest.current.settings);
-      setEntries((current) => mergeDailyPage(current ?? [], page.notes));
-      setNext(page.next);
-    } catch (problem) {
-      setError(dailyErrorMessage(problem));
-    } finally {
-      busy.current = false;
-      setLoading(false);
-    }
-  }, [host, next]);
-
-  // Scrolling the end of the list into view loads the next page; a new
-  // observer reports the state at once, so a short page chains on.
-  const count = entries?.length ?? 0;
-  useEffect(() => {
-    const target = sentinel.current;
-    if (!target || !next || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver((seen) => {
-      if (seen.some((entry) => entry.isIntersecting)) void more();
-    }, { rootMargin: "160px" });
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [more, next, count]);
-
-  if (error && !entries) {
-    return (
-      <div className="daily-problem" role="alert">
-        <p>{error}</p>
-        <div className="actions">
-          <button type="button" className="secondary" onClick={() => setAttempt((value) => value + 1)}>Try again</button>
-        </div>
-      </div>
-    );
-  }
-  if (!entries) return <p className="instruction" role="status">Opening the daily notes…</p>;
-  const shownDay = entries.some((entry) => entry.path === active) ? active : entries[0]?.path;
-  return (
-    <div className="daily-outliner" aria-label="Daily notes">
-      <div className="daily-toolbar" ref={setToolbar} />
-      {entries.map((entry) => (
-        <DaySection key={entry.path} host={host} canWrite={canWrite} entry={entry} today={today}
-          toolbar={entry.path === shownDay ? toolbar : null} onActive={setActive}
-          onStatus={onStatus} onRecovery={onRecovery} openPath={openPath} objects={objects} />
-      ))}
-      {error && <p className="instruction" role="alert">{error}</p>}
-      {next && <div ref={sentinel} className="daily-sentinel" aria-hidden="true" />}
-      {next
-        ? <button type="button" className="secondary daily-more" disabled={loading} onClick={() => void more()}>
-          {loading ? "Loading…" : "Load more"}
-        </button>
-        : <p className="instruction daily-end">That is every daily note.</p>}
-    </div>
-  );
-}
-
 /**
- * The Daily view: a header with the day, previous / Today / next, and the
- * Editor / Outliner switch, then one day or the column of days. `day` is
+ * The Daily view: a header with the strip of days, Today, Add task and the
+ * Editor / Timeline switch, then one day or the column of days. `day` is
  * kept by the app so the sidebar and the phone dock open it on today.
  */
 export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineStatus = false, version = 0, ...callbacks }: Callbacks & {
@@ -345,29 +241,18 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
   // Until the vault has said what it is, no note is made: its settings depend on it.
   const known = useNotebook() !== null;
   const [status, setStatus] = useState("");
-  const [notedDays, setNotedDays] = useState<string[]>([]);
   const outliner = app.dailyOutliner;
-  const onStatus = useCallback((text: string) => { setStatus(text); callbacks.onStatus(text); },
-    // The parent's callback is stable (a state setter).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [callbacks.onStatus]);
-  const shown = { ...callbacks, onStatus };
-
-  // The context card is for one day; the column has none.
-  useEffect(() => { if (outliner) onInfo(null); }, [outliner, onInfo]);
-
-  // Days with a note are marked on the strip. This is a read-only list:
-  // browsing never creates a note.
-  useEffect(() => {
-    let live = true;
-    if (!host.listDailyNotes) return;
-    void host.listDailyNotes(undefined, 366, settings).then(
-      (page) => { if (live) setNotedDays(page.notes.map((entry) => entry.date)); },
-      () => { if (live) setNotedDays([]); },
-    );
-    return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [host, dailySettingsKey(settings), rulesVersion]);
+  // The app hands over new functions with every draw; the days of the Timeline must not be drawn again for that.
+  const latest = useRef({ ...callbacks, settings, onDay });
+  latest.current = { ...callbacks, settings, onDay };
+  const stable = useMemo(() => ({
+    onStatus: (text: string) => { setStatus(text); latest.current.onStatus(text); },
+    onRecovery: (id: string) => latest.current.onRecovery(id),
+    openPath: (path: string, anchor?: Anchor) => latest.current.openPath(path, anchor),
+  }), []);
+  const types = callbacks.objects?.types, changes = !!callbacks.objects?.onTypeChanged;
+  const objects = useMemo<PreviewProps["objects"]>(() => types && { types,
+    ...(changes ? { onTypeChanged: (said) => latest.current.objects?.onTypeChanged?.(said) } : {}) }, [types, changes]);
 
   // An external vault's own daily convention, offered before the day is
   // opened: under either convention a missing note would be created, so
@@ -401,28 +286,94 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
     setConvention(null);
   }
 
+  const scope = `${dailySettingsKey(settings)} ${rulesVersion}`;
+  const { notes, whole, error, add, retry } = useDayList(host, settings, known, scope, `${version} ${app.dailyOutliner}`);
+  const noted = useMemo(() => [...new Set((notes ?? []).map((entry) => entry.date))], [notes]);
+
+  /** The notes made on the day that is open, for the card. */
+  const made = useRef(new Set<string>());
+  const isNew = useCallback((path: string) => made.current.has(path), []);
+  // A note is new while its day is open; whoever comes back finds one that is there.
+  useEffect(() => () => made.current.clear(), [day]);
+  const make = useCallback(async (which: string) => {
+    const opened = await host.dailyNote!(which, latest.current.settings);
+    if (opened.created) {
+      made.current.add(opened.path);
+      add({ date: which, path: opened.path });
+      latest.current.onCreated();
+    }
+    return opened.path;
+  }, [host, add]);
+
+  // In the Timeline the day in view goes with the scrolling; the app hears of it once that rests.
+  const timeline = useRef<TimelineHandle>(null);
+  const [inView, setInView] = useState(day);
+  const settled = useRef(day);
+  const rest = useCallback((which: string) => { settled.current = which; latest.current.onDay(which); }, []);
+  const shownDay = outliner ? inView : day;
+  useEffect(() => {
+    if (settled.current === day) return;
+    settled.current = day;
+    // Asked for from outside: the sidebar, a card, the phone's bar.
+    if (timeline.current) timeline.current.go(day); else setInView(day);
+  }, [day]);
+  const go = (which: string) => {
+    if (outliner && timeline.current) { setInView(which); timeline.current.go(which); }
+    else onDay(which);
+  };
+  const switchTo = (dailyOutliner: boolean) => {
+    if (dailyOutliner === outliner) return;
+    if (dailyOutliner) setInView(day); else rest(inView);
+    update({ dailyOutliner });
+  };
+  const openDay = useCallback((which: string) => { rest(which); update({ dailyOutliner: false }); },
+    // `update` writes one key into the newest settings.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rest]);
+
+  const keys = useRef((_: KeyboardEvent) => {});
+  keys.current = (event) => {
+    if (event.defaultPrevented || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+      || document.querySelector("dialog:modal, [aria-modal='true']")) return;
+    const to = event.key === "PageUp" ? addDays(shownDay, -1) : event.key === "PageDown" ? addDays(shownDay, 1) : event.key === "Home" ? today : null;
+    if (!to) return;
+    event.preventDefault();
+    go(to);
+  };
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => keys.current(event);
+    window.addEventListener("keydown", press);
+    return () => window.removeEventListener("keydown", press);
+  }, []);
+
+  const [toolbar, setToolbar] = useState<HTMLElement | null>(null);
+  const head = useRef<HTMLDivElement>(null);
+  const phone = useIsMobile();
+  const reached = notes !== null && (whole || reaches(notes, day));
+  const dayPaths = useMemo(() => {
+    const found = (notes ?? []).filter((entry) => entry.date === day).map((entry) => entry.path);
+    return found.length || reached ? found : null;
+  }, [notes, day, reached]);
+  const checking = <p className="instruction" role="status">{t("daily.checking", "Checking this vault's daily notes…")}</p>;
   return (
-    <section className="daily-view" aria-label="Daily notes">
-      <header className="daily-top">
-        {outliner
-          ? <div className="daily-title"><h2>Daily notes</h2><p className="dsub">Newest first</p></div>
-          : <h2 className="visually-hidden">Daily note</h2>}
-        {!outliner && (
-          <>
-            <DateStrip day={day} today={today} notedDays={notedDays} onDay={onDay} />
-            <button type="button" className="today-pill" aria-label="Today" aria-pressed={day === today}
-              onClick={() => onDay(today)}>Today</button>
-            <button type="button" className="daily-new-task" aria-label={t("tasks.new", "Add task")}
-              title={t("tasks.new", "Add task")} disabled={!canWrite} onClick={() => openTaskDialog()}>
-              <Icon name="plus" /><span>{t("tasks.new", "Add task")}</span>
-            </button>
-          </>
-        )}
-        <div className="daily-switch" role="group" aria-label="Daily view">
-          <button type="button" aria-pressed={!outliner} onClick={() => update({ dailyOutliner: false })}>Editor</button>
-          <button type="button" aria-pressed={outliner} onClick={() => update({ dailyOutliner: true })}>{t("daily.timeline", "Timeline")}</button>
-        </div>
-      </header>
+    <section className="daily-view" aria-label={t("daily.title", "Daily notes")} data-view={outliner ? "timeline" : "editor"}>
+      <div className="daily-head" ref={head}>
+        <header className="daily-top">
+          <h2 className="visually-hidden">{outliner ? t("daily.title", "Daily notes") : t("daily.one", "Daily note")}</h2>
+          <DateStrip day={shownDay} today={today} notedDays={noted} onDay={go} />
+          <button type="button" className="today-pill" aria-pressed={shownDay === today}
+            onClick={() => go(today)}>{t("daily.today", "Today")}</button>
+          <button type="button" className="daily-new-task" aria-label={t("tasks.new", "Add task")}
+            title={t("tasks.new", "Add task")} disabled={!canWrite} onClick={() => openTaskDialog()}>
+            <Icon name="plus" /><span>{t("tasks.new", "Add task")}</span>
+          </button>
+          <div className="daily-switch" role="group" aria-label={t("daily.view", "Daily view")}>
+            <button type="button" aria-pressed={!outliner} onClick={() => switchTo(false)}>{t("daily.editor", "Editor")}</button>
+            <button type="button" aria-pressed={outliner} onClick={() => switchTo(true)}>{t("daily.timeline", "Timeline")}</button>
+          </div>
+        </header>
+        {outliner && canWrite && !phone && <div className="daily-toolbar" ref={setToolbar} />}
+      </div>
       {inlineStatus && status && <p className="status daily-status" role="status">{status}</p>}
       {convention && !conventionDone && !ruled && (
         <div className="daily-convention" role="status">
@@ -435,13 +386,14 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
       )}
       <div className="daily-body">
         {awaitingChoice
-          ? (convention && !ruled
-            ? null
-            : <p className="instruction" role="status">Checking this vault's daily notes…</p>)
-          : outliner
-            ? <Outliner key={rulesVersion} host={host} canWrite={canWrite} settings={settings} today={today} {...shown} />
-            : <DayEditor key={`${day} ${rulesVersion}`} host={host} canWrite={canWrite} day={day} settings={settings} today={today} version={version}
-              onInfo={onInfo} {...shown} />}
+          ? (convention && !ruled ? null : checking)
+          : error && !notes ? <Problem message={error} onRetry={retry} />
+            : !outliner
+              ? <DayEditor key={`${day} ${scope}`} host={host} canWrite={canWrite} day={day} paths={dayPaths} today={today} version={version}
+                isNew={isNew} make={make} onInfo={onInfo} objects={objects} {...stable} />
+              : reached ? <Timeline key={scope} ref={timeline} host={host} canWrite={canWrite} notes={notes!} whole={whole} start={day} today={today} version={version}
+                head={head} toolbar={toolbar} isNew={isNew} make={make} onView={setInView} onRest={rest} onInfo={onInfo} onOpenDay={openDay} objects={objects} {...stable} />
+                : checking}
       </div>
     </section>
   );
@@ -451,12 +403,12 @@ export function DailyView({ host, canWrite, day, onDay, today, onInfo, inlineSta
 export function DailyCard({ info, today }: { info: DailyInfo; today: string }) {
   return (
     <section className="ctx-card" aria-label="Daily note">
-      <p className="ctx-kicker">Daily · {dayKicker(info.day, today)}</p>
+      <p className="ctx-kicker">{[t("workspace.daily", "Daily"), dayNear(info.day, today)].filter(Boolean).join(" · ")}</p>
       <h3>{dayLabel(info.day)}</h3>
-      <p className="ctx-path">{info.path}</p>
+      {info.path !== null && <p className="ctx-path">{info.path}</p>}
       <p className="ctx-meta">
-        <span>{info.created ? "New note" : "Existing note"}</span>
-        <span>{info.words} words</span>
+        <span>{info.path === null ? t("daily.cardNone", "No note yet") : info.created ? t("daily.cardNew", "New note") : t("daily.cardThere", "Existing note")}</span>
+        {info.path !== null && <span>{t("daily.cardWords", "{count} words", { count: info.words })}</span>}
         {info.carried ? <span>{t("daily.carried", "Carried over {count} tasks.", { count: info.carried })}</span> : null}
       </p>
     </section>

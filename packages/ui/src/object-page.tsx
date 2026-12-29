@@ -1,6 +1,6 @@
 import { FileIcon } from "./file-icon";
 import { typeColor } from "./type-color.ts";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import "./bases.css";
 import "./object-page.css";
 import { isBlank, kindOfValue, type PropertyChoice, type ValueKind } from "./base-model.ts";
@@ -35,11 +35,15 @@ const OWN = new Set(["type", "frostflake"]);
 
 type Open = { at: Box } & ({ kind: "value" | "menu"; id: string } | { kind: "property"; key: string } | { kind: "add" });
 
-export function ObjectProperties({ host, type, types, properties, shownAbove, propertyTypes, canWrite, relativeDates, media, variables, onEdit, onOpen, onTypeChanged }: {
+export function ObjectProperties({ host, type, types, properties, shownAbove, propertyTypes, canWrite, relativeDates, media, variables, bare = false, only, onEdit, onOpen, onTypeChanged }: {
   /** The note is a template: its values may be filled in later. */
   variables?: Sample;
   /** A cover or a picture for this note. */
   media: MediaChoice;
+  /** The view around it has its own way to open and close them: no heading here, and nothing is folded. */
+  bare?: boolean;
+  /** Which rows to show; what is left out has its place elsewhere, and so has adding one. */
+  only?: (key: string, value: Json | undefined) => boolean;
   /** The cover and the picture, which stand above the title, and the tags under it. */
   shownAbove?: ReadonlySet<string>;
   host: NoteHost; type: ObjectType; types: ObjectType[]; properties: Properties;
@@ -51,9 +55,10 @@ export function ObjectProperties({ host, type, types, properties, shownAbove, pr
   onTypeChanged?: (said: Said) => void;
 }) {
   const phone = useIsMobile();
-  const [closed, setClosed] = useState(folded);
+  const [fold, setClosed] = useState(folded);
+  const closed = fold && !bare;
   const [open, setOpen] = useState<Open | null>(null);
-  const all = declaredRows(type, properties.properties ?? []).filter((row) => !OWN.has(row.key) && !shownAbove?.has(row.key));
+  const all = declaredRows(type, properties.properties ?? []).filter((row) => !OWN.has(row.key) && !shownAbove?.has(row.key) && (!only || only(row.key, row.value)));
   const rows = all.map((row) => {
     const choice: PropertyChoice = row.declared ? propertyChoice(row.declared, types)
       : { id: `note.${row.key}`, name: propertyLabel(row.key), kind: (registered(propertyTypes[row.key]) ?? kindOfValue(row.value) ?? "text"), values: [] };
@@ -92,16 +97,18 @@ export function ObjectProperties({ host, type, types, properties, shownAbove, pr
   };
 
   return <section className="obj-props-page" aria-label={label} data-object-properties={closed ? "closed" : "open"}>
-    <div className="obj-fold">
+    {!bare && <div className="obj-fold">
       <button type="button" aria-expanded={!closed} onClick={() => { const next = !closed; setClosed(next); try { localStorage.setItem(FOLD_KEY, next ? "closed" : "open"); } catch { /* not kept */ } }}>
         <Icon name="chevron" />{label}{closed && <span className="bv-count">{rows.length}</span>}</button>
       {canWrite && <button type="button" className="obj-add" data-add-property aria-haspopup="dialog" aria-expanded={open?.kind === "add"}
         onClick={(event) => setOpen({ kind: "add", at: boxOf(event.currentTarget) })}><Icon name="plus" />{t("properties.add", "Add property")}</button>}
-    </div>
+    </div>}
     {!closed && <div className="obj-rows">
       {rows.filter((item) => item.declared).map(render)}
-      {extras.length > 0 && <p className="obj-extra">{t("objects.extras", "Only here")}</p>}
+      {!bare && extras.length > 0 && <p className="obj-extra">{t("objects.extras", "Only here")}</p>}
       {extras.map(render)}
+      {bare && !only && canWrite && <button type="button" className="obj-add" data-add-property aria-haspopup="dialog" aria-expanded={open?.kind === "add"}
+        onClick={(event) => setOpen({ kind: "add", at: boxOf(event.currentTarget) })}><Icon name="plus" />{t("properties.add", "Add property")}</button>}
       {properties.error && <p className="bv-problem" role="alert">{t("objects.unreadable", "Some details could not be read, so they are shown as they are written.")}</p>}
     </div>}
     {open?.kind === "value" && row && <ValuePopover key={row.key} host={host} choice={row.choice} value={row.value} at={open.at} title variables={variables}

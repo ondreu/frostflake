@@ -36,9 +36,13 @@ use crate::{
     pair::Window,
 };
 
+mod mailbox;
+
 /// Seconds between rounds, as in the apps; a write starts one at once.
 const INTERVAL: u64 = 30;
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
+/// How long a removal waits for a session or the user's server to let go.
+const REMOVE_WAIT: Duration = Duration::from_secs(10);
 /// Sessions other devices start here at the same time; more are turned away.
 const MAX_INCOMING: usize = 32;
 /// The saved history is shortened past this, as in the apps.
@@ -200,6 +204,7 @@ struct Private {
 
 pub struct Inner {
     private: RefCell<Private>,
+    mailbox: mailbox::Side,
     host: MeshHost,
     secret: [u8; 32],
     state: Live<State>,
@@ -414,7 +419,16 @@ impl Inner {
         // Ends the session once this device learned that the other one was
         // removed.
         let gate = |peer: &MemberKey| self.is_member(peer);
+        let known = snapshot.roster.ids();
         let outcome = run_async(&mut snapshot, &mut NoSave, conn, initiator, &gate).await;
+        // A removal among what came waits for a list of members that is on
+        // its way to the user's server.
+        let _turn = if snapshot.roster.ids() == known {
+            None
+        } else {
+            let turn = self.turn_unless(&|| self.stopping.get()).await;
+            Some(turn.ok_or("stopped")?)
+        };
         let mut state = self.state.lock().await;
         if self.stopping.get() {
             return Err("stopped".into());
@@ -436,6 +450,8 @@ impl Inner {
         state.flush(&self.host).await?;
         let peer = outcome.map_err(|error| format!("{error:?}"));
         if let Ok(outcome) = &peer {
+            let since = (now(), snapshot.replica.frontier());
+            self.mailbox.met.borrow_mut().insert(outcome.peer, since);
             let (received, sent) = (outcome.received, outcome.sent);
             state
                 .contacts
@@ -578,6 +594,7 @@ impl Inner {
                 drop(shown);
                 if done.is_ok() {
                     self.dial();
+                    self.visit_soon();
                 }
                 self.host.changed(Vec::new());
             }
@@ -605,6 +622,7 @@ impl Mesh {
     /// Opens the saved device. `applied` is what the vault last agreed with,
     /// or nothing when this is another vault than the one it was saved for.
     #[wasm_bindgen(constructor)]
+    #[allow(clippy::too_many_arguments)] // each is one part of what the page kept
     pub fn open(
         host: MeshHost,
         secret: Vec<u8>,
@@ -613,6 +631,7 @@ impl Mesh {
         applied: Option<Vec<u8>>,
         unsettled: &str,
         contacts: &str,
+        mailbox: &str,
     ) -> Result<Mesh, JsError> {
         let secret: [u8; 32] = secret
             .try_into()
@@ -636,6 +655,7 @@ impl Mesh {
             host,
             secret,
             private: RefCell::default(),
+            mailbox: mailbox::Side::open(mailbox),
             state: Live::new(State {
                 // A record that was cut off is dropped by the next save.
                 persisted: kept,
@@ -672,6 +692,7 @@ impl Mesh {
     /// (`online`), which also ends every wait.
     pub async fn round_soon(&self, online: bool) {
         if online {
+            self.0.mailbox.no_wait();
             for dial in self.0.dials.borrow_mut().values_mut() {
                 (dial.failures, dial.not_before) = (0, None);
             }
@@ -694,6 +715,17 @@ impl Mesh {
         if let Some(shown) = shown.filter(|window| window.shows_code()) {
             let _ = self.add_device(shown.notebook()).await;
         }
+    }
+
+    /// Also uses the user's own server at `address`, with a one-time code from
+    /// it when it does not know this device yet. Rejects with a code.
+    pub async fn set_mailbox(&self, address: String, code: String) -> Result<(), JsError> {
+        let set = self.0.set_mailbox(&address, &code).await;
+        set.map_err(JsError::new)
+    }
+
+    pub async fn leave_mailbox(&self) -> Result<(), JsError> {
+        self.0.leave_mailbox().await.map_err(JsError::new)
     }
 
     /// Shows a code for a new device, in place of one before it;
@@ -764,6 +796,7 @@ impl Mesh {
         serde_json::json!({
             "map": map,
             "relay": relay,
+            "mailbox": self.0.mailbox.status(),
             "conflicts": shown.conflicts,
             "problem": shown.problem,
         })
@@ -879,9 +912,18 @@ impl Mesh {
     }
 
     /// Removes members by the fingerprints the map shows, all or none.
-    /// Rejects with `unknown`, `not_a_member`, `this_device`, or `not_saved`.
+    /// Rejects with `unknown`, `not_a_member`, `this_device`, `busy`, or
+    /// `not_saved`.
     pub async fn remove_devices(&self, fingerprints: Vec<String>) -> Result<(), JsError> {
-        let mut state = self.0.state.lock().await;
+        let busy = |_| JsError::new("busy");
+        // Held until the removal is saved: no list with the device on it goes
+        // to the user's server meanwhile, or is on its way.
+        let _turn = timeout(REMOVE_WAIT, self.0.state.turn())
+            .await
+            .map_err(busy)?;
+        let mut state = timeout(REMOVE_WAIT, self.0.state.lock())
+            .await
+            .map_err(busy)?;
         let removed = state.change(|state| map::remove(&mut state.device, &fingerprints));
         removed.map_err(|error| {
             JsError::new(match error {

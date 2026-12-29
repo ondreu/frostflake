@@ -1,6 +1,8 @@
 /* The Daily view's strip of days in one low line: its month, a step back, the days, a step on. */
 .date-strip-wrap { display: flex; align-items: center; gap: var(--space-1); flex: 1 1 300px; min-width: 0; }
-.date-strip-month { flex: none; margin: 0; min-width: 7.5em; color: var(--color-text-secondary); font: 600 var(--type-meta)/1.4 var(--font-ui); }
+.date-strip-month { flex: none; min-width: 8.5em; min-height: var(--control-height); margin: 0 0 0 calc(-1 * var(--space-2)); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-control);
+  background: none; box-shadow: none; color: var(--color-text-secondary); font: 600 var(--type-meta)/1.4 var(--font-ui); text-align: start; justify-content: flex-start; }
+.date-strip-month:hover, .date-strip-month[aria-expanded="true"] { background: var(--panel-2); color: var(--ink); filter: none; }
 .date-strip-step { flex: none; }
 .date-strip-step[data-step="back"] .icon { transform: rotate(180deg); }
 .date-strip {
@@ -43,3 +45,12 @@
   .daily-top::after { content: ""; order: 2; flex-basis: 100%; height: 0; margin-top: calc(-1 * var(--space-2)); }
   .daily-new-task > span { display: none; }
 }
+
+/* The month behind the strip: a dot under the days that have a note. */
+.day-calendar { width: 280px; }
+.day-calendar .tdate-grid button { position: relative; color: var(--color-text-secondary); }
+.day-calendar .tdate-grid button[data-noted] { color: var(--ink); font-weight: 600; }
+.day-calendar .tdate-grid button[data-noted]::after { content: ""; position: absolute; inset: auto 0 3px; width: 4px; height: 4px; margin: auto; border-radius: 50%; background: var(--color-accent-ink); }
+.day-calendar .tdate-grid button[aria-pressed="true"] { color: var(--color-on-accent); }
+.day-calendar .tdate-grid button[aria-pressed="true"]::after { background: currentColor; }
+.day-calendar .tdate-month .icon + .icon { margin-inline-start: -9px; }

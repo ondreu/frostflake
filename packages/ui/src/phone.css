@@ -148,6 +148,15 @@
   .phone-shell:has(.phone-tools) .phone-tab { padding-bottom: calc(var(--toolbar-h, 0px) + var(--space-8) + var(--keyboard-inset, 0px)); }
   /* The margin of a note, so that the handles in it are whole. */
   .phone-shell .phone-tab[data-tab="daily"] { padding-inline: var(--note-gutter) var(--space-5); }
+  /* The day's title in one line where the phone is wide enough, with its details at the end of it. */
+  .phone-shell :is(.daily-editor, .daily-missing) > .note-header { grid-template-columns: 1fr auto; }
+  .phone-shell :is(.daily-editor, .daily-missing) > .note-header h1 { font-size: 1.25rem; }
+  .phone-shell :is(.daily-editor, .daily-missing) > .note-header .daily-kicker { grid-area: 2 / 1; }
+  .phone-shell .daily-editor .day-details { grid-area: 1 / 2; margin: -10px -12px -10px 0; }
+  /* The Timeline's header stays in sight, edge to edge, and makes way for the text while the keyboard is up. */
+  .phone-shell .daily-view[data-view="timeline"] { --room: max(var(--space-3), var(--safe-top)); }
+  .phone-shell .daily-view[data-view="timeline"] > .daily-head { top: calc(-1 * var(--room)); margin-inline: calc(-1 * var(--note-gutter)) calc(-1 * var(--space-5)); padding-inline: var(--note-gutter) var(--space-5); background: var(--color-canvas); }
+  .phone-shell:has(.phone-tools) .daily-view[data-view="timeline"] > .daily-head { position: static; }
   /* A link in the text is no 44px button: it made its line taller than the bullet, number or box beside it. */
   .phone-shell .unit .wikilink { min-height: 0; }
   .phone-shell .u-item { align-items: baseline; }

@@ -45,6 +45,8 @@ export type SavedMesh = {
   applied: Uint8Array | null;
   unsettled: string;
   contacts: string;
+  /** The user's own server, or "". */
+  mailbox: string;
   log: Uint8Array;
 };
 
@@ -219,6 +221,7 @@ export class MeshState {
         applied: applied instanceof Uint8Array ? applied : null,
         unsettled: String(await part("unsettled") ?? ""),
         contacts: String(await part("contacts") ?? ""),
+        mailbox: String(await part("mailbox") ?? ""),
         log,
       };
     });
@@ -285,6 +288,13 @@ export class MeshState {
   saveContacts(text: string): Promise<void> {
     return this.own([PARTS], async (transaction) => {
       await requested(transaction.objectStore(PARTS).put(text, [this.vault, "contacts"]));
+    });
+  }
+
+  /** The user's own server: its address and how far the devices were. Holds no code and no key. */
+  saveMailbox(text: string): Promise<void> {
+    return this.own([PARTS], async (transaction) => {
+      await requested(transaction.objectStore(PARTS).put(text, [this.vault, "mailbox"]));
     });
   }
 

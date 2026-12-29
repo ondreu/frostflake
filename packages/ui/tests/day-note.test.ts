@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayOfNote, dayType, withDay } from "../src/day-note.ts";
+import { dayOfNote, dayType, plainOfDay, saysOnlyDay, withDay } from "../src/day-note.ts";
 import { conflictLines, valueFitsKind } from "../src/property-types.ts";
 import type { ObjectType, Properties } from "../src/host.ts";
 
@@ -37,4 +37,20 @@ test("a moment in a date property is a date", () => {
   assert.ok(valueFitsKind("2026-03-05", "datetime"));
   assert.ok(!valueFitsKind("soon", "date"));
   assert.equal(typeof conflictLines, "function");
+});
+
+test("a title that is only the day's date says nothing new, any other word does", () => {
+  for (const title of ["2026-12-29", "29. 12. 2026", "Tuesday, December 29, 2026", "Dec 29", "29th December", "20261229", "**2026-12-29**"])
+    assert.ok(saysOnlyDay(title, "2026-12-29"), title);
+  for (const title of ["", "2026-12-28", "The day the pond froze", "2026-12-29 Oslo", "December 2026", "29", "Wednesday, December 29", "2026-12-29 2"])
+    assert.ok(!saysOnlyDay(title, "2026-12-29"), title);
+});
+
+test("what repeats the day or is kept by the app is folded, what a person gave it is not", () => {
+  const day = "2026-12-29";
+  for (const [key, value] of [["date", day], ["date", null], ["created", `${day}T08:00`], ["updated", null], ["frostflake", {}], ["type", "Daily"]] as const)
+    assert.ok(plainOfDay(key, value as never, day), key);
+  for (const [key, value] of [["mood", ""], ["mood", null], ["date", "2026-12-01"], ["type", "Trip"], ["tags", ["a"]]] as const)
+    assert.ok(!plainOfDay(key, value as never, day), key);
+  assert.ok(plainOfDay("changed", "x", day, true), "a date the type keeps by itself");
 });

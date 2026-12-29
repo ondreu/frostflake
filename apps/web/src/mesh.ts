@@ -7,6 +7,7 @@ import { t } from "../../../packages/ui/src/i18n.ts";
 import type { PendingConflict } from "../../../packages/ui/src/host.ts";
 import type { PairingStatus } from "../../../packages/ui/src/pairing.tsx";
 import { USE_PUBLIC_RELAY, type RelayView } from "../../../packages/ui/src/relay-setup.ts";
+import { mailboxProblem, type MailboxView } from "../../../packages/ui/src/mailbox-view.ts";
 import { codeProblem, relayProblem } from "./mesh-words.ts";
 import { MeshClient } from "./mesh-client.ts";
 import { meshLock } from "./mesh-state.ts";
@@ -259,6 +260,20 @@ export class WebMesh {
     });
   }
 
+  mailbox = async (): Promise<MailboxView | null> => this.status?.mailbox ?? null;
+
+  async setMailbox(address: string, code: string) {
+    await this.ask(["setMailbox", address, code]).catch((error: Error) => {
+      throw new Error(mailboxProblem(error.message, true));
+    });
+  }
+
+  async leaveMailbox() {
+    await this.ask(["leaveMailbox"]).catch((error: Error) => {
+      throw new Error(mailboxProblem(error.message, true));
+    });
+  }
+
   /** Stops in every tab: this browser is no longer a device of the group. */
   left() {
     this.say({ left: true });
@@ -292,6 +307,7 @@ function removeProblem(code: string): string {
     case "unknown": return t("sync.mesh.remove.changed", "The device list has changed. Check it and try again.");
     case "not_a_member": return t("sync.mesh.remove.notAMember", "This device was removed from the group, so it cannot remove others.");
     case "this_device": return t("sync.mesh.remove.itself", "This device cannot remove itself. Remove it from another device.");
+    case "busy": return t("sync.mesh.remove.busy", "Sync is busy right now, so nothing was removed. Try again in a moment.");
     case "not_saved": return t("sync.mesh.remove.notSaved", "The removal could not be saved. Check that this device has free space, then try again.");
     default: return code;
   }

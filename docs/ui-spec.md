@@ -624,10 +624,14 @@ without `listTasks` hides the Tasks view.
 
 One note per day (`Daily/YYYY-MM-DD.md` by default, a template from
 Settings; an object vault keeps its templates in Objects, so there Settings has
-no template row and a path saved before is ignored). The header is one low
-line: the month, a strip of days, Today, Add task and the Editor/Outliner
-switch; in a narrow panel and on the phone the strip has a line of its own. It
-asks for no typed date. The day's name stands once, above its note.
+no template row and a path saved before is ignored). Both views have the same
+header, one low line: the month, a strip of days, Today, Add task and the
+Editor/Timeline switch; in a narrow panel and on the phone the strip has a line
+of its own. It asks for no typed date. Switching the view stays on the day.
+
+- **The day is said once.** Its date is the page's title, with Today, Yesterday
+  or Tomorrow beside it. A first heading in the note that is only this date is
+  not drawn again; the file keeps it. A title with any other word shows.
 
 - **What a daily note is.** Usually the note at the folder and file name format
   of this device. Settings → Daily notes can say it for the vault instead, with
@@ -640,11 +644,32 @@ asks for no typed date. The day's name stands once, above its note.
 - **The strip** shows whole days with the month and year above them. An arrow
   opens the day before or after and the strip glides along by that one day; a
   wheel, a drag or a swipe only looks. The month is that of the day in the
-  middle. Pressing a day opens it.
-- **Editor** (default): one day.
-- **Timeline** (optional, Settings → Daily notes; one toolbar over the column,
-  for the day written in): every daily note in one
-  column, newest on top, each day editable in place.
+  middle. Pressing a day opens it. A dot marks a day with a note.
+- **The calendar** opens from the month: days with a note are marked, arrows go
+  by a month or a year, the arrow keys by a day or a week, Page Up and Page Down
+  by a month. On the phone it is a sheet.
+- **Keys**: Alt+Page Up the day before, Alt+Page Down the day after, Alt+Home
+  today, in both views and in Settings → Keyboard.
+- **Looking makes no note.** Opening Daily, or going to today, makes today's.
+  Any other day without a note says so and offers to create it.
+- **Editor** (default): one day. The toolbar stands under the title. Properties
+  that repeat the day or that the app keeps (date, created, updated, the type)
+  are folded, and "Add cover" and "Add picture" with them; the ⓘ at the title
+  shows them. Properties of the type or of the person stay in sight, and so does
+  a cover that is set.
+- **Timeline** (optional, Settings → Daily notes): every daily note in one
+  column, newest on top, each day editable in place, with one toolbar for the
+  day written in. A day is its date and its text; its ⓘ opens the rest for that
+  day alone, a set cover shows. An empty day is one line, "Write about this
+  day…"; for a day without a note a click on it creates the note. The room under
+  a day's last line is the same everywhere, and each month has its name.
+  - The date opens that day in the editor. The strip, the calendar, Today and
+    the keys scroll to a day; one without a note stands in its place meanwhile.
+  - The strip follows the scrolling; the panel's card is about the day in view.
+  - Texts are drawn near the screen only. What is read keeps its place when
+    something above it changes its height. A day somebody worked in is never
+    taken off the page, so its caret, unsaved text and Undo stay. With reduced
+    motion the column goes to a day at once.
 - **Carry-over** (optional, off by default): unfinished tasks of the last
   daily note are copied into today's note when it is created.
 
@@ -1074,7 +1099,12 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   needed it turns it on and says so. With Off or an own relay it is never used. Own relay opens three steps (what you need and your
   domain; the file and two commands for the server; paste the link, tested
   before it counts) with a way straight to the last step for the next device.
-  Once on, it shows the relay's host and state, never the link. The device map, key fingerprints, own file rules, values by hand and details
+  Once on, it shows the relay's host and state, never the link. "Your own server"
+  comes next, on every platform: one step, Also use my server, with the address
+  and a code (only the first device needs one) and the command that prints it.
+  Then one line says how the server is and when this device last synced through
+  it, with Turn off, and Connect again when a new code is needed. While the
+  server works, nothing says that the app waits for other devices. The device map, key fingerprints, own file rules, values by hand and details
   are folded.
 
 ## Mobile

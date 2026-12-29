@@ -71,13 +71,14 @@ export function addedLine(device: MapDevice): string {
  * Sync at a glance for the top bar: ok only when the last round worked and
  * another device synced recently (or there is no other device yet).
  */
-export function meshSummary(map: DeviceMap): { tone: "ok" | "busy" | "trouble"; label: string } {
+export function meshSummary(map: DeviceMap, /** The user's own server takes changes for devices that are away. */ server = false): { tone: "ok" | "busy" | "trouble"; label: string } {
   if (map.this_removed) return { tone: "trouble", label: t("sync.glance.removed", "This device was removed") };
   if (map.removal_unsaved || map.state === "error") return { tone: "trouble", label: "Sync problem" };
   if (map.state === "starting") return { tone: "busy", label: "Connecting" };
   const members = map.devices.filter((device) => device.status === "member");
   if (!members.length) return { tone: "ok", label: "Only this device" };
   if (members.some((device) => device.active)) return { tone: "ok", label: "Synced" };
+  if (server) return { tone: "ok", label: "Synced" };
   return { tone: "busy", label: "Waiting for your other devices" };
 }
 

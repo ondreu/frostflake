@@ -37,6 +37,12 @@ export interface MeshHost {
   rewrite(bytes: Uint8Array): Promise<void>;
   saveApplied(applied: Uint8Array, unsettled: string): Promise<void>;
   saveContacts(text: string): Promise<void>;
+  /** Keeps the user's own server, or forgets it (""). */
+  saveMailbox(text: string): Promise<void>;
+  /** One request to the user's own server: the status and the body. Rejects
+   * when no answer came. */
+  askServer(method: string, url: string, token: string | undefined,
+    contentType: string | undefined, body: Uint8Array | undefined): Promise<[number, Uint8Array]>;
   /** As in JoinStore. */
   countTry(code: string, change: number): Promise<boolean>;
   /** The versions of a note kept in this browser, newest first, as JSON; for
@@ -102,6 +108,17 @@ extern "C" {
     ) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch, js_name = saveContacts)]
     async fn save_contacts(this: &MeshHost, text: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = saveMailbox)]
+    pub async fn save_mailbox(this: &MeshHost, text: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = askServer)]
+    pub async fn ask_server(
+        this: &MeshHost,
+        method: &str,
+        url: &str,
+        token: Option<String>,
+        content_type: Option<String>,
+        body: Option<Uint8Array>,
+    ) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch, js_name = countTry)]
     pub async fn count_try(this: &MeshHost, code: &str, change: i32) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch, js_name = localVersions)]

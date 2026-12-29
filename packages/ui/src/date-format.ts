@@ -123,6 +123,24 @@ export function weekday(day: string, width: "long" | "short" = "long"): string {
   return named(date, { weekday: width }, width === "long" ? name : name.slice(0, 3));
 }
 
+/** The names a day's weekday and month may be written with, in the system's language and in English, long and short. */
+export function dateNames(day: string): { weekday: Set<string>; month: Set<string> } {
+  const date = dateOf(day);
+  const names = { weekday: new Set<string>(), month: new Set<string>() };
+  if (!date) return names;
+  const add = (to: Set<string>, text: string) => { for (const word of text.toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (word && !/^\d+$/.test(word)) to.add(word); };
+  const weekdayName = WEEKDAYS[date.getUTCDay()], monthName = MONTHS[date.getUTCMonth()];
+  for (const width of ["long", "short"] as const) {
+    add(names.weekday, system(date, { weekday: width }));
+    add(names.month, system(date, { month: width }));
+    // With the day beside it a month may have another ending.
+    add(names.month, system(date, { day: "numeric", month: width }));
+  }
+  add(names.weekday, `${weekdayName} ${weekdayName.slice(0, 3)}`);
+  add(names.month, `${monthName} ${monthName.slice(0, 3)}`);
+  return names;
+}
+
 /** The time of day of a moment, on this device's clock. */
 export function clockTime(at: Date | number, zone?: string): string {
   return system(new Date(at), { hour: "numeric", minute: "2-digit" }, zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);

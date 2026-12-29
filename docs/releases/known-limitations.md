@@ -18,7 +18,8 @@ change log and not a promise that a vault is safe: keep a backup.
   A folder opened from the disk keeps no earlier versions on the device.
 - **Sync** has had no outside security audit
   ([open points](../crypto.md)). Direct sync beyond the local network needs
-  your own relay and is new. Some edits of the same words on two devices still
+  your own relay and is new. Devices that are never on at the same time need your
+  own sync server between them ("Also use my server"), which is new, too. Some edits of the same words on two devices still
   ask which one to keep.
 - **Notes on your own disk** are not encrypted by Frostflake
   ([details](../security/at-rest.md)).

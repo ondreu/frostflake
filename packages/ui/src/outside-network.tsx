@@ -17,7 +17,7 @@ import { SyncSteps } from "./sync-page";
 const steps = [t("sync.relay.step.server", "Your server"), t("sync.relay.step.start", "Start the relay"), t("sync.relay.step.link", "Connect")];
 
 /** Text to take to the server, with a button that copies it. */
-function Copyable({ label, text }: { label: string; text: string }) {
+export function Copyable({ label, text }: { label: string; text: string }) {
   const [copied, setCopied] = useState("");
   const copy = () => navigator.clipboard.writeText(text).then(
     () => setCopied(t("sync.relay.copied", "Copied")),
@@ -130,7 +130,9 @@ function RelayWizard({ host, start, onDone, onCancel }: {
 }
 
 /** `refresh` changes whenever the device map does, so the relay's state follows it. */
-export function OutsideNetwork({ host, refresh, browser = false }: { host: RelayHost; refresh: unknown; browser?: boolean }) {
+export function OutsideNetwork({ host, refresh, browser = false, server = false }: {
+  host: RelayHost; refresh: unknown; browser?: boolean; /** The user's own server works beside it. */ server?: boolean;
+}) {
   const [view, setView] = useState<RelayView | null | undefined>(undefined);
   const [wizard, setWizard] = useState<number | null>(null);
   const [message, setMessage] = useState("");
@@ -151,7 +153,7 @@ export function OutsideNetwork({ host, refresh, browser = false }: { host: Relay
     setMessage("");
     void host.setRelay(null).then(load, (error) => setMessage(errorMessage(error)));
   };
-  const line = view && view.state !== "off" ? relayLine({ ...view, state: view.state }, browser) : null;
+  const line = view && view.state !== "off" ? relayLine({ ...view, state: view.state }, browser, server) : null;
   return (
     <div className="outside-network">
       {browser && <p className="instruction">{t("sync.outside.browser", "This browser meets your other devices only through a relay, so both sides must use the same one. It passes on data it cannot read and keeps no copy.")}</p>}

@@ -41,6 +41,7 @@ pub mod handshake;
 pub mod invite;
 mod keep;
 pub mod kit;
+pub mod mailbox;
 pub mod map;
 pub mod membership;
 pub mod passphrase;
@@ -2016,6 +2017,35 @@ impl Replica {
         out
     }
 
+    /// The entries at the positions `wanted` names, in an order a peer can
+    /// apply; `None` when one is not held here, or its bytes were given up.
+    pub(crate) fn whole_entries<'a>(
+        &self,
+        wanted: impl Iterator<Item = (&'a Author, u64, u64)>,
+    ) -> Option<Vec<Entry>> {
+        let mut entries: Vec<Entry> = Vec::new();
+        for (author, from, to) in wanted {
+            let range = usize::try_from(from).ok()?..usize::try_from(to).ok()?;
+            let part = self.logs.get(author)?.get(range)?;
+            entries.extend(part.iter().map(|(entry, _)| entry.clone()));
+        }
+        let whole = |entry: &Entry| entry.version.content_loaded();
+        entries
+            .iter()
+            .all(whole)
+            .then(|| self.dependency_order(entries))
+    }
+
+    /// Whether every entry that is at a position held here is the one held
+    /// here. A later one says nothing against it.
+    pub(crate) fn agrees_with(&self, entries: &[Entry]) -> bool {
+        entries.iter().all(|entry| {
+            let held = self.logs.get(&entry.author);
+            held.and_then(|log| log.get(usize::try_from(entry.seq).ok()?))
+                .is_none_or(|(_, hash)| *hash == entry.hash() && entry.verify())
+        })
+    }
+
     /// Content lookup for the store/snapshot layers: bytes if loaded.
     pub fn version_content(&self, id: &VersionId) -> Option<std::sync::Arc<[u8]>> {
         self.versions.get(id).and_then(|v| v.content_bytes())
@@ -2190,6 +2220,22 @@ impl Device {
             bytes: Vec::new(),
             ..self.clone()
         }
+    }
+
+    /// Merges back what `snapshot`, a copy of this device, gained: entries,
+    /// membership and answers. The caller saves it before anything leaves.
+    pub fn take_over(&mut self, snapshot: &Self) -> Result<(), String> {
+        let entries = snapshot.replica.missing_for(&self.replica.frontier());
+        self.replica
+            .receive(&entries)
+            .map_err(|error| format!("merge back: {error:?}"))?;
+        let ops = snapshot.roster.missing_for(&self.roster.ids());
+        self.roster
+            .receive(&ops)
+            .map_err(|error| format!("merge back roster: {error:?}"))?;
+        self.refresh_cutoffs();
+        self.replica.take_answers(&snapshot.replica);
+        Ok(())
     }
 }
 

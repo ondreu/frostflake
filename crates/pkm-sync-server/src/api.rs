@@ -31,6 +31,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::broadcast;
 
+mod mailbox;
+
 use crate::store::{Approval, Authenticated, DeviceKind, PassphraseBox, Store, StoreError};
 
 /// The longest long poll a client may ask for.
@@ -111,6 +113,7 @@ pub struct Server {
     /// Minimum quiet interval between epoch publishes. Tests set zero.
     epoch_min_interval: Mutex<Duration>,
     rate: RateLimits,
+    logins: mailbox::Logins,
     /// Set once the process is stopping: open long polls and event streams
     /// end at once, so a graceful shutdown does not wait for them.
     stopping: tokio::sync::watch::Sender<bool>,
@@ -166,6 +169,7 @@ impl Server {
             pairing,
             epoch_min_interval: Mutex::new(Duration::from_secs(300)),
             rate: RateLimits::new(),
+            logins: mailbox::Logins::default(),
             stopping: tokio::sync::watch::Sender::new(false),
         })
     }
@@ -326,6 +330,7 @@ pub fn router(server: Arc<Server>) -> Router {
         )
         .route("/v1/pairing/{slot}", delete(cancel_pairing))
         .nest("/v1/vaults/{vault}", vault)
+        .nest("/v1/mailbox", mailbox::routes())
         .layer(middleware::from_fn_with_state(server.clone(), check_host))
         .with_state(server)
 }

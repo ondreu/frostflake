@@ -17,9 +17,9 @@ export type StripDay = {
 };
 
 /** Days in ascending order, `span` on each side of the anchor. */
-export function buildDateStrip(anchor: string, selected: string, today: string, notedDays: string[], span = STRIP_SPAN): StripDay[] {
+export function buildDateStrip(anchor: string, selected: string, today: string, notedDays: Iterable<string>, span = STRIP_SPAN): StripDay[] {
   const centre = isDay(anchor) ? anchor : (isDay(today) ? today : "");
-  const noted = new Set(notedDays.filter(isDay));
+  const noted = notedDays instanceof Set ? notedDays as Set<string> : new Set(notedDays);
   const days: StripDay[] = [];
   for (let offset = -span; offset <= span; offset++) {
     const day = centre && addDays(centre, offset);

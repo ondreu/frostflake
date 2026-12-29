@@ -125,7 +125,7 @@ rest3_scripts() {
   step "desktop mesh setup"
   node scripts/desktop_mesh_setup.mjs "$desktop" target/debug
   step "desktop mesh, two app instances"
-  node scripts/desktop_mesh_two_apps.mjs "$desktop" target/debug/examples/local_relay
+  node scripts/desktop_mesh_two_apps.mjs "$desktop" target/debug/examples/local_relay target/debug/pkm-sync-server
   step "desktop live typing, two app instances"
   node scripts/desktop_live_typing.mjs "$desktop" target/debug
   step "desktop server setup"
