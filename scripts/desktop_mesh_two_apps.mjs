@@ -84,7 +84,10 @@ class Window {
     }
     const text = await this.run("return document.body.innerText");
     const said = await this.run("return [...document.querySelectorAll('[role=alert], [role=status]')].map((node) => node.textContent.trim()).filter(Boolean).join(' | ')");
-    throw new Error(`Timed out waiting for ${script} ${JSON.stringify(args)}; said: ${said.slice(0, 400)}; page: ${text.slice(0, 400)}`);
+    // What stands on the pairing page: names of parts and buttons, never a code or words.
+    const parts = await this.run(`return [...document.querySelectorAll('.settings-page button, .settings-page [class*=pair], [role=dialog] button, [class*=pair]')]
+      .map((part) => part.tagName === 'BUTTON' ? '[' + (part.getAttribute('aria-label') ?? part.textContent.trim()).slice(0, 30) + (part.disabled ? ', off' : '') + ']' : part.getAttribute('class')).join(' ')`);
+    throw new Error(`Timed out waiting for ${script} ${JSON.stringify(args)}; said: ${said.slice(0, 400)}; pairing: ${parts.slice(-900)}; page: ${text.slice(0, 400)}`);
   }
 }
 
