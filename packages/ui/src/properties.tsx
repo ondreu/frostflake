@@ -2,7 +2,8 @@ import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type M
 import "./bases.css";
 import { cellParts } from "./display-copy.ts";
 import { isBlank, type PropertyChoice } from "./base-model.ts";
-import { editorKind, Value as ShownValue, ValueEditor } from "./base-values";
+import { editorKind, Value as ShownValue } from "./base-values";
+import { ValuePopover } from "./value-popover";
 import { useIsMobile } from "./mobile";
 import { propertyChoice } from "./object-props.ts";
 import { dateTime } from "./date-format.ts";
@@ -16,7 +17,7 @@ import { VariableField, VariableText } from "./variable-field";
 import { propertyIcon, propertiesSummary } from "./property-icon";
 import { usePendingList } from "./pending-list.ts";
 import type { MediaChoice } from "./add-property";
-import { boxOf, Popover } from "./base-popover";
+import { boxOf } from "./base-popover";
 import type { Box } from "./menu-anchor.ts";
 import { useNotebook } from "./notebook-kind";
 import { dateLink, relativeDate } from "./units";
@@ -94,7 +95,7 @@ function text(value: Json): string {
  * a save still in flight (or any other save of the card) must not drop it.
  */
 function TextField({ label, value, type = "text", onCommit }: {
-  label: string; value: string; type?: "text" | "number" | "date"; onCommit: (value: string) => void;
+  label: string; value: string; type?: "text" | "number" | "date"; onCommit: (value: string) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState(value);
   /** Typed and not committed yet. */
@@ -105,17 +106,23 @@ function TextField({ label, value, type = "text", onCommit }: {
     shown.current = value;
     if (!typing.current) setDraft(value);
   }, [value]);
+  /** The file refused the last value: it stays in the field, and leaving the field tries again. */
+  const [refused, setRefused] = useState(false);
   const send = (next: string) => {
-    if (next === shown.current) return;
+    const before = shown.current;
+    if (next === before) { setRefused(false); return; }
     shown.current = next;
-    onCommit(next);
+    void onCommit(next).catch(() => false).then((saved) => {
+      if (saved === false && shown.current === next) shown.current = before;
+      setRefused(saved === false);
+    });
   };
   const commit = () => {
     typing.current = false;
     send(draft);
   };
   return (
-    <input className="prop-input" aria-label={label} type={type} value={draft}
+    <input className="prop-input" aria-label={label} type={type} value={draft} aria-invalid={refused || undefined} data-unsaved={refused ? "" : undefined}
       onChange={(event) => {
         typing.current = true;
         setDraft(event.currentTarget.value);
@@ -127,6 +134,7 @@ function TextField({ label, value, type = "text", onCommit }: {
         if (event.key === "Escape") {
           event.preventDefault();
           typing.current = false;
+          setRefused(false);
           setDraft(shown.current);
         }
       }} />
@@ -137,11 +145,19 @@ function ListField({ label, items, tags, canWrite, onCommit }: {
   label: string; items: string[]; tags: boolean; canWrite: boolean; onCommit: (items: string[]) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState("");
+  const [refused, setRefused] = useState(false);
   const { base, send, remove, add: addAll } = usePendingList(items, onCommit);
   const add = () => {
     const values = draft.split(",").map((item) => item.trim().replace(tags ? /^#/ : /^$/, "")).filter(Boolean);
-    addAll(values);
+    const typed = draft;
     setDraft("");
+    setRefused(false);
+    // What the file refused is in the field again, unless something else is by now.
+    void addAll(values).then((saved) => {
+      if (saved) return;
+      setDraft((now) => now || typed);
+      setRefused(true);
+    });
   };
   const key = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") { event.preventDefault(); add(); }
@@ -160,8 +176,8 @@ function ListField({ label, items, tags, canWrite, onCommit }: {
         </span>
       ))}
       {canWrite && (
-        <input className="chip-input" aria-label={`Add to ${label}`} placeholder={tags ? "Add tag" : "Add"}
-          value={draft} onChange={(event) => setDraft(event.currentTarget.value)} onKeyDown={key} onBlur={add} />
+        <input className="chip-input" aria-label={`Add to ${label}`} placeholder={tags ? "Add tag" : "Add"} aria-invalid={refused || undefined} data-unsaved={refused ? "" : undefined}
+          value={draft} onChange={(event) => { setDraft(event.currentTarget.value); if (!event.currentTarget.value) setRefused(false); }} onKeyDown={key} onBlur={add} />
       )}
     </span>
   );
@@ -178,8 +194,6 @@ function Cell({ host, name, value, choice, canWrite, relativeDates, set, onOpen,
   onOpen?: (path: string) => void; onUrl?: (url: string) => void;
 }) {
   const [at, setAt] = useState<Box | null>(null);
-  const flush = useRef<(() => void) | null>(null);
-  const phone = useIsMobile();
   const edits = canWrite && !!host;
   const kind = editorKind(choice.kind, value);
   return <>
@@ -192,10 +206,7 @@ function Cell({ host, name, value, choice, canWrite, relativeDates, set, onOpen,
       } } : {})}>
       {isBlank(value) ? edits && <span className="prop-relative">{t("common.add", "Add")}</span>
         : <ShownValue value={value} kind={kind} relative={relativeDates} onOpen={onOpen ?? (() => {})} onUrl={onUrl} />}</div>
-    {at && <Popover label={name} title={phone ? name : undefined} anchor={at} sheet={phone} onDismiss={() => setAt(null)}
-      onClose={() => { const keep = flush.current; flush.current = null; setAt(null); keep?.(); }}>
-      <ValueEditor host={host!} choice={choice} kind={kind} value={value} flush={flush}
-        onSave={(next, opened) => { flush.current = null; setAt(null); if (JSON.stringify(next) !== JSON.stringify(opened)) void set(next); }} /></Popover>}
+    {at && <ValuePopover host={host!} choice={choice.name === name ? choice : { ...choice, name }} value={value} at={at} title onSave={set} onDone={() => setAt(null)} />}
   </>;
 }
 

@@ -5,7 +5,8 @@ import "./bases.css";
 import "./object-page.css";
 import { isBlank, kindOfValue, type PropertyChoice, type ValueKind } from "./base-model.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
-import { editable, editorKind, KIND_ICONS, Value, ValueEditor } from "./base-values";
+import { editable, editorKind, KIND_ICONS, Value } from "./base-values";
+import { ValuePopover } from "./value-popover";
 import { errorMessage, type Json, type NoteHost, type ObjectType, type Properties, type PropertyEdit } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
@@ -52,7 +53,6 @@ export function ObjectProperties({ host, type, types, properties, shownAbove, pr
   const phone = useIsMobile();
   const [closed, setClosed] = useState(folded);
   const [open, setOpen] = useState<Open | null>(null);
-  const flush = useRef<(() => void) | null>(null);
   const all = declaredRows(type, properties.properties ?? []).filter((row) => !OWN.has(row.key) && !shownAbove?.has(row.key));
   const rows = all.map((row) => {
     const choice: PropertyChoice = row.declared ? propertyChoice(row.declared, types)
@@ -65,9 +65,9 @@ export function ObjectProperties({ host, type, types, properties, shownAbove, pr
   const canShape = canWrite && !!onTypeChanged && !!host.previewSchemaChange && !!host.applySchemaChange;
   const label = t("objects.properties", "Properties");
   const row = open && open.kind !== "property" && open.kind !== "add" ? rows.find((item) => item.key === open.id) : undefined;
-  const close = () => { flush.current = null; setOpen(null); };
+  const close = () => setOpen(null);
   // An emptied property leaves the note, as in a table; one of the type is still offered. The core takes no null for a kind.
-  const save = (key: string, value: Json) => void onEdit(isBlank(value) ? { remove: [key] } : { set: { [key]: value } });
+  const save = (key: string, value: Json) => onEdit(isBlank(value) ? { remove: [key] } : { set: { [key]: value } });
 
   const render = (item: (typeof rows)[number]) => {
     const { key, value, choice } = item;
@@ -78,7 +78,7 @@ export function ObjectProperties({ host, type, types, properties, shownAbove, pr
         onClick={(event) => setOpen({ kind: "menu", id: key, at: boxOf(event.currentTarget) })}><Icon name={item.icon} /><span>{choice.name}</span></button>
         : <span className="obj-label"><Icon name={item.icon} /><span>{choice.name}</span></span>}
       {box ? <span className="obj-value"><input type="checkbox" className="prop-check" checked={value === true} disabled={!canWrite} aria-label={choice.name}
-        onChange={(event) => save(key, event.currentTarget.checked)} /></span>
+        onChange={(event) => void save(key, event.currentTarget.checked)} /></span>
         : <div className="obj-value" {...(edits ? { role: "button", tabIndex: 0, "data-edit": true, "aria-label": t("objects.editValue", "Edit {name}", { name: choice.name }),
           onClick: (event: React.MouseEvent<HTMLElement>) => { if (!(event.target as HTMLElement).closest(".bv-link, .tag-open")) setOpen({ kind: "value", id: key, at: boxOf(event.currentTarget) }); },
           onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
@@ -104,14 +104,12 @@ export function ObjectProperties({ host, type, types, properties, shownAbove, pr
       {extras.map(render)}
       {properties.error && <p className="bv-problem" role="alert">{t("objects.unreadable", "Some details could not be read, so they are shown as they are written.")}</p>}
     </div>}
-    {open?.kind === "value" && row && <Popover key={row.key} label={row.choice.name} title={phone ? row.choice.name : undefined} anchor={open.at} sheet={phone}
-      onClose={() => { const keep = flush.current; close(); keep?.(); }} onDismiss={close}>
-      <ValueEditor host={host} choice={row.choice} kind={editorKind(row.choice.kind, row.value)} value={row.value} flush={flush} variables={variables}
-        onSave={(value, opened) => { close(); if (JSON.stringify(value) !== JSON.stringify(opened)) save(row.key, value); }} /></Popover>}
+    {open?.kind === "value" && row && <ValuePopover key={row.key} host={host} choice={row.choice} value={row.value} at={open.at} title variables={variables}
+      onSave={(value) => save(row.key, value)} onDone={() => setOpen((now) => now === open ? null : now)} />}
     {open?.kind === "menu" && row && <Popover label={row.choice.name} title={phone ? row.choice.name : undefined} anchor={open.at} sheet={phone} onClose={close}><div className="bv-menu">
       {row.declared && canShape && ownKey(row.key) && <MenuItem icon="gear" label={t("objects.editProperty", "Edit the property…")} detail={t("objects.inAll", "In all {types}", { types: pluralWord(type) })} onClick={() => setOpen({ kind: "property", key: row.key, at: open.at })} />}
       {editable(row.value) && <MenuItem icon="type" label={t("objects.changeValue", "Change what is here")} onClick={() => setOpen({ kind: "value", id: row.key, at: open.at })} />}
-      {row.declared && !isBlank(row.value) && <MenuItem icon="x" label={t("common.clear", "Clear")} onClick={() => { close(); save(row.key, null); }} />}
+      {row.declared && !isBlank(row.value) && <MenuItem icon="x" label={t("common.clear", "Clear")} onClick={() => { close(); void save(row.key, null); }} />}
       {!row.declared && <MenuItem icon="trash" danger label={t("objects.removeExtra", "Remove from this {type}", { type: typeWord(type) })} onClick={() => { close(); void onEdit({ remove: [row.key] }); }} />}
     </div></Popover>}
     {open?.kind === "add" && <Suspense fallback={null}><AddProperty at={open.at} media={media} properties={properties.properties ?? []} type={type} types={types} onEdit={onEdit} onClose={close}

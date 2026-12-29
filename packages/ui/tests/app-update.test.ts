@@ -15,7 +15,7 @@ const NEXT = { version: "0.1.11", notes: "" };
 const host = (now: UpdateView, restart = async () => {}): UpdateHost => ({ view: () => now, watch: () => () => {}, look: async () => {}, restart });
 
 /** What `readyToLeave` needs of a page. */
-const page = (fields: unknown[] = []) => Object.assign(new EventTarget(), { activeElement: null, documentElement: { inert: false }, querySelectorAll: () => fields }) as unknown as Document;
+const page = (fields: unknown[] = []) => Object.assign(new EventTarget(), { activeElement: null, documentElement: { inert: false }, querySelector: () => null, querySelectorAll: () => fields }) as unknown as Document;
 
 test("versions are compared as numbers", () => {
   assert.ok(older("0.1.9", "0.1.12"));
