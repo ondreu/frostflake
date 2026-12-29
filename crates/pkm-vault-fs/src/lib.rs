@@ -85,6 +85,7 @@ mod recovery;
 mod recovery_report;
 mod rename;
 mod rules;
+pub mod sandbox;
 mod sealed;
 mod search;
 mod seed;

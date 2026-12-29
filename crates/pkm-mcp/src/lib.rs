@@ -1221,6 +1221,17 @@ fn suggest_import_json(source: &str) -> Result<Value, imports::ImportError> {
     Ok(result)
 }
 
+/// In the Flatpak, this server runs in the app's sandbox. An import into a
+/// folder that only the sandbox has would be gone when the client closes it.
+fn import_would_go(destination: &str) -> Option<CallToolResult> {
+    pkm_vault_fs::sandbox::forgets(Path::new(destination)).then(|| {
+        CallToolResult::structured_error(json!({
+            "error": "invalid_folder",
+            "message": "Frostflake runs in a sandbox and may not write to that folder, so nothing was imported. Use a new folder in Documents/Frostflake, or let the person run the import in the app.",
+        }))
+    })
+}
+
 /// The shared, testable core of `preview_import`: a probe and, optionally,
 /// a full plan. No write API of `pkm_import` is reachable from here.
 fn preview_import_json(
@@ -8636,6 +8647,9 @@ impl Server {
         &self,
         Parameters(input): Parameters<PreviewImport>,
     ) -> Result<CallToolResult, ErrorData> {
+        if let Some(refused) = input.destination.as_deref().and_then(import_would_go) {
+            return Ok(refused);
+        }
         let result = tokio::task::spawn_blocking(move || {
             preview_import_json(
                 &input.source,
@@ -8672,6 +8686,9 @@ impl Server {
         };
         if !self.allow_write {
             return refused("read_only", "This client may not write.");
+        }
+        if let Some(refused) = import_would_go(&input.destination) {
+            return Ok(refused);
         }
         let planned = tokio::task::spawn_blocking(move || {
             import_plan(&input.source, &input.destination, input.choices.as_ref())

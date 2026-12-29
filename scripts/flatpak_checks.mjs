@@ -102,6 +102,17 @@ try {
   await invoke("preview_import", { source: notes, destination: kept, choices: null });
   await invoke("run_import", { source: notes, destination: kept });
   assert.ok((await readdir(kept)).length > 0, "an import into the allowed folder is on the computer");
+  // And when an AI app asks, which runs Frostflake by itself.
+  const answers = spawnSync("flatpak", ["run", ID, "mcp", notes], {
+    encoding: "utf8", timeout: 60_000,
+    input: [
+      { id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "check", version: "1" } } },
+      { method: "notifications/initialized" },
+      { id: 2, method: "tools/call", params: { name: "preview_import", arguments: { source: notes, destination: lost } } },
+    ].map((message) => `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`).join(""),
+  });
+  assert.match(answers.stdout, /invalid_folder/, `${answers.stdout.slice(-1500)}\n${answers.stderr.slice(-1500)}`);
+  assert.ok(!existsSync(lost));
   step("nothing is imported or backed up to a folder that goes with the app");
 
   // 3. Somebody's own folder, through the system's dialog.

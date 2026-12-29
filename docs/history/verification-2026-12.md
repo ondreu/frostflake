@@ -3422,6 +3422,22 @@ from one build to the next with the text typed just before saved, a foreign
 signature, a changed file, a cut download, an older version, and an older version
 under a new number. On Windows also: no restart while another process uses the app.
 
+**After the data-safety review** (five blockers, each with a check that fails on
+the code before):
+
+- An import, a backup or an AI app's import into a folder that only the Flatpak's
+  sandbox has is refused (`flatpak_checks.mjs`, `imports.rs`).
+- Unsaved text: a canvas card's last words were lost, and text in a comment or a
+  new task; the first is saved now, the others stop the restart, as does a source
+  that could not be written. Shortcuts do nothing while the app restarts
+  (`web_leave_probe.mjs`, `app-update.test.ts`).
+- No restart while a device is added or this one joins (`desktop_update.mjs`,
+  `pairing.rs`).
+- The test for write access emptied the file behind a link of the temporary
+  name (`updates.rs`, `desktop_update.mjs`).
+- A signature must name a package for this kind of computer (`updates.rs`,
+  `desktop_update.mjs`, `windows_update.mjs`, `android_update.mjs`).
+
 **Not run**: a real phone, a Windows PC by hand, an ARM phone's APK, the real
 signing key and a real GitHub release, a GNOME or KDE session of a user, the
 camera in the Flatpak.
