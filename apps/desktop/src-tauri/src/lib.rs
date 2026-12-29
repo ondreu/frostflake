@@ -1292,6 +1292,7 @@ fn type_kind_from_request(
                             .get("stars")
                             .and_then(|value| serde_json::from_value(value.clone()).ok()),
                         auto: item.get("auto").and_then(|value| value.as_bool()) == Some(true),
+                        many: item.get("many").and_then(|value| value.as_bool()) == Some(true),
                     }
                 })
                 .collect::<Vec<_>>()
@@ -6548,6 +6549,21 @@ mod many_answer_tests {
 
     /// What `Answer` in the UI's host.ts reads: a change that the disk did not
     /// confirm still carries what Undo needs.
+    #[test]
+    fn a_link_that_allows_several_keeps_that() {
+        let asked = serde_json::json!({"name": "Meeting", "properties": [
+            {"key": "attendees", "kind": "link", "target": "Person", "many": true},
+            {"key": "project", "kind": "link", "target": "Project"},
+        ]});
+        let made = super::type_kind_from_request(&asked).unwrap_or_else(|_| panic!("refused"));
+        let many: Vec<bool> = made
+            .properties
+            .iter()
+            .map(|property| property.many)
+            .collect();
+        assert_eq!(many, [true, false]);
+    }
+
     #[test]
     fn an_unconfirmed_change_is_an_answer_with_what_was_done() {
         let json = |answer: Result<pkm_vault_fs::Written<&str>, VaultError>| {
