@@ -2,10 +2,18 @@
    ways in stand under the sky beside them, or below them on a phone. The snow
    of the landscape has the colour of the page, so there is no edge between.
    Loaded before ui.css: what a plain button would say is outweighed here. */
+/* Tones of the landscape: s snow, r rock, f the snow in front, t the trees; 0 is
+   turned to the light. All come from the theme. Farther ranges mix with the air. */
 :is(.quiet-welcome, .about-hero) {
-  --land-sky: var(--color-accent-soft); --land-moon: var(--color-surface); --land-far: var(--color-surface-4);
-  --land-shade: color-mix(in srgb, var(--color-surface-4), var(--color-slate) 24%); --land-mid: var(--color-surface-3);
-  --land-snow: var(--color-surface); --land-tree: var(--color-accent-strong); --cover-snow: var(--color-surface);
+  --land-sky: var(--color-accent-soft); --land-low: var(--color-surface); --land-moon: var(--color-surface); --cover-snow: var(--color-surface);
+  --land-air: color-mix(in oklab, var(--color-accent-soft), var(--color-surface) 35%);
+  --s0: var(--color-surface); --s1: color-mix(in oklab, var(--color-surface), var(--color-surface-4) 34%); --s2: color-mix(in oklab, var(--color-surface-4), var(--color-surface) 12%);
+  --s3: color-mix(in oklab, var(--color-surface-4), var(--color-slate) 20%); --s4: color-mix(in oklab, var(--color-surface-4), var(--color-slate) 32%);
+  --r0: color-mix(in oklab, var(--color-slate), var(--color-surface-4) 58%); --r1: color-mix(in oklab, var(--color-slate), var(--color-surface-4) 46%);
+  --r2: color-mix(in oklab, var(--color-slate), var(--color-surface-4) 20%); --r3: color-mix(in oklab, var(--color-slate), var(--color-surface-4) 6%);
+  --f0: var(--color-surface); --f1: color-mix(in oklab, var(--color-surface), var(--color-surface-3) 60%); --f2: color-mix(in oklab, var(--color-surface), var(--color-surface-4) 60%);
+  --t0: color-mix(in oklab, var(--color-accent-strong), var(--color-surface-4) 22%); --t1: color-mix(in oklab, var(--color-accent-strong), var(--color-text) 22%);
+  --flake: var(--color-surface);
 }
 .quiet-welcome {
   position: relative;
@@ -16,25 +24,87 @@
   background: var(--color-surface);
 }
 :root[data-theme="dark"] :is(.quiet-welcome, .about-hero) {
-  --land-sky: var(--color-sky); --land-moon: var(--color-frost); --land-far: var(--color-accent-soft); --land-shade: var(--color-accent-softer);
-  --land-mid: color-mix(in srgb, var(--color-surface), var(--color-surface-2) 60%); --land-tree: var(--color-canvas-deep); --cover-snow: var(--color-surface-3);
+  --land-sky: var(--color-sky); --land-low: color-mix(in oklab, var(--color-sky), var(--color-accent-soft) 85%); --land-moon: var(--color-frost); --cover-snow: var(--color-surface-3);
+  --land-air: color-mix(in oklab, var(--color-sky), var(--color-accent-soft) 60%);
+  --lit: color-mix(in oklab, var(--color-frost), var(--color-slate) 55%); --night: color-mix(in oklab, var(--color-canvas-deep), var(--color-slate) 7%);
+  --s0: color-mix(in oklab, var(--night), var(--lit) 86%); --s1: color-mix(in oklab, var(--night), var(--lit) 72%); --s2: color-mix(in oklab, var(--night), var(--lit) 52%);
+  --s3: color-mix(in oklab, var(--night), var(--lit) 39%); --s4: color-mix(in oklab, var(--night), var(--lit) 31%);
+  --r0: color-mix(in oklab, var(--night), var(--lit) 40%); --r1: color-mix(in oklab, var(--night), var(--lit) 33%); --r2: color-mix(in oklab, var(--night), var(--lit) 17%); --r3: color-mix(in oklab, var(--night), var(--lit) 12%);
+  --f0: color-mix(in oklab, var(--night), var(--lit) 36%); --f1: color-mix(in oklab, var(--night), var(--lit) 28%); --f2: color-mix(in oklab, var(--night), var(--lit) 21%);
+  --t0: color-mix(in oklab, var(--night), var(--lit) 14%); --t1: var(--night); --flake: color-mix(in srgb, var(--color-snow) 52%, transparent);
 }
 #root:has(> .native-titlebar + .quiet-welcome) { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
 .native-titlebar + .quiet-welcome { height: auto; min-height: 0; }
 
 /* ---------- the landscape ---------- */
-.welcome-scene { grid-column: 2; grid-row: 1 / -1; position: relative; min-width: 0; overflow: clip; background: var(--land-sky); }
+.welcome-scene { grid-column: 2; grid-row: 1 / -1; position: relative; min-width: 0; overflow: clip; background: linear-gradient(var(--land-sky) 35%, var(--land-low)); pointer-events: none; }
 .welcome-moon { position: absolute; top: clamp(var(--space-8), 8.2dvh, 74px); inset-inline-end: 9%; width: 60px; height: 60px; border-radius: var(--radius-pill); background: var(--land-moon); }
-.welcome-land { position: absolute; inset: auto 0 0; width: 100%; }
+:root[data-theme="dark"] .welcome-moon::before { content: ""; position: absolute; inset: -150%; border-radius: var(--radius-pill); background: radial-gradient(closest-side, color-mix(in srgb, var(--land-moon) 20%, transparent) 24%, color-mix(in srgb, var(--land-moon) 7%, transparent) 55%, transparent); }
 /* As high as what the ways in leave free: the words never lie over a mountain. */
-.welcome-land-wide { height: clamp(96px, 100dvh - 548px, 40dvh); }
-.welcome-land-narrow { display: none; }
-@media (max-height: 740px) { .welcome-trees { display: none; } }
-.welcome-snow { grid-column: 2; grid-row: 1 / -1; position: absolute; inset: 0 0 26%; pointer-events: none; overflow: clip; }
-.welcome-snow i { position: absolute; width: 3px; height: 3px; border-radius: var(--radius-pill); background: var(--color-snow); animation: welcome-drift linear infinite; }
-.welcome-snow i:nth-child(3n) { width: 5px; height: 5px; }
+.welcome-land { position: absolute; inset: auto 0 0; height: clamp(96px, 100dvh - 548px, 40dvh); container: land / size; animation: welcome-step var(--motion-page) var(--ease-ui); }
+.welcome-land::after { content: ""; position: absolute; inset: auto 0 0; height: 10%; background: linear-gradient(transparent, var(--color-surface)); }
+
+/* One set of mountains, put together anew for each shape. A summit stands at --x (share of
+   the width) and rises --h over its foot; --foot is where the ground begins, from below.
+   It goes on behind the ground, so a dip in the snow never shows its lower edge. */
+.welcome-land > * { --u: min(1cqh, .66cqw); --foot: 20cqh; position: absolute; }
+.land-range { inset: 0; }
+.land-peak { position: absolute; left: calc(var(--x) * 1cqw); bottom: calc(var(--foot) * .55); height: calc(var(--h) * var(--u) + var(--foot) * .45 - 6 * var(--u)); transform: translateX(-49.7%); }
+.land-peak path { fill: var(--tone); stroke: var(--tone); stroke-width: .7; stroke-linejoin: round; }
+.land-range::after { content: ""; position: absolute; inset: auto 0 calc(var(--foot) * .5); height: calc(24 * var(--u) + var(--foot) * .5); background: linear-gradient(transparent, var(--land-air) 75%); opacity: .55; }
+.land-far { --haze: 70%; }
+.land-mid { --haze: 40%; }
+:is(.land-far, .land-mid)::after { height: calc(35 * var(--u) + var(--foot) * .5); opacity: .8; }
+.land-ground { inset: auto 0 0; width: 100%; height: calc(var(--foot) + 4 * var(--u)); }
+.land-pines { left: calc(var(--x) * 1cqw); bottom: calc(var(--foot) * var(--up)); height: calc(var(--h) * var(--u)); }
+.land-peak .s0 { --tone: color-mix(in oklab, var(--s0), var(--land-air) var(--haze, 0%)); }
+.land-peak .s1 { --tone: color-mix(in oklab, var(--s1), var(--land-air) var(--haze, 0%)); }
+.land-peak .s2 { --tone: color-mix(in oklab, var(--s2), var(--land-air) var(--haze, 0%)); }
+.land-peak .s3 { --tone: color-mix(in oklab, var(--s3), var(--land-air) var(--haze, 0%)); }
+.land-peak .s4 { --tone: color-mix(in oklab, var(--s4), var(--land-air) var(--haze, 0%)); }
+.land-peak .r0 { --tone: color-mix(in oklab, var(--r0), var(--land-air) var(--haze, 0%)); }
+.land-peak .r1 { --tone: color-mix(in oklab, var(--r1), var(--land-air) var(--haze, 0%)); }
+.land-peak .r2 { --tone: color-mix(in oklab, var(--r2), var(--land-air) var(--haze, 0%)); }
+.land-peak .r3 { --tone: color-mix(in oklab, var(--r3), var(--land-air) var(--haze, 0%)); }
+.land-ground .f0 { fill: var(--f0); } .land-ground .f1 { fill: var(--f1); } .land-ground .f2 { fill: var(--f2); }
+.land-pines .t0 { fill: var(--t0); } .land-pines .t1 { fill: var(--t1); }
+/* Beside the notebooks: the high peak right of the middle. */
+.land-high { --x: 60; --h: 83; }
+.land-mid-1 { --x: 14; --h: 50; } .land-mid-2 { --x: 99; --h: 49; }
+.land-far-1 { --x: 12; --h: 53; } .land-far-2 { --x: 93; --h: 56; } .land-far-3 { --x: 42; --h: 44; }
+.land-pines-1 { --x: 10; --up: .42; --h: 14; } .land-pines-2 { --x: 84; --up: .3; --h: 12; }
+
+/* A strip over the notebooks on a phone, or the header of About there. */
+@container land (min-aspect-ratio: 9 / 4) {
+  .welcome-land > * { --u: 1cqh; --foot: 26cqh; }
+  .land-high { --x: 66; --h: 77; }
+  .land-mid-1 { --x: 16; --h: 53; } .land-mid-2 { --x: 100; --h: 38; }
+  .land-far-1 { --x: 40; --h: 48; } .land-far-2 { --x: 93; --h: 46; } .land-far-3 { --x: 2; --h: 40; }
+  .land-pines-1 { --x: 5; --up: .74; --h: 19; } .land-pines-2 { display: none; }
+}
+/* A long, low band: two mountains with a wide valley between them. */
+@container land (min-aspect-ratio: 4) {
+  .welcome-land > * { --foot: 22cqh; }
+  .land-high { --x: 79; --h: 80; }
+  .land-mid-1 { --x: 20; --h: 59; } .land-mid-2 { --x: 98; --h: 50; }
+  .land-far-1 { --x: 40; --h: 44; } .land-far-2 { --x: 62; --h: 40; } .land-far-3 { --x: 6; --h: 46; }
+  .land-pines-1 { --x: 3; --up: .5; --h: 21; } .land-pines-2 { display: block; --x: 39; --up: .5; --h: 14; }
+}
+/* A tall window: more ground in front, larger trees. */
+@container land (max-aspect-ratio: 1) {
+  .welcome-land > * { --u: 1cqw; --foot: 30cqh; }
+  .land-high { --x: 62; --h: 72; }
+  .land-pines-1 { --x: 8; --up: .5; --h: 20; } .land-pines-2 { --x: 78; --up: .2; --h: 24; }
+}
+
+.welcome-snow { grid-column: 2; grid-row: 1 / -1; position: absolute; inset: 0; pointer-events: none; overflow: clip; container-type: size; --pace: 1; }
+.welcome-snow i { position: absolute; top: -10px; width: 3px; height: 3px; border-radius: var(--radius-pill); background: var(--flake); opacity: 0; animation: welcome-fall calc(var(--fall) * var(--pace)) calc(var(--fall) * var(--pace) * var(--at) * -1) linear infinite; }
+.welcome-snow i:nth-child(3n + 2) { width: 5px; height: 5px; background: radial-gradient(closest-side, var(--flake) 40%, transparent); }
+.welcome-snow i:nth-child(3n) { width: 9px; height: 9px; background: radial-gradient(closest-side, var(--flake) 25%, transparent); }
+.welcome-snow[data-resting] i { animation-play-state: paused; }
 :is(.quiet-welcome, .about-hero)[data-snow="false"] .welcome-snow { display: none; }
-@keyframes welcome-drift { from { transform: translate(-12px, -100dvh); } to { transform: translate(20px, 100dvh); } }
+/* From above the edge down to the snow on the ground, where a flake is lost. */
+@keyframes welcome-fall { from { opacity: var(--seen); transform: none; } 90% { opacity: var(--seen); } to { opacity: 0; transform: translate(var(--drift), calc(100cqh + 10px)); } }
 
 /* ---------- the name ---------- */
 .quiet-welcome .welcome-head { grid-area: head; z-index: 1; justify-self: center; display: flex; align-items: center; gap: var(--space-4); width: min(470px, 100% - 2 * var(--space-6)); padding: clamp(var(--space-7), 8.8dvh, 80px) var(--space-4) var(--space-6); text-align: start; }
@@ -172,11 +242,19 @@ dialog.folder-question .welcome-choice:hover:not(:disabled) { border-color: var(
   .welcome-kinds { width: 84%; margin-block-start: var(--space-7); }
 }
 @media (min-width: 821px) and (max-height: 640px) {
-  .welcome-land-wide { height: 68px; }
+  .welcome-land { height: 68px; }
   .welcome-moon { width: 44px; height: 44px; }
   .quiet-welcome .welcome-choices .welcome-choice { min-height: 52px; padding-block: var(--space-2); }
   .welcome-choices small { font-size: .8125rem; line-height: 1.3; }
   .quiet-welcome .welcome-head { padding-block-end: var(--space-4); }
+}
+
+/* A phone on its side: all the ways in reach the ground, so only the high peak stays, beside them. */
+@media (min-width: 821px) and (max-height: 460px) {
+  .welcome-snow { --pace: .5; }
+  .welcome-snow i:nth-child(n + 25) { display: none; }
+  .quiet-welcome:not([data-first="true"]) :is(.land-far, .land-mid, .land-pines) { display: none; }
+  .quiet-welcome:not([data-first="true"]) .land-high { --x: 88; }
 }
 
 /* ---------- a phone, or a narrow window ---------- */
@@ -186,9 +264,9 @@ dialog.folder-question .welcome-choice:hover:not(:disabled) { border-color: var(
   .native-titlebar + .quiet-welcome { overflow-y: auto; }
   .welcome-scene { grid-area: head; height: var(--strip); }
   .welcome-moon { top: calc(var(--space-7) + var(--safe-top)); inset-inline-end: 35px; width: 34px; height: 34px; }
-  .welcome-land-wide { display: none; }
-  .welcome-land-narrow { display: block; height: clamp(128px, 32.8vw, 172px); }
-  .welcome-snow { inset: 0 0 auto; height: calc(var(--strip) - 50px); }
+  .welcome-land { height: clamp(128px, 32.8vw, 172px); }
+  .welcome-snow { grid-area: auto; inset: 0 0 auto; height: var(--strip); --pace: .36; }
+  .welcome-snow i:nth-child(n + 25) { display: none; }
   .quiet-welcome .welcome-head { grid-area: head; align-self: start; justify-self: start; gap: var(--space-3); width: auto; padding: calc(var(--space-7) + var(--safe-top)) var(--space-6) 0; }
   .quiet-welcome .welcome-head h1 { font-size: 1.125rem; }
   .welcome-mark svg { width: 34px; height: 34px; }
