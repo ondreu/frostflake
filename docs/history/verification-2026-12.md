@@ -3412,7 +3412,9 @@ and in their tab, from the start and from places behind 2 GB. Memory of all the
 app's processes together, AppImage: 709 MB with the sound in a note, 723 MB on the
 canvas with both, 712 MB for the video's tab, 625 MB for the sound's; no hidden file
 on the disk. An HEVC clip and a damaged OGG say what is wrong and offer another app.
-`main` fails it: over 64 MB nothing plays.
+`main` fails it: over 64 MB nothing plays. The AppImage check failed at first in 2 of 4 runs:
+WebKitGTK stood still after a jump, 1 to 6 times in 24 at 80–160 Mbit/s, with a plain
+Node server as well, never at 32. With `unstick.ts` 0 of 96, and three runs of the check pass.
 
 **The local server** (unit tests in `media_server.rs`): listens on 127.0.0.1 only;
 wrong address, other host name, a page's origin or referrer and a frame all get the

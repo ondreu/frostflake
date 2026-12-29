@@ -8,6 +8,8 @@ import { Floating } from "./floating";
 import { errorMessage, type FileKind, type NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { unstick } from "./unstick";
+import { LASTING_LAYER } from "./use-canvas-glide";
 
 // Sound and video in a note. Sound plays in its own row; a video keeps the
 // platform's controls. What the platform cannot play stays a file.
@@ -18,7 +20,7 @@ type Props = { host: NoteHost; path: string; mime: string; open: (path: string) 
 function SoundRow({ host, path, url, open, onFail }: Props & { url: string; onFail: () => void }) {
   const name = path.split("/").pop() ?? path;
   const audio = useRef<HTMLAudioElement>(null);
-  useRelease(audio);
+  usePlayerCare(audio);
   const [playing, setPlaying] = useState(false);
   const [at, setAt] = useState(0);
   const [length, setLength] = useState(NaN);
@@ -56,11 +58,13 @@ function SoundRow({ host, path, url, open, onFail }: Props & { url: string; onFa
   </span>;
 }
 
-/** A player that is gone gives back its file and its memory at once; by itself WebKit keeps both until it next tidies up. */
-function useRelease(player: RefObject<HTMLMediaElement | null>) {
+/** In WebKit a player that stands still is started again (unstick.ts), and one that is gone gives back its file and its memory at once; by itself WebKit keeps both until it next tidies up. */
+function usePlayerCare(player: RefObject<HTMLMediaElement | null>) {
   useEffect(() => {
     const held = player.current;
+    const leave = held && LASTING_LAYER ? unstick(held) : undefined;
     return () => {
+      leave?.();
       if (!held) return;
       held.pause();
       held.removeAttribute("src");
@@ -71,7 +75,7 @@ function useRelease(player: RefObject<HTMLMediaElement | null>) {
 
 function Video(props: ComponentProps<"video">) {
   const video = useRef<HTMLVideoElement>(null);
-  useRelease(video);
+  usePlayerCare(video);
   return <video ref={video} className="att-media" controls playsInline preload="metadata" onClick={(event) => event.stopPropagation()} {...props} />;
 }
 

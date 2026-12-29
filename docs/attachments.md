@@ -113,6 +113,9 @@ own tab. A file of any size is played piece by piece and never held in memory:
 - What does not play says which codec is missing (`video-codecs.ts`), also when
   the player gives the sound without the picture, and is a file to open with
   another app.
+- WebKitGTK sometimes stands still when a file of 80 Mbit/s or more plays on after
+  a jump, with any server. The player notices and starts it again (`unstick.ts`),
+  twice at most.
 - GStreamer reads only the first 2 GiB of a WAV file (3 h 6 min of 48 kHz stereo).
 
 **Images the webview cannot decode.** `AttachmentImage` first gives the
