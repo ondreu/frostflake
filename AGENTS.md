@@ -91,7 +91,7 @@ Follow `docs/design/WORKFLOW.md`: the user experience first, then the functions 
 
 - `plan.md`: decisions in force, open work, blockers, the long-term plan.
 - `docs/verification.md`: one short latest-result line per check; the dated entry goes to the month's file in `docs/history/`.
-- `README.md` is for people who use the app: what it does and the state of each platform. Update it when that changes.
+- `README.md` is for people who use the app: what it does and the state of each platform. It is a short introduction, not a manual or a changelog: change it only for a new area of the app or a platform's state, in one line. Commands, details and limits go in `docs/`.
 - `docs/handover/`: branch inventories and handover notes.
 
 ## Hardware
