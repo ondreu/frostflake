@@ -61,6 +61,15 @@ function readSaid(raw: string): Said | null {
   return typeof said.waits === "string" && Array.isArray(said.over) ? { waits: said.waits, over: said.over.filter((item) => typeof item === "string"), own: said.own === true } : null;
 }
 
+/** The members that came in through this device. The map leaves them out of every list (`pkm_mesh::map`), so they are told by the name of the one
+ *  that let them in, unless that may be another of the same name. */
+function cameThrough(map: DeviceMap): string[] {
+  const me = map.devices.find((device) => device.status === "this"), members = map.devices.filter((device) => device.status === "member");
+  if (!me || map.devices.some((device) => device.status === "removed" && device.name === me.name)) return [];
+  const direct = members.filter((device) => device.added_by === me.name && !members.some((other) => other.added.includes(device.fingerprint)));
+  return [...new Set(direct.flatMap((device) => [device.fingerprint, ...device.added]))].sort();
+}
+
 /** How long a device waits for the one that was there first before it settles with another that waits, too. */
 const PATIENCE_MS = 60_000;
 
@@ -84,7 +93,7 @@ class SettingsSet {
   }
 
   round(map: DeviceMap, own: string[], inbox: [device: string, text: string][]): string {
-    const me = map.devices.find((device) => device.status === "this");
+    const me = map.devices.find((device) => device.status === "this")?.fingerprint ?? "", over = cameThrough(map);
     const state = readShared(this.vault), before = canonical(state);
     if (this.vault === null && !state.vaults?.includes(this.open)) state.vaults = [...state.vaults ?? [], this.open];
     const heard: Record<string, SettingRecord>[] = [];
@@ -100,14 +109,14 @@ class SettingsSet {
         const { since } = state, known = this.names() as string[];
         state.recs = readRecords(Object.fromEntries(Object.entries(state.recs).filter(([name, rec]) => rec[1] > since || !known.includes(name))));
         this.settle(state);
-      } else if (!ownSettingsHere() && this.first(me?.fingerprint ?? "", me?.added ?? [], own, state.since)) {
+      } else if (!ownSettingsHere() && this.first(me, over, own, state.since)) {
         this.begin(state);
         this.settle(state);
       }
     }
     for (const recs of heard) merge(state.recs, recs);
     if (canonical(state) !== before) writeShared(this.vault, state);
-    if (!state.settled) return canonical({ waits: me?.fingerprint ?? "", over: me?.added ?? [], own: ownSettingsHere() });
+    if (!state.settled) return canonical({ waits: me, over, own: ownSettingsHere() });
     if (!ownSettingsHere()) this.use(state);
     return canonical({ recs: state.recs });
   }

@@ -17,15 +17,22 @@ const realNow = Date.now;
 beforeEach(() => { clock = 1_800_000_000_000; Date.now = () => clock; });
 afterEach(() => { Date.now = realNow; });
 
-/** Who is in the group, and whom each let in. */
+/** Who is in the group, and the members that came in through each. */
 class Group {
   members: string[];
   readonly over: Record<string, string[]>;
-  constructor(members: string[], over: Record<string, string[]>) { this.members = members; this.over = over; }
+  readonly names: Record<string, string>;
+  constructor(members: string[], over: Record<string, string[]>, names: Record<string, string> = {}) { this.members = members; this.over = over; this.names = names; }
+  private name = (one: string) => this.names[one] ?? one;
+  /** As `pkm_mesh::map` tells it: a device's own `added` is empty, and that of the others has neither this device nor what came in through it. */
   map(me: string): DeviceMap {
+    const through = (one: string) => this.over[one] ?? [];
+    const letIn = (one: string) => Object.keys(this.over).filter((by) => through(by).includes(one)).sort((a, b) => through(a).length - through(b).length)[0];
     return { as_of: 1, state: "running", this_removed: !this.members.includes(me), removal_unsaved: false, last_round_at: 1, next_round_at: 2, writes: 0,
-      devices: [...new Set([me, ...this.members])].map((fingerprint) => ({ name: fingerprint, fingerprint, status: fingerprint === me ? "this" : "member",
-        added_by: null, added: (this.over[fingerprint] ?? []).filter((one) => this.members.includes(one)), last_session_at: 1, sessions: 1, via: "lan", active: true })) };
+      devices: [...new Set([me, ...this.members])].map((fingerprint) => ({ name: this.name(fingerprint), fingerprint, status: fingerprint === me ? "this" : "member",
+        added_by: letIn(fingerprint) ? this.name(letIn(fingerprint)) : null,
+        added: fingerprint === me ? [] : through(fingerprint).filter((one) => one !== me && this.members.includes(one) && !through(me).includes(one)),
+        last_session_at: 1, sessions: 1, via: "lan", active: true })) };
   }
 }
 
@@ -251,4 +258,17 @@ test("with the first device away for good, the one of the others that came earli
   clock += 61_000;
   meet(all, tablet, phone);
   assert.equal(tablet.now().mode, "dark");
+});
+
+test("devices of one name are told apart, and the first of them is still the one that starts", () => {
+  desk.change({ noteFont: "serif" });
+  phone.change({ noteFont: "mono" });
+  const names = { [DESK]: "Laptop", [PHONE]: "Laptop", [TABLET]: "Laptop" };
+  // The first is not the one with the lowest fingerprint.
+  meet(new Group([DESK, PHONE], { [PHONE]: [DESK] }, names), phone, desk);
+  assert.deepEqual([desk.now().noteFont, phone.now().noteFont], ["mono", "mono"]);
+  const all = new Group([DESK, PHONE, TABLET], { [PHONE]: [DESK, TABLET], [DESK]: [TABLET] }, names);
+  tablet.change({ noteFont: "sans", mode: "dark" });
+  meet(all, tablet, desk);
+  assert.deepEqual([tablet.now().noteFont, tablet.now().mode], ["mono", "system"]);
 });

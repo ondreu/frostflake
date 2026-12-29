@@ -273,7 +273,12 @@ try {
   await until("the phone's accent on the desk", async () => (await deskLook()).accent === "teal");
   await desk.settings("Appearance");
   await desk.until("the shared line", "return document.querySelector('.settings-workspace').innerText.includes('Your settings are shared with your other devices.')");
-  await desk.shot("settings-shared");
+  // The theme really changes for these, so its accent does as well.
+  if (options.shots) for (const theme of ["Dark", "Light", "System"]) {
+    await pick("Appearance", "Theme", theme);
+    await until(`${theme} on the phone`, async () => (await phoneLook()).mode === theme.toLowerCase());
+    if (theme !== "System") await writeFile(join(options.shots, `desktop-settings-shared-${theme.toLowerCase()}.png`), Buffer.from(await desk.call("GET", "/screenshot"), "base64"));
+  }
   assert.equal((await deskLook()).uiSize, 15);
   await pick("Appearance", "Spacing", "Compact");
   await until("the desk's spacing on the phone", async () => (await phoneLook()).shown === "compact");
@@ -285,6 +290,7 @@ try {
   await sleep(5000);
   assert.equal((await deskLook()).accent, "teal", "a phone with its own settings tells nobody");
   assert.deepEqual([(await phoneLook()).accent, (await phoneLook()).density], ["clay", "compact"], "and takes nothing");
+  await own.scrollIntoViewIfNeeded();
   await shot("settings-own");
   await own.click();
   await until("the shared settings back on the phone", async () => { const now = await phoneLook(); return now.accent === "teal" && now.density === "comfortable"; });
@@ -437,7 +443,7 @@ try {
   await desk.until("the removal", "return document.querySelector('.device-list li[data-status=removed]') !== null");
   await setUp(second.url, KEYS.late);
   await pick("Editor", "Note font", "Mono");
-  assert.equal(await desk.run("return document.body.innerText.includes('Shared with your other devices')"), false, "nobody is left to share with");
+  await desk.until("nobody left to share with", "return !document.body.innerText.includes('Shared with your other devices')");
   await phone.evaluate(() => dispatchEvent(new Event("online")));
   await sleep(8000);
   await phone.reload();
