@@ -8,7 +8,7 @@ import { comboKeys, groupPages, pageFor, searchSettings, SETTING_ENTRIES } from 
 const dir = new URL("../src/", import.meta.url);
 const sources = readdirSync(dir).filter((name) => name.endsWith(".tsx"))
   .map((name) => readFileSync(new URL(name, dir), "utf8")).join("\n");
-const settings = readFileSync(new URL("settings.tsx", dir), "utf8");
+const settings = readFileSync(new URL("settings-store.ts", dir), "utf8");
 const page = (id: string) => ({ id, name: id[0]!.toUpperCase() + id.slice(1) });
 
 test("pages land in their group whatever the order an app adds them in", () => {

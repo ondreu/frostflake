@@ -1,5 +1,5 @@
 import { useNotebook } from "./notebook-kind";
-import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { phoneNative } from "./phone-native.ts";
@@ -7,155 +7,31 @@ import { AiSettings, AiWorkspaceSettings } from "./ai-settings";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
 import { mayLeave } from "./open-files";
-import { readPhoneHome, writePhoneHome } from "./home-choice";
 import { AboutPage } from "./about-page";
-import { DEFAULT_DAILY_APP_SETTINGS, todayString } from "./daily-model";
-import { DEFAULT_DATE_FORMATS, dateChoices, dateIn, setDateFormats, SYSTEM_DATE, type DateStyle } from "./date-format.ts";
-import { DEFAULT_INBOX_SETTINGS, type ProcessingMode } from "./inbox-model";
+import { todayString } from "./daily-model";
+import { dateChoices, dateIn, setDateFormats, SYSTEM_DATE, type DateStyle } from "./date-format.ts";
 import { CustomiseSections } from "./panel-sections";
 import { ACCENTS, CANVASES, HEX, THEMES, themeFor, themeVariables, type Palette } from "./theme";
-import { comboKeys, groupPages, PAGE_SCOPE, fold, pageFor, SCOPE, searchSettings, SHORTCUTS, type SearchHit } from "./settings-catalog";
-import { URGENT_DAYS, type GroupBy, type SortKey } from "./tasks-model";
+import { comboKeys, groupPages, PAGE_SCOPE, fold, pageFor, SCOPE, searchSettings, SHORTCUTS, type Scope, type SearchHit } from "./settings-catalog";
 import { keepRingsWhole } from "./focus-rings.ts";
 import { keepPaint } from "./first-paint.ts";
 import { startThemedLists } from "./themed-lists.ts";
+import {
+  changeSettings, DEFAULT_SETTINGS, hasOwnDevices, ownSettingsHere, readLineMode, readPhoneHome, readSettings, saveSettings, setOwnSettingsHere, subscribeSettings, writePhoneHome,
+  type HomeStart, type Settings,
+} from "./settings-store.ts";
 import "./settings.css";
 import "./themed-lists.css";
 import "./focus-rings.css";
 
-// App settings: kept on this device (app config), never in the vault.
-
-export type HomeStart = "hearth" | "quick";
-
-export type ThemeMode = "system" | "light" | "dark";
-
+export { DEFAULT_SETTINGS, readHomeStart, type HomeStart, type Settings, type ThemeMode } from "./settings-store.ts";
 export { ACCENTS, CANVASES, THEMES, themeFor, themeVariables, type BaseColors, type ThemePreset } from "./theme";
-
-export type Settings = {
-  mode: ThemeMode;
-  /** A color scheme from THEMES. */
-  theme: string;
-  /** The color scheme of one mode; empty follows `theme`, where earlier versions kept one for both. */
-  lightTheme: string;
-  darkTheme: string;
-  /** An id from ACCENTS, "theme" for the color scheme's own, or #RRGGBB. */
-  accent: string;
-  /** An id from CANVASES, "theme" for the color scheme's own, or #RRGGBB. */
-  canvas: string;
-  shadows: boolean;
-  density: "comfortable" | "compact";
-  welcomeSnow: boolean;
-  home: HomeStart;
-  hearthAmbient: boolean;
-  uiSize: 13 | 15 | 17;
-  /** Show date links such as [[2026-12-05]] as Today, Yesterday, ... */
-  relativeDates: boolean;
-  /** Forms from date-format.ts: how dates are written, "system" for the locale's own. */
-  shortDate: string;
-  longDate: string;
-  bodySize: 14 | 15 | 16 | 18;
-  lineWidth: number;
-  /** The typeface of note text; code keeps the monospaced one. */
-  noteFont: "sans" | "serif" | "mono";
-  /** Between the lines of one block. */
-  lineSpacing: "tight" | "normal" | "loose";
-  /** Between one block and the next. */
-  blockSpacing: "tight" | "normal" | "loose";
-  caretBlink: "off" | "soft" | "sharp";
-  /** How the caret goes to its next place. */
-  caretMotion: "instant" | "smooth" | "slow";
-  /** Off turns the browser's or system's spell checking off; on leaves it as it is. */
-  spellcheck: boolean;
-  /** Less movement in the app, also when the device does not ask for it. */
-  reduceMotion: boolean;
-  propertyPlacement: "side" | "below" | "hidden";
-  /** The same choice in an object notebook, where the properties belong to the object's page. */
-  objectProperties: "side" | "below" | "hidden";
-  /** What a mouse wheel does on a canvas; with Ctrl it always zooms. */
-  canvasWheel: "scroll" | "zoom";
-  /** Load images and web embeds from the internet when a note or canvas is shown. */
-  loadRemote: boolean;
-  /** Sites (host names) shown as a card on a canvas and not as the page itself, because the user asked for it. */
-  cardSites: string[];
-  /** Show the Inbox view and its sidebar row. */
-  inboxEnabled: boolean;
-  /** What processing a capture does: flag it, replace its source, or move it. */
-  inboxProcessing: ProcessingMode;
-  /** The folder a moved capture goes to (used only for the move mode). */
-  inboxFolder: string;
-  /** Where pasted/dropped files go in our own vaults: "", "/", "./", "./sub", or a named folder (the Obsidian spellings); "" is the default folder. An external vault's own attachmentFolderPath wins over this. */
-  attachmentFolder: string;
-  /** The folder daily notes live in ("" is the vault root). */
-  dailyFolder: string;
-  /** The daily note's path format: YYYY, MM, DD, ddd, dddd, MMM, MMMM, and `/` for folders. */
-  dailyFormat: string;
-  /** A template note's path; empty means a new daily note starts empty. */
-  dailyTemplate: string;
-  /** Show every daily note in one column (the outliner) instead of one day. */
-  dailyOutliner: boolean;
-  /** Copy the last daily note's unfinished tasks into a new one. */
-  dailyCarryOver: boolean;
-  /** Where new drawings go; the Obsidian Excalidraw plugin's default folder. */
-  excalidrawFolder: string;
-  tasksView: "list" | "board" | "matrix";
-  tasksGroup: GroupBy;
-  tasksSort: SortKey;
-  tasksCompletedInList: boolean;
-  tasksUrgencyDays: number;
-  /** What a new task is: a line in a note, or an object at once, also where its line is typed. */
-  newTasks: "line" | "object";
-};
-
-export const DEFAULT_SETTINGS: Settings = {
-  mode: "system", theme: "default", lightTheme: "", darkTheme: "", accent: "frost", canvas: "dirty", shadows: true, relativeDates: false, ...DEFAULT_DATE_FORMATS, bodySize: 15, lineWidth: 760,
-  density: "compact", uiSize: 13, welcomeSnow: true, propertyPlacement: "below", objectProperties: "below",
-  home: "hearth", hearthAmbient: true,
-  noteFont: "sans", lineSpacing: "normal", blockSpacing: "normal", caretBlink: "soft", caretMotion: "smooth", spellcheck: true, reduceMotion: false,
-  canvasWheel: "scroll",
-  loadRemote: true,
-  cardSites: [],
-  inboxEnabled: DEFAULT_INBOX_SETTINGS.enabled,
-  inboxProcessing: DEFAULT_INBOX_SETTINGS.processing,
-  inboxFolder: DEFAULT_INBOX_SETTINGS.folder,
-  attachmentFolder: "",
-  ...DEFAULT_DAILY_APP_SETTINGS,
-  excalidrawFolder: "Excalidraw",
-  tasksView: "list", tasksGroup: "due", tasksSort: "urgency", tasksCompletedInList: false, tasksUrgencyDays: URGENT_DAYS, newTasks: "line",
-};
-
-const KEY = "pkm-settings";
-/** The default place of properties has moved below the title on this device. */
-const PROPERTIES_BELOW = "pkm-properties-below";
 
 const NOTE_FONTS: Record<string, string> = {
   serif: 'Charter, "Iowan Old Style", Georgia, "Noto Serif", "Liberation Serif", serif', mono: "var(--font-mono)",
 };
 const BLOCK_SPACING: Record<string, string> = { tight: "var(--space-2)", loose: "var(--space-7)" };
 const LINE_SPACING: Record<string, string> = { tight: "1.5", loose: "1.95" };
-
-// `defaults` sits between the built-in defaults and the saved values: a host
-// can choose its own starting point, and the user's saved choice still wins.
-function load(defaults: Partial<Settings>): Settings {
-  const base: Settings = { ...DEFAULT_SETTINGS, ...defaults };
-  try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
-    if (saved && typeof saved === "object") {
-      const { desktopHome, phoneHome, ...preferences } = saved;
-      // Every setting is written together, so an old "side" says nothing about a choice. It moves below once; what is picked after that stays.
-      if (!localStorage.getItem(PROPERTIES_BELOW) && preferences.propertyPlacement === "side") preferences.propertyPlacement = "below";
-      const home = [preferences.home, desktopHome, phoneHome].find((value) => value === "hearth" || value === "quick");
-      return { ...base, ...preferences, home: home ?? base.home };
-    }
-    // Earlier versions kept only the theme.
-    const theme = localStorage.getItem("pkm-theme");
-    if (theme === "light" || theme === "dark") return { ...base, mode: theme };
-  } catch { /* unreadable: defaults */ }
-  return base;
-}
-
-export function readHomeStart(): HomeStart {
-  return load({}).home;
-}
 
 /** A settings section an app adds, such as Sync. */
 export type SettingsSection = { id: string; name: string; icon: IconName; render: () => ReactNode; /** Titles of rows this app does not have. */ without?: readonly string[] };
@@ -210,16 +86,13 @@ function useSystemDark() {
 export function SettingsProvider({ children, sections = [], defaults = {}, workspace = false, initialSection, vaultKey }: {
   children: ReactNode; sections?: SettingsSection[]; defaults?: Partial<Settings>; workspace?: boolean; initialSection?: string; vaultKey?: string;
 }) {
-  const [settings, setSettings] = useState<Settings>(() => load(defaults));
+  const [settings, setSettings] = useState<Settings>(() => readSettings(defaults));
   const [held, setHeld] = useState<string | null>(initialSection ?? null);
   const [away, setAway] = useState(false);
   const [visit, setVisit] = useState(0);
   const shown = away ? null : held;
-  const lineKey = vaultKey && `pkm-line-mode:${vaultKey}`;
-  const [lineMode, setLineMode] = useState<"readable" | "full">(() => {
-    try { if (lineKey && localStorage.getItem(lineKey) === "full") return "full"; } catch { /* device storage unavailable */ }
-    return "readable";
-  });
+  const [lineMode, showLineMode] = useState(() => readLineMode(vaultKey));
+  const start = useRef(defaults);
   const systemDark = useSystemDark();
   const dark = settings.mode === "dark" || (settings.mode === "system" && systemDark);
   const applied = useRef<string[]>([]);
@@ -248,16 +121,16 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
     keepPaint(settings.mode, dark);
   }, [settings, dark, lineMode]);
 
+  // What is changed elsewhere, in another window or on another of the user's devices, shows here at once.
   useEffect(() => {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(settings));
-      localStorage.setItem(PROPERTIES_BELOW, "1");
-      window.dispatchEvent(new Event("pkm-settings-changed"));
-    } catch { /* private mode: not kept */ }
-  }, [settings]);
-  useEffect(() => {
-    try { if (lineKey) localStorage.setItem(lineKey, lineMode); } catch { /* device storage unavailable */ }
-  }, [lineKey, lineMode]);
+    if (!saveSettings({ lineMode: readLineMode(vaultKey) }, start.current, vaultKey)) return;
+    const again = () => {
+      setSettings((current) => { const next = readSettings(start.current); return JSON.stringify(next) === JSON.stringify(current) ? current : next; });
+      showLineMode(readLineMode(vaultKey));
+    };
+    again();
+    return subscribeSettings(again);
+  }, [vaultKey]);
 
   // Two helpers every screen of every app has: dropdowns in the theme's colours, and focus rings nothing cuts.
   useEffect(() => {
@@ -268,9 +141,10 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
   const value = useMemo<SettingsContext>(() => ({
     settings,
     lineMode,
-    setLineMode,
+    setLineMode: (mode) => { showLineMode(mode); changeSettings({ lineMode: mode }, start.current); },
     update: (change) => {
       setSettings((current) => ({ ...current, ...change }));
+      changeSettings(change, start.current);
     },
     shown,
     held,
@@ -301,8 +175,31 @@ export function Row({ title, hint, wide = false, children }: { title: string; hi
   );
 }
 
+const sharing = () => ownSettingsHere() ? "own" : hasOwnDevices() ? "shared" : "alone";
+/** Whether the settings are the same on the user's other devices, this one keeps its own, or there is no other. */
+export const useSharing = () => useSyncExternalStore(subscribeSettings, sharing, sharing);
+
+/** Says that the settings are shared, and lets this device keep its own. */
+function SharedCard() {
+  const state = useSharing();
+  const own = t("settings.own", "Use own settings on this device");
+  if (state === "alone") return null;
+  return <SetCard>
+    <Row title={own} hint={state === "own" ? t("settings.ownHint", "Changes stay here. Turn this off to take over the settings of your other devices.")
+      : t("settings.sharedHint", "Your settings are shared with your other devices.")}>
+      <Toggle label={own} on={state === "own"} onChange={setOwnSettingsHere} />
+    </Row>
+  </SetCard>;
+}
+
+/** Beside a setting that is not shared, where the others are. */
+function useStaysHint(hint: string) {
+  return useSharing() === "shared" ? `${hint} ${t("settings.staysHint", "Not shared with your other devices.")}` : hint;
+}
+
 /** A group of settings that belong together. `scope` says where they are kept when the page's cards differ. */
-export function SetCard({ title, scope, children }: { title?: string; scope?: string; children: ReactNode }) {
+export function SetCard({ title, scope: kept, children }: { title?: string; scope?: Scope; children: ReactNode }) {
+  const scope = useScope(kept);
   return (
     <section className="set-card" aria-label={title}>
       {title && <header className="set-card-head"><h3>{title}</h3>{scope && <small>{scope}</small>}</header>}
@@ -332,6 +229,12 @@ export function Toggle({ label, on, onChange }: { label: string; on: boolean; on
 }
 
 const GLACIER = THEMES[0] as { light: Palette; dark: Palette };
+
+/** Where settings are kept, in words: those that travel say so while there is another device. */
+function useScope(scope: Scope | undefined): string | undefined {
+  const shared = useSharing() === "shared";
+  return (shared ? scope?.shared : undefined) ?? scope?.text;
+}
 
 /** The color schemes of one mode as small pictures in their own colors, with a search. Light and dark each keep their own. */
 function Schemes({ label }: { label: string }) {
@@ -511,9 +414,11 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
   useFoundRow(body, found);
 
   const notebook = useNotebook();
+  const pageScope = useScope(PAGE_SCOPE[section]);
+  const sharing = useSharing();
   // The catalog puts each page in its group; the order here does not matter.
   const pages: Page[] = [
-    { id: "appearance", name: t("settings.appearance", "Appearance"), icon: "palette" },
+    { id: "appearance", name: t("settings.appearance", "Appearance"), icon: "palette", without: sharing === "alone" ? [t("settings.own", "Use own settings on this device")] : [] },
     { id: "workspace", name: t("settings.workspace", "Workspace"), icon: "panel" },
     { id: "editor", name: t("settings.editor", "Editor"), icon: "type" },
     { id: "inbox", name: t("settings.inbox", "Inbox"), icon: "inbox" },
@@ -590,7 +495,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
               onClick={() => { setFound(null); setSection("categories"); }}><Icon name="chevron" /></button>}
             <div>
               <h2 ref={heading} tabIndex={-1}>{title}</h2>
-              {PAGE_SCOPE[section] && <p>{PAGE_SCOPE[section]}</p>}
+              {pageScope && <p>{pageScope}</p>}
             </div>
             <button type="button" className="icobtn" aria-label={closeSettings} onClick={onClose}><Icon name="x" /></button>
           </div>
@@ -617,14 +522,14 @@ function WorkspacePage({ children }: { children?: ReactNode }) {
   const { settings, update } = useSettings();
   // The phone keeps its own home page (home-choice.ts).
   const workspace = !document.querySelector(".phone-shell");
-  const [phoneHome, setPhoneHome] = useState(readPhoneHome);
+  const phoneHome = useSyncExternalStore(subscribeSettings, readPhoneHome, readPhoneHome);
   const ambient = t("settings.hearthAmbient", "Hearth ambient effects");
   const snowfall = t("welcome.snowfall", "Snowfall");
   return <>
     <SetCard title={t("settings.card.home", "Home")}>
       <Row title={homeTitle}>
         {workspace ? <Choice label={homeTitle} value={settings.home} onChange={(home) => update({ home })} options={HOME_CHOICES} />
-          : <Choice label={homeTitle} value={phoneHome} onChange={(home) => { writePhoneHome(home === "hearth" ? "hearth" : "quick"); setPhoneHome(readPhoneHome()); }} options={HOME_CHOICES} />}
+          : <Choice label={homeTitle} value={phoneHome} onChange={(home) => writePhoneHome(home)} options={HOME_CHOICES} />}
       </Row>
       <Row title={ambient} hint={t("settings.hearthAmbientHint", "Soft light and embers behind the cards.")}>
         <Toggle label={ambient} on={settings.hearthAmbient} onChange={(hearthAmbient) => update({ hearthAmbient })} />
@@ -670,7 +575,10 @@ function AppearancePage() {
   const accents = ACCENTS.map((item) => item.id === "frost" && builtIn
     ? { ...item, light: GLACIER.light.accent, dark: GLACIER.dark.accent } : item);
   const canvases = CANVASES.map((item) => item.id === "dirty" ? { ...item, light: GLACIER.light.canvas, dark: GLACIER.dark.canvas } : item);
+  const uiTextHint = useStaysHint(t("settings.uiTextSizeHint", "Text in navigation and controls."));
+  const motionHint = useStaysHint(t("settings.reduceMotionHint", "Turns animations off. Your device's own setting always counts too."));
   return <>
+    <SharedCard />
     <SetCard title={t("settings.card.colors", "Colors")}>
       <Row title={theme} hint={t("settings.themeHint", "System follows your device's light or dark setting.")}>
         <Choice label={theme} value={settings.mode} onChange={(mode) => update({ mode })} options={[
@@ -709,11 +617,11 @@ function AppearancePage() {
           { value: "compact", label: t("settings.density.compact", "Compact") },
         ]} />
       </Row>
-      <Row title={uiText} hint={t("settings.uiTextSizeHint", "Text in navigation and controls.")}>
+      <Row title={uiText} hint={uiTextHint}>
         <Choice label={uiText} value={settings.uiSize} onChange={(uiSize) => update({ uiSize })}
           options={([13, 15, 17] as const).map((value) => ({ value, label: String(value) }))} />
       </Row>
-      <Row title={motion} hint={t("settings.reduceMotionHint", "Turns animations off. Your device's own setting always counts too.")}>
+      <Row title={motion} hint={motionHint}>
         <Toggle label={motion} on={settings.reduceMotion} onChange={(reduceMotion) => update({ reduceMotion })} />
       </Row>
     </SetCard>
@@ -860,7 +768,7 @@ function InboxPage() {
 function PrivacyPage() {
   const { settings, update } = useSettings();
   const remote = t("settings.loadRemote", "Load remote content (images and web embeds)");
-  return <SetCard title={t("settings.card.internet", "Internet")} scope={SCOPE.device}>
+  return <SetCard title={t("settings.card.internet", "Internet")} scope={SCOPE.travels}>
     <Row title={remote}
       hint={t("settings.loadRemoteHint", "Images from the internet and embedded web pages load when a note or canvas is shown. Off: a link for images and a Load button for embeds.")}>
       <Toggle label={remote} on={settings.loadRemote} onChange={(loadRemote) => update({ loadRemote })} />
