@@ -76,3 +76,10 @@ test("a note that changes while its links are planned is not written in the wron
   assert.equal(await vault.text("Links.md"), "Words before, then [[Plan]].\n");
   assert.ok(!(await vault.paths()).includes("Plan.md"));
 });
+
+test("a note goes to the Trash in a vault with a canvas, and the links to it are named", async () => {
+  const vault = await realVault({ "Plan.md": "", "Map.canvas": '{"nodes":[{"id":"a","type":"file","file":"Plan.md","x":0,"y":0,"width":9,"height":9}]}', "Links.md": "[[Plan]]\n" });
+  const { brokenLinks } = await vault.host.deleteNote!({ path: "Plan.md", expectedRevision: (await vault.store.read("Plan.md")).revision });
+  assert.deepEqual([...new Set(brokenLinks.map((link) => link.path))].sort(), ["Links.md", "Map.canvas"]);
+  assert.ok(!(await vault.paths()).includes("Plan.md"));
+});

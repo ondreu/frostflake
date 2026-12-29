@@ -828,6 +828,9 @@ const nameTaken = (path: string) => failed("exists", `“${fileLabel(path)}” i
 const cursorByte = (plan: PlannedObject, source: string): number | undefined =>
   plan.cursor_from_end == null ? undefined : new TextEncoder().encode(source).length - plan.cursor_from_end;
 
+/** A file as the core takes it: no other field. */
+const textOf = ({ path, source }: { path: string; source: string }) => ({ path, source });
+
 const fileLabel = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
 
 /** The name a link gives a file, whatever its case and Unicode form. */
@@ -1136,8 +1139,7 @@ export function browserHost(
     const name = linkName(path);
     if (hidden(path) || !(await store.list()).some((other) => other !== path && !hidden(other) && linkName(other) === name)) return;
     const { notes, canvases, allPaths } = await vaultForMove();
-    const pair = ({ path: at, source }: { path: string; source: string }) => ({ path: at, source });
-    const plan = core.planMoveLinks(notes.map(pair), allPaths.filter((at) => !/\.(md|canvas)$/i.test(at)), "", path, canvases.map(pair));
+    const plan = core.planMoveLinks(notes.map(textOf), allPaths.filter((at) => !/\.(md|canvas)$/i.test(at)), "", path, canvases.map(textOf));
     const said = fileLabel(path);
     if (plan.problems.length > 0) {
       throw failed("link_problems", `“${said}” was not made: a link in ${plan.problems[0].path} could not keep the file it leads to.`);
@@ -1589,7 +1591,7 @@ export function browserHost(
     async planDelete(path) {
       const { notes, files, canvases, allPaths } = await vaultForMove();
       try {
-        return core.planBrokenLinks(notes.map(({ path: p, source }) => ({ path: p, source })), files, path, canvases, allPaths);
+        return core.planBrokenLinks(notes.map(textOf), files, path, canvases.map(textOf), allPaths);
       } catch (error) {
         throw failed("plan_failed", `The broken links could not be planned: ${describe(error)}`);
       }
