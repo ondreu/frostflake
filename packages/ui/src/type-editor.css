@@ -6,7 +6,7 @@
 .type-head { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: var(--space-3); }
 .type-new .type-head { grid-template-columns: auto minmax(0, 1fr); }
 .type-head label, .type-form > label, .type-more label { display: grid; gap: var(--space-2); min-width: 0; color: var(--color-text-secondary); font-size: var(--type-meta); }
-.type-head input, .type-form input, .type-more input, .type-new input { width: 100%; min-width: 0; }
+.type-head input, .type-form input, .type-more input:not([data-part]), .type-new input { width: 100%; min-width: 0; }
 .type-icon { display: inline-flex; gap: var(--space-2); height: var(--control-height); padding: 0 var(--space-3); border-radius: var(--radius-pill); background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .type-icons { display: grid; grid-template-columns: repeat(6, var(--control-height)); gap: var(--space-2); }
 .type-icons [aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
@@ -33,7 +33,8 @@ button.danger { height: var(--control-height); padding: 0 var(--space-4); border
 .type-more summary { color: var(--color-text-muted); font-size: var(--type-meta); cursor: pointer; }
 .type-more[open] { display: grid; gap: var(--space-3); }
 .type-more form { display: grid; gap: var(--space-2); justify-items: start; margin-block: var(--space-3); }
-.type-more form label { width: 100%; }
+.type-more form label, .type-pattern, .type-pattern .var-field { width: 100%; }
+.type-pattern { display: grid; gap: var(--space-2); color: var(--color-text-secondary); font-size: var(--type-meta); }
 .type-form { width: min(320px, 100%); min-width: min(300px, 100%); }
 .bv-sheet .type-form { width: 100%; }
 .type-line { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 28px; color: var(--color-text-secondary); font-size: var(--type-meta); }

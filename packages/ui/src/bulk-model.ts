@@ -83,6 +83,7 @@ export function noticeSentences(plan: BulkPlan, from: string, t: Translate, acti
   if (by.has("view_compares")) said.push(t("bulk.viewCompares", "These lists filter by {from} and may show something else: {names}.", { from, names: paths("view_compares") }));
   if (by.has("view_not_changed")) said.push(t("bulk.viewNotChanged", "These lists are written in a way that cannot be changed safely and still ask for {from}: {names}.", { from, names: paths("view_not_changed") }));
   if (by.has("links_stay")) said.push(t("bulk.linksStay", "These properties still link to {from} only: {names}.", { from, names: names("links_stay") }));
+  if (by.has("link_unwritten")) said.push(t("bulk.linkUnwritten", "A link in the properties of these cannot be changed and stays as it is: {names}.", { names: paths("link_unwritten") }));
   if (by.has("view_in_note")) said.push(action === "change_kind" ? t("bulk.viewInNoteCheck", "A view written in these notes uses {from}. Check it: {names}.", { from, names: paths("view_in_note") }) : t("bulk.viewInNote", "A view written in these notes asks for {from} and has to be changed by hand: {names}.", { from, names: paths("view_in_note") }));
   if (by.has("same_heading")) said.push(t("bulk.sameHeading", "Both have the heading {names}. A link to it will open the first one.", { names: names("same_heading") }));
   if (by.has("not_read")) said.push(t("bulk.notRead", "Could not be read as text and is left alone: {names}.", { names: paths("not_read") }));

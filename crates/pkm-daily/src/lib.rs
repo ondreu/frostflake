@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use pkm_retrieval::metadata;
 use pkm_template::{
-    DateFormatError, DatePart, LocalTime, RenderedTemplate, Vars, date_parts,
-    format_date as moment_date, format_parts, parse_date, parse_parts, render_keeping_unknown,
-    render_note_template,
+    DateFormatError, DatePart, LocalTime, MORE_VARIABLES, RenderedTemplate, VARIABLES, Vars,
+    date_parts, format_date as moment_date, format_parts, parse_date, parse_parts,
+    render_keeping_unknown, render_note_template,
 };
 
 /// Where daily notes live when the settings name no folder.
@@ -224,8 +224,8 @@ pub fn daily_date(path: &str, settings: &DailySettings) -> Option<String> {
 }
 
 /// A template with Obsidian's daily-note variables: `{{date}}`,
-/// `{{date:FORMAT}}`, `{{title}}`, and `{{time}}`. Other variables stay as
-/// written.
+/// `{{date:FORMAT}}`, `{{title}}`, and `{{time}}`, and the others every
+/// template has. Names nobody knows stay as written.
 pub fn render_template(
     template: &str,
     date: &str,
@@ -235,26 +235,28 @@ pub fn render_template(
     let Some((year, month, day)) = parse_date(date) else {
         return Err(DailyError::InvalidDate(date.to_owned()));
     };
+    let (hour, minute) = time
+        .split_once(':')
+        .and_then(|(hour, minute)| Some((hour.parse().ok()?, minute.parse().ok()?)))
+        .unwrap_or((0, 0));
     let vars = Vars::new(
         title,
-        "",
+        "Daily",
         LocalTime {
             year: u16::try_from(year).unwrap_or(0),
             month: month as u8,
             day: day as u8,
-            hour: 0,
-            minute: 0,
+            hour,
+            minute,
         },
     )
     .with_time(time);
-    render_keeping_unknown(template, &vars, &["date", "title", "time"], str::to_owned).map_err(
-        |error| match error {
-            pkm_template::TemplateError::InvalidFormat(message) => {
-                DailyError::InvalidSettings(message)
-            }
-            other => DailyError::InvalidSettings(other.to_string()),
-        },
-    )
+    let recognized: Vec<&str> = VARIABLES.into_iter().chain(MORE_VARIABLES).collect();
+    render_keeping_unknown(template, &vars, &recognized, str::to_owned).map_err(|error| match error
+    {
+        pkm_template::TemplateError::InvalidFormat(message) => DailyError::InvalidSettings(message),
+        other => DailyError::InvalidSettings(other.to_string()),
+    })
 }
 
 /// Renders a plain note template for a *new* note (create-from-template):
@@ -817,6 +819,20 @@ mod tests {
         assert_eq!(
             render_template("{{ date }}", "2026-12-09", "14:05", "x").unwrap(),
             "2026-12-09"
+        );
+    }
+
+    #[test]
+    fn a_daily_template_knows_every_variable() {
+        assert_eq!(
+            render_template(
+                "{{weekday}} {{week}} {{tomorrow:D. M.}} {{time:h:mm A}}{{cursor}}",
+                "2026-12-31",
+                "14:05",
+                "x"
+            )
+            .unwrap(),
+            "Thursday 53 1. 1. 2:05 PM"
         );
     }
 

@@ -1,6 +1,6 @@
 ---
 type: Idea
-status: exploring
+status: Exploring
 tags: [garden]
 created:
 updated:

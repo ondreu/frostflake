@@ -19,7 +19,9 @@ pub mod seed;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use pkm_template::LocalTime;
-use pkm_template::{VARIABLES, Vars, file_name_part, render, yaml_key, yaml_scalar};
+use pkm_template::{
+    VARIABLES, Vars, file_name_part, render, render_with_cursor, yaml_key, yaml_scalar,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
@@ -102,6 +104,12 @@ pub struct Property {
 }
 
 impl Property {
+    /// The default as a value on its own; one with variables has none until
+    /// an object is made.
+    pub(crate) fn plain_default(&self) -> Option<&Json> {
+        self.default.as_ref().filter(|value| !has_variables(value))
+    }
+
     /// Forgets options or stars that do not fit the property's kind. Kinds
     /// are vault-wide and can change elsewhere (Obsidian included); that must
     /// not make the whole type unreadable.
@@ -339,6 +347,9 @@ pub struct ObjectTemplate<'a> {
 pub struct PlannedObject {
     pub path: String,
     pub source: String,
+    /// Where the template's `{{cursor}}` was, in bytes from the end of
+    /// `source`: dates written into the frontmatter later do not move it.
+    pub cursor_from_end: Option<usize>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -547,7 +558,77 @@ fn extension_is(path: &str, extension: &str) -> bool {
         .is_some_and(|found| found.eq_ignore_ascii_case(extension))
 }
 
+/// Whether a default is filled in when an object is made: `{{date}}`.
+fn has_variables(default: &Json) -> bool {
+    match default {
+        Json::String(text) => text.contains("{{"),
+        Json::Array(items) => items.iter().any(has_variables),
+        _ => false,
+    }
+}
+
+/// A default with its variables filled in, as a value of the property's kind.
+fn filled_default(
+    key: &str,
+    kind: PropertyKind,
+    default: &Json,
+    vars: &Vars<'_>,
+) -> Result<Json, ObjectError> {
+    let fill = |text: &str| render(text, vars, str::to_owned).map_err(ObjectError::Template);
+    let value = match default {
+        Json::String(text) => Json::String(fill(text)?),
+        Json::Array(items) => items
+            .iter()
+            .map(|item| match item {
+                Json::String(text) => fill(text).map(Json::String),
+                other => Ok(other.clone()),
+            })
+            .collect::<Result<_, _>>()?,
+        other => other.clone(),
+    };
+    property_value(key, kind, &value).map_err(ObjectError::PropertyKind)
+}
+
+/// Variables for trying a pattern out, before any object is made.
+fn sample_vars(title: &str) -> Vars<'_> {
+    let now = LocalTime {
+        year: 2026,
+        month: 1,
+        day: 2,
+        hour: 9,
+        minute: 5,
+    };
+    Vars::new(title, "Type", now)
+}
+
+/// A file name pattern a type may have: one file name, of variables that exist.
+pub fn valid_file_name_pattern(pattern: &str) -> bool {
+    !pattern.contains(['/', '\\'])
+        && !pattern.chars().any(char::is_control)
+        && render(pattern, &sample_vars("Title"), file_name_part)
+            .is_ok_and(|name| file_name_part(&name).chars().any(char::is_alphanumeric))
+}
+
+/// Whether the pattern asks for the title; one that does not names the object
+/// by itself (`{{type}} {{date}}`).
+fn uses_title(pattern: &str) -> bool {
+    let named = |title: &str| {
+        let vars = sample_vars(title);
+        render(pattern, &vars, str::to_owned).ok()
+    };
+    let first = named("Title");
+    // A pattern with a property in it cannot be tried out here.
+    first.is_none() || first != named("Other")
+}
+
 fn check_default(kind: PropertyKind, default: &Json) -> bool {
+    if matches!(
+        kind,
+        PropertyKind::Date | PropertyKind::Number | PropertyKind::Checkbox
+    ) && has_variables(default)
+    {
+        return filled_default("value", kind, default, &sample_vars("Title")).is_ok();
+    }
     match kind {
         PropertyKind::Text | PropertyKind::Link => default.is_string(),
         PropertyKind::Number => default.is_number(),
@@ -781,7 +862,71 @@ fn protect_frontmatter(source: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Borrowed(source)
 }
 
+/// The template without its `frostflake:` block, which describes the type and
+/// is no text of the note: a pattern in it must not be filled in.
+fn without_definition(source: &str) -> std::borrow::Cow<'_, str> {
+    match block::without(source) {
+        Ok(bare) if bare != source => std::borrow::Cow::Owned(bare),
+        _ => std::borrow::Cow::Borrowed(source),
+    }
+}
+
+/// The scalar of a frontmatter line, without its quotes, when the line holds a
+/// variable and nothing of the template language.
+fn variable_line(line: &str) -> Option<(&str, String)> {
+    let (key, after) = schema::entry_key(line)?;
+    let raw = line[after..].trim_start().strip_prefix(':')?.trim();
+    if !raw.contains("{{") || raw.contains("{%") {
+        return None;
+    }
+    if raw.starts_with(['"', '\'']) {
+        let documents = yaml_rust2::YamlLoader::load_from_str(raw).ok()?;
+        return Some((key, documents.first()?.as_str()?.to_owned()));
+    }
+    // Lists and blocks are written out as they stand.
+    (!raw.starts_with(['[', '|', '>', '&', '*', '!', '#']) && !raw.contains(" #"))
+        .then(|| (key, raw.to_owned()))
+}
+
+/// Takes the frontmatter lines with a variable out of the template and writes
+/// them as values: a title with a quote or a colon in it stays one text, and a
+/// date is a date. The lines are put back by `assemble`, by their key.
+fn fill_lines(
+    kind: &ObjectType,
+    source: &str,
+    vars: &Vars<'_>,
+) -> Result<(String, BTreeMap<String, Json>), ObjectError> {
+    let mut filled = BTreeMap::new();
+    let Some((start, end, inner)) = frontmatter_block(source) else {
+        return Ok((source.to_owned(), filled));
+    };
+    let offset = inner.as_ptr() as usize - source.as_ptr() as usize;
+    let mut text = source[..offset].to_owned();
+    for (from, to) in line_spans(inner) {
+        let line = &inner[from..to];
+        let Some((key, pattern)) = variable_line(line) else {
+            text.push_str(line);
+            continue;
+        };
+        let declared = kind.properties.iter().find(|property| property.key == key);
+        let value = render(&pattern, vars, str::to_owned).map_err(ObjectError::Template)?;
+        let value = Json::String(value);
+        // One the kind refuses stays the text it is.
+        let value = declared
+            .and_then(|property| property_value(key, property.kind, &value).ok())
+            .unwrap_or(value);
+        filled.insert(key.to_owned(), value);
+        text.push_str(&format!("{}:{}", yaml_key(key), eol_of(inner)));
+    }
+    debug_assert!(start <= offset && end >= offset + inner.len());
+    text.push_str(&source[offset + inner.len()..]);
+    Ok((text, filled))
+}
+
 /// The path and bytes of one object of `template.kind` called `title`.
+///
+/// A name pattern without `{{title}}` names the object by itself: the title is
+/// then that name, or `title` when it is that name with a number after it.
 pub fn plan_object(
     template: ObjectTemplate<'_>,
     title: &str,
@@ -790,9 +935,28 @@ pub fn plan_object(
 ) -> Result<PlannedObject, ObjectError> {
     let kind = template.kind;
     // One line: a title never breaks the heading or the frontmatter.
-    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let own_name = !uses_title(&kind.file_name);
+    if own_name && title.is_empty() {
+        let vars = Vars::new("", &kind.name, now);
+        title = render(&kind.file_name, &vars, file_name_part).map_err(ObjectError::Template)?;
+    }
     if !file_name_part(&title).chars().any(char::is_alphanumeric) {
         return Err(ObjectError::EmptyTitle);
+    }
+    let plain = Vars::new(&title, &kind.name, now);
+    // The defaults with their variables filled in, for the template's text and
+    // for the properties it leaves out.
+    let mut defaults = BTreeMap::new();
+    for property in &kind.properties {
+        if let Some(default) = &property.default {
+            let value = if has_variables(default) {
+                filled_default(&property.key, property.value_kind(), default, &plain)?
+            } else {
+                default.clone()
+            };
+            defaults.insert(property.key.clone(), value);
+        }
     }
     let mut caller = std::borrow::Cow::Borrowed(caller);
     if kind.name == dates::DAILY
@@ -823,7 +987,7 @@ pub fn plan_object(
             let value = caller
                 .get(&property.key)
                 .cloned()
-                .or_else(|| property.default.as_ref().map(json_text))
+                .or_else(|| defaults.get(&property.key).map(json_text))
                 .unwrap_or_else(|| empty_text(property.kind).to_owned());
             (property.key.clone(), value)
         })
@@ -856,9 +1020,7 @@ pub fn plan_object(
         })
         .collect::<Result<BTreeMap<String, Json>, _>>()
         .map_err(ObjectError::PropertyKind)?;
-    let vars = Vars::new(&title, &kind.name, now)
-        .with_extra(&values)
-        .map_err(ObjectError::Template)?;
+    let vars = plain.with_extra(&values).map_err(ObjectError::Template)?;
     let folder = render(&kind.folder, &vars, file_name_part).map_err(ObjectError::Template)?;
     let folder = folder.trim_matches('/');
     if !folder.is_empty()
@@ -868,9 +1030,19 @@ pub fn plan_object(
     {
         return Err(ObjectError::UnsafePath(folder.into()));
     }
-    let name = file_name_part(
+    let mut name = file_name_part(
         &render(&kind.file_name, &vars, file_name_part).map_err(ObjectError::Template)?,
     );
+    if own_name && let Some(number) = file_name_part(&title).strip_prefix(&name) {
+        // The host numbers a second object of the same name.
+        if number
+            .trim_start()
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+        {
+            name = file_name_part(&title);
+        }
+    }
     if name.is_empty() {
         return Err(ObjectError::EmptyTitle);
     }
@@ -879,10 +1051,20 @@ pub fn plan_object(
     } else {
         format!("{folder}/{name}.md")
     };
-    let text = render(&protect_frontmatter(template.source), &vars, str::to_owned)
+    let source = without_definition(template.source);
+    let (source, mut filled) = fill_lines(kind, &source, &vars)?;
+    filled.extend(checked);
+    let rendered = render_with_cursor(&protect_frontmatter(&source), &vars, str::to_owned)
         .map_err(ObjectError::Template)?;
-    let source = assemble(kind, &title, &text, &checked)?;
-    Ok(PlannedObject { path, source })
+    let source = assemble(kind, &title, &rendered.text, &filled, &defaults)?;
+    let cursor_from_end = rendered
+        .cursor_byte
+        .map(|cursor| (rendered.text.len() - cursor).min(source.len()));
+    Ok(PlannedObject {
+        path,
+        source,
+        cursor_from_end,
+    })
 }
 
 /// The note around a rendered template: its frontmatter, with the type set
@@ -892,7 +1074,8 @@ fn assemble(
     kind: &ObjectType,
     title: &str,
     text: &str,
-    checked: &BTreeMap<String, Json>,
+    filled: &BTreeMap<String, Json>,
+    defaults: &BTreeMap<String, Json>,
 ) -> Result<String, ObjectError> {
     let (bom, rest) = match text.strip_prefix('\u{feff}') {
         Some(rest) => ("\u{feff}", rest),
@@ -918,11 +1101,7 @@ fn assemble(
     let mut keys = frontmatter_keys(frontmatter)?;
     let mut kept = String::new();
     let mut in_definition = false;
-    let declared: std::collections::BTreeSet<&str> = kind
-        .properties
-        .iter()
-        .map(|property| property.key.as_str())
-        .collect();
+    let mut replaced = false;
     for (start, end) in line_spans(frontmatter) {
         let line = &frontmatter[start..end];
         let content = line.trim_end_matches(['\r', '\n']);
@@ -937,14 +1116,19 @@ fn assemble(
         if is_key_line(content, "type") {
             continue;
         }
+        // The rest of a list whose value was replaced goes with it.
+        if replaced && content.starts_with([' ', '\t', '-']) {
+            continue;
+        }
         // A caller-supplied value wins over the template's line for a
         // declared property (the preset is a default, the variable is
         // prompted), written at the template line's own position.
-        if let Some(key) = declared.iter().find(|key| is_key_line(content, key))
-            && let Some(value) = checked.get(*key)
+        replaced = false;
+        if let Some((key, _)) = schema::entry_key(content)
+            && let Some(value) = filled.get(key)
         {
-            let written = yaml_line(key, value, eol);
-            kept.push_str(&written);
+            kept.push_str(&yaml_line(&yaml_key(key), value, eol));
+            replaced = true;
             continue;
         }
         kept.push_str(line);
@@ -960,8 +1144,7 @@ fn assemble(
         if keys.contains(&property.key) {
             continue;
         }
-        let from_caller = checked.get(&property.key).cloned();
-        match from_caller.as_ref().or(property.default.as_ref()) {
+        match filled.get(&property.key).or(defaults.get(&property.key)) {
             Some(value) => written.push_str(&yaml_line(&property.key, value, eol)),
             None => written.push_str(&empty_line(&property.key, property.value_kind(), eol)),
         }
@@ -1321,7 +1504,12 @@ fn picture_of(kind: &ObjectType) -> Option<(&str, bool)> {
 fn day_of(kind: &ObjectType) -> Option<&str> {
     kind.properties
         .iter()
-        .find(|property| property.kind == PropertyKind::Date && !dates::keeps(kind, &property.key))
+        .find(|property| {
+            property.kind == PropertyKind::Date
+                && !dates::keeps(kind, &property.key)
+                // Years back, or never looked up by the day.
+                && !matches!(property.key.as_str(), "birthday" | "bought" | "since")
+        })
         .map(|property| property.key.as_str())
 }
 
@@ -1410,8 +1598,24 @@ fn type_base(kind: &ObjectType, extras: Extras) -> String {
             .collect();
         base_view(out, kind, "gallery", name, &rest, cover);
     };
+    let day = day_of(kind).filter(|_| extras.calendar);
+    let calendar = |out: &mut String| {
+        if let Some(day) = day {
+            let rest: Vec<&str> = columns
+                .iter()
+                .copied()
+                .filter(|column| *column != day)
+                .collect();
+            base_view(out, kind, "calendar", "Calendar", &rest, Some(day));
+        }
+    };
     if picture.is_some_and(|(_, first)| first) {
         gallery(&mut out, "Gallery");
+    }
+    // What starts at some time, and goes through no states, is looked for by its day.
+    let by_day = day == Some("starts") && choice.is_none();
+    if by_day {
+        calendar(&mut out);
     }
     // A file is its own picture.
     let own = (kind.view.kind == ViewKind::Gallery)
@@ -1446,13 +1650,8 @@ fn type_base(kind: &ObjectType, extras: Extras) -> String {
     if picture.is_some_and(|(_, first)| !first) {
         gallery(&mut out, "Gallery");
     }
-    if let Some(day) = day_of(kind).filter(|_| extras.calendar) {
-        let rest: Vec<&str> = columns
-            .iter()
-            .copied()
-            .filter(|column| *column != day)
-            .collect();
-        base_view(&mut out, kind, "calendar", "Calendar", &rest, Some(day));
+    if !by_day {
+        calendar(&mut out);
     }
     out
 }
@@ -1539,15 +1738,6 @@ pub fn default_types() -> TypeSet {
             ..Default::default()
         }
     }
-    fn checkbox(key: &str, default: bool) -> Property {
-        Property {
-            key: key.to_owned(),
-            kind: PropertyKind::Checkbox,
-            target: None,
-            default: Some(Json::Bool(default)),
-            ..Default::default()
-        }
-    }
     fn text(key: &str, default: &str) -> Property {
         Property {
             key: key.to_owned(),
@@ -1572,16 +1762,13 @@ pub fn default_types() -> TypeSet {
             file_name: default_file_name(),
             template: "Templates/Note.md".into(),
             base: "Notes.base".into(),
-            properties: vec![
-                text("status", "active"),
-                Property {
-                    key: "tags".into(),
-                    kind: PropertyKind::List,
-                    target: None,
-                    default: None,
-                    ..Default::default()
-                },
-            ],
+            properties: vec![Property {
+                key: "tags".into(),
+                kind: PropertyKind::List,
+                target: None,
+                default: None,
+                ..Default::default()
+            }],
             view: BaseView::default(),
             template_body: None,
             ..Default::default()
@@ -1603,14 +1790,9 @@ pub fn default_types() -> TypeSet {
                     default: None,
                     ..Default::default()
                 },
-                Property {
-                    key: "met".into(),
-                    kind: PropertyKind::Date,
-                    target: None,
-                    default: None,
-                    ..Default::default()
-                },
-                checkbox("active", true),
+                text("email", ""),
+                text("phone", ""),
+                property("birthday", PropertyKind::Date),
                 property("photo", PropertyKind::Text),
             ],
             view: BaseView::default(),
@@ -1626,15 +1808,12 @@ pub fn default_types() -> TypeSet {
             template: "Templates/Project.md".into(),
             base: "Projects.base".into(),
             properties: vec![
-                choice("status", "Todo", &["Todo", "In progress", "Done"]),
-                Property {
-                    key: "due".into(),
-                    kind: PropertyKind::Date,
-                    target: None,
-                    default: None,
-                    ..Default::default()
-                },
-                checkbox("completed", false),
+                choice(
+                    "status",
+                    "Todo",
+                    &["Todo", "In progress", "On hold", "Done"],
+                ),
+                property("due", PropertyKind::Date),
                 link("lead", "Person"),
             ],
             view: BaseView::default(),
@@ -1654,7 +1833,7 @@ pub fn default_types() -> TypeSet {
                     key: "held_on".into(),
                     kind: PropertyKind::Date,
                     target: None,
-                    default: None,
+                    default: Some(Json::String("{{date}}".into())),
                     ..Default::default()
                 },
                 Property {
@@ -1663,7 +1842,14 @@ pub fn default_types() -> TypeSet {
                 },
                 text("location", ""),
             ],
-            view: BaseView::default(),
+            view: BaseView {
+                // The last one is the one somebody looks for.
+                sort: vec![Sort {
+                    property: "held_on".into(),
+                    descending: true,
+                }],
+                ..BaseView::default()
+            },
             template_body: None,
             ..Default::default()
         },
@@ -1708,7 +1894,7 @@ pub fn default_types() -> TypeSet {
             template: "Templates/Idea.md".into(),
             base: "Ideas.base".into(),
             properties: vec![
-                choice("status", "new", &["new", "exploring", "done"]),
+                choice("status", "New", &["New", "Exploring", "Done"]),
                 Property {
                     key: "tags".into(),
                     kind: PropertyKind::List,
@@ -1730,7 +1916,11 @@ pub fn default_types() -> TypeSet {
             template: "Templates/Task.md".into(),
             base: "Tasks/Task.base".into(),
             properties: vec![
-                text("status", "Todo"),
+                choice(
+                    "status",
+                    "Todo",
+                    &["Todo", "In progress", "Done", "Cancelled"],
+                ),
                 Property {
                     key: "due".into(),
                     kind: PropertyKind::Date,
@@ -1738,7 +1928,10 @@ pub fn default_types() -> TypeSet {
                     default: None,
                     ..Default::default()
                 },
-                text("priority", ""),
+                Property {
+                    choices: Some(["high", "medium", "low"].map(str::to_owned).to_vec()),
+                    ..property("priority", PropertyKind::Text)
+                },
                 link("project", "Project"),
             ],
             view: BaseView::default(),
@@ -1857,7 +2050,8 @@ pub fn object_notebook_types() -> TypeSet {
                 },
                 ..BaseView::default()
             },
-            template_body: None,
+            template_body: (name == "Recipe")
+                .then(|| "# {{title}}\n\n## Ingredients\n\n## Steps\n\n".to_owned()),
             ..Default::default()
         });
     }
@@ -1942,14 +2136,17 @@ pub fn generated_template(kind: &ObjectType) -> String {
 
 /// The tiny namespaced block: only what plain frontmatter cannot say. The
 /// name is the plain `type:` key, the folder is the plural, the base is
-/// derived beside it, and the file name is the fixed template title, so none
-/// of those belong here.
+/// derived beside it, so none of those belong here; the file name pattern is
+/// written only when it is more than the title.
 pub fn definition_yaml(kind: &ObjectType) -> String {
     let mut out = String::from("frostflake:\n");
     out.push_str(&format!("  plural: {}\n", yaml_scalar(&kind.plural)));
     out.push_str(&format!("  icon: {}\n", yaml_scalar(&kind.icon)));
     if let Some(color) = &kind.color {
         out.push_str(&format!("  color: {}\n", yaml_scalar(color)));
+    }
+    if let Some(pattern) = own_file_name(kind) {
+        out.push_str(&format!("  file_name: {}\n", yaml_scalar(pattern)));
     }
     for section in SECTIONS {
         let entries: Vec<(&str, String)> = kind
@@ -1969,6 +2166,12 @@ pub fn definition_yaml(kind: &ObjectType) -> String {
         }
     }
     out
+}
+
+/// The type's file name pattern when it is more than the title.
+fn own_file_name(kind: &ObjectType) -> Option<&str> {
+    let pattern = kind.file_name.trim();
+    (!pattern.is_empty() && pattern != default_file_name()).then_some(pattern)
 }
 
 /// The maps of the `frostflake:` block that describe single properties.
@@ -2042,6 +2245,27 @@ fn eol_of(frontmatter: &str) -> &'static str {
     }
 }
 
+/// The frontmatter with `day: {{date}}` read as the text it is; YAML alone
+/// reads the braces as two nested maps, and the property would be lost.
+fn quoted_variables(inner: &str) -> std::borrow::Cow<'_, str> {
+    if !inner.contains("{{") {
+        return std::borrow::Cow::Borrowed(inner);
+    }
+    let mut out = String::with_capacity(inner.len());
+    for (start, end) in line_spans(inner) {
+        let line = &inner[start..end];
+        match variable_line(line) {
+            Some((key, text)) => out.push_str(&format!(
+                "{}: {}\n",
+                yaml_key(key),
+                serde_json::to_string(&text).expect("a string serializes")
+            )),
+            None => out.push_str(line),
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// Reads a template's definition. Plain frontmatter is the source of truth:
 /// `type:` names the type and every other plain key is a property (a preset
 /// carries its value, a variable an empty one). The `frostflake:` block only
@@ -2049,7 +2273,7 @@ fn eol_of(frontmatter: &str) -> &'static str {
 /// property kinds are derived from the name and the vault-wide registry.
 pub fn definition_of(source: &str) -> Option<Definition> {
     let (_, _, inner) = split_frontmatter(source)?;
-    let documents = yaml_rust2::YamlLoader::load_from_str(&inner).ok()?;
+    let documents = yaml_rust2::YamlLoader::load_from_str(&quoted_variables(&inner)).ok()?;
     let root = documents.first()?.as_hash()?;
     let type_name = root
         .get(&yaml_rust2::Yaml::String("type".into()))
@@ -2288,7 +2512,8 @@ fn compact_definition(
         color: text("color").filter(|color| valid_color(color)),
         folder: None,
         base: None,
-        file_name: None,
+        // One typed by hand that names no file is as good as none.
+        file_name: text("file_name").filter(|pattern| valid_file_name_pattern(pattern)),
         properties,
     }
 }
@@ -2307,6 +2532,13 @@ fn preset_of(value: &yaml_rust2::Yaml) -> (PropertyKind, Option<yaml_rust2::Yaml
         yaml_rust2::Yaml::Array(_) => (PropertyKind::List, Some(value.clone())),
         yaml_rust2::Yaml::String(text) if text.is_empty() => (PropertyKind::Text, None),
         yaml_rust2::Yaml::String(text) if is_iso_date(text) => {
+            (PropertyKind::Date, Some(value.clone()))
+        }
+        // `{{date}}` alone fills in a day.
+        yaml_rust2::Yaml::String(text)
+            if text.contains("{{")
+                && check_default(PropertyKind::Date, &Json::String(text.clone())) =>
+        {
             (PropertyKind::Date, Some(value.clone()))
         }
         yaml_rust2::Yaml::String(_) => (PropertyKind::Text, Some(value.clone())),
@@ -2544,6 +2776,15 @@ fn sync_block(
         let color = next.color.as_deref().map(yaml_scalar);
         text = block::set(&text, None, "color", color.as_deref())?;
     }
+    let pattern = own_file_name(next);
+    if pattern != own_file_name(before) {
+        text = block::set(
+            &text,
+            None,
+            "file_name",
+            pattern.map(yaml_scalar).as_deref(),
+        )?;
+    }
     for section in SECTIONS {
         for property in &before.properties {
             if !next.properties.iter().any(|kept| kept.key == property.key) {
@@ -2579,14 +2820,11 @@ frostflake:
   auto:
     created: true
     updated: true
-status: active
 tags: []
 created:
 updated:
 ---
 # {{title}}
-
-## Notes
 
 ";
 
@@ -2601,8 +2839,9 @@ frostflake:
     updated: true
 organization:
 roles: []
-met:
-active: true
+email:
+phone:
+birthday:
 photo:
 created:
 updated:
@@ -2622,13 +2861,12 @@ frostflake:
   links:
     lead: Person
   choices:
-    status: [Todo, In progress, Done]
+    status: [Todo, In progress, On hold, Done]
   auto:
     created: true
     updated: true
 status: Todo
 due:
-completed: false
 lead:
 created:
 updated:
@@ -2647,6 +2885,7 @@ type: Meeting
 frostflake:
   plural: Meetings
   icon: calendar
+  file_name: \"{{date}} {{title}}\"
   links:
     attendees: Person
   many:
@@ -2709,11 +2948,11 @@ frostflake:
   plural: Ideas
   icon: lightbulb
   choices:
-    status: [new, exploring, done]
+    status: [New, Exploring, Done]
   auto:
     created: true
     updated: true
-status: new
+status: New
 tags: []
 created:
 updated:
@@ -2734,6 +2973,9 @@ frostflake:
   icon: check
   links:
     project: Project
+  choices:
+    status: [Todo, In progress, Done, Cancelled]
+    priority: [high, medium, low]
   auto:
     created: true
     updated: true

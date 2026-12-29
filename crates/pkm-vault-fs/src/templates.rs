@@ -246,25 +246,14 @@ impl Vault {
                 revision,
                 cursor_byte,
             }),
-            crate::batch::BatchOutcome::Rejected {
-                reason,
-                related_path,
-                ..
-            } => {
-                let code: &'static str = if reason == "equivalent_exists"
-                    && related_path.as_deref() == Some(plan.path.as_str())
-                {
-                    "exists"
-                } else {
-                    match reason.as_str() {
-                        "exists" => "exists",
-                        "equivalent_exists" => "equivalent_exists",
-                        "equivalent_folder_exists" => "equivalent_folder_exists",
-                        "case_collision" => "exists",
-                        "out_of_scope" => "out_of_scope",
-                        "unportable_path" | "invalid_note_path" => "unsafe_path",
-                        _ => "not_created",
-                    }
+            crate::batch::BatchOutcome::Rejected { reason, .. } => {
+                let code: &'static str = match reason.as_str() {
+                    "exists" => "exists",
+                    "equivalent_folder_exists" => "equivalent_folder_exists",
+                    "case_collision" => "exists",
+                    "out_of_scope" => "out_of_scope",
+                    "unportable_path" | "invalid_note_path" => "unsafe_path",
+                    _ => "not_created",
                 };
                 Err(template_error(
                     code,

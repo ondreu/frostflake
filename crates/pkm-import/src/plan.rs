@@ -123,7 +123,7 @@ pub(crate) fn named_problems(
     texts: &[(&str, &str)],
     moved: &dyn Fn(&str) -> String,
 ) -> Vec<String> {
-    if links.plan.problems.is_empty() {
+    if links.plan.problems.is_empty() && links.plan.unwritten.is_empty() {
         return Vec::new();
     }
     let texts: HashMap<String, &str> = texts
@@ -132,7 +132,7 @@ pub(crate) fn named_problems(
         .collect();
     let mut named = Vec::new();
     let mut seen = HashSet::new();
-    for problem in &links.plan.problems {
+    for problem in links.plan.problems.iter().chain(&links.plan.unwritten) {
         let link = texts
             .get(&problem.path)
             .and_then(|text| text.get(problem.start_byte..problem.end_byte));

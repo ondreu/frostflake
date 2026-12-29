@@ -43,10 +43,9 @@ test("a note that changed elsewhere asks for a reload, not a dump", () => {
 });
 
 test("name collisions explain the choice instead of echoing a code", () => {
-  assert.match(errorMessage(failed("exists", "Links/Target note.md already exists")), /already exists/i);
-  assert.match(errorMessage(failed("exists", "Links/Target note.md already exists")), /different name/i);
-  assert.match(errorMessage(failed("equivalent_exists", "target note differs only by case")),
-    /capitals or accents/i);
+  assert.match(errorMessage(failed("exists", "Links/Target note.md already exists")), /this folder already/i);
+  assert.match(errorMessage(failed("exists", "Links/Target note.md already exists")), /different name, or another folder/i);
+  assert.match(errorMessage(failed("case_collision", "target note differs only by case")), /this folder already/i);
   assert.match(errorMessage(failed("invalid_title", "The new title is not a valid note name.")),
     /cannot be used as a note name/i);
 });

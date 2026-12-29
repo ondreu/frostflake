@@ -124,6 +124,27 @@ fn a_long_line_is_cut_around_the_first_marked_word() {
 }
 
 #[test]
+fn a_link_in_a_passage_shows_the_name_and_not_the_folder() {
+    let hit = |note, words| {
+        ask(&index(&[("A.md", note)]), words).hits[0]
+            .excerpt
+            .clone()
+    };
+    assert_eq!(
+        hit("See [[Projects/Old/Vega]] first\n", "vega"),
+        "See Vega first"
+    );
+    assert_eq!(
+        hit("See [[/Vega#a/b]] first\n", "vega"),
+        "See Vega#a/b first"
+    );
+    assert_eq!(
+        hit("See [[Projects/Vega|the plan]] first\n", "plan"),
+        "See the plan first"
+    );
+}
+
+#[test]
 fn a_match_hidden_by_reading_form_shows_the_line_as_written() {
     let page = ask(
         &index(&[("A.md", "See [the site](https://zebra.example/)\n")]),

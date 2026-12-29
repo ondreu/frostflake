@@ -2,7 +2,6 @@
 type: Project
 status: Todo
 due:
-completed: false
 lead: "[[People/Ben Example]]"
 created:
 updated:

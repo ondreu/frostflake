@@ -15,9 +15,11 @@ export const sameBytes = (a: Uint8Array | null, b: Uint8Array | null) =>
 /** Where properties go that are in the way of a file that comes: into the Trash, as a note that is listed there. */
 export const asidePath = (companion: string, taken: string[]) => trashPathFor(`${companionOwner(companion)}.properties.md`, taken);
 
-/** Two paths that differ in case alone and are not two files on this disk. */
+const folded = (path: string) => path.normalize("NFC").toLowerCase();
+
+/** Two paths that differ in case or Unicode form alone and are not two files on this disk. */
 const isOneFile = (a: string, b: string, paths: string[]) =>
-  a !== b && a.toLowerCase() === b.toLowerCase() && !(paths.includes(a) && paths.includes(b));
+  a !== b && folded(a) === folded(b) && !(paths.includes(a) && paths.includes(b));
 
 /** Removes `copy` only while `kept` holds the same bytes. */
 async function removeCopy(store: Files, copy: string, kept: string) {

@@ -257,7 +257,7 @@ impl Vault {
     /// Creates one plain note (T5): the type's folder, file name, and
     /// template from [`Vault::plan_note`] — the same planner MCP
     /// `create_note` uses — written through the batch create path, so the
-    /// bytes and the refusal codes (`exists`, `equivalent_exists`, the
+    /// bytes and the refusal codes (`exists`, `case_collision`, the
     /// template and title refusals) match MCP for the same request.
     /// `folder` places the note instead of the type's folder when given;
     /// `template_path` renders that vault note (the shared template
@@ -380,26 +380,15 @@ impl Vault {
                 path: planned.path,
                 revision,
             }),
-            BatchOutcome::Rejected {
-                reason,
-                related_path,
-                ..
-            } => {
-                let code: &'static str = if reason == "equivalent_exists"
-                    && related_path.as_deref() == Some(planned.path.as_str())
-                {
-                    "exists"
-                } else {
-                    match reason.as_str() {
-                        // The batch's collision reasons, as MCP reports them.
-                        "exists" => "exists",
-                        "equivalent_exists" => "equivalent_exists",
-                        "equivalent_folder_exists" => "equivalent_folder_exists",
-                        "case_collision" => "exists",
-                        "out_of_scope" => "out_of_scope",
-                        "unportable_path" | "invalid_note_path" => "unsafe_path",
-                        _ => "not_created",
-                    }
+            BatchOutcome::Rejected { reason, .. } => {
+                let code: &'static str = match reason.as_str() {
+                    // The batch's collision reasons, as MCP reports them.
+                    "exists" => "exists",
+                    "equivalent_folder_exists" => "equivalent_folder_exists",
+                    "case_collision" => "exists",
+                    "out_of_scope" => "out_of_scope",
+                    "unportable_path" | "invalid_note_path" => "unsafe_path",
+                    _ => "not_created",
                 };
                 Err(type_error(
                     "note",

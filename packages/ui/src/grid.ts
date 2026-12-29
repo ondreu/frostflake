@@ -1,4 +1,5 @@
 // Sheet helpers without React. Self-contained so `node --test` runs it.
+import { linkTarget } from "./link-name.ts";
 import { GRID_MAX_COLUMNS, GRID_MAX_ROWS } from "./grid-growth.ts";
 import { numeric } from "./grid-parity.ts";
 
@@ -91,7 +92,7 @@ export function suggestGrid(value: string, caret: number, context: GridSuggestCo
       .sort((a, b) => a.rank - b.rank || a.path.localeCompare(b.path));
     return scored.slice(0, MAX_SUGGESTIONS).map(({ path, base }) => {
       const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : undefined;
-      return { label: base, detail: folder, insert: `[[${path}]]`, from, to };
+      return { label: base, detail: folder, insert: `[[${linkTarget(/\.[^./]+$/.test(path) ? path : `${path}.md`, context.paths)}]]`, from, to };
     });
   }
   const tagMatch = /(^|\s)#([^\s#]*)$/.exec(before);

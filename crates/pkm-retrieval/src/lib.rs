@@ -19,6 +19,7 @@ pub mod graph;
 pub mod link_update;
 pub mod links;
 pub mod metadata;
+mod property_links;
 pub mod search;
 pub mod similar;
 pub mod tags;

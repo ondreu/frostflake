@@ -1,4 +1,4 @@
-import { FileIcon } from "./file-icon";
+import { FileIcon, useApart } from "./file-icon";
 import { EMBEDDED } from "./vault-paths.ts";
 import { usePaths } from "./use-paths.ts";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -164,6 +164,7 @@ function LinkSheet({ embed, suggest, here, onUrl, onPath, onClose }: {
   const [name, setName] = useState(here?.name ?? "");
   const wanted = text.trim();
   const paths = usePaths(suggest!, suggest ? { endings: embed ? EMBEDDED : [".md"] } : null, wanted).paths ?? [];
+  const apart = useApart(paths);
   const url = !embed && /^([a-z][a-z0-9+.-]*:|\/\/|www\.)/i.test(wanted);
   const found = url ? [] : paths.filter((path) => (embed ? /\.(md|canvas|excalidraw|base|png|jpe?g|gif|webp|svg|pdf)$/i : /\.md$/i).test(path))
     .filter((path) => `${path} ${shownName(path)}`.toLowerCase().includes(wanted.toLowerCase())).slice(0, 8);
@@ -182,7 +183,7 @@ function LinkSheet({ embed, suggest, here, onUrl, onPath, onClose }: {
       <div className="sheet-menu">
         {url && <button type="submit"><Icon name="link" /><span>{t("format.linkTo", "Link to {address}", { address: wanted })}</span></button>}
         {found.map((path) => <button key={path} type="button" onClick={() => onPath(path)}>
-          <FileIcon path={path} /><span>{shownName(path)}</span><small>{path.split("/").slice(0, -1).join("/")}</small></button>)}
+          <FileIcon path={path} /><span>{shownName(path)}</span><small>{apart(path) ?? path.split("/").slice(0, -1).join("/")}</small></button>)}
         {!url && wanted && !found.length && <p className="instruction">{t("format.linkNone", "No note matches. Type a web address starting with https:// to link outside.")}</p>}
       </div>
     </form>

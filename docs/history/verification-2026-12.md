@@ -3357,6 +3357,20 @@ Run in a session container without `scripts/run_heavy.sh`, which needs the build
 desktop, with the same limits on jobs and test threads. **Not run:** the Linux
 app by hand, a real phone.
 
+## Instant objects, template variables, same names, captures (December 29, 2026, `claude/eloquent-carson-ghzrgs`)
+
+- `web_instant_objects_probe.mjs`, Chromium, built app: desktop 1440×900 and
+  1280×720, phone 412×915 and 360×800, light and dark. It found and now guards
+  three bugs: on a phone the file never followed the title when the note was
+  left for the lists; a file named by a pattern lost its day when the next note
+  opened quickly; the phone's search did not tell two notes of one name apart.
+- Captures: 51 in the first set, 47 right on the first run. Two later sets of 20
+  and 16, written after the rules: 17 and 14 right on the first run, two of the
+  misses a wrong type. All 87 pass now. One author wrote rules and captures, so
+  this is no independent measure.
+- `apps/web/tests/real-core`: a type is the same in a new vault and from the
+  list; a new namesake leaves older links on their note.
+
 ## Browser sync like the desktop, pairing both ways, removing vaults (December 28, 2026)
 
 Branch `claude/vibrant-planck-qiqmzp`. Synthetic vaults only. The scripts paint

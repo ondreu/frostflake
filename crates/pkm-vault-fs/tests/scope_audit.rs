@@ -167,23 +167,13 @@ fn writes_outside_the_write_scope_are_refused_without_audit_records() {
     .unwrap();
     let preview = serde_json::to_value(vault.preview_batch(&request).unwrap()).unwrap();
     assert_eq!(preview["items"][0]["reason"], "out_of_scope", "{preview}");
-    // The equivalent private note is not named.
-    assert_eq!(
-        preview["items"][1]["reason"], "equivalent_exists",
-        "{preview}"
-    );
-    assert_eq!(
-        preview["items"][1]["related_path"],
-        json!(null),
-        "{preview}"
-    );
+    // Another folder may use the name; that a private note has it is not told.
+    assert_eq!(preview["items"][1]["status"], "would_apply", "{preview}");
+    assert!(!preview.to_string().contains("Private"), "{preview}");
+    let mut request = request;
+    request.items.truncate(1);
     let applied = serde_json::to_value(vault.apply_batch(request).unwrap()).unwrap();
     assert_eq!(applied["items"][0]["reason"], "out_of_scope", "{applied}");
-    assert_eq!(
-        applied["items"][1]["related_path"],
-        json!(null),
-        "{applied}"
-    );
     assert_eq!(snapshot(fixture.root.path()), before);
     assert!(read_audit_log(&fixture.audit).unwrap().is_empty());
 }

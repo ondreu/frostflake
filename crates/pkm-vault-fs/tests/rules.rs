@@ -410,9 +410,9 @@ fn two_captures_in_one_minute_are_two_files() {
     let (root, _state, vault) = fixture(&[("Notes/202612231000.md", "Mine\n")]);
     let first = capture(&vault, "One");
     let second = capture(&vault, "Two");
-    // The name is in use in another folder, so `[[202612231000]]` stays one note.
-    assert_eq!(first.0, "Inbox/202612231000 2.md");
-    assert_eq!(second.0, "Inbox/202612231000 3.md");
+    // A note of that name in another folder is in nobody's way.
+    assert_eq!(first.0, "Inbox/202612231000.md");
+    assert_eq!(second.0, "Inbox/202612231000 2.md");
     assert!(first.1.contains("title: One\n") && second.1.contains("title: Two\n"));
     assert_eq!(
         notes(root.path())["Notes/202612231000.md"],
@@ -467,6 +467,7 @@ fn a_finished_capture_is_called_what_its_title_says() {
 fn a_taken_title_is_numbered_on_finishing() {
     let (root, _state, vault) = fixture(&[
         ("Notes/idea.md", "Another\n"),
+        ("Filed/idea.md", "And another\n"),
         ("Filed/Idea 2.md", "And another\n"),
     ]);
     let (path, _) = capture(&vault, "Idea");

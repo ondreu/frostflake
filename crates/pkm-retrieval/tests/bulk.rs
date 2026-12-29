@@ -118,6 +118,32 @@ fn existing_types_get_dates_without_a_guess() {
 }
 
 #[test]
+fn the_files_of_a_new_type_take_no_link_over() {
+    let vault = vault(&[
+        ("Reading/Shelf/Novel.md", "# A novel\n"),
+        ("C.md", "---\ntype: Book\n---\n"),
+        (
+            "N.md",
+            "---\nof: '[[Novel]]'\n---\n[[Novel]] [[Novels.base]]\n",
+        ),
+    ]);
+    let change = BulkChange::SplitType {
+        from: "Book".into(),
+        name: "Novel".into(),
+        plural: "Novels".into(),
+        select: Selection::Paths {
+            paths: vec!["C.md".into()],
+        },
+    };
+    let after = apply(&vault, &plan(&vault, &change).unwrap());
+    assert!(after.contains_key("Templates/Novel.md"));
+    assert_eq!(
+        after["N.md"],
+        "---\nof: '[[Shelf/Novel]]'\n---\n[[Shelf/Novel]] [[Novels.base]]\n"
+    );
+}
+
+#[test]
 fn a_type_is_split_by_each_selection() {
     let vault = vault(&[
         (
@@ -326,7 +352,7 @@ fn two_objects_become_one_and_links_follow() {
     );
     assert_eq!(
         after["R.md"],
-        "---\ntype: Review\nof: Dune # it\nsee:\n  - '[[Dune#Two|x]]' # y\n  - [[Dune]]\n---\n"
+        "---\ntype: Review\nof: Dune # it\nsee:\n  - '[[Shelf/Dune#Two|x]]' # y\n  - [[Dune]]\n---\n"
     );
     assert!(after["Map.canvas"].contains("\"file\":\"Shelf/Dune.md\""));
     assert!(after[".frostflake/pinned.json"].contains("Shelf/Dune.md"));
@@ -388,7 +414,7 @@ fn objects_move_to_the_folder_of_their_type_with_every_link() {
     assert_eq!(after["Books/Same.md"], "---\ntype: Book\n---\nThe book\n");
     assert_eq!(
         after["Books/Same 2.md"],
-        "---\ntype: Book\nauthor: \"[[P]]\"\nstatus:\n---\n[[P]] and ![x](../Papers/pic.png)\n"
+        "---\ntype: Book\nauthor: \"[[Books/P]]\"\nstatus:\n---\n[[P]] and ![x](../Papers/pic.png)\n"
     );
     assert_eq!(
         after["Books/P.md"],
@@ -396,7 +422,7 @@ fn objects_move_to_the_folder_of_their_type_with_every_link() {
     );
     assert_eq!(
         after["Notes/N.md"],
-        "---\nabout: \"[[Same 2|it]]\"\n---\n[[Books/Same 2#Top]] [[Books/Same]] [p](../Books/P.md) [[P]]\r\n"
+        "---\nabout: \"[[Books/Same 2|it]]\"\n---\n[[Books/Same 2#Top]] [[Books/Same]] [p](../Books/P.md) [[P]]\r\n"
     );
     assert!(!after.keys().any(|path| path.starts_with("Papers/")));
     // The further template of the merged type is a definition, not an object.
@@ -407,6 +433,100 @@ fn objects_move_to_the_folder_of_their_type_with_every_link() {
     assert_eq!(
         (notice.code.as_str(), notice.name.as_deref()),
         ("renamed", Some("Same 2"))
+    );
+}
+
+/// The hidden properties of a canvas follow too, and a link YAML would read
+/// otherwise stays and is named by the file a person knows.
+#[test]
+fn properties_beside_a_canvas_follow_a_moved_object() {
+    let mut vault = vault(&[
+        ("Papers/Old/Shelf/P.md", "---\ntype: Paper\n---\nP\n"),
+        ("Papers/Old/Shelf/Q.md", "---\ntype: Paper\n---\nQ\n"),
+        ("Short, one/P.md", "Another P\n"),
+        (
+            ".Map.canvas.properties.md",
+            "---\na: 'don''t [[Papers/Old/Shelf/Q]]'\nb: [[P]]\nc: '[[P]]'\n---\n",
+        ),
+    ]);
+    vault.paths.retain(|path| !path.starts_with('.'));
+    vault.paths.push("Map.canvas".into());
+    let change = BulkChange::SplitType {
+        from: "Paper".into(),
+        name: "Essay".into(),
+        plural: "Essays".into(),
+        select: Selection::Paths {
+            paths: vec![
+                "Papers/Old/Shelf/P.md".into(),
+                "Papers/Old/Shelf/Q.md".into(),
+            ],
+        },
+    };
+    let made = plan(&vault, &change).unwrap();
+    let after = apply(&vault, &made);
+    assert!(after.contains_key("Essays/P.md"), "{after:?}");
+    // Two entries of a list is what a comma would make of the bare one.
+    assert_eq!(
+        after[".Map.canvas.properties.md"],
+        "---\na: 'don''t [[Essays/Q]]'\nb: [[P]]\nc: '[[Short, one/P]]'\n---\n"
+    );
+    let named: Vec<_> = made
+        .notices
+        .iter()
+        .filter(|notice| notice.code == "link_unwritten")
+        .map(|notice| notice.path.as_deref())
+        .collect();
+    assert_eq!(named, [Some("Map.canvas")]);
+}
+
+/// The hidden note is where the properties are, not what the person changed.
+#[test]
+fn a_changed_canvas_is_named_by_its_file_and_stays_with_its_properties() {
+    let mut vault = vault(&[
+        ("Papers/P.md", "---\ntype: Paper\nstatus: Queued\n---\n"),
+        (
+            "Plans/.Map.canvas.properties.md",
+            "---\ntype: Paper\nstatus: Queued\n---\n",
+        ),
+    ]);
+    vault.paths.retain(|path| !path.contains("/."));
+    vault.paths.push("Plans/Map.canvas".into());
+    let both = ["Papers/P.md", "Plans/Map.canvas"];
+    let rename = BulkChange::RenameProperty {
+        key: "status".into(),
+        to: "state".into(),
+    };
+    let made = plan(&vault, &rename).unwrap();
+    assert_eq!(made.objects, both);
+    let kind = BulkChange::ChangeKind {
+        key: "status".into(),
+        kind: PropertyKind::Number,
+        target: None,
+        many: false,
+    };
+    let made = plan(&vault, &kind).unwrap();
+    let kept: Vec<_> = made
+        .notices
+        .iter()
+        .filter(|notice| notice.code == "value_kept")
+        .map(|notice| notice.path.as_deref().unwrap())
+        .collect();
+    assert_eq!(kept, both);
+    let split = BulkChange::SplitType {
+        from: "Paper".into(),
+        name: "Essay".into(),
+        plural: "Essays".into(),
+        select: Selection::Paths {
+            paths: both.map(str::to_owned).to_vec(),
+        },
+    };
+    let made = plan(&vault, &split).unwrap();
+    assert_eq!(made.objects, both);
+    let after = apply(&vault, &made);
+    assert!(after.contains_key("Essays/P.md"), "{after:?}");
+    assert_eq!(
+        after["Plans/.Map.canvas.properties.md"],
+        "---\ntype: Essay\nstatus: Queued\n---\n"
     );
 }
 

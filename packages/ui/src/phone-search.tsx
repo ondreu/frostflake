@@ -1,4 +1,4 @@
-import { FileIcon } from "./file-icon";
+import { FileIcon, useApart } from "./file-icon";
 import { pathsThere } from "./vault-paths.ts";
 import { Fragment, useEffect, useState } from "react";
 import type { NoteHost } from "./host";
@@ -38,7 +38,8 @@ export function MobileSearch({ host, open, back, recent = [], commands = [], typ
   const best = groups[0]?.hits[0];
   const last = !query ? recent.filter((path) => there.has(path) && shown(path)).slice(0, 8) : [];
   const actions = command ? matchCommands(commands, query.slice(1)) : term ? matchCommands(commands, term).slice(0, 4) : [];
-  const where = (path: string) => typeOf ? typeOf(path) : folderOf(path);
+  const apart = useApart([...last, ...groups.flatMap(({ hits }) => hits.map(({ path }) => path))]);
+  const where = (path: string) => apart(path) ?? (typeOf ? typeOf(path) : folderOf(path));
   const [entered, setEntered] = useState(false);
   const first = best ? () => void open(best.path, hitPlace(best)) : actions[0] ? actions[0].run : undefined;
   // Go pressed before the answer came opens the note that comes.
