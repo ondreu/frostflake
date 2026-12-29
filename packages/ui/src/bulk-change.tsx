@@ -1,3 +1,4 @@
+import { useApart } from "./file-icon";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import "./type-editor.css";
 import "./bulk-change.css";
@@ -266,6 +267,7 @@ function MergeTwo({ host, change, picks, setPicks, onSwap, onClose, onDone }: {
 }) {
   const { keep, other } = change;
   const [first, second] = [shownName(keep), shownName(other)];
+  const apart = useApart([keep, other]);
   // The questions stay on screen while an answer is checked.
   const [asked, setAsked] = useState<BulkPlan["differences"]>([]);
   const open = asked.filter((item) => !picks[item.key]).length;
@@ -276,9 +278,9 @@ function MergeTwo({ host, change, picks, setPicks, onSwap, onClose, onDone }: {
       <p>{t("bulk.mergeText", "The text of “{second}” goes under the text of “{first}”, and “{second}” goes to the trash.", { first, second })}{" "}
         {plan.links > 0 && (plan.links === 1 ? t("bulk.mergeLink", "1 link will point to “{first}”.", { first }) : t("bulk.mergeLinks", "{count} links will point to “{first}”.", { count: plan.links, first }))}</p></>}
     onDone={(_, undo) => onDone({ text: t("bulk.mergeDone", "“{second}” is now part of “{first}”.", { first, second }), undo }, { keep, other })}>
-    <div className="bulk-two"><span><small>{t("bulk.stays", "Stays")}</small><strong data-merge-keep={keep}>{first}</strong></span>
+    <div className="bulk-two"><span><small>{t("bulk.stays", "Stays")}{apart(keep) && ` · ${apart(keep)}`}</small><strong data-merge-keep={keep}>{first}</strong></span>
       <button type="button" className="ghost" data-autofocus data-merge-swap onClick={onSwap}>{t("bulk.swap", "Swap")}</button>
-      <span><small>{t("bulk.goes", "Goes into it")}</small><strong data-merge-other={other}>{second}</strong></span></div>
+      <span><small>{t("bulk.goes", "Goes into it")}{apart(other) && ` · ${apart(other)}`}</small><strong data-merge-other={other}>{second}</strong></span></div>
     {asked.map((item) => {
       const [kept, given] = shownPair(item.keep, item.other);
       return <fieldset key={item.key} className="bulk-ask" data-difference={item.key}><legend>{propertyLabel(item.key)}</legend>

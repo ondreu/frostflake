@@ -103,3 +103,11 @@ test("a finished capture keeps its title as its name when only another folder ha
   assert.equal(await vault.text(path), before[path as never] ?? await vault.text(path));
   assert.equal(await vault.text("Plan.md"), `See [[${path.slice(6, -3)}]].\n`);
 });
+
+test("a daily note whose name another note has leaves the links to that note alone", async () => {
+  const vault = await realVault({ "Archive/Logs/2027-01-05.md": "Old log.\n", "Plan.md": "See [[2027-01-05]].\n" });
+  const made = await vault.host.dailyNote!("2027-01-05", { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false } as never);
+  assert.equal(made.path, "Daily/2027-01-05.md");
+  const link = /\[\[([^\]|]+)/.exec(await vault.text("Plan.md"))![1];
+  assert.equal((await vault.host.resolveLink("Plan.md", link))?.path, "Archive/Logs/2027-01-05.md");
+});

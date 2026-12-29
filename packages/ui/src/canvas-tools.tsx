@@ -3,6 +3,7 @@ import type { NoteHost } from "./host";
 import { t } from "./i18n";
 import { hearthText, TASKS_TEXT } from "./canvas-embed";
 import { shownName } from "./note-names.ts";
+import { useApart } from "./file-icon";
 import { usePaths } from "./use-paths.ts";
 import { NOTES } from "./vault-paths.ts";
 
@@ -136,6 +137,7 @@ export function PathPicker({ host, kind, onPick, onClose }: {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     return (paths ?? []).filter((path) => words.every((word) => `${path} ${shownName(path)}`.toLowerCase().includes(word))).slice(0, 60);
   }, [paths, query]);
+  const apart = useApart(shown);
   const label = kind === "note" ? t("canvas.pickNote", "Add note card") : t("canvas.pickFile", "Add media or file card");
   return (
     <Popover onClose={onClose} className="canvas-picker" label={label}>
@@ -153,7 +155,7 @@ export function PathPicker({ host, kind, onPick, onClose }: {
           <li key={path} role="option" aria-selected={index === active}
             onPointerEnter={() => setActive(index)} onClick={() => onPick(path)}>
             <span>{/\.md$/i.test(path) ? shownName(path) : path.split("/").pop()}</span>
-            <small>{path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""}</small>
+            <small>{apart(path) ?? (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "")}</small>
           </li>
         ))}
       </ul>

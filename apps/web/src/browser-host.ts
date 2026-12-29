@@ -2382,6 +2382,7 @@ export function browserHost(
       } catch (error) {
         throw shape(error);
       }
+      await keepLinks(plan.path);
       try {
         // The store's create: the file must not exist, as the sync import writes.
         await store.writeIf(plan.path, new TextEncoder().encode(await sessions.fill(plan.source)), null);
