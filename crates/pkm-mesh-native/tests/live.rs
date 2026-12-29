@@ -23,12 +23,21 @@ struct Side {
 }
 
 fn start(state: MeshState, dirs: [tempfile::TempDir; 2]) -> Side {
+    start_calling(state, dirs, None)
+}
+
+/// `calling`: the port it hears calls on, and where its own calls go.
+fn start_calling(
+    state: MeshState,
+    dirs: [tempfile::TempDir; 2],
+    calling: Option<(u16, u16)>,
+) -> Side {
     let folder = dirs[1].path().to_owned();
     let settings = LanSettings {
         listen: "127.0.0.1:0".into(),
         peers: Vec::new(),
-        discover: None,
-        announce: None,
+        discover: calling.map(|(hears, _)| hears),
+        announce: calling.map(|(_, to)| ([127, 0, 0, 1], to).into()),
         interval: 30,
     };
     let service = MeshService::start(
@@ -142,6 +151,40 @@ fn writing_on_one_device_arrives_at_once_and_never_conflicts() {
     }
     println!("slowest: {slowest:?}");
     assert!(slowest < Duration::from_secs(1), "{slowest:?}");
+    a.service.stop();
+    b.service.stop();
+}
+
+/// A phone often gets no broadcasts, and some routers pass them one way only.
+/// The device that hears the other one answers, so what either writes arrives
+/// at once and not when the other one next calls.
+#[test]
+fn hearing_one_way_is_enough_for_both_to_send_at_once() {
+    let ports: Vec<_> = (0..3)
+        .map(|_| std::net::UdpSocket::bind("127.0.0.1:0").unwrap())
+        .collect();
+    let [phone, laptop, nobody] = [0, 1, 2].map(|n| ports[n].local_addr().unwrap().port());
+    drop(ports);
+    let (a, b) = pair(NOTE, "# Plan\n");
+    let (da, db) = (stop(a), stop(b));
+    let open = |dirs: &[tempfile::TempDir; 2]| MeshState::open(dirs[0].path()).unwrap();
+    // The laptop hears the phone; its own calls reach nobody.
+    let b = start_calling(open(&db), db, Some((laptop, nobody)));
+    std::thread::sleep(Duration::from_millis(500));
+    let a = start_calling(open(&da), da, Some((phone, laptop)));
+    std::thread::sleep(Duration::from_millis(1500));
+    save(&a, NOTE, |text| format!("{text}From the phone.\n"));
+    let there = until("the phone's line", || {
+        read(&b.folder, NOTE).contains("From the phone.")
+    });
+    save(&b, NOTE, |text| format!("{text}From the laptop.\n"));
+    let back = until("the laptop's line", || {
+        read(&a.folder, NOTE).contains("From the laptop.")
+    });
+    assert!(
+        there.max(back) < Duration::from_secs(10),
+        "{there:?} {back:?}"
+    );
     a.service.stop();
     b.service.stop();
 }
