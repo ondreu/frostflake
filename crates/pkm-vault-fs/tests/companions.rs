@@ -586,6 +586,7 @@ fn child() {
             &vault,
             &move_request(&vault, "m", FILE, "Archive/Map, old.canvas"),
         ),
+        "case" => go(&vault, &move_request(&vault, "m", FILE, "Plans/map.canvas")),
         "delete" => go(&vault, &delete_request(&vault, "d", FILE)),
         "forever" => vault.delete_forever(&format!(".trash/{FILE}")).unwrap(),
         "many" => drop(vault.trash_many(&[FILE.into()])),
@@ -820,4 +821,50 @@ fn an_unrelated_file_at_the_new_path_is_no_finished_move() {
         assert_eq!(fixture.holders(), [COMPANION]);
         assert_eq!(fixture.text(FILE).is_some(), source_stays);
     }
+}
+
+/// The copy made for a move that never happened is not another file's.
+#[cfg(debug_assertions)]
+#[test]
+fn a_file_that_took_the_place_of_a_move_does_not_keep_its_properties() {
+    let to = "Archive/Map.canvas";
+    let fixture = Fixture::new();
+    let again = move_request(&fixture.vault(), "m", FILE, to);
+    crash(&fixture, "move", "companion_copied");
+    fixture.write(to, "{}");
+    let result = fixture.vault().apply_batch(again).unwrap();
+    let result = serde_json::to_value(&result).unwrap();
+    assert_eq!(result["items"][0]["reason"], "exists", "{result}");
+    assert_eq!(fixture.text(FILE).as_deref(), Some(CANVAS));
+    assert_eq!(fixture.text(COMPANION).as_deref(), Some(PROPS));
+    assert_eq!(fixture.text(to).as_deref(), Some("{}"));
+    assert_eq!(fixture.text("Archive/.Map.canvas.properties.md"), None);
+    assert_eq!(
+        fixture
+            .text(".trash/Archive/Map.canvas.properties.md")
+            .as_deref(),
+        Some(PROPS)
+    );
+}
+
+/// Only where two spellings are two files.
+#[cfg(all(debug_assertions, target_os = "linux"))]
+#[test]
+fn a_new_file_at_the_old_spelling_keeps_its_properties() {
+    let to = "Plans/map.canvas";
+    let new = "---\nstatus: New\n---\n";
+    let fixture = Fixture::new();
+    fixture.write("Home.md", "# Home\n");
+    let again = move_request(&fixture.vault(), "m", FILE, to);
+    crash(&fixture, "case", "move_renamed");
+    fixture.write(FILE, "{}");
+    fixture.write(COMPANION, new);
+    go(&fixture.vault(), &again);
+    assert_eq!(fixture.text(FILE).as_deref(), Some("{}"));
+    assert_eq!(fixture.text(COMPANION).as_deref(), Some(new));
+    assert_eq!(fixture.text(to).as_deref(), Some(CANVAS));
+    assert_eq!(
+        fixture.text("Plans/.map.canvas.properties.md").as_deref(),
+        Some(PROPS)
+    );
 }

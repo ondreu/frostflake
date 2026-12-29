@@ -90,6 +90,28 @@ impl Vault {
         }
     }
 
+    /// When a move cut short cannot be finished because another file has its
+    /// new path: the copy made for it goes from beside that file to the Trash.
+    pub(crate) fn withdraw_companion(&self, from: &str, to: &str) {
+        let (Some(old), Some(new)) = (companion_path(from), companion_path(to)) else {
+            return;
+        };
+        let _ = (|| -> Result<(), VaultError> {
+            self.check_write(Path::new(to))?;
+            if self.read_movable(from).is_err()
+                || self.read_movable(to).is_err()
+                || self.is_one_file(&old, &new)?
+            {
+                return Ok(());
+            }
+            let copy = self.read_vault_file(&new, LIMIT)?;
+            if copy.is_some() && copy == self.read_vault_file(&old, LIMIT)? {
+                self.set_companion_aside(&new)?;
+            }
+            Ok(())
+        })();
+    }
+
     /// Whether there is a file spelled exactly so.
     pub(crate) fn is_spelled(&self, path: &str) -> Result<bool, VaultError> {
         let (directory, name) = self.open_parent(path, false)?;

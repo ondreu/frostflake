@@ -1307,7 +1307,11 @@ impl Vault {
                 Some(Entry::Pending { link_revisions, .. })
                     if matches!(item.operation, BatchOperation::Move { .. }) =>
                 {
-                    self.lost_move(&item, link_revisions)
+                    let lost = self.lost_move(&item, link_revisions);
+                    if lost.is_none() {
+                        self.withdraw_companion(&item.path, item.written_path());
+                    }
+                    lost
                 }
                 // A delete interrupted after its move: the file left its
                 // path for the trash, so the item applied; report the
