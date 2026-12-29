@@ -179,14 +179,28 @@ pub fn with_splice(source: &str, patches: &[ByteSplice], splice: ByteSplice) -> 
         shift += patch.replacement.len() as isize - (patch.end_byte - patch.start_byte) as isize;
     }
     let mut out = patches.to_vec();
-    out.insert(
-        at,
-        ByteSplice {
-            start_byte: splice.start_byte.wrapping_add_signed(-shift),
-            end_byte: splice.end_byte.wrapping_add_signed(-shift),
-            replacement: splice.replacement,
-        },
-    );
+    let start_byte = splice.start_byte.wrapping_add_signed(-shift);
+    let end_byte = splice.end_byte.wrapping_add_signed(-shift);
+    // Two that start at one byte are refused as overlapping: they become one.
+    if let Some(next) = out.get_mut(at)
+        && next.start_byte == start_byte
+    {
+        next.replacement.insert_str(0, &splice.replacement);
+    } else if let Some(last) = at.checked_sub(1).and_then(|at| out.get_mut(at))
+        && last.start_byte == start_byte
+    {
+        last.end_byte = end_byte;
+        last.replacement.push_str(&splice.replacement);
+    } else {
+        out.insert(
+            at,
+            ByteSplice {
+                start_byte,
+                end_byte,
+                replacement: splice.replacement,
+            },
+        );
+    }
     out
 }
 

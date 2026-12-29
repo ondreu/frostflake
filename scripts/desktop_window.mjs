@@ -366,9 +366,10 @@ try {
     patches: [{ startByte: end, endByte: end, replacement: sentence }],
   });
   assert.equal(added.error, undefined, JSON.stringify(added.error));
+  const last = Buffer.byteLength(added.ok.source, "utf8");
   const removed = await window.invoke("edit_note", {
     path: DAILY, revision: added.ok.revision,
-    patches: [{ startByte: end, endByte: end + sentence.length, replacement: "" }],
+    patches: [{ startByte: last - sentence.length, endByte: last, replacement: "" }],
   });
   assert.equal(removed.error, undefined, JSON.stringify(removed.error));
   // The first edit wrote the day into the daily note, and that stays; from here on it is part of it.
@@ -417,7 +418,7 @@ try {
       "Drawings/Drawing embeds.md", "Archive/Old survey.md", "Drawings/Pump.excalidraw.md"]);
   const { ok: saved } = await window.invoke("ask_base", { question: { base: null, source: null, thisPath: null, ask: { rows: 10 }, nowMs: Date.now(), utcOffsetMinutes: 0, changed: null, id: "check" } });
   assert.equal(saved.total, 7);
-  assert.deepEqual(saved.columns.map((column) => column.name), ["Name", "tags", "aliases", "excalidraw-plugin", "status", "updated"]);
+  assert.deepEqual(saved.columns.map((column) => column.name), ["Name", "tags", "aliases", "excalidraw-plugin", "date", "status", "updated"]);
   assert.deepEqual(await files(vault), original);
 
   // A CSV file opens as a grid (the core's sheet_grid command); a cell edit

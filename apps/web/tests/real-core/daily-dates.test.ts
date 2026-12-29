@@ -27,3 +27,11 @@ test("the folder and format of Obsidian's settings say which notes are daily one
   await append(vault, "Journal/05.03.2026.md", "more\n");
   assert.equal(await vault.text("Journal/05.03.2026.md"), "---\nmood: fine\ndate: 2026-03-05\n---\nOne\nmore\n");
 });
+
+test("the first word of a day without properties can be changed: the day and the edit do not get in each other's way", async () => {
+  const vault = await realVault({ "Daily/2026-03-05.md": "Notes of the day.\n" });
+  const { revision } = await vault.host.readNote("Daily/2026-03-05.md");
+  const saved = await vault.host.editNote({ path: "Daily/2026-03-05.md", revision, patches: [{ startByte: 0, endByte: 5, replacement: "**Notes**" }] });
+  assert.equal(saved.source, "---\ndate: 2026-03-05\n---\n**Notes** of the day.\n");
+  assert.equal(await vault.text("Daily/2026-03-05.md"), saved.source);
+});

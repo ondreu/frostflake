@@ -61,3 +61,30 @@ fn what_the_edit_itself_says_about_a_date_stays() {
     assert!(!saved(before, &without, Some("2026-03-05")).contains("\ndate:"));
     assert_eq!(saved(before, before, Some("2026-03-05")), before);
 }
+
+/// The first word of a daily note without properties starts at the byte where
+/// its date goes: two patches there would be refused as overlapping.
+#[test]
+fn the_day_and_an_edit_at_the_very_start_are_one_patch() {
+    use pkm_objects::{dates, schema::ByteSplice};
+    let before = "Notes of day 2.\n";
+    for (end, text) in [(5, "**Notes**"), (0, "My "), (0, "---\nmood: good\n---\n")] {
+        let edit = ByteSplice {
+            start_byte: 0,
+            end_byte: end,
+            replacement: text.into(),
+        };
+        let after = dates::apply(before, std::slice::from_ref(&edit));
+        let splice = plan_saved(before, &after, None, Some("2026-12-27"), "").unwrap();
+        let wanted = dates::apply(&after, std::slice::from_ref(&splice));
+        assert!(wanted.contains("date: 2026-12-27\n"));
+        let patches = dates::with_splice(before, &[edit], splice);
+        assert_eq!(dates::apply(before, &patches), wanted);
+        assert!(
+            patches
+                .windows(2)
+                .all(|two| two[0].start_byte < two[1].start_byte),
+            "{patches:?}"
+        );
+    }
+}
