@@ -115,7 +115,7 @@ own tab. A file of any size is played piece by piece and never held in memory:
   another app.
 - WebKitGTK sometimes stands still when a file of 80 Mbit/s or more plays on after
   a jump, with any server. The player notices and starts it again (`unstick.ts`),
-  twice at most.
+  twice at most until it has played for a while.
 - GStreamer reads only the first 2 GiB of a WAV file (3 h 6 min of 48 kHz stereo).
 
 **Images the webview cannot decode.** `AttachmentImage` first gives the

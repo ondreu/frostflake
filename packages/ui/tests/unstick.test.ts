@@ -27,11 +27,28 @@ test("a player that stands still is started again, once", (t) => {
   assert.ok(it.currentTime > 42, `at ${it.currentTime}`);
 });
 
+test("one that begins and then stands still is started again as well", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const it = player(1);
+  unstick(it as never);
+  void it.play();
+  run(t, it, 1200);
+  const { pass } = it;
+  it.pass = (ms) => { if (it.starts > 1) pass(ms); };
+  run(t, it, 4000);
+  assert.equal(it.starts, 2);
+  assert.ok(it.currentTime > 42);
+});
+
 test("one that plays is left alone, and one the system holds after two attempts", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const [plays, held] = [player(1), player(99)];
-  for (const it of [plays, held]) { unstick(it as never); void it.play(); }
-  for (const it of [plays, held]) run(t, it, 9000);
+  for (const it of [plays, held]) {
+    const end = unstick(it as never);
+    void it.play();
+    run(t, it, 9000);
+    end();
+  }
   assert.deepEqual([plays.starts, held.starts], [1, 3]);
 });
 
