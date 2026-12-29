@@ -9,64 +9,22 @@
 // FOLDER comes from `scripts/update_test_builds.sh FOLDER appimage`. Needs
 // tauri-driver and a display; `sudo`-less user namespaces for the full disk.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { ARRIVE } from "./desktop_still.mjs";
-import { manifestOf } from "./updates_manifest.mjs";
+import { openRelease, pause } from "./update_release.mjs";
 
 const builds = resolve(process.argv[2] ?? "");
 const shots = process.argv[3] && resolve(process.argv[3]);
 const only = (process.env.PKM_SCENARIOS ?? "").split(",").filter(Boolean);
-const OLD = join(builds, "Frostflake-901.AppImage"), NEW = join(builds, "Frostflake-902.AppImage");
 const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
-const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
-
-const key = await readFile(join(builds, "test.key.pub"), "utf8");
-function sign(file, version, secret = "test.key") {
-  execFileSync("npx", ["tauri", "signer", "sign", "--app-version", version, file], {
-    cwd: new URL("../apps/desktop", import.meta.url), stdio: "ignore",
-    env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY_PATH: join(builds, secret), TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "" },
-  });
-  return readFile(`${file}.sig`, "utf8");
-}
-
-// ---- The release server -------------------------------------------------
-
-/** What the server has now: file name → bytes, or a function that answers. */
-let files = {}, asked = [];
-const server = createServer((request, response) => {
-  const name = decodeURIComponent(request.url.replace(/^\//, ""));
-  asked.push(name);
-  const file = files[name];
-  if (typeof file === "function") return file(request, response);
-  if (file === undefined) { response.writeHead(404); return response.end(); }
-  response.writeHead(200, { "content-length": file.length });
-  response.end(file);
-});
-await new Promise((done, failed) => { server.once("error", failed); server.listen(18461, "127.0.0.1", done); });
-const URL_BASE = "http://127.0.0.1:18461/nightly";
-const PACKAGE = "frostflake-nightly-new-x86_64.AppImage";
-
-async function newVersion() {
-  const folder = await mkdtemp(join(tmpdir(), "ff-release-"));
-  await copyFile(NEW, join(folder, PACKAGE));
-  await sign(join(folder, PACKAGE), "0.0.902");
-  const manifest = manifestOf({ folder, version: "0.0.902", url: URL_BASE, key, notes: "- Tables sort by date (#7)\n- The app updates itself", previous: null });
-  await rm(folder, { recursive: true });
-  return manifest;
-}
-const good = await newVersion(), newBytes = await readFile(NEW), oldBytes = await readFile(OLD);
-const json = (value) => Buffer.from(JSON.stringify(value));
-const publish = (manifest = good, bytes = newBytes) => {
-  files = { "nightly/latest.json": json(manifest), [`nightly/${PACKAGE}`]: bytes }; asked = [];
-};
-const withPackage = (change) => ({ ...good, platforms: { "linux-x86_64-appimage": { ...good.platforms["linux-x86_64-appimage"], ...change } } });
+const release = await openRelease({ builds, ending: ".AppImage", name: "frostflake-nightly-new-x86_64.AppImage" });
+const { OLD, newBytes, oldBytes } = release;
 
 // ---- The app ------------------------------------------------------------
 
@@ -197,7 +155,7 @@ async function scenario(name, work, bytes) {
 }
 
 await scenario("update", async (place) => {
-  publish();
+  release.publish();
   const window = await start(place);
   await window.notice("Update ready");
   await window.shot("notice-old-version");
@@ -229,7 +187,7 @@ await scenario("update", async (place) => {
 });
 
 await scenario("from_settings", async (place) => {
-  publish();
+  release.publish();
   const window = await start(place);
   await window.notice("Update ready");
   await window.open("Plan.md");
@@ -240,24 +198,24 @@ await scenario("from_settings", async (place) => {
 });
 
 await scenario("later_offline", async (place) => {
-  publish();
+  release.publish();
   let window = await start(place);
   await window.notice("Update ready");
   await window.press("Later");
   await window.until("return !document.querySelector('.update-notice')");
   await pause(500);
   // The next start has no network: the download that waited is offered again.
-  files = {};
+  release.files = {};
   window = await start(place);
   await window.notice("Update ready");
   await untouched(place);
 });
 
 await scenario("offline", async (place) => {
-  files = {}; asked = [];
+  release.files = {}; release.asked = [];
   const window = await start(place);
-  for (let i = 0; i < 100 && !asked.length; i++) await pause(100);
-  assert.ok(asked.length, "the app looked");
+  for (let i = 0; i < 100 && !release.asked.length; i++) await pause(100);
+  assert.ok(release.asked.length, "the app looked");
   await pause(1500);
   assert.deepEqual([(await window.state()).trouble, await window.run("return !!document.querySelector('.update-notice')")], [null, false], "quiet when nobody asked");
   await about(window);
@@ -267,62 +225,46 @@ await scenario("offline", async (place) => {
 });
 
 await scenario("wrong_signature", async (place) => {
-  // The right version, signed by somebody else.
-  const forged = join(place.space, "forged.AppImage");
-  await writeFile(forged, newBytes);
-  publish(withPackage({ signature: (await sign(forged, "0.0.902", "other.key")).trim() }));
+  release.publishForged();
   const window = await start(place);
   await window.notice("not a genuine Frostflake version");
   await window.shot("notice-signature");
   assert.deepEqual([(await window.state()).ready, (await window.state()).trouble], [null, "signature"]);
   await untouched(place);
-  // The right signature, over a file that was changed on the way.
-  const changed = Buffer.from(newBytes);
-  changed[changed.length >> 1] ^= 1;
-  publish(good, changed);
+  release.publishChanged();
   await window.invoke("update_look");
   assert.deepEqual([(await window.state()).ready, (await window.state()).trouble], [null, "signature"]);
   await untouched(place);
 });
 
 await scenario("interrupted", async (place) => {
-  publish();
-  files[`nightly/${PACKAGE}`] = (_, response) => {
-    response.writeHead(200, { "content-length": newBytes.length });
-    response.write(newBytes.subarray(0, newBytes.length >> 1), () => setTimeout(() => response.destroy(), 200));
-  };
+  release.publishHalf();
   const window = await start(place);
   assert.equal((await window.settled()).trouble, "interrupted");
   assert.equal((await window.state()).ready, null);
   assert.match(await about(window), /download stopped before it was whole/);
   await untouched(place);
   // The app is closed in the middle of the next one.
-  files[`nightly/${PACKAGE}`] = (_, response) => { response.writeHead(200, { "content-length": newBytes.length }); response.write(newBytes.subarray(0, 1 << 20)); };
+  release.publishHalf(true);
   void window.invoke("update_look").catch(() => {});
   for (let i = 0; i < 100 && (await window.state()).phase !== "downloading"; i++) await pause(50);
   await quit();
-  server.closeAllConnections();
+  release.cut();
   await untouched(place);
   // And then it works.
-  publish();
+  release.publish();
   const again = await start(place);
   await again.notice("Update ready");
 });
 
 await scenario("older", async (place) => {
   // A newer app on a channel that is behind: the older version is genuine.
-  const folder = await mkdtemp(join(tmpdir(), "ff-release-")), file = join(folder, PACKAGE);
-  await copyFile(OLD, file);
-  const old = (await sign(file, "0.0.901")).trim();
-  await rm(folder, { recursive: true });
-  const older = { ...good, version: "0.0.901", platforms: { "linux-x86_64-appimage": { url: `${URL_BASE}/${PACKAGE}`, signature: old } } };
-  publish(older, oldBytes);
+  release.publish(release.older, oldBytes);
   const window = await start(place);
   const state = await window.settled();
-  assert.deepEqual([state.ready, state.newest, asked.filter((name) => name.endsWith(".AppImage"))], [null, "0.0.901", []], "not even downloaded");
+  assert.deepEqual([state.ready, state.newest, release.fetched()], [null, "0.0.901", []], "not even downloaded");
   assert.match(await about(window), /older than yours/);
-  // The older version again, announced under a number that sounds new.
-  publish({ ...older, version: "0.0.999" }, oldBytes);
+  release.publishRenamed();
   await window.invoke("update_look");
   assert.deepEqual([(await window.state()).ready, (await window.state()).trouble], [null, "signature"]);
   await untouched(place, newBytes);
@@ -330,11 +272,11 @@ await scenario("older", async (place) => {
 
 await scenario("read_only_folder", async (place) => {
   if (process.getuid() === 0) { console.log("  as root nothing is read-only: this one needs another user"); if (process.env.CI) throw new Error("run as a normal user"); return; }
-  publish();
+  release.publish();
   await chmod(place.folder, 0o555);
   const window = await start(place);
   await window.notice("may not write to the folder it is in");
-  assert.deepEqual(asked.filter((name) => name.endsWith(".AppImage")), [], "nothing is downloaded that cannot be used");
+  assert.deepEqual(release.fetched(), [], "nothing is downloaded that cannot be used");
   await untouched(place);
   // The folder becomes read-only only after the download.
   await chmod(place.folder, 0o755);
@@ -353,7 +295,7 @@ await scenario("full_disk", async (place) => {
   const inside = `mount -t tmpfs -o size=${space}k,mode=755 tmpfs '${place.folder}' && cp '${place.space}/installed' '${place.app}' && chmod 755 '${place.app}'`;
   if (spawnSync("unshare", ["-rm", "true"]).status !== 0) { console.log("  no user namespaces here"); if (process.env.CI) throw new Error("allow user namespaces for this check"); return; }
   await copyFile(OLD, join(place.space, "installed"));
-  publish();
+  release.publish();
   const window = await start(place, (command) => `exec unshare -rm sh -c "${inside} && exec ${command}"`);
   await window.notice("Update ready");
   await window.press("Restart");
@@ -366,7 +308,6 @@ await scenario("full_disk", async (place) => {
   assert.ok((await window.invoke("read_note", { path: "Plan.md" })).ok, "the app goes on working");
 });
 
-server.close();
-server.closeAllConnections();
+release.close();
 if (failed) { console.log(`${failed} failed`); process.exit(1); }
 console.log("desktop update checks passed");

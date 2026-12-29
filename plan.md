@@ -38,6 +38,8 @@ Frostflake is a local-first, Obsidian-compatible Markdown notes app: notes, grap
 - Hidden folders including `.obsidian/`, `.trash/`, `.frostflake/` sync; `.git/`, workspace layout and OS junk stay local with per-vault toggles/patterns (December 10, 2026) — [docs/sync.md](docs/sync.md).
 - Property types vault-wide in `.obsidian/types.json`; changes never rewrite values; `.frostflake/types.json` object store removed (December 13, 2026) — [docs/objects.md](docs/objects.md).
 - Nightly builds are a public GitHub pre-release: Linux AppImage first, unsigned Windows installer, Android APK signed with a test key in a GitHub secret (December 10, 2026) — [docs/nightly.md](docs/nightly.md).
+- Installed apps update themselves from signed releases, on the channels Nightly and "Beta and stable" (December 29, 2026) — [docs/updates.md](docs/updates.md). Versions count the commits of `main`, so its history is never rewritten. The owner makes the signing key.
+- Our own Flatpak is in the nightly release and is never sent to Flathub: a person would write that manifest, with another app ID — [docs/flatpak.md](docs/flatpak.md).
 - Web server mode leaves no files; session starts only with approval from another device, default eight hours (December 8, 2026) — [docs/web-server-mode.md](docs/web-server-mode.md).
 - Crypto has no external audit for now: document, self-review, challenge, automated checks (December 11, 2026) — [docs/crypto.md](docs/crypto.md).
 - Agents handle their own build output and merged worktrees within absolute limits; Iris tasks of 10–12 hours may run (December 12 and 15, 2026) — [AGENTS.md](AGENTS.md).

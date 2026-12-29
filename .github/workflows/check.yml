@@ -232,7 +232,7 @@ jobs:
           sudo python3 scripts/pairing_networks.py
 
   desktop:
-    needs: [desktop-build, desktop-window, desktop-rest1, desktop-rest2, desktop-rest3, desktop-devices]
+    needs: [desktop-build, desktop-window, desktop-rest1, desktop-rest2, desktop-rest3, desktop-devices, desktop-update]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -373,6 +373,48 @@ jobs:
           path: desktop-build.tar
           retention-days: 1
           compression-level: 0
+
+  # A real update of the AppImage, from one build to the next, and what can go
+  # wrong with it. Whole packages of two versions, so it builds its own.
+  desktop-update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            apps/desktop/src-tauri
+      - name: Install WebKitGTK, its WebDriver, Xvfb and tauri-driver
+        run: |
+          sudo bash scripts/ci_apt_prepare.sh
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb xdg-utils file
+          cargo install tauri-driver --locked
+      - name: Build two versions
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: scripts/update_test_builds.sh "$RUNNER_TEMP/builds" appimage
+      - name: Update from one to the other
+        timeout-minutes: 12
+        run: |
+          # For a small disk of its own, which one of the checks fills.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          PKM_UPDATE_BUILDS="$RUNNER_TEMP/builds" PKM_UPDATE_SHOTS="$RUNNER_TEMP/shots" scripts/desktop_checks.sh --ci-part=update
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-update-shots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 7
 
   desktop-window:
     needs: desktop-build
