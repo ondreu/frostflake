@@ -17,11 +17,18 @@
 //             notebook deleted, a browser that is removed
 //   common    a typed code on the relay every app knows, into a vault that
 //             has notes; without that relay the app asks for the link
+//   start     a group made in a browser: the recovery kit, and new devices in
+//             both directions, with the relay gone for a while and the tab
+//             that shows the code closed
+//   scan      the browser reads a new device's QR code with its camera
+//   ways      a vault that changes between its sync server and the devices
+//             and is turned off, in two tabs, without a network, and with
+//             both tabs gone in the middle (needs target/debug/pkm-sync-server)
 //
 // Nothing that is secret may reach the page's console, its addresses, its
 // text or its plain storage.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { X509Certificate } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -179,6 +186,8 @@ async function openBrowser(name, { camera, viewport, relay = own } = {}) {
   return { name, line, browser, context, tab };
 }
 
+/** What no picture shows. */
+const SECRET = [".pair-input", ".pairing-code", ".pair-qr", ".kit-words", "input[type=password]", "form[aria-label='Check the recovery kit'] input", "form[aria-label='Set up this server'] input"];
 const shot = async (page, name) => {
   if (!options.shots) return;
   await mkdir(options.shots, { recursive: true });
@@ -186,7 +195,7 @@ const shot = async (page, name) => {
   for (const colorScheme of ["dark", "light"]) {
     await page.emulateMedia({ colorScheme });
     await sleep(150);
-    await page.screenshot({ path: join(options.shots, `${name}-${colorScheme}.png`), mask: [page.locator(".pair-input")] });
+    await page.screenshot({ path: join(options.shots, `${name}-${colorScheme}.png`), mask: SECRET.map((secret) => page.locator(secret)) });
   }
 };
 
@@ -379,7 +388,7 @@ const parts = {
       const { code } = await native.shown(which);
       await form.locator(".pair-input").fill(code);
       await form.getByRole("button", { name: "Continue" }).click();
-      await form.getByText("that device does not use the Frostflake relay").waitFor();
+      await form.getByText("no Frostflake relay is on there").waitFor();
       await shot(form.page(), `needs-relay-${which || 1}`);
       await form.getByLabel("Relay link").fill(link);
       await form.getByRole("button", { name: "Continue" }).click();
@@ -506,8 +515,13 @@ const parts = {
       db.close();
       return record.owner;
     }, new URL(page.url()).searchParams.get("vault"));
+    const steal = () => page.evaluate((vault) => navigator.locks.request(`rust-pkm-mesh:${vault}`, { steal: true }, async () => {}), new URL(page.url()).searchParams.get("vault"));
+    // Either tab may have begun: this one is to lose it.
+    const leads = (tab) => tab.workers().some((worker) => worker.url().includes("mesh-worker"));
+    if (leads(earlier)) await steal();
+    await until("this tab to sync", async () => leads(page) && await page.evaluate(() => window.pkmSpike.mesh.current()?.map.state === "running"));
     const first = await owner();
-    await page.evaluate((vault) => navigator.locks.request(`rust-pkm-mesh:${vault}`, { steal: true }, async () => {}), new URL(page.url()).searchParams.get("vault"));
+    await steal();
     const second = await until("the other tab to sync", async () => { const now = await owner(); return now !== first && now; });
     for (let n = 0; n < 10; n++) {
       await write(n % 2 ? page : earlier, "Two tabs.md", `line ${n}\n`);
@@ -628,6 +642,263 @@ const parts = {
     say(part, "a notebook cut off while it joins keeps its notes, and shares them later");
   },
 
+  async start(part) {
+    const web = await openBrowser("S", { relay: known });
+    const page = await web.tab();
+    await newNotebook(page, "Garden");
+    await write(page, "Mine.md", "made in the browser\n");
+    await meshSettings(page);
+    await shot(page, "start-choose");
+    await page.getByRole("button", { name: "Set up sync on this device" }).click();
+    await page.getByLabel("Name this device").fill("First browser");
+    await page.getByRole("button", { name: "Continue" }).click();
+    const words = await kitWords(page);
+    await shot(page, "start-kit");
+    await page.getByRole("button", { name: "I wrote them down" }).click();
+    const asked = await page.locator("form[aria-label='Check the recovery kit'] label").allTextContents();
+    const fields = page.locator("form[aria-label='Check the recovery kit'] input");
+    for (let at = 0; at < 3; at++) await fields.nth(at).fill("wrong");
+    await page.getByRole("button", { name: "Finish setup" }).click();
+    await page.getByRole("alert").getByText("Those words do not match").waitFor();
+    for (let at = 0; at < 3; at++) await fields.nth(at).fill(words[Number(asked[at].match(/\d+/)[0]) - 1]);
+    // The relay is out of reach just now: the code waits for it.
+    web.line.cut();
+    await page.getByRole("button", { name: "Finish setup" }).click();
+    await page.getByText("The Frostflake relay does not answer.").waitFor({ timeout: 60_000 });
+    assert.equal(await page.locator(".pairing-code").count(), 0, "no code that leads nowhere");
+    await shot(page, "start-no-relay");
+    web.line.mend();
+    await page.evaluate(() => dispatchEvent(new Event("online")));
+    const code = await codeOn(page);
+    await shot(page, "start-code");
+    say(part, "a group with its kit; its code comes by itself once the relay answers");
+
+    // A new device types the code of this one.
+    const phone = join(work, "phone-s");
+    await mkdir(phone);
+    await writeFile(join(phone, "typed"), code);
+    const env = { PKM_TEST_COMMON_RELAY: join(known.folder, "link"), PKM_TEST_RELAY_CA: join(known.folder, "ca.der") };
+    const joiner = start("pair_probe", ["join", phone, join(phone, "typed"), "60"], env);
+    await letIn(page, "Phone");
+    await until("the notes on the phone", async () => await text(join(phone, "vault/Mine.md")) === "made in the browser\n");
+    await until("the phone to be done", () => joiner.said.includes("joined synced=true"));
+    say(part, "a new device used the browser's code");
+
+    // The other way round: the new device shows its code.
+    const second = join(work, "phone-s2");
+    await mkdir(second);
+    const shows = start("pair_probe", ["show", second, "300"], env);
+    await until("the code of the new device", () => present(join(second, "code")), 60_000);
+    const theirs = await text(join(second, "code"));
+    secrets.add(theirs).add(await text(join(second, "invite")));
+    await page.getByRole("button", { name: "Add a device" }).click();
+    await codeOn(page);
+    await page.getByRole("button", { name: "Type a code" }).click();
+    await shot(page, "start-type");
+    await page.locator(".pair-input").fill(code);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("alert").getByText("This code is from a device that syncs already").waitFor();
+    await page.locator(".pair-input").fill(theirs);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await letIn(page, "Phone");
+    await until("the notes on the second phone", async () => await text(join(second, "vault/Mine.md")) === "made in the browser\n");
+    await until("the second phone to be done", () => shows.said.includes("joined synced=true"));
+    say(part, "the browser used a new device's code");
+
+    // Two browsers, and the new one shows the code, on a phone's screen.
+    const other = await openBrowser("S2", { relay: known, viewport: { width: 390, height: 844 } });
+    const small = await other.tab();
+    await small.getByRole("button", { name: "Join a synced notebook" }).click();
+    await shot(small, "start-phone-join");
+    await small.getByRole("button", { name: "Show a code" }).click();
+    const shown = await codeOn(small);
+    await shot(small, "start-phone-code");
+    // The tab that adds the device is closed: another one says so.
+    const beside = await web.tab(new URL(page.url()).search);
+    await ready(beside);
+    await page.getByRole("button", { name: "Add a device" }).click();
+    await codeOn(page);
+    await meshSettings(beside);
+    await codeOn(beside);
+    await page.close();
+    await beside.getByText("Adding the device was interrupted.").waitFor({ timeout: 60_000 });
+    await shot(beside, "start-interrupted");
+    await beside.getByRole("button", { name: "New code" }).click();
+    await codeOn(beside);
+    await beside.getByRole("button", { name: "Type a code" }).click();
+    await beside.locator(".pair-input").fill(shown);
+    await beside.getByRole("button", { name: "Continue" }).click();
+    await small.getByText("Join Garden from First browser?").waitFor({ timeout: 40_000 });
+    await shot(small, "start-phone-confirm");
+    await small.getByRole("radio", { name: /^Mine/ }).check();
+    await small.getByRole("button", { name: "Join", exact: true }).click();
+    await small.getByText("Now confirm on First browser, too.").waitFor();
+    await letIn(beside, "Browser");
+    await ready(small);
+    await until("the notes in the second browser", async () => await read(small, "Mine.md") === "made in the browser\n");
+    await write(small, "Back.md", "from the second browser\n");
+    await until("an edit back", async () => await read(beside, "Back.md") === "from the second browser\n");
+    await secretsOf(beside, web);
+    await secretsOf(small, other);
+    say(part, "a browser joined another one by showing the code");
+  },
+
+  async scan(part) {
+    const phone = join(work, "phone-c");
+    await mkdir(phone);
+    start("pair_probe", ["show", phone, "300"], { PKM_TEST_COMMON_RELAY: join(known.folder, "link"), PKM_TEST_RELAY_CA: join(known.folder, "ca.der") });
+    await until("the code of the new device", () => present(join(phone, "code")), 60_000);
+    secrets.add(await text(join(phone, "code"))).add(await text(join(phone, "invite")));
+    await film(join(phone, "qr"), join(work, "phone.y4m"));
+    const web = await openBrowser("Q", { relay: known, camera: join(work, "phone.y4m") });
+    const page = await web.tab();
+    await newNotebook(page, "Garden");
+    await write(page, "Mine.md", "made in the browser\n");
+    await meshSettings(page);
+    await page.getByRole("button", { name: "Set up sync on this device" }).click();
+    await page.getByRole("button", { name: "Continue" }).click();
+    const words = await kitWords(page);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save to a file and finish…" }).click()]);
+    assert.ok((await text(await download.path())).includes(words.join(" ")), "the saved kit has the words");
+    await codeOn(page);
+    await page.getByRole("button", { name: "Scan or type a code" }).click();
+    await shot(page, "scan-choose");
+    await page.getByRole("button", { name: "Scan the code" }).click();
+    await letIn(page, "Phone");
+    await until("the notes on the phone", async () => await text(join(phone, "vault/Mine.md")) === "made in the browser\n");
+    await secretsOf(page, web);
+    say(part, "the browser scanned a new device's code");
+  },
+
+  async ways(part) {
+    const state = join(work, "server");
+    await mkdir(state, { mode: 0o700 });
+    const program = join(resolve(positionals[0] ?? "target/debug"), "pkm-sync-server");
+    const serve = async (port) => {
+      const child = spawn(program, [state, "serve", `127.0.0.1:${port}`, "--allowed-origin", origin], { stdio: ["ignore", "ignore", "pipe"] });
+      child.said = "";
+      child.stderr.on("data", (data) => { child.said += data; });
+      running.push(child);
+      return [child, Number((await until("the sync server", () => child.said.match(/:(\d+)\n/)))[1])];
+    };
+    let [server, port] = await serve(0);
+    const setupCode = execFileSync(program, [state, "setup-code"], { encoding: "utf8" }).trim();
+    secrets.add(setupCode);
+    const web = await openBrowser("W", { relay: known });
+    let page = await web.tab();
+    await newNotebook(page, "Garden");
+    const address = new URL(page.url()).search;
+    await write(page, "One.md", "before any sync\n");
+    let beside = await web.tab(address);
+    await ready(beside);
+    await meshSettings(page, "Self-hosted");
+    await page.getByRole("button", { name: "Set up sync on this device" }).click();
+    await page.getByRole("form", { name: "Set up this server" }).getByLabel("Server address").fill(`http://127.0.0.1:${port}`);
+    await page.getByRole("form", { name: "Set up this server" }).getByLabel("Setup code").fill(setupCode);
+    await page.getByRole("button", { name: "Set up", exact: true }).click();
+    await kitWords(page);
+    await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save to a file and finish…" }).click()]);
+    /** What runs in a tab, and who holds the vault in this browser. */
+    const runs = (tab) => tab.evaluate(async () => {
+      const { held } = await navigator.locks.query();
+      const count = (start) => held.filter(({ name }) => name.startsWith(start)).length;
+      return { server: !!window.pkmSpike.sync, mesh: !!window.pkmSpike.mesh, holders: count("rust-pkm-way:"),
+        both: count("rust-pkm-sync:") && count("rust-pkm-mesh:") ? "both" : "" };
+    });
+    const go = (way) => until(`both tabs to go ${way}`, async () => {
+      const wanted = JSON.stringify({ server: way === "server", mesh: way === "mesh", holders: way === "off" ? 0 : 1, both: "" });
+      const now = await Promise.all([page, beside].map(runs));
+      if (now.some((one) => JSON.stringify(one) !== wanted)) throw new Error(JSON.stringify(now));
+      return true;
+    }, 40_000);
+    /** The note as the server has it. */
+    const kept = (path) => page.evaluate(async (path) => {
+      const { sync } = window.pkmSpike;
+      const [newest] = await sync.noteVersions(path).catch(() => []);
+      return newest ? (await sync.readNoteVersion(path, newest.revision)).source : null;
+    }, path);
+    await go("server");
+    await until("the note on the server", async () => await kept("One.md") === "before any sync\n");
+    say(part, "both tabs sync with the server");
+
+    // To the devices, from the other tab.
+    await meshSettings(beside);
+    await shot(beside, "ways-to-mesh");
+    await beside.getByRole("button", { name: "Change to Mesh sync" }).click();
+    await go("off");
+    await beside.getByRole("button", { name: "Set up sync on this device" }).click();
+    await beside.getByRole("button", { name: "Continue" }).click();
+    await kitWords(beside);
+    await Promise.all([beside.waitForEvent("download"), beside.getByRole("button", { name: "Save to a file and finish…" }).click()]);
+    await go("mesh");
+    const phone = join(work, "phone-w");
+    await mkdir(phone);
+    await writeFile(join(phone, "typed"), await codeOn(beside));
+    const joiner = start("pair_probe", ["join", phone, join(phone, "typed"), "60"], { PKM_TEST_COMMON_RELAY: join(known.folder, "link"), PKM_TEST_RELAY_CA: join(known.folder, "ca.der") });
+    await letIn(beside, "Phone");
+    await until("the phone to be done", () => joiner.said.includes("joined synced=true"));
+    start("pair_probe", ["run", phone], { PKM_TEST_RELAY: join(known.folder, "link"), PKM_TEST_RELAY_CA: join(known.folder, "ca.der") });
+    const there = (path) => text(join(phone, "vault", path)).catch(() => null);
+    await write(page, "Two.md", "between devices\n");
+    await until("a note on the phone", async () => await there("One.md") === "before any sync\n" && await there("Two.md") === "between devices\n", 60_000);
+    say(part, "changed to the devices in one tab, and the other followed");
+
+    // Written while nothing could be sent, then back to the server.
+    web.line.cut();
+    await write(page, "Unsent.md", "nobody has this yet\n");
+    await meshSettings(page, "Self-hosted");
+    await shot(page, "ways-to-server");
+    await page.getByRole("button", { name: "Sync through your sync server" }).click();
+    await go("server");
+    await until("the unsent note on the server", async () => await kept("Unsent.md") === "nobody has this yet\n" && await kept("Two.md") === "between devices\n");
+    assert.equal(await there("Unsent.md"), null);
+    await writeFile(join(phone, "vault/Phone.md"), "written on the phone meanwhile\n");
+    say(part, "a change that could not be sent went to the server");
+
+    // The server dies in the middle, too.
+    server.kill("SIGKILL");
+    await write(page, "Late.md", "the server never got this\n");
+    web.line.mend();
+    await meshSettings(beside);
+    await beside.getByRole("button", { name: "Sync through Mesh sync" }).click();
+    await go("mesh");
+    await until("everything on the phone", async () => await there("Unsent.md") === "nobody has this yet\n" && await there("Late.md") === "the server never got this\n", 60_000);
+    await until("the phone's note here", async () => await read(page, "Phone.md") === "written on the phone meanwhile\n");
+    say(part, "without the server, the devices have everything");
+
+    // Off, with a change, and through a reload.
+    await beside.getByRole("button", { name: "Turn off sync on this device" }).click();
+    await go("off");
+    await shot(beside, "ways-off");
+    await write(page, "Two.md", "changed while off\n");
+    await page.reload();
+    await ready(page);
+    await sleep(4000);
+    assert.equal(await there("Two.md"), "between devices\n", "off stays off");
+    // Both tabs go in the middle of a change.
+    const large = 3 * 1024 * 1024;
+    await write(page, "Large.md", "x".repeat(large));
+    [server, port] = await serve(port);
+    await meshSettings(beside, "Self-hosted");
+    await beside.getByRole("button", { name: "Sync through your sync server" }).click();
+    await sleep(400);
+    await Promise.all([page, beside].map((tab) => tab.evaluate(() => localStorage.setItem(Object.keys(localStorage).find((key) => key.startsWith("rust-pkm-sync-way:")), "mesh"))));
+    await Promise.all([page.close(), beside.close()]);
+    [page, beside] = [await web.tab(address), await web.tab(address)];
+    await Promise.all([ready(page), ready(beside)]);
+    await go("mesh");
+    await until("the large note on the phone", async () => (await there("Large.md"))?.length === large && await there("Two.md") === "changed while off\n", 60_000);
+    await meshSettings(page, "Self-hosted");
+    await page.getByRole("button", { name: "Sync through your sync server" }).click();
+    await go("server");
+    await until("all of it on the server", async () => (await kept("Large.md"))?.length === large && await kept("Two.md") === "changed while off\n"
+      && await kept("Late.md") === "the server never got this\n" && await kept("Phone.md") === "written on the phone meanwhile\n", 60_000);
+    assert.deepEqual(await names(page), ["Large.md", "Late.md", "One.md", "Phone.md", "Two.md", "Unsent.md"]);
+    assert.deepEqual(await page.evaluate(() => window.pkmSpike.host.listPendingConflicts()), []);
+    await secretsOf(page, web);
+    say(part, "cut in the middle of a change, nothing is lost on either way");
+  },
+
   /** The user deletes every note, the last one too: it stays deleted. */
   async emptied(part) {
     const native = await desk(join(work, "desk-e"));
@@ -714,6 +985,41 @@ const parts = {
   },
 };
 
+/** Settings → Sync, and one of its ways. */
+async function meshSettings(page, way = "Mesh sync") {
+  if (!await page.locator(".sync-settings-view").count()) {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
+  }
+  const back = page.getByRole("button", { name: "Back to Sync" });
+  if (await back.count()) await back.click();
+  await page.getByRole("button", { name: way, exact: true }).click();
+}
+
+async function kitWords(page) {
+  await page.locator(".kit-words li").first().waitFor();
+  const words = await page.locator(".kit-words li").allTextContents();
+  assert.equal(words.length, 24);
+  secrets.add(words.join(" ")).add(words.join("</li><li>"));
+  return words;
+}
+
+/** The code on the screen, once there is one. */
+async function codeOn(page) {
+  await page.locator(".pairing-code").waitFor({ timeout: 60_000 });
+  const code = await page.locator(".pairing-code").textContent();
+  secrets.add(code);
+  return code;
+}
+
+async function letIn(page, name) {
+  await page.getByText(`Add ${name} to your devices?`).waitFor({ timeout: 60_000 });
+  await page.getByRole("radio", { name: /^Mine/ }).check();
+  await page.getByRole("button", { name: `Add ${name}` }).click();
+  await page.getByText(`${name} was added. It now syncs with your devices.`).waitFor({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Done" }).click();
+}
+
 const names = (page) => page.evaluate(async () => (await window.pkmSpike.store.list()).sort());
 
 async function newNotebook(page, name) {
@@ -728,7 +1034,17 @@ async function newNotebook(page, name) {
 
 async function deleteNotebook(page, name) {
   await page.getByRole("button", { name: `More for ${name}` }).click();
-  await page.getByRole("menuitem", { name: "Delete…" }).click();
+  const item = page.getByRole("menuitem", { name: "Delete…" });
+  await shot(page, "delete-menu");
+  assert.ok(await item.evaluate((element) => {
+    const red = Object.assign(document.createElement("i"), { style: "color: var(--color-danger)" });
+    document.body.append(red);
+    const same = getComputedStyle(element).color === getComputedStyle(red).color;
+    red.remove();
+    return same;
+  }), "deleting a notebook is red in the menu, too");
+  await item.click();
+  await shot(page, "delete-confirm");
   await page.locator(".welcome-confirm .danger").click();
   await until("the notebook to leave the list", () => page.evaluate(() => !(JSON.parse(localStorage.getItem("rust-pkm.vaults") ?? "[]").length)));
 }

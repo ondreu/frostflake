@@ -3,7 +3,9 @@ import { DeviceMapView } from "../../../packages/ui/src/device-map.tsx";
 import { errorMessage } from "../../../packages/ui/src/host.ts";
 import { t } from "../../../packages/ui/src/i18n.ts";
 import { OutsideNetwork } from "../../../packages/ui/src/outside-network.tsx";
+import { AddDevice } from "../../../packages/ui/src/pairing.tsx";
 import { SetCard } from "../../../packages/ui/src/settings.tsx";
+import type { SyncSetupHost } from "../../../packages/ui/src/sync-setup.tsx";
 import { SyncStatusCard } from "../../../packages/ui/src/sync-page.tsx";
 import { browserGlance } from "../../../packages/ui/src/sync-view.ts";
 import { meshStore, useMesh, useMeshBroken } from "./mesh-store.ts";
@@ -42,15 +44,15 @@ export function MeshStatus({ vault }: { vault: MeshVault }) {
 }
 
 /** What Mesh sync opens there: the devices, the relay and the rules. */
-export function MeshPage({ rules }: { rules: ReactNode }) {
+export function MeshPage({ rules, setup, pause }: { rules: ReactNode; setup: SyncSetupHost; /** The way to turn sync off here. */ pause: ReactNode }) {
   const status = useMesh();
   const mesh = meshStore.mesh();
-  if (!status || !mesh) return <>{rules}</>;
+  if (!status || !mesh) return <>{rules}{pause}</>;
   const { map } = status;
   return <>
     <SetCard title={t("sync.devices", "Devices")}>
       <DeviceMapView map={map} onRemove={(fingerprints) => mesh.removeDevices(fingerprints)} />
-      {!map.this_removed && <p className="instruction">{t("sync.mesh.addElsewhere", "To add another device, open Settings → Sync → Mesh sync on a computer or phone with the app and choose Add a device.")}</p>}
+      {!map.this_removed && <AddDevice host={setup} />}
     </SetCard>
     {!map.this_removed && (
       <SetCard title={t("sync.relayTitle", "Relay")}>
@@ -58,5 +60,6 @@ export function MeshPage({ rules }: { rules: ReactNode }) {
       </SetCard>
     )}
     {rules}
+    {pause}
   </>;
 }

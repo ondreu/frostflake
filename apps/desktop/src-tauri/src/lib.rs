@@ -28,6 +28,8 @@ pub mod panic_log;
 mod search_model;
 mod secret_store;
 mod sync_setup;
+#[cfg(not(mobile))]
+mod system_trash;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod task_widget;
 mod vault_export;
@@ -2770,24 +2772,15 @@ async fn close_vault(session: tauri::State<'_, Session>) -> Result<(), CommandEr
     Ok(())
 }
 
-/// Forgets a vault in the list. On desktop the folder is not touched; on
-/// mobile the vault lives in the app's private storage, so deleting it from
-/// the list also deletes its folder (the welcome screen asks first).
+/// Forgets a vault in the list; its folder is not touched. On a phone the
+/// folder can be reached no other way, so there the vault is deleted instead
+/// (`vault_trash`), and this refuses.
 #[tauri::command]
 fn forget_vault(config: tauri::State<'_, AppConfig>, folder: String) -> Result<(), CommandError> {
-    #[cfg(mobile)]
-    let path = {
-        let path = pkm_vault_fs::vault_location(&config.data, &folder)
-            .map_err(|error| failed("invalid_folder", error.to_string()))?;
-        if path.exists() {
-            pkm_vault_fs::remove_vault(&config.data, &path)
-                .map_err(|error| failed("delete_failed", error.to_string()))?;
-        }
-        path
-    };
-    #[cfg(not(mobile))]
-    let path = PathBuf::from(folder);
-    forget(&config.registry, &config.data, &path)
+    if cfg!(mobile) {
+        return Err(failed("invalid_folder", "Delete the vault instead."));
+    }
+    forget(&config.registry, &config.data, &PathBuf::from(folder))
 }
 
 /// Deletes what search kept of the vault at `path`, then takes it off the
@@ -5685,12 +5678,14 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         sync_setup::mesh_discard_kit,
         sync_setup::mesh_create_group,
         pairing::mesh_add_device,
+        pairing::mesh_scan_device,
         pairing::mesh_pairing,
         pairing::mesh_pairing_answer,
         pairing::mesh_pairing_cancel,
         pairing::mesh_device_name,
         pairing::mesh_read_code,
         pairing::mesh_join_start,
+        pairing::mesh_join_show,
         pairing::mesh_join_status,
         pairing::mesh_join_place,
         pairing::mesh_join_answer,
@@ -6342,6 +6337,10 @@ pub fn run_mobile() {
                 // every vault, like on the desktop.
                 std::env::set_var("PKM_MODEL_CACHE", data.join("models"));
                 std::env::set_var("PKM_INDEX_CACHE", data.join("search-index"));
+            }
+            // A vault whose deletion the system cut short.
+            if let Err(error) = pkm_vault_fs::finish_removals(&data) {
+                log_line!("pkm-mobile: a deleted vault is still there in part: {error}");
             }
             app.manage(AppConfig {
                 registry: Registry::new(dir.clone()),

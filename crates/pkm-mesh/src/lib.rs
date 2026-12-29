@@ -40,6 +40,7 @@ pub mod disk;
 pub mod handshake;
 pub mod invite;
 mod keep;
+pub mod kit;
 pub mod map;
 pub mod membership;
 pub mod passphrase;

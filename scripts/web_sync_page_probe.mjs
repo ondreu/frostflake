@@ -48,10 +48,13 @@ const showing = {
   approve: { state: "approve", name: "Phone", fingerprint: number, way: "relay", relay_added: publicHost, confirmed: false },
   confirmed: { state: "approve", name: "Phone", fingerprint: number, way: "network", relay_added: null, confirmed: true },
   syncing: { state: "syncing", name: "Phone" }, added: { state: "added", name: "Phone", relay_added: null },
+  preparing: { state: "preparing", relays: [{ host: publicHost, state: "unreachable" }] },
+  looking: { state: "searching", seconds: 21 }, "not-found": { state: "not_found", network: "silent", vpn: false, relay: null, kept_off: "off" },
   "host-expired": { state: "failed", problem: "expired" }, guessed: { state: "failed", problem: "too_many_wrong" },
 }[show] ?? null;
 const lost = (more) => ({ state: "failed", problem: "not_found", network: "silent", vpn: false, relay: null, ...more });
 const joinStatus = {
+  shown: { state: "waiting", code: "ABC-DEF-GHJ", qr: { size: 33, squares }, expires_at: Math.floor(Date.now() / 1000) + 590, wrong: 0, relays: [{ host: publicHost, state: "connected" }] },
   searching: { state: "searching", seconds: 21 },
   confirm: { state: "confirm", device: "Desk", notebook: "Garden", fingerprint: number, from: "0000111122223333", way: "network", confirmed: false, folder: "/home/me/Documents/Frostflake/Garden" },
   // From an app that does not tell yet which device it is: that comes after joining.
@@ -63,14 +66,14 @@ const joinStatus = {
   expired: { state: "failed", problem: "expired" }, "wrong-code": { state: "failed", problem: "wrong_code" }, declined: { state: "failed", problem: "declined" },
 }[show] ?? null;
 const joining = { deviceName: async () => "Laptop", start: async (code) => { if (code === "ABC-DEF-GHK") throw new Error("That code has a typing mistake. Compare it with the other screen."); window.joined = code; },
-  status: async () => joinStatus, answer: async () => {}, cancel: async () => {}, open: async (location) => { window.openedAt = location; }, pickPlace: phone ? undefined : async () => true,
+  show: async (name) => { window.shownAs = name; }, status: async () => joinStatus, answer: async () => {}, cancel: async () => {}, open: async (location) => { window.openedAt = location; }, pickPlace: phone ? undefined : async () => true,
   // What the camera gave is kept for the check, and a code is "seen" on request.
   readCode: phone ? async (width, grey) => { window.picture = { width, height: grey.length / width, shades: new Set(grey).size };
     return window.see ?? { seen: "nothing" }; } : undefined };
 const host = {
   state: async () => ({ mode: "off", can_set_up: true, reason: null, suggested_name: "Laptop", problem: null }),
   discardKit: async () => {}, serverNeedsKit: async () => true, serverNewKit: async () => ({ words, challenge: [3, 9, 20] }),
-  newKit: async () => ({ words, challenge: [3, 9, 20] }), addDevice: async () => showing, answerPairing: async () => {},
+  newKit: async () => ({ words, challenge: [3, 9, 20] }), addDevice: async () => showing, findDevice: async () => {}, useSharedRelay: async () => { window.sharedRelay = true; }, answerPairing: async () => {},
   pairing: async () => showing, serverPairing: async () => pairing, serverAddDevice: async () => pairing, serverCancelPairing: async () => {}, cancelPairing: async () => {},
   serverDevices: async () => [{ device: "1", name: "Laptop", revoked: false }, { device: "2", name: "Phone", revoked: false }, { device: "3", name: "Old tablet", revoked: true }],
 };
@@ -143,7 +146,8 @@ const server = await createServer({ root: webRoot, configFile: join(webRoot, "vi
 await server.listen();
 const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
 const chromium = (option("--browser") ?? "chromium") === "chromium";
-const browser = await playwright[option("--browser") ?? "chromium"].launch();
+// Chromium says that it has a camera, and refuses it when asked; without one nothing offers to scan.
+const browser = await playwright[option("--browser") ?? "chromium"].launch((option("--browser") ?? "chromium") === "chromium" ? { args: ["--use-fake-device-for-media-stream"] } : {});
 let checked = 0;
 try {
   for (const [shell, viewport, theme] of [["desktop", { width: 1160, height: 900 }, swapped ? "dark" : "light"], ["phone", { width: 390, height: 844 }, swapped ? "light" : "dark"]]) {
@@ -263,7 +267,9 @@ try {
     await code.fill("abc def ghk");
     assert.equal(await code.inputValue(), "ABC-DEF-GHK", "typed as it is written");
     assert.equal(await tab.getByLabel("Name of this device").inputValue(), "Laptop");
-    assert.equal(await tab.getByRole("button", { name: "Scan the code" }).count(), phone ? 1 : 0);
+    // The browser tells a moment later that it has a camera.
+    if (phone && chromium) await tab.getByRole("button", { name: "Scan the code" }).waitFor();
+    else assert.equal(await tab.getByRole("button", { name: "Scan the code" }).count(), 0);
     await choose(tab, "Continue");
     await tab.getByRole("alert").filter({ hasText: "typing mistake" }).waitFor();
     await look(tab, "join");
@@ -274,6 +280,15 @@ try {
     await look(tab, "join-searching");
     await choose(tab, "Cancel");
     await code.waitFor();
+    await tab.close();
+    // Or this one shows the code, and says what to do on the other.
+    tab = await visit("off-desktop", "&show=shown");
+    await choose(tab, "Mesh sync"); await choose(tab, "Join a synced notebook");
+    await choose(tab, "Show a code");
+    await tab.locator(".pairing-code").waitFor();
+    assert.equal(await tab.evaluate(() => window.shownAs), "Laptop");
+    assert.equal(await tab.locator(".pair-guide li").count(), 2);
+    await look(tab, "join-shown");
     await tab.close();
     if (phone && chromium) {
       // No camera: it says so and typing still works.
@@ -357,12 +372,16 @@ try {
     await tab.close();
     // The device that shows the code.
     for (const [show, text] of [["waiting", "Works for 10 more minutes."], ["wrong", "typed 2 times"], ["approve", "Add Phone to your devices?"],
-      ["confirmed", "Now confirm on Phone, too."], ["syncing", "Sending it your notes…"], ["added", "It now syncs with your devices."],
+      ["confirmed", "Now confirm on Phone, too."], ["preparing", "The Frostflake relay does not answer."], ["looking", "Looking for"], ["not-found", "relays are off here"], ["syncing", "Sending it your notes…"], ["added", "It now syncs with your devices."],
       ["host-expired", "The code expired before a device used it."], ["guessed", "typed wrong five times"]]) {
       tab = await visit("mesh", `&show=${show}`);
       await tab.getByText(text).first().waitFor();
       await tab.locator(".add-device").scrollIntoViewIfNeeded();
       await look(tab, `add-${show}`);
+      if (show === "not-found") {
+        await choose(tab, "Use the Frostflake relay");
+        assert.equal(await tab.evaluate(() => window.sharedRelay), true, "the way out is one press");
+      }
       await tab.close();
     }
 

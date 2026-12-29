@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use n0_future::time::{Instant, sleep, timeout};
+use n0_future::time::{Instant, timeout};
 use pkm_mesh::{
     Device, DeviceKey, Signer,
     contacts::{Contacts, Via},
@@ -18,20 +18,22 @@ use pkm_mesh::{
     relay::{PUBLIC, RelayChoice, RelayLink},
     session::{NoSave, run_async},
 };
-use pkm_pairing::AsyncConn;
+use pkm_pairing::{AsyncConn, Code, qr::Qr};
 use tokio::sync::Notify;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 use crate::{
     host::{JoinStore, message},
+    meet::{Place, RelayView},
     mesh::now,
-    net::{IDLE_TIMEOUT, Node, Standing, WebConn},
+    net::{IDLE_TIMEOUT, WebConn},
 };
 
-const SEARCH: Duration = Duration::from_secs(30);
-/// How long a way to the relay may take before a new one is tried.
-const RELAY_PATIENCE: Duration = Duration::from_secs(6);
+/// How long a device looks for the one that shows the code.
+pub const SEARCH: Duration = Duration::from_secs(30);
+/// How long a code works.
+pub const LIFETIME: Duration = Duration::from_secs(10 * 60);
 
 /// Where the attempt stands, in the words `pairing.tsx` reads.
 #[derive(Clone, serde::Serialize)]
@@ -40,6 +42,11 @@ enum Status {
     Searching {
         seconds: u64,
     },
+    /// This device shows the code, which would lead nowhere yet.
+    Preparing {
+        relays: [RelayView; 1],
+    },
+    Waiting(Shown),
     Confirm {
         device: String,
         notebook: String,
@@ -61,6 +68,16 @@ enum Status {
     NotSaved {
         message: String,
     },
+}
+
+/// The code on the screen.
+#[derive(Clone, serde::Serialize)]
+pub struct Shown {
+    pub code: String,
+    pub qr: Option<Qr>,
+    pub expires_at: u64,
+    pub wrong: u8,
+    pub relays: [RelayView; 1],
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -86,16 +103,14 @@ enum Problem {
     Left,
 }
 
-#[derive(Clone, serde::Serialize)]
-struct RelayView {
-    host: String,
-    state: &'static str,
-}
-
 struct Search {
     store: JoinStore,
     invite: Invite,
-    link: RelayLink,
+    place: Rc<Place>,
+    /// This device shows the code; otherwise it looks for the one that does.
+    shows: bool,
+    /// Callers with another code.
+    wrong: Cell<u8>,
     name: String,
     key: DeviceKey,
     deadline: Instant,
@@ -108,7 +123,6 @@ struct Search {
     changed: Notify,
     /// Proofs whose answer is still awaited.
     proving: Cell<usize>,
-    node: RefCell<Option<Node>>,
 }
 
 /// One attempt to join; made anew for each.
@@ -119,7 +133,8 @@ pub struct Join(Rc<Search>);
 impl Join {
     /// `code` is what was scanned or typed; `own` the link of the user's own
     /// relay, when they gave one. Rejects with `code_mistyped`,
-    /// `code_invalid`, `relay_link_invalid`, or `needs_relay`: the code
+    /// `code_invalid`, `code_of_new_device` (that one shows a code itself),
+    /// `relay_link_invalid`, or `needs_relay`: the code
     /// belongs to a group that does not use the relay every app knows, so its
     /// QR code or that link has to say where to look.
     #[wasm_bindgen(constructor)]
@@ -135,6 +150,9 @@ impl Join {
                 InviteError::NotACode => "code_invalid",
             })
         })?;
+        if invite.code.shown_by_new_device() {
+            return Err(JsError::new("code_of_new_device"));
+        }
         let own = own
             .map(|link| RelayLink::parse(&link).ok_or_else(|| JsError::new("relay_link_invalid")))
             .transpose()?;
@@ -144,24 +162,41 @@ impl Join {
         };
         let link = invite.relay.clone().or(own).or_else(known);
         let link = link.ok_or_else(|| JsError::new("needs_relay"))?;
-        Ok(Self(Rc::new(Search {
+        Ok(Self::with(store, invite, link, name, false))
+    }
+
+    /// Shows a code for the device that has the notes: that one scans or
+    /// types it. New devices wait on the relay every app knows.
+    pub fn show(store: JoinStore, name: String) -> Result<Join, JsError> {
+        let link = RelayLink::parse(PUBLIC).ok_or_else(|| JsError::new("needs_relay"))?;
+        let invite = Invite {
+            code: Code::of_new_device(false),
+            addresses: Vec::new(),
+            relay: Some(link.clone()),
+            expires_at: Some(now() + LIFETIME.as_secs()),
+        };
+        Ok(Self::with(store, invite, link, name, true))
+    }
+
+    fn with(store: JoinStore, invite: Invite, link: RelayLink, name: String, shows: bool) -> Self {
+        let time = if shows { LIFETIME } else { SEARCH };
+        Self(Rc::new(Search {
             store,
+            place: Rc::new(Place::of(&invite.code, link)),
             invite,
-            link,
+            shows,
+            wrong: Cell::new(0),
             name,
             key: DeviceKey::generate(),
-            deadline: Instant::now() + SEARCH,
-            status: RefCell::new(Status::Searching {
-                seconds: SEARCH.as_secs(),
-            }),
+            deadline: Instant::now() + time,
+            status: RefCell::new(Status::Searching { seconds: 0 }),
             answer: Cell::new(None),
             cancelled: Cell::new(false),
             decided: Cell::new(false),
             found: RefCell::new(None),
             changed: Notify::new(),
             proving: Cell::new(0),
-            node: RefCell::new(None),
-        })))
+        }))
     }
 
     /// Runs the attempt to its end; [`Join::status`] says how it went.
@@ -173,21 +208,14 @@ impl Join {
         };
         search.decided.set(true);
         *search.status.borrow_mut() = end;
-        let node = search.node.borrow_mut().take();
-        if let Some(node) = node {
-            node.close().await;
-        }
+        search.place.close().await;
     }
 
     /// As JSON.
     pub fn status(&self) -> String {
         let mut status = self.0.status.borrow().clone();
-        if let Status::Searching { seconds } = &mut status {
-            *seconds = self
-                .0
-                .deadline
-                .saturating_duration_since(Instant::now())
-                .as_secs();
+        if matches!(status, Status::Searching { .. }) {
+            status = self.0.meeting();
         }
         serde_json::to_string(&status).unwrap_or_default()
     }
@@ -208,6 +236,26 @@ impl Join {
 }
 
 impl Search {
+    fn meeting(&self) -> Status {
+        let relays = [self.place.standing()];
+        if !self.shows {
+            let left = self.deadline.saturating_duration_since(Instant::now());
+            Status::Searching {
+                seconds: left.as_secs(),
+            }
+        } else if !self.place.ready() {
+            Status::Preparing { relays }
+        } else {
+            Status::Waiting(Shown {
+                code: self.invite.code.shown(),
+                qr: Qr::of(&self.invite.text()),
+                expires_at: self.invite.expires_at.unwrap_or_default(),
+                wrong: self.wrong.get(),
+                relays,
+            })
+        }
+    }
+
     fn over(&self) -> bool {
         self.decided.get() || self.cancelled.get() || Instant::now() >= self.deadline
     }
@@ -236,7 +284,16 @@ impl Search {
         if !self.tries(0).await {
             return Err(Problem::TooManyWrong);
         }
-        spawn_local(Rc::clone(self).look());
+        let (search, meets) = (Rc::clone(self), Rc::clone(self));
+        spawn_local(async move {
+            let over = || search.over();
+            let meet = async move |conn| Rc::clone(&meets).meet(conn).await;
+            if search.shows {
+                search.place.wait(&over, meet).await;
+            } else {
+                search.place.look(&over, meet).await;
+            }
+        });
         loop {
             if self.cancelled.get() {
                 return Err(Problem::Cancelled);
@@ -261,50 +318,20 @@ impl Search {
         if self.invite.expires_at.is_some_and(|at| now() > at) {
             return Problem::Expired;
         }
-        let standing = self.node.borrow().as_ref().map(Node::standing);
+        if self.shows {
+            return Problem::Expired;
+        }
         Problem::NotFound {
             network: "none",
             vpn: false,
-            relay: RelayView {
-                host: self.link.host().to_owned(),
-                state: standing.unwrap_or(Standing::Unreachable).word(),
-            },
+            relay: self.place.standing(),
         }
     }
 
-    /// Dials the place on the relay that the code names, again and again:
-    /// an attempt made before the other device is there takes long to notice
-    /// when it comes.
-    async fn look(self: Rc<Self>) {
-        while !self.over() {
-            let secret = DeviceKey::generate().secret();
-            let Ok(node) = Node::bind(secret, &self.link).await else {
-                sleep(Duration::from_secs(2)).await;
-                continue;
-            };
-            *self.node.borrow_mut() = Some(node.clone());
-            let since = Instant::now();
-            while !self.over() {
-                spawn_local(Rc::clone(&self).meet(node.clone()));
-                let next = Instant::now() + Duration::from_secs(3);
-                while !self.over() && Instant::now() < next {
-                    sleep(Duration::from_millis(50)).await;
-                }
-                let up = matches!(node.standing(), Standing::Connected | Standing::Refused);
-                if since.elapsed() > RELAY_PATIENCE && !up && !self.over() {
-                    self.node.borrow_mut().take();
-                    node.close().await;
-                    break;
-                }
-            }
-        }
-    }
-
-    async fn meet(self: Rc<Self>, node: Node) {
-        let there = DeviceKey::from_secret(self.invite.code.meeting_key()).member_key();
-        let Ok(mut conn) = node.connect(there).await else {
+    async fn meet(self: Rc<Self>, mut conn: WebConn) {
+        if self.shows && (self.over() || handshake::announced_async(&mut conn).await.is_err()) {
             return;
-        };
+        }
         // Counted before it is sent: of many strangers that answer at once,
         // only as many get a proof as are left.
         let mut proving = false;
@@ -337,9 +364,17 @@ impl Search {
         match greeted {
             Ok(joiner) => {
                 if !self.decided.replace(true) {
+                    self.place.keep();
                     *self.found.borrow_mut() = Some((conn, joiner));
                     self.changed.notify_waiters();
                 }
+            }
+            // Of that caller only; others may still come.
+            Err(GreetError::Refused(notice)) if self.shows => {
+                if notice == Notice::WrongCode {
+                    self.wrong.set(self.wrong.get() + 1);
+                }
+                self.check_tries().await;
             }
             Err(GreetError::Refused(notice)) => self.fail(match notice {
                 Notice::Expired => Problem::Expired,
@@ -347,12 +382,14 @@ impl Search {
                 Notice::WrongCode => Problem::WrongCode,
             }),
             Err(GreetError::Busy) => {}
-            Err(GreetError::Nobody) => {
-                // One of the others may still turn out to be the member.
-                if self.proving.get() == 0 && !self.tries(0).await {
-                    self.fail(Problem::TooManyWrong);
-                }
-            }
+            Err(GreetError::Nobody) => self.check_tries().await,
+        }
+    }
+
+    async fn check_tries(&self) {
+        // One of the others may still turn out to be the member.
+        if self.proving.get() == 0 && !self.tries(0).await {
+            self.fail(Problem::TooManyWrong);
         }
     }
 
@@ -402,7 +439,7 @@ impl Search {
         let link = chosen
             .as_ref()
             .and_then(RelayChoice::link)
-            .unwrap_or(&self.link)
+            .unwrap_or(&self.place.link)
             .clone();
         device.sync();
         let secret = device.key.secret();

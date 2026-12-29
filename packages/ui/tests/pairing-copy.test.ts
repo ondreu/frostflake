@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { t } from "../src/i18n.ts";
 import { greyOf } from "../src/code-scanner.ts";
 import {
-  PUBLIC_RELAY, hostFailure, joinFailure, reachText, timeLeft, typedCode, type HostProblem, type JoinProblem, type RelayStanding,
+  PUBLIC_RELAY, hostFailure, hostNotFound, preparingText, joinFailure, reachText, timeLeft, typedCode, type HostProblem, type JoinProblem, type RelayStanding,
 } from "../src/pairing-copy.ts";
 
 const missed = (extra: Partial<Extract<JoinProblem, { problem: "not_found" }>> = {}) =>
@@ -39,8 +39,25 @@ test("a device that was not found: the advice follows what was seen", () => {
 });
 
 test("every way the code's own device can fail says what happened", () => {
-  const problems: HostProblem[] = ["expired", "too_many_wrong", "declined", "declined_there", "not_a_member", "not_saved"];
+  const problems: HostProblem[] = ["expired", "too_many_wrong", "wrong_code", "left", "declined", "declined_there", "not_a_member", "not_saved"];
   assert.equal(new Set(problems.map((problem) => hostFailure(problem, t).title)).size, problems.length);
+});
+
+test("a new device that was not found: what to do depends on this device's relay", () => {
+  const missed = (network: "silent" | "none", kept_off: "off" | "own" | null, relay: RelayStanding | null = null) =>
+    hostNotFound({ network, vpn: false, relay, kept_off }, t).steps.join(" ");
+  assert.match(missed("silent", "off"), /relays are off here.*Wi-Fi/);
+  assert.match(missed("none", "own"), /this device uses your own.*Show a code here instead/);
+  assert.doesNotMatch(missed("none", "own"), /Wi-Fi/, "a browser is on no network");
+  assert.match(missed("none", null, { host: PUBLIC_RELAY, state: "connected" }), /new device is online/);
+  assert.match(missed("silent", null), /same Wi-Fi/);
+});
+
+test("a code that has to wait says for what", () => {
+  const text = (state: RelayStanding["state"]) => preparingText([{ host: PUBLIC_RELAY, state }], t);
+  assert.match(text("connecting"), /ready/);
+  assert.match(text("unreachable"), /The Frostflake relay does not answer.*by itself/);
+  assert.match(text("refused"), /does not accept its link/);
 });
 
 test("where a code works is one line, and the public relay is named", () => {

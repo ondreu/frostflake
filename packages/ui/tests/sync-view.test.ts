@@ -74,5 +74,6 @@ test("a browser says that both must be online, and when its relay is away", () =
   assert.match(full.lines[0], /may be full/);
   assert.doesNotMatch(full.lines.join(" "), /link|server/, "the shared relay has no link");
   assert.equal(browserGlance({ ...group, state: "starting" }, null).tone, "busy");
+  assert.doesNotMatch(browserGlance(map([me]), relay("connected")).lines.join(" "), /removed/, "a group that was just made");
   assert.equal(browserGlance(map([me, device({ status: "removed", active: false })]), relay("connected")).lines[0], "Your other devices were removed from the group.");
 });

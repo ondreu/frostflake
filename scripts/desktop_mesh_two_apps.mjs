@@ -4,7 +4,8 @@
 // carries no address. The first app sets up sync and the user's own relay
 // (a damaged and a wrong link are refused); the second has no notebook yet
 // and joins from the start screen, gets the relay with it, and the notes
-// arrive byte for byte. Then one removes the other. Codes, keys and links
+// arrive byte for byte. Then one removes the other, and a third app joins by
+// showing the code, which the first types. Codes, keys and links
 // are kept in memory only: never logged, never screenshotted.
 //
 //   npm --prefix apps/desktop run build
@@ -228,14 +229,14 @@ try {
     const window = first;
     const marked = "return [...document.querySelectorAll('.outside-network input[type=radio]')].map((radio) => radio.checked)";
     assert.deepEqual(await window.run(marked), [false, false, false], "nothing is chosen at first");
-    // Off is a choice: the code on the screen stops, and the next one stays
-    // away from the relay both apps know.
+    // Off is a choice: another code takes the place of the one on the screen,
+    // and stays away from the relay both apps know.
     await window.click(await window.button("Add a device"));
     await window.until(codeShown);
+    // Kept in the page, so that a failure cannot print it.
+    await window.run("window.earlierCode = document.querySelector('.pairing-code').textContent");
     await window.run("document.querySelector('.outside-network input[type=radio]').click()");
-    await window.until("return document.querySelector('.outside-network input[type=radio]').checked && document.querySelector('.pairing-code') === null");
-    await window.click(await window.button("Add a device"));
-    await window.until(codeShown);
+    await window.until("const code = document.querySelector('.pairing-code')?.textContent; return document.querySelector('.outside-network input[type=radio]').checked && code && code !== window.earlierCode");
     const reach = () => window.run("return document.querySelector('.pair-code').innerText");
     for (let look = 0; look < 10; look += 1) {
       assert.match(await reach(), /Both devices need to be on the same network/, "no relay is in reach of the code");
@@ -355,7 +356,39 @@ try {
   // round is 30 seconds, and after one failed dial the next is a minute away.
   await second.untilWithin(1500, "return document.querySelector('.sync-glance h3')?.textContent === 'This device was removed'");
 
-  console.log("Two desktop apps paired by a short code through an own relay, from the start screen of the second, synced notes byte for byte, and one removed the other.");
+  // The other way round: a new device shows the code, and the one with the notes types it.
+  console.log("two-app: a new device shows the code");
+  const removed = sessions.pop();
+  await webdriver(removed.url, "DELETE", `/session/${removed.id}`);
+  const thirdPlaces = join(workspace, "Third");
+  await mkdir(thirdPlaces);
+  const third = await launch("third-config", thirdPlaces, secondDriver);
+  await third.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
+  await third.click(await third.css('button.welcome-choice[aria-label="Join a synced notebook"]'));
+  await third.click(await third.button("Show a code"));
+  await third.until(codeShown);
+  const shown = await third.run("return document.querySelector('.pairing-code').textContent");
+  await first.click(await first.button("Done")); // with the second app
+  await first.click(await first.button("Add a device"));
+  await first.click(await first.find("xpath", "//section[@aria-label='Add a device']//button[normalize-space()='Type a code' or normalize-space()='Scan or type a code']"));
+  await first.fill("section[aria-label='Add a device'] .pair-input", shown);
+  await first.click(await first.button("Continue"));
+  await third.until("return document.querySelector('.pair-join h3')?.textContent === 'Join First notes from Desk?'");
+  await first.until("return document.querySelector(\"section[aria-label='Add a device'] .pair-same .device-fingerprint\") !== null");
+  assert.equal(await number(first), await number(third), "both screens show the same number");
+  await third.click(await third.button("Change…"));
+  await third.until("return document.querySelector('.pair-place span')?.textContent.endsWith(arguments[0])", join(thirdPlaces, "First notes"));
+  await third.click(await third.css(".own-choice input")); // Mine
+  await third.click(await third.button("Join"));
+  await first.click(await first.css(".own-choice input")); // Mine
+  await first.click(await first.find("xpath", "//section[@aria-label='Add a device']//button[starts-with(normalize-space(), 'Add ')]"));
+  await third.until("return document.querySelector('header .subtitle')?.textContent === 'First notes'");
+  await waitFor(async () => {
+    try { return (await readFile(join(thirdPlaces, "First notes", "Projects", "Pump.md"))).equals(note); } catch { return false; }
+  }, "Pump.md on the third device", 900);
+  assert.ok(!(await readFile(join(workspace, "third-config.log"), "utf8")).includes(shown), "the code is not logged");
+
+  console.log("Two desktop apps paired by a short code through an own relay, from the start screen of the second, synced notes byte for byte, one removed the other, and a third joined by showing the code itself.");
 } finally {
   relay?.kill();
   for (const { url, id } of sessions) await webdriver(url, "DELETE", `/session/${id}`).catch(() => {});

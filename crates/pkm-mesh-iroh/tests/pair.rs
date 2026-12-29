@@ -18,8 +18,8 @@ use pkm_mesh_iroh::open_meeting;
 use pkm_mesh_native::{
     contacts::Via,
     pair::{
-        HostOptions, Invite, JoinOptions, JoinProblem, JoinStatus, Joiner, PairingHost,
-        PairingStatus, Way,
+        CallOptions, HostOptions, Invite, JoinOptions, JoinProblem, JoinStatus, Joiner,
+        PairingHost, PairingStatus, ShowOptions, Way,
     },
     relay::{RelayChoice, RelayLink},
     service::{LanSettings, MeshService},
@@ -153,6 +153,10 @@ fn phone(ca: &[Vec<u8>], invite: Invite, common_relay: Option<RelayLink>, second
 }
 
 fn joins(desk: &Desk, phone: &Joiner) -> Option<RelayLink> {
+    joins_at(&desk.host, phone)
+}
+
+fn joins_at(host: &PairingHost, phone: &Joiner) -> Option<RelayLink> {
     let home = TempDir::new().unwrap();
     let folder = home.path().join("vault");
     fs::create_dir_all(&folder).unwrap();
@@ -167,7 +171,7 @@ fn joins(desk: &Desk, phone: &Joiner) -> Option<RelayLink> {
             }
         )));
         phone.answer(true);
-        desk.host.answer(true);
+        host.answer(true);
         let admitted = running
             .join()
             .unwrap()
@@ -187,7 +191,7 @@ fn joins(desk: &Desk, phone: &Joiner) -> Option<RelayLink> {
     });
     assert_eq!(read(&folder), "through the relay\n");
     assert!(eventually(|| matches!(
-        desk.host.status(),
+        host.status(),
         PairingStatus::Added { .. }
     )));
     relay
@@ -290,5 +294,50 @@ fn a_relay_that_answers_late_is_used_soon() {
         "{:?}",
         started.elapsed()
     );
+    desk.service.stop();
+}
+
+/// The new device shows the code, the other one types it: they share only
+/// the relay both apps know, and keep it.
+#[test]
+fn a_member_types_the_code_of_a_new_device_and_meets_it_at_the_relay() {
+    let runtime = Runtime::new().unwrap();
+    let (_server, link, ca) = relay(&runtime);
+    let desk = desk(&ca, None, Some(link.clone()));
+    let phone = Joiner::show(ShowOptions {
+        listen_host: "127.0.0.1".into(),
+        announce: None,
+        lifetime: Duration::from_secs(60),
+        name: "Phone".into(),
+        common_relay: Some(link.clone()),
+        tries: desk.dir.path().join("tries-phone"),
+        meeting: Some(open_meeting(ca.clone())),
+        service: None,
+    })
+    .unwrap();
+    let JoinStatus::Waiting { code, .. } = phone.status() else {
+        panic!("waiting")
+    };
+    let kept = Arc::clone(&desk.adopted);
+    // At once: the new device may still be on its way to the relay.
+    let host = PairingHost::call(
+        Arc::clone(&desk.service),
+        CallOptions {
+            invite: Invite::parse(&code).unwrap(),
+            call: None,
+            notebook: "Garden".into(),
+            server_key: None,
+            relay: RelayChoice::Unset,
+            common_relay: Some(link.clone()),
+            tries: desk.dir.path().join("tries-desk"),
+            meeting: Some(open_meeting(ca)),
+            search: Duration::from_secs(20),
+            adopt: Some(Box::new(move |link| {
+                *kept.lock().unwrap() = Some(link.clone())
+            })),
+        },
+    );
+    assert!(joins_at(&host, &phone) == Some(link.clone()));
+    assert!(*desk.adopted.lock().unwrap() == Some(link));
     desk.service.stop();
 }
