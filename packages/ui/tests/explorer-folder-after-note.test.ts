@@ -11,9 +11,8 @@ const noteOf = (plan: ReturnType<typeof copy.planNewFolder>): string =>
   "note" in plan ? plan.note : assert.fail(JSON.stringify(plan));
 
 test("R11 finding 1: a new folder's placeholder note avoids a same-named note anywhere in the vault", () => {
-  // The core refuses a second note with the same name anywhere in the vault,
-  // so a folder created next to an existing `New note.md` must plan a
-  // different placeholder title instead of reusing "New note".
+  // Two placeholders of one name would be allowed in different folders, but
+  // nobody could tell them apart, so the second one is numbered.
   const plan = copy.planNewFolder("", "Class B", ["New note.md", "Class A/New note.md"]);
   assert.equal(noteOf(plan), "Class B/New note 2.md");
   assert.equal(copy.placeholderTitle(noteOf(plan)), "New note 2");
@@ -25,10 +24,10 @@ test("R11 finding 2: a raw core name collision becomes plain folder wording", ()
   assert.equal(typeof copy.folderErrorSentence, "function", "the folder row owns a plain sentence");
   const sentence = copy.folderErrorSentence({
     kind: "failed", code: "type_error",
-    message: "item note: the note was not created: equivalent_exists; nothing was written",
+    message: "item note: the note was not created: exists; nothing was written",
   }, t);
-  assert.match(sentence, /already exists/i);
-  assert.doesNotMatch(sentence, /equivalent_exists|nothing was written|item note|type_error/);
+  assert.match(sentence, /already exists here/i);
+  assert.doesNotMatch(sentence, /nothing was written|item note|type_error/);
 });
 
 test("R11 finding 4: folder actions the host cannot do are not offered, and the rest keep their keys", async () => {

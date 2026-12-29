@@ -48,6 +48,10 @@ fn every_default_template_renders_through_plan_object() {
         .unwrap_or_else(|error| panic!("{}: {error} (code {})", kind.name, error.code()));
         assert!(planned.source.starts_with("---\ntype: "), "{}", kind.name);
         assert!(!planned.path.is_empty(), "{}", kind.name);
+        // What a new vault reads from the template is the type that is declared.
+        let read = pkm_objects::definition_of(template).unwrap();
+        let read = read.into_type(&kind.template, &[]).unwrap();
+        assert_eq!(read.file_name, kind.file_name, "{}", kind.name);
     }
 }
 

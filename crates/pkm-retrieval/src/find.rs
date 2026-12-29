@@ -1850,7 +1850,15 @@ fn reading_form(line: &str) -> String {
             && let Some(end) = inner.find("]]")
         {
             let link = &inner[..end];
-            out.push_str(link.split_once('|').map_or(link, |(_, alias)| alias));
+            // The folder in a link only says which note is meant; the page shows the name.
+            out.push_str(link.split_once('|').map_or_else(
+                || {
+                    let name_end = link.find('#').unwrap_or(link.len());
+                    let name = link[..name_end].rfind('/').map_or(0, |slash| slash + 1);
+                    &link[name..]
+                },
+                |(_, alias)| alias,
+            ));
             rest = &inner[end + 2..];
             continue;
         }

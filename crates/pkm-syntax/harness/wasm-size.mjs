@@ -93,7 +93,14 @@ const TABLES_BROTLI_CAP = 325_000;
 // Raised from 420,000 on December 24, 2026: a module of the very same
 // 1,601,612 raw bytes measured 417,705 and 421,260 Brotli bytes, as a change
 // elsewhere in the shared core puts its functions in another order.
-const TASKS_BROTLI_CAP = 426_000;
+// Raised from 426,000 on December 29, 2026: links in properties follow a move
+// and keep their note when another gets its name, in the shared link code.
+// Measured at 1,614,961 raw / 426,080 Brotli bytes in CI; the rest is the
+// spread of about 3,500 seen above.
+// Raised from 430,000 on December 29, 2026: a link in a property is written as
+// its YAML value is quoted and read again, and names compare in any Unicode
+// form. Measured in a session container: 431,110 Brotli bytes, plus that spread.
+const TASKS_BROTLI_CAP = 435_000;
 // The workflows module is lazily loaded like Mermaid (fetched only when a
 // Bases view, daily note, object type, tag tree, graph, conflict, or table
 // recalculation is used). Measured after the split from pkm_web
@@ -121,9 +128,12 @@ const TASKS_BROTLI_CAP = 426_000;
 // December 26, 2026: the rows of a base stay packed in this module, which
 // filters, sorts, groups and searches them and gives the window only those it
 // shows, so a large vault no longer fills the page's memory; measured at
-// 2,859,022 raw / 637,809 Brotli bytes. The cap is that
+// 2,859,022 raw / 637,809 Brotli bytes. The cap was that
 // plus 2%. WEB_BROTLI_CAP above is unchanged.
-const WORKFLOWS_BROTLI_CAP = 650_500;
+// Raised from 650,500 on December 29, 2026: the template variables of every
+// type and links that keep their note, measured in a session container at
+// 2,904,378 raw / 651,583 Brotli bytes; the cap is that plus ~1.3%.
+const WORKFLOWS_BROTLI_CAP = 660_000;
 // The lazy template module is fetched on first create or template use. It
 // now carries the typed-create planners, the note-template renderer (Knap),
 // the insert planner and the profile/menu surface. Measured on the Bazzite
@@ -154,7 +164,11 @@ const ATTACHMENTS_BROTLI_CAP = 95_000;
 // smaller and wrong. Measured in a session container: 1,551,735 raw /
 // 387,098 Brotli bytes, fetched only when someone previews an import. The
 // cap is that plus ~5%. WEB_BROTLI_CAP above is unchanged.
-const IMPORT_BROTLI_CAP = 407_000;
+// Raised from 407,000 on December 29, 2026: types come with the whole list of
+// template variables, and links in properties keep their note. Measured in a
+// session container: 1,566,048 raw / 393,539 Brotli bytes before and
+// 1,676,210 / 416,711 after; the cap is that plus ~3%.
+const IMPORT_BROTLI_CAP = 430_000;
 // The runtime of the local embedding model (tract and the tokenizer). It is not
 // part of the app: it is fetched only after someone chose to download the model
 // for search by meaning, and the size they are told includes it. Measured in a

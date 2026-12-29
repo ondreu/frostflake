@@ -152,7 +152,7 @@ try {
       const folder = (await host.createDrawing("First.excalidraw")).path.replace(/[^/]*$/, "");
       await put(`${folder}.Old.excalidraw.properties.md`, "---\nstatus: left\n---\n");
       await host.createDrawing(`${folder}Old.excalidraw`);
-      await put("Plans/.Data.csv.properties.md", "---\nwho: '[[Grace]]'\n---\n");
+      await put("Plans/.Data.csv.properties.md", "---\nwho: [[Grace]]\n---\n");
       return (await store.list()).filter((path) => path.endsWith("Old.excalidraw.properties.md"));
     });
     assert.ok(left.length === 1 && left[0].startsWith(".trash/") && !left[0].includes("/.Old"), `set aside in the Trash: ${left}`);
@@ -163,12 +163,12 @@ try {
     await page.getByLabel(phone ? "More" : "View options", { exact: true }).filter({ visible: true }).last().click();
     await page.getByRole("button", { name: "Rename or move…" }).or(page.getByRole("menuitem", { name: "Rename or move…" })).filter({ visible: true }).first().click();
     const dialog = page.getByRole("dialog", { name: "Rename or move" });
-    await dialog.getByLabel("Title").fill("Grace O'Neil");
+    await dialog.getByLabel("Title").fill("O'Neil, Grace");
     await dialog.getByRole("button", { name: "Move note" }).click();
     const told = page.getByRole("alert").filter({ hasText: "A link to it in Plans/Data.csv could not be updated." });
     await told.waitFor();
     assert.ok(await told.locator("span").first().evaluate((node) => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth), "all of it can be read");
-    assert.equal(await r.source("Plans/.Data.csv.properties.md"), "---\nwho: '[[Grace]]'\n---\n");
+    assert.equal(await r.source("Plans/.Data.csv.properties.md"), "---\nwho: [[Grace]]\n---\n");
     await page.waitForTimeout(300);
     await shot("unlinked");
     await told.getByRole("button", { name: "Dismiss" }).click();

@@ -35,7 +35,7 @@ Frostflake reads the convention above and never imposes its own folder.
 - **Inserting into an existing note.** Does not exist. No slash item, no
   command, no host method, no MCP tool. The beginner must create a new
   note and copy by hand.
-- **Variables.** Note templates (new-from and daily) render `{{title}}`,
+- **Variables** (as found; since December 28, 2026 see [the list](#variables)). Note templates (new-from and daily) render `{{title}}`,
   `{{date}}`, `{{date:FORMAT}}`, `{{time}}` (HH:MM). `{{year}}`, `{{month}}`,
   `{{day}}`, `{{datetime}}` — built into the shared engine and used in file
   name patterns — stay literal in note bodies, silently. Object-type
@@ -156,7 +156,7 @@ Frostflake reads the convention above and never imposes its own folder.
   the desktop dialog, writes through the batch journal with the caller's
   `batch_id` (resend replays, never duplicates). `dry_run` returns
   `{path, source, cursor_byte}` without writing. Codes: `exists`,
-  `equivalent_exists`, `template_missing`, `template_folder_missing`,
+  `case_collision`, `template_missing`, `template_folder_missing`,
   `invalid_template`, `invalid_title`, `unsafe_path`, `read_only`,
   `out_of_scope` — the desktop set.
 - `insert_template`: `{path, template, expected_revision, at_byte?,
@@ -216,3 +216,18 @@ the cap.
 6. **"New template" from the explorer / file menu:** the dialog button
    covers the beginner path; a Templates-folder context action can follow
    if users ask.
+
+## Variables
+
+The same in the app, the web and MCP, in note text, file name patterns and
+property defaults (December 28, 2026). A date also takes a format after a
+colon, in moment's letters; month and weekday names are English.
+
+| Variable | Gives |
+| --- | --- |
+| `{{title}}`, `{{type}}` | the note's title and type |
+| `{{date}}`, `{{yesterday}}`, `{{tomorrow}}` | the day, `YYYY-MM-DD`; `{{date:D. M. YYYY}}` in a format |
+| `{{time}}`, `{{datetime}}` | the time; `{{time:HH:mm}}` in a format |
+| `{{year}}`, `{{month}}`, `{{day}}`, `{{weekday}}`, `{{week}}` | parts of the day; the week is the ISO week |
+| `{{platform}}`, `{{device}}` | where it was made, and the device's name |
+| `{{cursor}}` | nothing: the caret goes there (text only) |

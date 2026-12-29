@@ -339,7 +339,6 @@ const ATLAS: &str = "\
 type: Project
 status: Todo
 due:
-completed: false
 lead: \"[[People/Ada Example]]\"
 tags: [project]
 ---
@@ -360,8 +359,9 @@ const ADA_EXAMPLE: &str = "\
 type: Person
 organization: Example Studio
 roles: [Researcher]
-met:
-active: true
+email:
+phone:
+birthday:
 ---
 # Ada Example
 

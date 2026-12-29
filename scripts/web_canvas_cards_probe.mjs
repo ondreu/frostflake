@@ -282,10 +282,15 @@ async function sharp() {
     const frame = await page.locator(".canvas-frame").boundingBox();
     await page.mouse.move(frame.x + 311, frame.y + 207);
     for (const turn of [-100, -100, 100, 100, 100, 100]) {
+      const { scale } = await viewOf(page);
       await page.keyboard.down("Control");
       await page.mouse.wheel(0, turn);
       await page.keyboard.up("Control");
-      await page.waitForTimeout(300);
+      // Until it zoomed and is at rest, however long a busy machine takes.
+      await page.waitForFunction((scale) => {
+        const plane = document.querySelector(".canvas-plane");
+        return !plane.style.transform.endsWith(`scale(${scale})`) && !plane.closest("[data-moving]");
+      }, scale);
       const rest = await page.locator(".canvas-plane").evaluate((plane) => {
         const box = plane.getBoundingClientRect();
         return { x: box.left, y: box.top, layer: getComputedStyle(plane).willChange };

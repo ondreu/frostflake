@@ -1,6 +1,6 @@
 import { createContext, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, lazy, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { BASES } from "./object-shell-model.ts";
-import { findPaths, PathFinder, pathsOf } from "./vault-paths.ts";
+import { findPaths, PathFinder, pathsOf, linkTargetOf } from "./vault-paths.ts";
 import { createPortal, flushSync } from "react-dom";
 import { Editor, Extension, getMarkRange, Mark, Node } from "@tiptap/core";
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps } from "@tiptap/react";
@@ -23,6 +23,7 @@ import { PropertiesCard, PropertiesFold, conflictLines } from "./properties";
 import { NoteTagRow } from "./note-tag-row";
 import { tagProperty } from "./note-tags.ts";
 import { createDrawing, drawingNameFor } from "./drawing-model";
+import { saving } from "./note-saves";
 import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft, unansweredDraftKey } from "./draft-store";
 import { footnoteReads, hasFootnoteText, jumpToFootnote, nextFootnote, planFootnote } from "./footnotes";
 import { dateLink, displayMarkers, findUnit, footnoteDefinitions, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
@@ -42,6 +43,13 @@ import { FormatBar, type FormatMark } from "./format-bar";
 import { PhoneFormatBar } from "./phone-format-bar";
 import { pickFiles } from "./file-upload";
 import { phoneNative, photoIntoNote } from "./phone-native.ts";
+import { VARIABLE_PATTERN, exampleOf, sampleNow, variableLabel, type Sample } from "./template-variables.ts";
+import { VariableMenu, VariablePicker } from "./variable-field";
+import { placeholderTitle } from "./new-untitled.ts";
+import { usePlainTemplate } from "./templates";
+import { boxOf } from "./base-popover";
+import type { Box } from "./menu-anchor.ts";
+import { linkTarget } from "./link-name.ts";
 import { dayOfNote, dayType, localMoment, withDay } from "./day-note.ts";
 import { ObjectLinks, ObjectProperties } from "./object-page";
 import { NoteMedia } from "./note-media";
@@ -90,7 +98,7 @@ import { refusedTexts } from "./refused-text";
 import { MathSpan } from "./math";
 import { openTaskDialog } from "./task-dialog.tsx";
 import {
-  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, linkable, itemDay, linkQuery, mentionLink, mentionRows, moveIndex, slashQuery, ADD_AGENT, setAgentItems,
+  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, linkable, itemDay, linkQuery, mentionRows, moveIndex, slashQuery, ADD_AGENT, setAgentItems,
 } from "./slash-menu";
 import { createNewBase } from "./new-base";
 import { chatState, subscribeChat } from "./ai-chat-store";
@@ -137,10 +145,21 @@ type SaveOptions = { group?: boolean };
 /** The open slash card: `from`/`to` are document positions around "/query". */
 type MenuState = SlashMenuState & { from: number; to: number };
 
+/** The variables written in one block, by their place in the document. */
+function variablesIn(block: PMNode, start: number): { from: number; to: number; token: string }[] {
+  const found: { from: number; to: number; token: string }[] = [];
+  block.forEach((node, offset) => {
+    for (const match of (node.isText && node.text || "").matchAll(VARIABLE_PATTERN)) found.push({ from: start + offset + match.index, to: start + offset + match.index + match[0].length, token: match[0] });
+  });
+  return found;
+}
+
 /** What the React shell passes in on every render. */
 type Env = {
-  /** The note is a template: the words shown for {{title}} and {{date}}. */
-  blanks?: Record<string, string>;
+  /** The note is a template: its variables are chips, with examples of what they give. */
+  variables?: Sample;
+  /** A variable's chip was pressed. */
+  onVariable?: (chip: { from: number; to: number; token: string; at: Box }) => void;
   host: NoteHost;
   /** The vault's tasks; null where a note's checkboxes are only checkboxes. */
   tasks: TaskStore | null;
@@ -1100,29 +1119,52 @@ class NoteController {
         })];
       },
     });
-    // A template's {{title}} reads as what will stand there. Only its look changes, never the text.
-    const blanks = Extension.create({
-      name: "frostflakeBlanks",
+    // A template's variables are chips with a plain name. Only their look changes, never the text.
+    const variables = Extension.create({
+      name: "frostflakeVariables",
       addProseMirrorPlugins() {
         return [new Plugin({
           props: {
             decorations: (state) => {
-              const words = ctl.env.blanks;
-              if (!words) return null;
+              if (!ctl.env.variables) return null;
               const found: Decoration[] = [];
               state.doc.descendants((node, pos) => {
-                for (const match of (node.isText && node.text || "").matchAll(/\{\{\s*(\w+)\s*\}\}/g)) {
-                  const says = words[match[1]];
-                  if (says) found.push(Decoration.inline(pos + match.index, pos + match.index + match[0].length, { class: "template-blank", "data-says": says }));
+                for (const match of (node.isText && node.text || "").matchAll(VARIABLE_PATTERN)) {
+                  found.push(Decoration.inline(pos + match.index, pos + match.index + match[0].length, {
+                    class: "var-in-text", role: "button", "data-says": variableLabel(match[1], match[2]), title: exampleOf(match[0], ctl.env.variables!),
+                  }));
                 }
               });
               return DecorationSet.create(state.doc, found);
+            },
+            handleDOMEvents: {
+              // The chip opens its menu; the caret never lands between its hidden characters.
+              mousedown: (_view, event) => ctl.variableAt(event) !== null && (event.preventDefault(), true),
+              click: (_view, event) => {
+                const chip = ctl.variableAt(event);
+                if (!chip) return false;
+                event.preventDefault();
+                ctl.env.onVariable?.(chip);
+                return true;
+              },
+            },
+            // For the keys a chip is one thing.
+            handleKeyDown: (view, event) => {
+              const { selection } = view.state;
+              if (!ctl.env.variables || !(selection instanceof TextSelection) || !selection.empty || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
+              const back = event.key === "Backspace" || event.key === "ArrowLeft";
+              if (!back && event.key !== "Delete" && event.key !== "ArrowRight") return false;
+              const chip = variablesIn(selection.$from.parent, selection.$from.start()).find(({ from, to }) => back ? from < selection.from && selection.from <= to : from <= selection.from && selection.from < to);
+              if (!chip) return false;
+              const { tr } = view.state;
+              view.dispatch(event.key.startsWith("Arrow") ? tr.setSelection(TextSelection.create(tr.doc, back ? chip.from : chip.to)) : tr.delete(chip.from, chip.to));
+              return true;
             },
           },
         })];
       },
     });
-    return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard, highlight, comments, blanks];
+    return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard, highlight, comments, variables];
   }
 
   /** Keys for whole blocks, typed Markdown, and a stop for any change that is not an inline edit in one block. */
@@ -1481,7 +1523,8 @@ class NoteController {
       const { state, view } = this.editor;
       view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(at))));
     }
-    this.insertFormatted(`![[${path.replace(/\.md$/i, "")}]]`, true);
+    if (!/\.md$/i.test(path)) { this.insertFormatted(`![[${path}]]`, true); return; }
+    void linkTargetOf(this.env.host, path).then((target) => this.insertFormatted(`![[${target}]]`, true));
   }
 
   private drop(view: EditorView, event: DragEvent): boolean {
@@ -1831,7 +1874,7 @@ class NoteController {
       || sel.$from.depth !== 1 || sel.$from.parent.type.name !== "textUnit") return;
     const coords = view.coordsAtPos(sel.from);
     this.menu = { kind: "items", query: "", selected: 0, x: coords.left, y: coords.bottom + 6, lineTop: coords.top,
-      from: sel.from, to: sel.from, sheet };
+      from: sel.from, to: sel.from, sheet, variables: this.env.variables };
     this.env.changed();
   }
 
@@ -1991,7 +2034,9 @@ class NoteController {
   }
 
   /** Links the selection, or the caret, to a note; selected text stays as the link's text. */
-  insertNoteLink(target: string) {
+  async linkNote(path: string) { this.insertNoteLink(await linkTargetOf(this.env.host, path)); }
+
+  private insertNoteLink(target: string) {
     if (this.cell) { this.cell.insert(`[[${target}]]`); return; }
     const { doc, selection } = this.editor.state;
     if (!this.env.canWrite || !this.inOneBlock(selection)) return;
@@ -3112,7 +3157,7 @@ class NoteController {
       return this.save(options).finally(() => this.settleTasks());
     });
     this.waiting = run;
-    return run;
+    return this.base ? saving(this.base.path, run) : run;
   }
 
   /** Saves this long after the first change not saved yet: going on typing does not put it off, so the text gets to the other devices as it is written. */
@@ -5068,11 +5113,11 @@ class NoteController {
     const previous = this.menu;
     if (previous && previous.from === from && previous.query === found.query
       && previous.to === sel.from && previous.x === x && previous.y === y) return;
-    const choices = filterItems(found.query, !this.env.host.cardOnly);
+    const choices = filterItems(found.query, !this.env.host.cardOnly, this.env.variables);
     const length = choices.length;
     const sameQuery = previous?.from === from && previous.query === found.query;
     this.menu = {
-      kind: "items", from, to: sel.from, query: found.query, cardOnly: !!this.env.host.cardOnly,
+      kind: "items", from, to: sel.from, query: found.query, cardOnly: !!this.env.host.cardOnly, variables: this.env.variables,
       selected: sameQuery ? Math.min(previous!.selected, Math.max(0, length - 1)) : 0, x, y, lineTop: coords.top,
     };
     this.env.changed();
@@ -5097,7 +5142,7 @@ class NoteController {
   moveMenu(delta: number): boolean {
     const menu = this.menu;
     if (!menu) return false;
-    const length = menu.kind === "items" ? filterItems(menu.query, !this.env.host.cardOnly).length
+    const length = menu.kind === "items" ? filterItems(menu.query, !this.env.host.cardOnly, this.env.variables).length
       : menu.kind === "templates" ? (menu.templates ?? []).length
       : menu.kind === "bases" ? (menu.bases ?? []).length
       : menu.kind === "mentions" ? mentionRows(menu.paths ?? [], menu.query, !!menu.canCreate).length
@@ -5182,10 +5227,15 @@ class NoteController {
       this.menu = null;
       if (!row) { this.env.changed(); return true; }
       if (row.path === null) { this.openCard("object", row.name, menu); return true; }
-      this.noteLink(mentionLink(row.path), menu.from, menu.to);
+      const { doc } = this.editor.state;
+      const { from, to } = menu;
+      const write = (target: string) => { if (this.editor.state.doc.eq(doc)) this.noteLink(`[[${target}]]`, from, to); };
+      // Every file is here already in all but the largest vaults: no wait then.
+      if (this.mentions?.all) write(linkTarget(row.path, this.mentions.paths));
+      else void linkTargetOf(this.env.host, row.path).then(write);
       return true;
     }
-    const item = filterItems(menu.query, !this.env.host.cardOnly)[menu.selected];
+    const item = filterItems(menu.query, !this.env.host.cardOnly, this.env.variables)[menu.selected];
     if (this.env.host.cardOnly && item && CARD_WRITE_ITEMS.has(item.id)) { this.closeMenu(); return true; }
     if (!item) {
       this.closeMenu();
@@ -5239,7 +5289,7 @@ class NoteController {
       openAi({ addAgent: true });
       return true;
     }
-    if (item.group === "Agents") {
+    if (item.group === "Agents" || item.group === "Variables") {
       this.menu = null;
       const tr = state.tr.insertText(item.insert, menu.from, menu.to);
       this.editor.view.dispatch(tr.setSelection(Selection.near(tr.doc.resolve(tr.mapping.map(menu.to)))));
@@ -5294,6 +5344,28 @@ class NoteController {
       if (unit && this.base && mathBlockOf(visibleRaw(this.base.bytes, unit.start, unit.end)) === "") this.env.onEditSource?.(unit);
     });
     return true;
+  }
+
+  /** The variable under a pointer event, where it stands in the text. */
+  variableAt(event: Event): { from: number; to: number; token: string; at: Box } | null {
+    const element = event.target instanceof Element ? event.target.closest<HTMLElement>(".var-in-text") : null;
+    if (!element || !this.env.variables) return null;
+    const inside = this.editor.view.posAtDOM(element, 0);
+    const $at = this.editor.state.doc.resolve(inside);
+    const chip = variablesIn($at.parent, $at.start()).find(({ from, to }) => from <= inside && inside < to);
+    return chip ? { ...chip, at: boxOf(element) } : null;
+  }
+
+  /** Puts a variable where the caret was, or in place of `chip`; an empty one takes it away. */
+  writeVariable(token: string, chip?: { from: number; to: number; token: string }): void {
+    if (!this.editor.isEditable) return;
+    const { state, view } = this.editor;
+    if (chip && state.doc.textBetween(chip.from, Math.min(chip.to, state.doc.content.size)) !== chip.token) return;
+    let { from, to } = chip ?? state.selection;
+    if (!chip && !state.doc.resolve(from).parent.isTextblock) from = to = Selection.atEnd(state.doc).from;
+    const tr = token ? state.tr.insertText(token, from, to) : state.tr.delete(from, to);
+    view.dispatch(tr.setSelection(TextSelection.near(tr.doc.resolve(from + token.length), -1)));
+    view.focus();
   }
 
   private canCreateNotes(): boolean {
@@ -5699,12 +5771,16 @@ export default function RichEditor(props: PreviewProps) {
 
   const store = useTaskStore();
   const templateType = props.objects?.types.find((type) => type.template === note.path || type.templates?.includes(note.path));
+  /** A template of a folder notebook: a note in the folder its templates are in. */
+  const plainTemplate = usePlainTemplate(host, props.objects ? null : note.path);
+  const isTemplate = !!templateType || plainTemplate;
+  const sample = useMemo(() => sampleNow(templateType?.name ?? t("note.one", "Note"), templateType ? placeholderTitle(templateType) : t("note.untitled", "Untitled note")), [templateType]);
+  const [variableChip, setVariableChip] = useState<{ from: number; to: number; token: string; at: Box } | null>(null);
+  const [variablePick, setVariablePick] = useState<Box | null>(null);
   const templateRefused = useRef(false);
   const env: Env = {
-    blanks: templateType && {
-      title: t("objects.blankTitle", "The name of the new {type} goes here", { type: typeWord(templateType) }),
-      date: t("objects.blankDate", "the day it is made"),
-    },
+    variables: isTemplate ? sample : undefined,
+    onVariable: (chip) => { if (canWrite) setVariableChip(chip); },
     host, tasks: store, canWrite, vaultKey, onNote, onStatus, onRecovery, onFilesImported,
     onMermaidInserted: (index) => {
       // The save is async; wait for the fence to land before opening the
@@ -5786,7 +5862,6 @@ export default function RichEditor(props: PreviewProps) {
     return () => { if (controller.env.tasksWritten === written) controller.env.tasksWritten = undefined; };
   });
   // The types can arrive after the text: draw the template's words then.
-  const isTemplate = !!templateType;
   useEffect(() => {
     if (isTemplate && !controller.editor.isDestroyed) controller.editor.view.dispatch(controller.editor.state.tr.setMeta("frostflake", "local").setMeta("addToHistory", false));
   }, [controller, isTemplate]);
@@ -6124,14 +6199,14 @@ export default function RichEditor(props: PreviewProps) {
     ? <NoteTagRow key={propertiesOf} host={host} properties={properties.properties} canWrite={canWrite} busy={cardBefore} onEdit={(edit) => controller.editProperties(edit)} /> : null;
   const shownAbove = tagRow ? new Set([...mediaKeys, tagProperty(properties!.properties!).key]) : mediaKeys;
   const objectPage = objectType && !host.cardOnly && properties ? <ObjectProperties host={host} type={objectType} types={props.objects!.types} properties={shownProperties!} shownAbove={shownAbove}
-    propertyTypes={propertyTypes} canWrite={canWrite} relativeDates={settings.relativeDates} onEdit={(edit) => controller.editProperties(edit)}
+    propertyTypes={propertyTypes} canWrite={canWrite} relativeDates={settings.relativeDates} variables={isTemplate ? sample : undefined} onEdit={(edit) => controller.editProperties(edit)}
     onOpen={(path) => openPath(path)} media={mediaChoice} onTypeChanged={props.objects!.onTypeChanged && ((said) => void controller.flush().then(() => props.objects!.onTypeChanged!(said)))} /> : null;
   const placement = props.objects ? settings.objectProperties : settings.propertyPlacement;
   const propertiesInSide = placement === "side" && props.propertiesTarget !== undefined;
   const propertyCard = showCard && placement !== "hidden" && (objectPage ? <div className="unit k-frontmatter" data-unit="frontmatter" inert={cardBefore}>{objectPage}</div> :
     <div className="unit k-frontmatter" data-unit={hasFrontmatter ? "frontmatter" : undefined} inert={cardBefore}>
       {properties && <PropertiesCard key={propertiesOf} onOpen={(path) => openPath(path)} onUrl={(url) => void host.openUrl(url)} host={host} properties={shownProperties!} stored={properties.properties} media={mediaChoice} canWrite={canWrite && !host.cardOnly} relativeDates={settings.relativeDates}
-        declaredType={declaredObjectType && dayType(declaredObjectType, day)} types={objectTypes}
+        declaredType={declaredObjectType && dayType(declaredObjectType, day)} types={objectTypes} variables={isTemplate ? sample : undefined}
         loadPaths={loadPaths} unknownType={unknownObjectType}
         propertyTypes={propertyTypes}
         typeConflicts={declaredObjectType ? conflictLines(declaredObjectType, propertyTypes) : undefined}
@@ -6270,7 +6345,7 @@ export default function RichEditor(props: PreviewProps) {
       unitKind: entry.unit.kind, entryKind: entry.kind, info, callout: nodeKind === "callout",
       hasUp: index > controller.bodyStart(), hasDown: index + 1 < controller.entries.length,
       marked: pm?.type.name === "textUnit" && isMarked(pm),
-      linkTarget: heading ? `${noteTitle(note.path)}#${heading}` : null,
+      linkTarget: heading || null,
       task: nodeKind === "task", canBeTask: !!store && !entry.unit.vaultTask && !!entry.unit.task && !host.cardOnly,
     };
     let current: string | undefined;
@@ -6372,8 +6447,8 @@ export default function RichEditor(props: PreviewProps) {
     clearMarks: (unit) => controller.clearBlockMarks(unit),
     makeTask: (unit) => controller.makeTask(unit),
     addLine: (unit) => controller.addEmptyLine(unit),
-    copyLink: (target) => {
-      void navigator.clipboard?.writeText(`[[${target}]]`)
+    copyLink: (heading) => {
+      void linkTargetOf(host, note.path).then((target) => navigator.clipboard.writeText(`[[${target}#${heading}]]`))
         .then(() => onStatus(t("block.linkCopied", "Link copied.")), () => onStatus(t("block.linkNotCopied", "The link could not be copied.")));
     },
     height: (unit, info, height) => {
@@ -6439,6 +6514,9 @@ export default function RichEditor(props: PreviewProps) {
     }));
   });
   const formatting = canWrite && base && <FormatBar {...formatActions} clearMarks={() => controller.clearMarks()} />;
+  const atVariableButton = (button: ReactNode) => props.mediaAddsTarget ? createPortal(button, props.mediaAddsTarget) : <div className="var-line">{button}</div>;
+  // After the window has given the focus back.
+  const later = (work: () => void) => { window.setTimeout(work); };
   const atToolbar = (bar: ReactNode) => props.toolbarTarget === undefined ? bar : props.toolbarTarget && createPortal(bar, props.toolbarTarget);
   const chosen = controller.chosen();
 
@@ -6559,13 +6637,20 @@ export default function RichEditor(props: PreviewProps) {
         {commentPanel}
       </div>}
       {phone && canWrite && base && atToolbar(<PhoneFormatBar root={root} {...formatActions} clearMarks={() => controller.clearMarks()}
-        insertText={(text) => controller.insertFormatted(text)} linkNote={(path) => controller.insertNoteLink(path.replace(/\.md$/i, ""))}
+        insertText={(text) => controller.insertFormatted(text)} linkNote={(path) => void controller.linkNote(path)}
         indent={(direction) => { controller.tab(direction); }} canMove={controller.canMove()} selected={chosen}
         select={(change) => controller.choose(change)}
         blockAction={(action) => {
           if (action === "moveUp" || action === "moveDown") controller.moveBlocks(action === "moveUp" ? -1 : 1);
           else controller.actOnBlocks(action);
         }} />)}
+      {isTemplate && canWrite && !host.cardOnly && atVariableButton(<button type="button" className="ghost note-media-add var-insert" data-insert-variable aria-haspopup="dialog"
+        onMouseDown={(event) => event.preventDefault()} onClick={(event) => setVariablePick(boxOf(event.currentTarget))}><Icon name="plus" />{t("variables.insert", "Insert a variable")}</button>)}
+      {variablePick && <VariablePicker at={variablePick} place="text" sample={sample} onClose={() => setVariablePick(null)}
+        onPick={(token) => { setVariablePick(null); later(() => controller.writeVariable(token)); }} />}
+      {variableChip && <VariableMenu at={variableChip.at} token={variableChip.token} place="text" sample={sample} onClose={() => setVariableChip(null)}
+        onChange={(token) => { setVariableChip(null); later(() => controller.writeVariable(token, variableChip)); }}
+        onRemove={() => { setVariableChip(null); later(() => controller.writeVariable("", variableChip)); }} />}
       {canWrite && controller.menu && (
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}
           onPick={(index) => controller.pickMenu(index)} onClose={() => controller.closeMenu()} />

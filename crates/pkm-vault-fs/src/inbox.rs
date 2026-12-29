@@ -169,10 +169,7 @@ impl Vault {
                     });
                 }
                 BatchOutcome::Rejected { reason, .. }
-                    if matches!(
-                        reason.as_str(),
-                        "exists" | "equivalent_exists" | "case_collision"
-                    ) =>
+                    if matches!(reason.as_str(), "exists" | "case_collision") =>
                 {
                     number += 1;
                     if number > 999 {
@@ -298,8 +295,7 @@ impl Vault {
 
     /// Where a finished capture goes: `folder`, or where it is, under its
     /// title when it still has the name it was captured with and the title
-    /// gives one. A name in use gets a number, as links are by name anywhere
-    /// in the vault.
+    /// gives one. A name in use in that folder gets a number.
     fn finished_path(
         &self,
         path: &str,
@@ -318,11 +314,9 @@ impl Vault {
         let place = kept.rsplit_once('/').map_or("", |(folder, _)| folder);
         for number in 1..=999 {
             let target = pkm_inbox::capture_path(place, &name, number);
-            let file = target.rsplit('/').next().unwrap_or(&target);
-            if self
-                .equivalent_path_except(file.as_ref(), Some(path))?
-                .is_none()
-            {
+            let file = Path::new(&target);
+            let taken = self.case_collision(file, Some(path))?.is_some() || self.is_taken(file)?;
+            if target == path || !taken {
                 return Ok(target);
             }
         }

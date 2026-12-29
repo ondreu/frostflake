@@ -40,6 +40,8 @@
   --color-code-number: #993D4D;
   --color-code-comment: #4E6273;
   --color-code-function: #2B6276;
+  --color-variable: #9B1C86;
+  --color-variable-soft: #FBE2F6;
   --color-snow: #526D82;
   --accent: var(--color-accent-ink); --on-accent: #FFFFFF;
   --elevation-panel: 0 1px 2px #1018200A, 0 5px 16px #1018200B;

@@ -129,7 +129,7 @@ export function folderErrorSentence(error: unknown, translate: typeof t): string
   const shaped = error as { code?: string; message?: string } | null;
   const message = typeof shaped?.message === "string" ? shaped.message.trim() : "";
   const raw = `${typeof shaped?.code === "string" ? shaped.code : ""} ${message}`;
-  if (/equivalent_exists|case_collision|\bexists\b|already exists/i.test(raw)) {
+  if (/case_collision|\bexists\b|already exists/i.test(raw)) {
     return translate("explorer.folderNameTaken", "A folder with this name already exists here. Choose another name.");
   }
   if (/[a-z]+_[a-z_]+|item note|nothing was written/i.test(message)) {

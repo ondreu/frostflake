@@ -6,6 +6,8 @@ import { findPaths, listAt, MOST } from "./vault-paths.ts";
 import { fileLook } from "./object-look.ts";
 import type { Arranging } from "./use-arrangement.ts";
 import { typeColor } from "./type-color.ts";
+import { isShared, sharedNames } from "./link-name.ts";
+import { t } from "./i18n";
 
 type Known = Partial<Arranging> & { types: readonly ObjectType[]; /** The type of the object a link names, by what is written in the link. */ linked: (target: string) => ObjectType | undefined };
 const NONE: Known = { types: [], linked: () => undefined };
@@ -68,4 +70,20 @@ export function FileIcon({ path, name = "file" }: { path?: string; name?: IconNa
 export function LinkIcon({ target }: { target: string }) {
   const type = useContext(KnownObjects).linked(target);
   return type ? <Icon name={iconFor(type.icon)} color={typeColor(type)} className="link-icon" /> : null;
+}
+
+/**
+ * Says of a file what tells it apart from another of the same name: its type
+ * and its folder. Null for a name that only one of `paths` has.
+ */
+export function useApart(paths: readonly string[] | null | undefined): (path: string) => string | null {
+  const { types } = useContext(KnownObjects);
+  const shared = useMemo(() => sharedNames(paths ?? []), [paths]);
+  return (path) => isShared(path, shared) ? placeOf(path, types) : null;
+}
+
+/** "Person · People": the type a file has, and the folder it is in. */
+export function placeOf(path: string, types: readonly ObjectType[]): string {
+  const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : t("note.vaultRoot", "Main notebook");
+  return [objectTypeOf(path, types)?.name, folder].filter(Boolean).join(" · ");
 }

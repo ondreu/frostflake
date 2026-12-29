@@ -491,13 +491,17 @@ struct ResolveLink {
 
 /// The request [`plan_move_links`] reads: the vault's notes (path and
 /// source before the move), the paths of its sheets, canvases, and bases,
-/// and the move itself.
+/// and the move itself. Without `from` a new file is made at `to`: then
+/// `files` are all others that are neither a note nor a canvas, and the text
+/// of the canvases counts too.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlanMoveLinks {
     notes: Vec<NoteSource>,
     #[serde(default)]
     files: Vec<String>,
+    #[serde(default)]
+    canvases: Vec<NoteSource>,
     from: String,
     to: String,
 }
@@ -510,6 +514,13 @@ struct NoteSource {
     source: String,
 }
 
+fn borrowed(files: &[NoteSource]) -> Vec<(&str, &str)> {
+    files
+        .iter()
+        .map(|file| (file.path.as_str(), file.source.as_str()))
+        .collect()
+}
+
 /// Plans the link edits a move of `from` to `to` needs, as
 /// `{"edits": [{"path", "start_byte", "end_byte", "removed", "inserted"}],
 /// "problems": [{"path", "start_byte", "end_byte", "reason"}]}`
@@ -519,17 +530,26 @@ struct NoteSource {
 pub fn plan_move_links(request: &[u8]) -> (i32, String) {
     match serde_json::from_slice::<PlanMoveLinks>(request) {
         Ok(request) => {
-            let notes: Vec<(String, String)> = request
-                .notes
-                .into_iter()
-                .map(|note| (note.path, note.source))
-                .collect();
-            let plan = pkm_retrieval::link_update::plan_link_updates(
-                &notes,
-                &request.files,
-                &request.from,
-                &request.to,
-            );
+            let plan = if request.from.is_empty() {
+                pkm_retrieval::link_update::plan_new_file_links(
+                    &borrowed(&request.notes),
+                    &borrowed(&request.canvases),
+                    &request.files,
+                    &request.to,
+                )
+            } else {
+                let notes: Vec<(String, String)> = request
+                    .notes
+                    .into_iter()
+                    .map(|note| (note.path, note.source))
+                    .collect();
+                pkm_retrieval::link_update::plan_link_updates(
+                    &notes,
+                    &request.files,
+                    &request.from,
+                    &request.to,
+                )
+            };
             (
                 status::OK,
                 serde_json::to_string(&plan)

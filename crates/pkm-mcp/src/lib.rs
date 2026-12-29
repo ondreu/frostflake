@@ -2679,6 +2679,16 @@ struct UndoFolder {
     id: String,
 }
 
+/// A finished folder operation, with the links in properties that stay as
+/// they are.
+#[derive(Serialize)]
+struct FolderApplied {
+    #[serde(flatten)]
+    receipt: pkm_vault_fs::folders::FolderReceipt,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unwritten: Vec<pkm_vault_fs::LinkProblem>,
+}
+
 #[derive(Deserialize, JsonSchema)]
 struct PreviewSchemaChange {
     type_name: String,
@@ -5935,7 +5945,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Create a note of a type from list_note_types, placed and filled in by the vault profile: the type gives the folder (created when missing; move_note moves the note elsewhere), file name, properties, and template, with date variables from now; body goes after the template's text. Pass only properties the type declares; every required property must have a value (missing_required otherwise). A note with the same name anywhere in the vault is an error (exists or equivalent_exists with related_path), never a second note: link to or edit that note instead. Use dry_run to see the path and properties first. Returns the path, revision, properties used, now, and time zone. After an interrupted reply or sync_failed, resend the exact request with the same batch_id.",
+        description = "Create a note of a type from list_note_types, placed and filled in by the vault profile: the type gives the folder (created when missing; move_note moves the note elsewhere), file name, properties, and template, with date variables from now; body goes after the template's text. Pass only properties the type declares; every required property must have a value (missing_required otherwise). A note at the same path is an error (exists with related_path), never a second note: link to or edit that note instead. Another folder may hold a note of the same name; links that would now lead to the new note get the folder of the one they mean. Use dry_run to see the path and properties first. Returns the path, revision, properties used, now, and time zone. After an interrupted reply or sync_failed, resend the exact request with the same batch_id.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -5973,7 +5983,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Create a note from a vault template (from list_templates), rendered with the shared note-template variables ({{title}}, {{type}}, {{date}}, {{year}}, {{month}}, {{day}}, {{time}}, {{datetime}}, {{date:FORMAT}}, {{cursor}}) at the caller's local time; unknown variables stay as written. The template's frontmatter becomes the note's. body is appended after the rendered template. A note with the same name anywhere is an error (exists or equivalent_exists), never a second note. Returns the path, revision, and cursor_byte when the template wrote {{cursor}}. Use dry_run to see the rendered source first. After an interrupted reply, resend the exact request with the same batch_id. Writing needs a server that may write and a batch journal.",
+        description = "Create a note from a vault template (from list_templates), rendered with the shared note-template variables ({{title}}, {{type}}, {{date}}, {{year}}, {{month}}, {{day}}, {{weekday}}, {{week}}, {{time}}, {{datetime}}, {{yesterday}}, {{tomorrow}}, {{platform}}, {{device}}, formats such as {{date:D. M. YYYY}} and {{time:HH:mm}}, {{cursor}}) at the caller's local time; unknown variables stay as written. The template's frontmatter becomes the note's. body is appended after the rendered template. A note at the same path is an error (exists), never a second note. Returns the path, revision, and cursor_byte when the template wrote {{cursor}}. Use dry_run to see the rendered source first. After an interrupted reply, resend the exact request with the same batch_id. Writing needs a server that may write and a batch journal.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -6153,7 +6163,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Create an Excalidraw drawing at `path`, which must end in `.excalidraw.md` (or `.excalidraw`). Elements are of types rectangle, ellipse, diamond, text, arrow, and line, placed with x, y, width, and height; optional stroke_color and background_color (CSS colors). Text on a shape becomes its centered label. An arrow or line with start and end (element ids) is bound to those shapes and stays bound when they move. Ids are optional; each element's id is returned. The file stays compatible with the Obsidian Excalidraw plugin (compressed by default). A taken path is never overwritten: exists or equivalent_exists is returned. Returns the path, revision, element_count, and elements. dry_run plans the file without writing. Writing needs a server that may write and a batch journal; a client without the write scope gets out_of_scope.",
+        description = "Create an Excalidraw drawing at `path`, which must end in `.excalidraw.md` (or `.excalidraw`). Elements are of types rectangle, ellipse, diamond, text, arrow, and line, placed with x, y, width, and height; optional stroke_color and background_color (CSS colors). Text on a shape becomes its centered label. An arrow or line with start and end (element ids) is bound to those shapes and stays bound when they move. Ids are optional; each element's id is returned. The file stays compatible with the Obsidian Excalidraw plugin (compressed by default). A taken path is never overwritten: exists is returned. Returns the path, revision, element_count, and elements. dry_run plans the file without writing. Writing needs a server that may write and a batch journal; a client without the write scope gets out_of_scope.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -6298,7 +6308,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Create an object: a note of a type from list_object_types, planned by the shared core. The path comes from the type's folder and file name patterns (variables such as {{title}} and {{date}} are rendered; missing folders are created), the type's template note is rendered and its frontmatter gets `type` plus every declared property the template does not set (your value, its default, or its kind's empty value), and the type's `.base` view is written when it is missing. Pass properties by key as text; `title` and `type` are reserved. A taken path is an error (exists, equivalent_exists with related_path), never a silent copy. Returns the object's path and revision and the base status: created, unchanged, base_modified (a hand-edited base is reported, never overwritten) or failed. With no now, date variables use the current UTC time. Resend with the same batch_id after an interrupted reply.",
+        description = "Create an object: a note of a type from list_object_types, planned by the shared core. The path comes from the type's folder and file name patterns (variables such as {{title}}, {{date}} and {{weekday}} are rendered; missing folders are created; a name pattern without {{title}} names the object itself and title may then be empty), the type's template note is rendered and its frontmatter gets `type` plus every declared property the template does not set (your value, its default, or its kind's empty value), and the type's `.base` view is written when it is missing. Pass properties by key as text; `title` and `type` are reserved. A taken path is an error (exists with related_path), never a silent copy; the same name in another folder is allowed, and links by name keep leading to the note they meant. A link is [[Name]], or [[Folder/Name]] when several notes have the name. Returns the object's path, revision, cursor_byte when the template wrote {{cursor}}, and the base status: created, unchanged, base_modified (a hand-edited base is reported, never overwritten) or failed. With no now, date variables use the current UTC time. Resend with the same batch_id after an interrupted reply.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -8176,7 +8186,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Apply a folder operation after preview_folder. Replans and checks expected_revision before writing. Requires a server that may write.",
+        description = "Apply a folder operation after preview_folder. Replans and checks expected_revision before writing. unwritten lists the links in properties that could not be written and stay as they are. Requires a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -8199,7 +8209,9 @@ impl Server {
             if plan.revision != input.expected_revision {
                 return Err(VaultError::FolderChanged);
             }
-            vault.apply_folder(&plan)
+            let unwritten = plan.unwritten.clone();
+            let receipt = vault.apply_folder(&plan)?;
+            Ok(FolderApplied { receipt, unwritten })
         })
         .await
         .map_err(|_| ErrorData::internal_error("Folder operation failed", None))?;
@@ -9274,7 +9286,12 @@ fn object_value(created: ObjectCreate) -> serde_json::Value {
             json!({"status": "failed", "path": path, "message": message})
         }
     };
-    json!({"path": created.path, "revision": created.revision, "base": base})
+    json!({
+        "path": created.path,
+        "revision": created.revision,
+        "base": base,
+        "cursor_byte": created.cursor_byte,
+    })
 }
 
 /// The current UTC time as `YYYY-MM-DDTHH:MM:SSZ`.
@@ -9408,10 +9425,7 @@ fn capture_note(
                 return Ok(value);
             }
             BatchOutcome::Rejected { reason, .. }
-                if matches!(
-                    reason.as_str(),
-                    "exists" | "equivalent_exists" | "case_collision"
-                ) =>
+                if matches!(reason.as_str(), "exists" | "case_collision") =>
             {
                 number += 1;
                 if number > 999 {
@@ -10057,7 +10071,6 @@ fn create_from_template_value(
                 item_id: "note".to_owned(),
                 code: match reason.as_str() {
                     "exists" => "exists",
-                    "equivalent_exists" => "equivalent_exists",
                     "equivalent_folder_exists" => "equivalent_folder_exists",
                     "case_collision" => "exists",
                     "out_of_scope" => "out_of_scope",
@@ -11047,6 +11060,38 @@ mod tests {
                 .unwrap();
             assert_eq!(std::fs::read_to_string(&note).unwrap(), before);
         }
+    }
+
+    #[tokio::test]
+    async fn a_folder_move_names_the_links_it_could_not_write() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("People")).unwrap();
+        fs_write(&root.path().join("People/Ada.md"), "# Ada\n");
+        fs_write(
+            &root.path().join("Home.md"),
+            "---\nwho: [[People/Ada]]\n---\n",
+        );
+        let state = tempfile::tempdir().unwrap();
+        let vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        let writer = Server::new(vault, true, None, None);
+        let action = json!({"kind":"move", "path":"People", "new_path":"Family, close"});
+        let preview = structured(
+            &writer
+                .preview_folder(call_params::<PreviewFolder>(json!({"action": action})))
+                .await
+                .unwrap(),
+        );
+        let applied = structured(
+            &writer
+                .apply_folder(call_params::<ApplyFolder>(json!({
+                    "action": action,
+                    "expected_revision": preview["revision"]
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(applied["to"], "Family, close", "{applied}");
+        assert_eq!(applied["unwritten"][0]["path"], "Home.md", "{applied}");
     }
 
     #[tokio::test]
@@ -14425,13 +14470,7 @@ mod tests {
             .unwrap();
         assert_eq!(taken.is_error, Some(true));
         let taken = taken.structured_content.unwrap();
-        assert!(
-            matches!(
-                taken["error"].as_str(),
-                Some("exists" | "equivalent_exists")
-            ),
-            "{taken}"
-        );
+        assert!(taken["error"].as_str() == Some("exists"), "{taken}");
         assert_eq!(taken["related_path"], "Excalidraw/Pump.excalidraw.md");
 
         let wrong = server
@@ -15025,7 +15064,7 @@ mod tests {
         assert_eq!(made["path"], "Tasks/Sand hull.md", "{made}");
         assert_eq!(
             std::fs::read_to_string(root.path().join("Boat.md")).unwrap(),
-            "# Boat\r\n- [[Tasks/Sand hull|Sand hull]]\r\nafter\r\n"
+            "# Boat\r\n- [[Sand hull]]\r\nafter\r\n"
         );
         let done = structured(
             &writer

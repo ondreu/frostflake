@@ -178,8 +178,7 @@ fn a_drawing_is_created_through_the_batch_and_never_overwritten() {
         PLAIN
     );
     let again = outcome(&vault, json_create("create-again"));
-    // An exact name is `equivalent_exists` (the desktop reports it as `exists`).
-    assert_eq!(again["reason"], "equivalent_exists", "{again}");
+    assert_eq!(again["reason"], "exists", "{again}");
     assert_eq!(
         again["related_path"], "Excalidraw/Board.excalidraw",
         "{again}"

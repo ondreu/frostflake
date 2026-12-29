@@ -309,7 +309,8 @@ pub fn plain_title(text: &str) -> String {
 /// properties, and a wikilink (with the line's indentation, list marker and
 /// block id) in the line's place. The task's detail becomes the text of the
 /// new note, and leaves this one. `taken` are the vault's paths; a name in
-/// use gets a number. Tasks under the task stay where they are.
+/// use gets a number, also when the note with it is in another folder: links
+/// by that name keep leading there, and the name alone leads to the new note. Tasks under the task stay where they are.
 #[allow(clippy::too_many_arguments)]
 pub fn plan_convert(
     source: &str,
@@ -345,6 +346,12 @@ pub fn plan_convert(
     };
     let title = plain_title(&words);
     let used: HashSet<String> = taken.iter().map(|path| path.to_lowercase()).collect();
+    // What is in the Trash or another hidden folder is no note a link leads to.
+    let names: HashSet<String> = taken
+        .iter()
+        .filter(|path| !path.split('/').any(|part| part.starts_with('.')))
+        .map(|path| crate::links::stem(path))
+        .collect();
     let mut planned = None;
     for number in 1..=200 {
         let name = if number == 1 {
@@ -362,7 +369,9 @@ pub fn plan_convert(
             &BTreeMap::new(),
         )
         .map_err(|error| error.code())?;
-        if !used.contains(&next.path.to_lowercase()) {
+        if !used.contains(&next.path.to_lowercase())
+            && !names.contains(&crate::links::stem(&next.path))
+        {
             planned = Some((name, next));
             break;
         }
@@ -413,10 +422,10 @@ pub fn plan_convert(
 
     let line = &source[start_byte..end_byte];
     let mark = line.find('[').ok_or("invalid_task")?;
-    let target = planned.path.strip_suffix(".md").unwrap_or(&planned.path);
-    let stem = target.rsplit('/').next().unwrap_or(target);
+    let file = planned.path.rsplit('/').next().unwrap_or(&planned.path);
+    let target = file.strip_suffix(".md").unwrap_or(file);
     let label: String = name.replace(['|', '[', ']'], "");
-    let link = if label == stem && target == stem {
+    let link = if label == target {
         format!("[[{target}]]")
     } else {
         format!("[[{target}|{label}]]")
@@ -571,14 +580,14 @@ mod tests {
         let source = "Before\r\n  - [/] Ship it #web #task [due:: 2026-12-30] ⏫ [id:: ship] [dependsOn:: a, b] ^ref\r\n    detail\r\n";
         let plan = convert(source, &[]).unwrap();
         assert_eq!(plan.path, "Tasks/Ship it.md");
-        assert_eq!(plan.patch.replacement, "  - [[Tasks/Ship it|Ship it]] ^ref");
+        assert_eq!(plan.patch.replacement, "  - [[Ship it]] ^ref");
         let mut after = source.to_owned();
         after.replace_range(
             plan.patch.start_byte..plan.patch.end_byte,
             &plan.patch.replacement,
         );
         assert_eq!(
-            after, "Before\r\n  - [[Tasks/Ship it|Ship it]] ^ref\r\n",
+            after, "Before\r\n  - [[Ship it]] ^ref\r\n",
             "the detail moved into the note"
         );
         assert!(plan.source.ends_with("\n\ndetail\n"), "{:?}", plan.source);
@@ -591,6 +600,18 @@ mod tests {
         assert_eq!(task.depends_on, ["a", "b"]);
         assert_eq!(task.tags, ["web"]);
         assert!(!plan.source.contains("#task"), "{}", plan.source);
+    }
+
+    #[test]
+    fn converting_leaves_a_name_of_another_folder_to_its_note() {
+        let source = "- [ ] Call Ada #task\n";
+        // Links by name to `People/Call Ada.md` keep leading there.
+        let plan = convert(source, &["People/call ada.md"]).unwrap();
+        assert_eq!(plan.path, "Tasks/Call Ada 2.md");
+        assert_eq!(plan.patch.replacement, "- [[Call Ada 2]]");
+        // The Trash holds no name.
+        let plan = convert(source, &[".trash/Call Ada.md"]).unwrap();
+        assert_eq!(plan.path, "Tasks/Call Ada.md");
     }
 
     #[test]

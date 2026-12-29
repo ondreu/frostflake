@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import "./type-editor.css";
 import { Popover } from "./base-popover";
+import { unlinkedCopy } from "./display-copy.ts";
 import type { Json, NoteHost, ObjectType } from "./host";
 import { t } from "./i18n";
 import { useIsMobile } from "./mobile";
@@ -63,11 +64,12 @@ export function ChangeTypeDialog({ host, types, paths, onClose, onChanged }: {
     if (!type || busy) return;
     setBusy(true);
     setProblem("");
-    const { moved, problem: stopped, undo } = await changeTypes(host, paths, type.name, modeOf);
+    const { moved, unlinked, problem: stopped, undo } = await changeTypes(host, paths, type.name, modeOf);
     if (!moved.length) { setProblem(operationProblem(stopped, t)); setBusy(false); return; }
     const count = countOf(moved.length, type);
-    onChanged({ type: type.name, moved, undo, text: stopped === undefined ? t("objects.changedTypes", "Changed: now {count}.", { count })
-      : t("objects.changedSome", "Changed {done} of {all}, then stopped at “{name}”: {problem}", { done: moved.length, all: paths.length, name: objectName(paths[moved.length]), problem: operationProblem(stopped, t) }) });
+    const text = stopped === undefined ? t("objects.changedTypes", "Changed: now {count}.", { count })
+      : t("objects.changedSome", "Changed {done} of {all}, then stopped at “{name}”: {problem}", { done: moved.length, all: paths.length, name: objectName(paths[moved.length]), problem: operationProblem(stopped, t) });
+    onChanged({ type: type.name, moved, undo, text: unlinked.length ? `${text} ${unlinkedCopy(t, unlinked, moved.length > 1)}` : text });
   }
 
   const title = paths.length === 1 ? t("objects.changeTypeTitle", "Change type") : t("objects.changeTypeMany", "Change the type of {count} objects", { count: paths.length });

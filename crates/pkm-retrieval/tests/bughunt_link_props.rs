@@ -379,14 +379,16 @@ fn links_in_properties_follow_a_renamed_note() {
             "who: [\"[[Research/Spills#A]]\", \"see [[Spills]] too\"]",
             "who: [\"[[Archive/Spill kit#A]]\", \"see [[Spill kit]] too\"]",
         ),
-        // No link to the app nor to Obsidian: a list in a list.
-        ("bad: [[Spills]]", "bad: [[Spills]]"),
+        // Without quotes too: still a list in a list, with the new name.
+        ("bare: [[Spills]]", "bare: [[Spill kit]]"),
     ] {
         assert_eq!(after(front, to), expected);
     }
-    // A name YAML would read otherwise leaves the properties alone.
-    let quote = "a: '[[Spills]]'";
-    assert_eq!(after(quote, "Research/Jana's.md"), quote);
+    // A name is quoted as the place it stands in asks.
+    assert_eq!(
+        after("a: '[[Spills]]'", "Research/Jana's.md"),
+        "a: '[[Jana''s]]'"
+    );
     assert_eq!(
         after("a: \"[[Spills]]\"", "Research/Jana's.md"),
         "a: \"[[Jana's]]\""
@@ -602,5 +604,254 @@ fn delete_reports_canvas_file_cards_pure_planner() {
             format!("\"{}\"", entry.target)
         );
         assert_eq!(entry.link, format!("\"{}\"", entry.target));
+    }
+}
+
+/// The bare names that would lead to a new note get the folder of the note
+/// they lead to now; links to a note nobody made yet lead to the new one.
+#[test]
+fn links_keep_their_note_when_a_new_one_takes_the_same_name() {
+    use pkm_retrieval::link_update::{has_namesake, plan_new_file_links};
+    let vault: Vec<(String, String)> = [
+        ("Library/Fiction/Dune.md", "# Dune\n"),
+        ("Top.md", "# Top\n"),
+        (
+            "A.md",
+            "---\nbook: '[[Dune]]'\nbooks:\n  - \"[[Dune|D]]\"\n---\n[[Dune]] [[Dune#One|x]] `[[Dune]]`\n",
+        ),
+        ("Films/Seen.md", "[[Dune]] and [[Arrival]] and [[Top]]\n"),
+    ]
+    .map(|(path, source)| (path.to_owned(), source.to_owned()))
+    .to_vec();
+    let notes: Vec<_> = vault
+        .iter()
+        .map(|(path, source)| (path.as_str(), source.as_str()))
+        .collect();
+    let paths = || vault.iter().map(|(path, _)| path.as_str());
+    let after = |to: &str| {
+        assert!(has_namesake(paths(), to));
+        let plan = plan_new_file_links(&notes, &[], &[], to);
+        assert!(plan.problems.is_empty(), "{plan:?}");
+        apply_plan(&vault, &plan, "", "")
+            .into_iter()
+            .map(|(_, source)| source)
+            .collect::<Vec<_>>()
+    };
+    let made = after("Films/Dune.md");
+    assert_eq!(
+        made[2],
+        "---\nbook: '[[Fiction/Dune]]'\nbooks:\n  - \"[[Fiction/Dune|D]]\"\n---\n[[Fiction/Dune]] [[Fiction/Dune#One|x]] `[[Dune]]`\n"
+    );
+    assert_eq!(made[3], "[[Fiction/Dune]] and [[Arrival]] and [[Top]]\n");
+    // A note at the top has no folder; the slash names it.
+    let made = after("Films/Top.md");
+    assert_eq!(made[3], "[[Dune]] and [[Arrival]] and [[/Top]]\n");
+    assert!(!has_namesake(paths(), "Films/Arrival.md"));
+    let plan = plan_new_file_links(&notes, &[], &[], "Films/Arrival.md");
+    assert!(plan.edits.is_empty() && plan.problems.is_empty());
+}
+
+#[test]
+fn an_apostrophe_in_a_folder_keeps_a_quoted_property_whole() {
+    let vault: Vec<(String, String)> = vec![
+        ("Ann's/Tea.md".into(), "# Tea\n".into()),
+        (
+            "A.md".into(),
+            "---\ndrink: '[[Tea]]'\n---\n[[Tea]]\n".into(),
+        ),
+        ("Tea house.md".into(), "# House\n".into()),
+    ];
+    let plan = plan_link_updates(&vault, &[], "Tea house.md", "Tea.md");
+    let after = apply_plan(&vault, &plan, "Tea house.md", "Tea.md");
+    assert_eq!(
+        after.iter().find(|(path, _)| path == "A.md").unwrap().1,
+        "---\ndrink: '[[Ann''s/Tea]]'\n---\n[[Ann's/Tea]]\n"
+    );
+}
+
+/// The properties of a note once `Tea.md` is made beside `Ann's/Tea.md`.
+fn after_second_tea(front: &str) -> Result<String, String> {
+    let source = format!("---\n{front}\n---\n[[Tea]]\n");
+    let notes = [("Ann's/Tea.md", "# Tea\n"), ("A.md", source.as_str())];
+    let plan = pkm_retrieval::link_update::plan_new_file_links(&notes, &[], &[], "New/Tea.md");
+    if let Some(problem) = plan.problems.first() {
+        return Err(problem.reason.clone());
+    }
+    let edits: Vec<_> = plan.edits.iter().collect();
+    for (at, edit) in edits.iter().enumerate() {
+        assert_eq!(&source[edit.start_byte..edit.end_byte], edit.removed);
+        let twice = edits[..at]
+            .iter()
+            .any(|e| e.start_byte < edit.end_byte && edit.start_byte < e.end_byte);
+        assert!(!twice, "planned twice: {plan:?}");
+    }
+    let text = apply_link_edits(&source, &edits);
+    let front = text
+        .strip_prefix("---\n")
+        .unwrap()
+        .strip_suffix("\n---\n[[Ann's/Tea]]\n")
+        .unwrap_or_else(|| panic!("{text}"));
+    Ok(front.to_owned())
+}
+
+#[test]
+fn a_link_in_a_property_is_written_as_its_value_is_quoted() {
+    for (before, after) in [
+        // The review's example: an apostrophe earlier in the value.
+        (
+            "title: 'Don''t call [[Tea]]'",
+            "title: 'Don''t call [[Ann''s/Tea]]'",
+        ),
+        (
+            "title: \"Don't call [[Tea]]\"",
+            "title: \"Don't call [[Ann's/Tea]]\"",
+        ),
+        (
+            "title: \"say \\\"it's\\\" [[Tea|T]]\"",
+            "title: \"say \\\"it's\\\" [[Ann's/Tea|T]]\"",
+        ),
+        (
+            "title: Don't call [[Tea]]",
+            "title: Don't call [[Ann's/Tea]]",
+        ),
+        // Over several lines, quoted and not.
+        (
+            "title: 'first\n  don''t [[Tea]]\n  last'",
+            "title: 'first\n  don''t [[Ann''s/Tea]]\n  last'",
+        ),
+        (
+            "title: \"first\n  don't [[Tea]]\n  last\"",
+            "title: \"first\n  don't [[Ann's/Tea]]\n  last\"",
+        ),
+        (
+            "text: |\n  don't [[Tea]]\n  'last [[Tea#One]]",
+            "text: |\n  don't [[Ann's/Tea]]\n  'last [[Ann's/Tea#One]]",
+        ),
+        (
+            "text: >-\n  don't\n  [[Tea]]",
+            "text: >-\n  don't\n  [[Ann's/Tea]]",
+        ),
+        // Lists, in lines and in brackets; the second value on a line.
+        (
+            "a: ['it''s', '[[Tea]]', \"[[Tea]]\"]",
+            "a: ['it''s', '[[Ann''s/Tea]]', \"[[Ann's/Tea]]\"]",
+        ),
+        (
+            "a:\n  - '[[Tea]]' # it's [[Tea]]\n  - x: '[[Tea]]'",
+            "a:\n  - '[[Ann''s/Tea]]' # it's [[Tea]]\n  - x: '[[Ann''s/Tea]]'",
+        ),
+        // Without quotes: a list in a list to YAML, a link to the app.
+        ("a: [[Tea]]", "a: [[Ann's/Tea]]"),
+        // Written with an escape, it is still the same name.
+        ("a: \"[[T\\x65a]]\"", "a: \"[[Ann's/Tea]]\""),
+        // Others that no parser reads do not matter to this one.
+        (
+            "when: {{date}} {{time}}\na: '[[Tea]]'",
+            "when: {{date}} {{time}}\na: '[[Ann''s/Tea]]'",
+        ),
+    ] {
+        assert_eq!(after_second_tea(before).as_deref(), Ok(after), "{before}");
+    }
+}
+
+#[test]
+fn a_property_that_cannot_take_the_name_is_left_and_reported() {
+    // A comma ends an entry of a list in brackets; the quotes are open.
+    for (front, reason) in [
+        ("a: [[Tea]]", "unrepresentable"),
+        ("a: '[[Tea]]", "unreadable_properties"),
+    ] {
+        let source = format!("---\n{front}\n---\n");
+        let notes = [("Ann, Bo/Tea.md", ""), ("A.md", source.as_str())];
+        let plan = pkm_retrieval::link_update::plan_new_file_links(&notes, &[], &[], "Tea.md");
+        assert!(plan.edits.is_empty(), "{plan:?}");
+        assert_eq!(plan.problems.len(), 1);
+        assert_eq!(plan.problems[0].path, "A.md");
+        assert_eq!(plan.problems[0].reason, reason);
+    }
+}
+
+/// Whatever moves, the properties read as before but for the link: checked for
+/// the move of a note, a folder, a file, and objects that move at once.
+#[test]
+fn every_plan_writes_a_link_in_a_property_the_same_way() {
+    use pkm_retrieval::link_update::{plan_folder_links, plan_merge_links, plan_moved_links};
+    let front = |name: &str, quoted: &str| {
+        format!("---\na: 'don''t [[{quoted}]]'\nb: \"[[{name}]]\"\n---\n[[{name}]]\n")
+    };
+    let vault = vec![
+        ("Old/Tea.md".to_owned(), "# Tea\n".to_owned()),
+        ("A.md".to_owned(), front("Old/Tea", "Old/Tea")),
+    ];
+    let paths: Vec<String> = vault.iter().map(|(path, _)| path.clone()).collect();
+    let expected = front("Ann's/Tea", "Ann''s/Tea");
+    let to = "Ann's/Tea.md";
+    let moved = |path: &str| if path == "Old/Tea.md" { to } else { path }.to_owned();
+    let mut merged = vault.clone();
+    merged.push((to.to_owned(), String::new()));
+    let mut merged_paths = paths.clone();
+    merged_paths.push(to.to_owned());
+    for (name, plan) in [
+        ("move", plan_link_updates(&vault, &[], "Old/Tea.md", to)),
+        (
+            "folder",
+            plan_folder_links(&vault, &[], &paths, "Old", "Ann's"),
+        ),
+        ("bulk", plan_moved_links(&vault, &paths, &moved, &[])),
+        (
+            "merge",
+            plan_merge_links(&merged, &merged_paths, &[], "Old/Tea.md", to),
+        ),
+    ] {
+        assert!(plan.problems.is_empty(), "{name}: {plan:?}");
+        assert_eq!(plan.edits.len(), 3, "{name}: {plan:?}");
+        let edits: Vec<_> = plan.edits.iter().collect();
+        assert_eq!(apply_link_edits(&vault[1].1, &edits), expected, "{name}");
+    }
+}
+
+/// `é` is one letter or an `e` with an accent: to a disk, and to a link, the
+/// same name.
+#[test]
+fn names_in_two_unicode_forms_are_one_name() {
+    use pkm_retrieval::link_update::{has_namesake, plan_new_file_links};
+    let (one, two) = ("Caf\u{e9}", "Cafe\u{301}");
+    for (old, new) in [(one, two), (two, one)] {
+        let (old_path, new_path) = (format!("A/{old}.md"), format!("{new}.md"));
+        assert!(has_namesake([old_path.as_str()], &new_path));
+        for written in [one, two] {
+            let source = format!("[[{written}]]\n");
+            let notes = [(old_path.as_str(), ""), ("Note.md", source.as_str())];
+            let plan = plan_new_file_links(&notes, &[], &[], &new_path);
+            assert_eq!(plan.edits.len(), 1, "{plan:?}");
+            assert_eq!(plan.edits[0].inserted, format!("A/{old}"));
+        }
+    }
+}
+
+/// Bases, canvases, drawings, tables and pictures are linked by name too.
+#[test]
+fn a_new_file_of_any_kind_takes_no_link_over() {
+    use pkm_retrieval::link_update::plan_new_file_links;
+    for name in [
+        "Board.base",
+        "Board.canvas",
+        "Board.excalidraw",
+        "Board.csv",
+        "Board.png",
+    ] {
+        let source = format!("---\na: \"[[{name}]]\"\n---\n![[{name}|300]]\n[[Board]]\n");
+        let card = format!(r#"{{"nodes":[{{"id":"1","type":"text","text":"[[{name}]]"}}]}}"#);
+        let files = [format!("Jobs/{name}")];
+        let notes = [("A.md", source.as_str())];
+        let plan = plan_new_file_links(&notes, &[("C.canvas", &card)], &files, name);
+        assert!(plan.problems.is_empty(), "{plan:?}");
+        let apply = |path: &str, text: &str| {
+            let edits: Vec<_> = plan.edits.iter().filter(|e| e.path == path).collect();
+            apply_link_edits(text, &edits)
+        };
+        let full = |text: &str| text.replace(&format!("[[{name}"), &format!("[[Jobs/{name}"));
+        assert_eq!(apply("A.md", &source), full(&source));
+        assert_eq!(apply("C.canvas", &card), full(&card));
     }
 }

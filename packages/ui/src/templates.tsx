@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { errorMessage, type NoteHost, type TemplateList } from "./host";
 import { t } from "./i18n";
+import { isTemplatePath } from "./objects-model";
 
 // Template pickers, shared by every surface: the vault's detected templates
 // folder (Obsidian core Templates, then Templater, else a root Templates/)
@@ -16,6 +17,22 @@ export function useTemplates(host: NoteHost): TemplateList | null {
     return () => { live = false; };
   }, [host]);
   return list;
+}
+
+const templateFolders = new WeakMap<NoteHost, Promise<string | null>>();
+/** Whether a note is a template of a folder notebook, which lie in one folder; `path` is null where types have their own. */
+export function usePlainTemplate(host: NoteHost, path: string | null): boolean {
+  const [folder, setFolder] = useState<string | null>(null);
+  const asks = path !== null && /\/.*\.md$/i.test(path) && !host.cardOnly && !!host.listTemplates;
+  useEffect(() => {
+    if (!asks) return;
+    let live = true;
+    let found = templateFolders.get(host);
+    if (!found) templateFolders.set(host, found = host.listTemplates!().then((list) => list.templates_folder, () => { templateFolders.delete(host); return null; }));
+    void found.then((next) => { if (live) setFolder(next); });
+    return () => { live = false; };
+  }, [host, asks]);
+  return asks && isTemplatePath(path!, folder);
 }
 
 /** The folder a new template goes in: the detected one, else `Templates`. */

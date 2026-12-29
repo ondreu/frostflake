@@ -63,9 +63,11 @@ async function run(name, asObject) {
   await page.locator(".ProseMirror").first().evaluate((node) => node.blur());
   const lines = async () => (await stored("Start.md")).split("\n").filter(Boolean);
   if (asObject) {
-    await until("both lines are objects", async () => (await stored("Start.md")).includes("[[Tasks/Call Ada|Call Ada]]") && (await stored("Start.md")).includes("[[Tasks/Buy the snow shovel and salt for the path|Buy the snow shovel and salt for the path]]"));
+    await until("both lines are objects", async () => (await stored("Start.md")).includes("[[Call Ada]]") && (await stored("Start.md")).includes("[[Buy the snow shovel and salt for the path]]"));
     assert.match(await stored("Tasks/Call Ada.md"), /type: Task/);
-    assert.deepEqual(await lines(), ["# Start", "- [ ] An old one #task", "Write here.", "- [[Tasks/Call Ada|Call Ada]]", "- [[Tasks/Buy the snow shovel and salt for the path|Buy the snow shovel and salt for the path]]", "- [ ] salt", "After the tasks"]);
+    // The words typed meanwhile are saved a moment later.
+    await until("the last words are saved", async () => (await stored("Start.md")).includes("After the tasks"));
+    assert.deepEqual(await lines(), ["# Start", "- [ ] An old one #task", "Write here.", "- [[Call Ada]]", "- [[Buy the snow shovel and salt for the path]]", "- [ ] salt", "After the tasks"]);
   } else {
     await until("the lines are saved", async () => (await stored("Start.md")).includes("After the tasks"));
     await page.waitForTimeout(800);
@@ -82,7 +84,7 @@ async function run(name, asObject) {
     await page.locator(".slash-menu").getByText("Task", { exact: true }).first().click();
     await page.locator("dialog[open] input, dialog[open] textarea").first().fill("From the menu");
     await page.keyboard.press("Enter");
-    await until("a task of the slash menu is an object", async () => (await stored("Start.md")).includes("[[Tasks/From the menu|From the menu]]"));
+    await until("a task of the slash menu is an object", async () => (await stored("Start.md")).includes("[[From the menu]]"));
     assert.match(await stored("Tasks/From the menu.md"), /type: Task/);
   }
   // The quick box of the overview.

@@ -147,7 +147,7 @@ impl Vault {
         }
         let mut conflicts = Vec::new();
         for (path, updates) in grouped {
-            match self.apply_link_updates(path, &updates, batch, reason, "tag_rename") {
+            match self.apply_link_updates(path, &updates, Some(batch), reason, "tag_rename") {
                 Ok(()) => {}
                 Err(error) if error.is_sync_failed() => return Err(error),
                 Err(_) => conflicts.push(path.to_owned()),

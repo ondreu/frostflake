@@ -3,6 +3,7 @@
 // each one gets, and the words of a warning before one is removed. Pure.
 
 import type { BaseRow, Json, NoteHost, ObjectProperty, ObjectType, SchemaChange, SchemaChangePlan } from "./host";
+import { linkTarget } from "./link-name.ts";
 import { columnId, columnProperty, dateLabel, isBlank, plainLink, type PropertyChoice, type ValueKind } from "./base-model.ts";
 import { t } from "./i18n.ts";
 import type { IconName } from "./icons";
@@ -37,6 +38,7 @@ export function typeNameOf(source: string): string {
 
 /** `due_date` reads as "Due date"; the stored name stays as it is. */
 export function propertyLabel(key: string): string {
+  if (key === "url") return t("objects.url", "Web address");
   const words = key.replace(/[_-]+/g, " ").trim() || key;
   return words.charAt(0).toLocaleUpperCase() + words.slice(1);
 }
@@ -352,8 +354,4 @@ export async function moreLinks<T extends Linked>(host: NoteHost, linked: T, rel
 }
 
 /** The link to an object; a name two notes share is linked by its whole path. */
-export function linkTo(path: string, paths: readonly string[]): string {
-  const name = objectName(path);
-  const shared = paths.filter((other) => /\.md$/i.test(other) && objectName(other).toLowerCase() === name.toLowerCase()).length > 1;
-  return shared ? `[[${path.replace(/\.md$/i, "")}|${name}]]` : `[[${name}]]`;
-}
+export const linkTo = (path: string, paths: readonly string[]): string => `[[${linkTarget(path, paths)}]]`;

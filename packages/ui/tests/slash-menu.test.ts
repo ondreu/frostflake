@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  CODE_LANGUAGES, SLASH_GROUPS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, itemDay, linkQuery, linkable, mentionLink, mentionRows, moveIndex, slashQuery,
+  CODE_LANGUAGES, SLASH_GROUPS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, itemDay, linkQuery, linkable, mentionRows, moveIndex, slashQuery,
 } from "../src/slash-menu.ts";
 
 /** The ids of the items a query offers, in menu order. */
 const ids = (query) => filterItems(query).map((item) => item.id);
 
 test("every item belongs to a declared group and carries an icon and description", () => {
-  assert.deepEqual(SLASH_GROUPS, ["Text", "Lists", "Blocks", "Dates", "Templates", "Agents"]);
+  assert.deepEqual(SLASH_GROUPS, ["Variables", "Text", "Lists", "Blocks", "Dates", "Templates", "Agents"]);
   assert.equal(SLASH_ITEMS.length, 32);
   for (const item of SLASH_ITEMS) {
     assert.ok(SLASH_GROUPS.includes(item.group), `${item.id} group`);
@@ -182,12 +182,9 @@ test("linkQuery follows @ and [[, and leaves embeds, shell tests and finished li
   for (const text of ["![[Pic", "[[Done]] and", "[[Note|la", "[[Note#He", "if [[ -f x", "[Win"]) assert.equal(linkQuery(text), null, text);
 });
 
-test("@ finds artifacts and canvases beside notes, and links them with their ending", () => {
+test("@ finds artifacts and canvases beside notes, beside the notes", () => {
   const paths = ["Files/Garden.canvas", "Files/Garden counter.artifact.html", "Notes/Garden.md", "Files/garden.png", "Files/page.html", ".trash/Garden.canvas"];
   assert.deepEqual(mentionRows(paths, "garden", false), paths.slice(0, 3).map((path) => ({ path })));
-  assert.equal(mentionLink(paths[0]), "[[Files/Garden.canvas]]");
-  assert.equal(mentionLink(paths[1]), "[[Files/Garden counter.artifact.html]]");
-  assert.equal(mentionLink(paths[2]), "[[Notes/Garden]]");
 });
 
 test("@ offers notes and files, not the vault's templates", () => {

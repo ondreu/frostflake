@@ -740,11 +740,11 @@ async def batch_smoke(command, root, *, recovery=False):
                     "kind": "edit", "expected_revision": expected,
                     "start_byte": 0, "end_byte": 0, "replacement": "Stale draft"
                 }},
-                {"item_id": "duplicate", "path": "résumé  review.md", "operation": {
+                {"item_id": "duplicate", "path": "résumé review.md", "operation": {
                     "kind": "create", "source": "Duplicate content"
                 }},
-                {"item_id": "candidate", "path": "resume review.md", "operation": {
-                    "kind": "create", "source": "Candidate with a different spelling"
+                {"item_id": "candidate", "path": "Résumé Review.md", "operation": {
+                    "kind": "create", "source": "The same name in the same folder"
                 }},
             ],
         }
@@ -760,8 +760,8 @@ async def batch_smoke(command, root, *, recovery=False):
         conflict, duplicate, candidate = original["items"][2:]
         assert conflict["reason"] == "conflict" and conflict["expected_revision"] == expected, conflict
         assert conflict["current_revision"] == original["items"][1]["revision"], conflict
-        assert duplicate["reason"] == "equivalent_exists", duplicate
-        assert candidate["reason"] == "equivalent_candidate", candidate
+        assert duplicate["reason"] == "case_collision", duplicate
+        assert candidate["reason"] == "exists", candidate
         assert duplicate["related_path"] == candidate["related_path"] == batch["items"][0]["path"]
         assert (await client.tool("resolve_citation", citation))["structuredContent"]["status"] == "stale"
         task = batch["items"][1]
@@ -1240,7 +1240,7 @@ async def typed_smoke(command, root, state):
         duplicate = (await client.tool("create_note", {**request, "batch_id": "meet-2"}))
         assert duplicate["isError"] is True, duplicate
         duplicate = duplicate["structuredContent"]
-        assert duplicate["error"] == "equivalent_exists", duplicate
+        assert duplicate["error"] == "exists", duplicate
         assert duplicate["related_path"] == path, duplicate
         refused = await client.tool("create_note", {**request, "batch_id": "meet-3",
                                                     "metadata": {"attendees": ["Ada"], "room": "4"}})

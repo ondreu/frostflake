@@ -5,8 +5,9 @@
 import { t } from "./i18n.ts";
 import { phoneNative } from "./phone-native.ts";
 import { shownName } from "./note-names.ts";
+import { VARIABLES, exampleOf, tokensFor, variablesFor, type Sample } from "./template-variables.ts";
 
-export type SlashGroup = "Text" | "Lists" | "Blocks" | "Dates" | "Templates" | "Agents";
+export type SlashGroup = "Variables" | "Text" | "Lists" | "Blocks" | "Dates" | "Templates" | "Agents";
 
 export type SlashItem = {
   id: string;
@@ -20,9 +21,11 @@ export type SlashItem = {
   insert: string;
   /** Offered only once something of its name is typed. */
   named?: boolean;
+  /** What a variable gives now, shown beside it. */
+  example?: string;
 };
 
-export const SLASH_GROUPS: SlashGroup[] = ["Text", "Lists", "Blocks", "Dates", "Templates", "Agents"];
+export const SLASH_GROUPS: SlashGroup[] = ["Variables", "Text", "Lists", "Blocks", "Dates", "Templates", "Agents"];
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -110,10 +113,17 @@ export function setAgentItems(agents: readonly { name: string; label: string; pl
   return true;
 }
 
+/** The variables a template can take, with an example of each. */
+const variableItems = (sample: Sample): SlashItem[] => variablesFor("text").map((variable) => {
+  const insert = tokensFor(variable, "text")[0];
+  return { id: `variable:${variable.id}`, label: variable.label, group: "Variables", icon: variable.icon, insert, example: exampleOf(insert, sample),
+    description: t("variables.hint", "Filled in when the template is used"), keywords: ["variable", ...variable.words] };
+});
+
 /** Items whose label, id or keywords contain the filter, in menu order. In a canvas card the file-creating entries are absent. */
-export function filterItems(query: string, allowWrites = true): SlashItem[] {
+export function filterItems(query: string, allowWrites = true, variables?: Sample): SlashItem[] {
   const q = query.trim().toLowerCase();
-  const items = allowWrites ? [...SLASH_ITEMS, ...agentItems] : SLASH_ITEMS.filter((item) => !CARD_WRITE_ITEMS.has(item.id));
+  const items = [...(variables ? variableItems(variables) : []), ...allowWrites ? [...SLASH_ITEMS, ...agentItems] : SLASH_ITEMS.filter((item) => !CARD_WRITE_ITEMS.has(item.id))];
   if (allowWrites && (phoneNative() || (typeof matchMedia === "function" && matchMedia("(max-width: 760px), (pointer: coarse)").matches))) {
     items.splice(items.findIndex((item) => item.id === "upload") + 1, 0, {
       id: "photo", label: t("slash.photo", "Take photo"), group: "Blocks", icon: "camera",
@@ -146,9 +156,6 @@ export const isMentionable = (path: string): boolean => /\.(md|canvas|artifact\.
 /** What `@` can link: templates are shapes for new notes, not notes. */
 export const linkable = (paths: readonly string[], templates: ReadonlySet<string>): string[] =>
   paths.filter((path) => isMentionable(path) && !templates.has(path));
-
-/** The link `@` writes: a note by its name alone, any other file with its ending. */
-export const mentionLink = (path: string): string => `[[${path.replace(/\.md$/i, "")}]]`;
 
 /** Notes and files whose name or folder contains every word typed after `@`. */
 export function filterMentions(paths: readonly string[], query: string): string[] {
@@ -190,7 +197,7 @@ export function slashQuery(before: string): { from: number; query: string } | nu
   if (match) return { from: match.index + match[1].length, query: match[2] };
   const words = /(^|\s)\/([^\s/]+(?: [^\s/]*)+)$/.exec(before);
   const query = words?.[2].toLowerCase();
-  return words && SLASH_ITEMS.some(({ label }) => label.toLowerCase().startsWith(query!)) ? { from: words.index + words[1].length, query: words[2] } : null;
+  return words && [...SLASH_ITEMS, ...VARIABLES].some(({ label }) => label.toLowerCase().startsWith(query!)) ? { from: words.index + words[1].length, query: words[2] } : null;
 }
 
 /**

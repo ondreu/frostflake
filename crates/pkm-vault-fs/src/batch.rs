@@ -2,7 +2,7 @@
 #![allow(clippy::result_large_err)]
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::OsStr,
     fs::{self, File},
     io::{self, Read, Write},
@@ -17,12 +17,8 @@ use cap_std::{
 use pkm_core::{EditError, Note, Revision};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use unicode_normalization::UnicodeNormalization;
 
-use crate::{
-    SAVE_LOCK, Vault, VaultError,
-    search::{fold, visit_files, visit_files_and_companions},
-};
+use crate::{SAVE_LOCK, Vault, VaultError, search::visit_files_and_companions};
 
 #[derive(Clone, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -69,8 +65,8 @@ pub enum BatchOperation {
     /// name, properties, and template, with `{{date}}` and the like from the
     /// batch's `now`. `metadata` may set only the properties the type
     /// declares (not `title` or `type`); every required property must end up
-    /// with a value. A note of the same name anywhere is an error (`exists`
-    /// or `equivalent_exists`), never a second note.
+    /// with a value. A note at the same path is an error (`exists`); one of
+    /// the same name in another folder is not.
     CreateNote {
         note_type: String,
         title: String,
@@ -620,6 +616,10 @@ enum Entry {
         /// pin update. Absent when the note is not pinned.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pinned: Option<(String, String)>,
+        /// For a move: the notes with a link in their properties that stays
+        /// as it is, so a replay names them too.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unwritten: Vec<String>,
         /// The bytes this item replaces (its base note, or a deleted
         /// note's bytes), so a later undo can restore them byte-exactly.
         /// Captured at apply time, before the write; absent in journals
@@ -638,8 +638,10 @@ enum Entry {
 }
 
 pub(crate) enum Prepared {
-    /// The note, and whether missing folders on its path are created.
-    Create(Note, bool),
+    /// The note, whether missing folders on its path are created, and the
+    /// links that need the folder of the note they lead to once this one has
+    /// the same name.
+    Create(Note, bool, Vec<crate::moves::LinkUpdate>),
     Edit {
         note: Note,
         base: Revision,
@@ -689,6 +691,19 @@ fn alone_rule(items: &[BatchItem]) -> bool {
 }
 
 impl BatchItem {
+    pub(crate) fn link_problems(&self, problems: Vec<crate::LinkProblem>) -> BatchOutcome {
+        let mut outcome = self.rejected("link_problems", None, None);
+        if let BatchOutcome::Rejected { link_problems, .. } = &mut outcome {
+            *link_problems = problems;
+        }
+        outcome
+    }
+
+    /// A note changed while its links were planned.
+    pub(crate) fn stale(&self, actual: &str) -> BatchOutcome {
+        self.rejected("conflict", Some(actual.to_owned()), None)
+    }
+
     /// The path a successful item leaves its result at.
     fn written_path(&self) -> &str {
         match &self.operation {
@@ -701,7 +716,7 @@ impl BatchItem {
 impl Prepared {
     fn revision(&self) -> String {
         match self {
-            Self::Create(note, _) | Self::Edit { note, .. } => note.revision().to_string(),
+            Self::Create(note, ..) | Self::Edit { note, .. } => note.revision().to_string(),
             Self::Move(planned) => planned.note.revision().to_string(),
             Self::RenameTag(planned) => planned.plan.clone(),
             Self::Delete(planned) => planned.base.to_string(),
@@ -724,7 +739,7 @@ impl Prepared {
             BatchOperation::Delete { .. } => "delete",
         };
         let (base, planned, start, end, inserted) = match self {
-            Self::Create(note, _) => (None, note.revision(), 0, 0, note.source().len()),
+            Self::Create(note, ..) => (None, note.revision(), 0, 0, note.source().len()),
             Self::Edit {
                 note,
                 base,
@@ -871,12 +886,11 @@ impl Vault {
                     None => self.read_note(path),
                 }
             };
-            let exists = |path: &str| planned.borrow().contains_key(path);
             let before = read(Path::new(&item.path)).ok();
             let prepared = if alone_rule(&request.items) {
                 Err(item.rejected("move_not_alone", None, None))
             } else {
-                self.prepare_with(item, &read, &exists)
+                self.prepare_with(item, &read, &planned.borrow())
             };
             let outcome = match prepared {
                 Ok(Prepared::Move(planned)) => PreviewOutcome::WouldApply {
@@ -924,7 +938,7 @@ impl Vault {
                     broken_links: planned.broken_links,
                     trash_path: Some(planned.trash_path.clone()),
                 },
-                Ok(Prepared::Create(note, _)) => {
+                Ok(Prepared::Create(note, _, updates)) => {
                     let outcome = PreviewOutcome::WouldApply {
                         current_revision: None,
                         planned_revision: note.revision().to_string(),
@@ -933,7 +947,7 @@ impl Vault {
                         removed: String::new(),
                         inserted: note.source().to_owned(),
                         new_path: None,
-                        link_updates: Vec::new(),
+                        link_updates: updates,
                         tag_updates: Vec::new(),
                         skipped_notes: Vec::new(),
                         plan: None,
@@ -1204,14 +1218,15 @@ impl Vault {
                     recovery_id: Some(id),
                     ..
                 }) => self.recover_batch_item(&item, after_revision, id)?,
-                // `read_movable` reads every file a batch item writes: the
-                // notes, and a moved sheet, canvas, or base.
+                // Never a move: its links and properties may still be due,
+                // which its own branch below looks after.
                 Some(Entry::Pending {
                     after_revision,
                     recovery_id: None,
                     link_revisions,
                     ..
-                }) if link_revisions.is_empty()
+                }) if !matches!(item.operation, BatchOperation::Move { .. })
+                    && link_revisions.is_empty()
                     && self
                         .read_movable(item.written_path())
                         .is_ok_and(|note| note.revision().to_string() == *after_revision) =>
@@ -1227,12 +1242,13 @@ impl Vault {
                     })
                 }
                 Some(Entry::Pending {
+                    after_revision,
                     link_revisions,
                     pinned,
+                    unwritten,
                     ..
                 }) if matches!(item.operation, BatchOperation::Move { .. })
-                    && self.read_movable(&item.path).is_err()
-                    && self.read_movable(item.written_path()).is_ok() =>
+                    && self.move_happened(&item, after_revision, link_revisions) =>
                 {
                     self.settle_companion(&item.path, item.written_path());
                     let mut own_conflicts = self.follow_own_properties(
@@ -1270,6 +1286,11 @@ impl Vault {
                         Ok((revision, mut link_conflicts)) => {
                             link_conflicts.append(&mut own_conflicts);
                             link_conflicts.append(&mut pin_conflicts);
+                            for path in unwritten {
+                                if !link_conflicts.contains(path) {
+                                    link_conflicts.push(path.clone());
+                                }
+                            }
                             BatchOutcome::Applied {
                                 revision,
                                 recovery_id: None,
@@ -1282,6 +1303,11 @@ impl Vault {
                         }
                         Err(error) => item.failure(error),
                     })
+                }
+                Some(Entry::Pending { link_revisions, .. })
+                    if matches!(item.operation, BatchOperation::Move { .. }) =>
+                {
+                    self.lost_move(&item, link_revisions)
                 }
                 // A delete interrupted after its move: the file left its
                 // path for the trash, so the item applied; report the
@@ -1371,6 +1397,7 @@ impl Vault {
                                 tag_updates: planned.updates.clone(),
                                 broken_links: Vec::new(),
                                 pinned: None,
+                                unwritten: Vec::new(),
                                 before_bytes: None,
                             });
                             store.save(&name, &journal)?;
@@ -1413,6 +1440,7 @@ impl Vault {
                                     .pinned
                                     .as_ref()
                                     .map(|(base, text)| (base.to_string(), text.clone())),
+                                unwritten: planned.unwritten.clone(),
                                 before_bytes: None,
                             });
                             store.save(&name, &journal)?;
@@ -1449,6 +1477,7 @@ impl Vault {
                                 .pinned
                                 .as_ref()
                                 .map(|(base, text)| (base.to_string(), text.clone())),
+                            unwritten: Vec::new(),
                             before_bytes: planned.before_bytes.clone(),
                         });
                         store.save(&name, &journal)?;
@@ -1511,16 +1540,29 @@ impl Vault {
                             tag_updates: Vec::new(),
                             broken_links: Vec::new(),
                             pinned: None,
+                            unwritten: Vec::new(),
                             before_bytes,
                         });
                         store.save(&name, &journal)?;
                         crate::crash_point("batch_pending");
                         let planned = prepared.planned_write(&item, &request.batch_id, reason);
-                        let applied = self.audited(
-                            planned,
-                            || self.apply_prepared(&item.path, prepared, recovery_id),
-                            Option::clone,
-                        );
+                        // Every link names its own note first; whatever stops
+                        // this in between, no link has changed where it leads.
+                        let relinked = match &prepared {
+                            Prepared::Create(_, _, updates) => self.apply_create_links(
+                                updates,
+                                Some((&request.batch_id, &item.item_id)),
+                                reason,
+                            ),
+                            _ => Ok(()),
+                        };
+                        let applied = relinked.and_then(|()| {
+                            self.audited(
+                                planned,
+                                || self.apply_prepared(&item.path, prepared, recovery_id),
+                                Option::clone,
+                            )
+                        });
                         match applied {
                             Ok(recovery_id) => {
                                 if edited {
@@ -1656,16 +1698,16 @@ impl Vault {
     }
 
     pub(crate) fn prepare(&self, item: &BatchItem) -> Result<Prepared, BatchOutcome> {
-        self.prepare_with(item, &|path: &Path| self.read_note(path), &|_| false)
+        self.prepare_with(item, &|path: &Path| self.read_note(path), &HashMap::new())
     }
 
     /// Validates and plans one item. `read` returns the note an item sees,
-    /// and `planned_exists` reports notes created earlier in a previewed batch.
+    /// and `planned` holds the texts written earlier in a previewed batch.
     fn prepare_with(
         &self,
         item: &BatchItem,
         read: &dyn Fn(&Path) -> Result<Note, VaultError>,
-        planned_exists: &dyn Fn(&str) -> bool,
+        planned: &HashMap<String, Note>,
     ) -> Result<Prepared, BatchOutcome> {
         // A tag rename reads every note this client may read; its path is
         // empty.
@@ -1762,7 +1804,7 @@ impl Vault {
             let visible = self.access.can_read(&related).then_some(related);
             return Err(item.rejected(reason, None, visible));
         }
-        let name = match &item.operation {
+        match &item.operation {
             BatchOperation::Create {
                 create_folders: true,
                 ..
@@ -1774,11 +1816,9 @@ impl Vault {
                     let visible = self.access.can_read(&related).then_some(related);
                     return Err(item.rejected("equivalent_folder_exists", None, visible));
                 }
-                path.file_name()
-                    .ok_or_else(|| item.failure(VaultError::InvalidNotePath))?
             }
             operation => match self.note_location(path) {
-                Ok((_, name)) => name,
+                Ok(_) => {}
                 // A new file whose folder is not there: say so, and which.
                 Err(error)
                     if matches!(operation, BatchOperation::Create { .. })
@@ -1789,7 +1829,7 @@ impl Vault {
                 }
                 Err(error) => return Err(item.failure(error)),
             },
-        };
+        }
         let (expected, start, end, replacement) = match &item.operation {
             BatchOperation::Move { .. }
             | BatchOperation::RenameTag { .. }
@@ -1800,22 +1840,17 @@ impl Vault {
                 source,
                 create_folders,
             } => {
-                // A companion is named after its file, whatever else is there.
-                if pkm_core::companion::companion_owner(&item.path).is_none()
-                    && let Some(related) = self
-                        .equivalent_path(name)
-                        .map_err(|error| item.failure(error))?
+                if planned.contains_key(&item.path)
+                    || self.is_taken(path).map_err(|error| item.failure(error))?
                 {
-                    // Name a related note only when this client may read it.
-                    let visible = self.access.can_read(&related.path).then_some(related.path);
-                    return Err(item.rejected(related.reason, None, visible));
+                    let visible = self.access.can_read(&item.path).then(|| item.path.clone());
+                    return Err(item.rejected("exists", None, visible));
                 }
-                if planned_exists(&item.path) {
-                    return Err(item.rejected("exists", None, Some(item.path.clone())));
-                }
+                let updates = self.plan_create_links(item, planned)?;
                 return Ok(Prepared::Create(
                     Note::from_source(source.clone()),
                     *create_folders,
+                    updates,
                 ));
             }
             BatchOperation::CreateNote { .. } => {
@@ -2183,7 +2218,7 @@ impl Vault {
         recovery_id: Option<String>,
     ) -> Result<Option<String>, VaultError> {
         match prepared {
-            Prepared::Create(note, create_folders) => {
+            Prepared::Create(note, create_folders, _) => {
                 #[cfg(any(target_os = "linux", windows))]
                 if let Some(recovery) = &self.recovery {
                     recovery.ensure_reviewed(self, Path::new(path))?;
@@ -2227,8 +2262,21 @@ impl Vault {
         Ok(None)
     }
 
-    fn equivalent_path(&self, name: &OsStr) -> Result<Option<Related>, VaultError> {
-        self.equivalent_path_except(name, None)
+    /// Whether there is anything at `path`; a folder that is not there holds
+    /// nothing.
+    pub(crate) fn is_taken(&self, path: &Path) -> Result<bool, VaultError> {
+        match self.root.symlink_metadata(path) {
+            Ok(_) => Ok(true),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// The path of an entry in the folder of `path` whose name equals the
@@ -2288,7 +2336,7 @@ impl Vault {
                 continue;
             };
             // The same name exactly is not a case collision: the existence
-            // checks report it (`exists`, `equivalent_exists`).
+            // checks report it (`exists`).
             if entry_name == name || pkm_core::paths::path_key(&entry_name) != key {
                 continue;
             }
@@ -2299,82 +2347,6 @@ impl Vault {
         }
         Ok(None)
     }
-
-    /// Like `equivalent_path`, ignoring the file at `except` (a file being
-    /// moved does not collide with itself). Only files of the same kind as
-    /// `name` (by extension) collide: links name a sheet, canvas, or base
-    /// with its extension, so a note and a sheet of the same name are told
-    /// apart.
-    pub(crate) fn equivalent_path_except(
-        &self,
-        name: &OsStr,
-        except: Option<&str>,
-    ) -> Result<Option<Related>, VaultError> {
-        let key = name_key(name);
-        let loose_key = fold(&key);
-        let extension = Path::new(name)
-            .extension()
-            .map(|extension| extension.to_ascii_lowercase());
-        let mut exact: Option<String> = None;
-        let mut candidate: Option<String> = None;
-        visit_files(
-            &self.root,
-            "",
-            &crate::access::Access::default(),
-            false,
-            &mut |_, name, path| {
-                let same_kind = Path::new(name)
-                    .extension()
-                    .map(|extension| extension.to_ascii_lowercase())
-                    == extension;
-                if except == Some(path) || !same_kind {
-                    return Ok(());
-                }
-                let other = name_key(OsStr::new(name));
-                let slot = if key == other {
-                    &mut exact
-                } else if loose_key == fold(&other) {
-                    &mut candidate
-                } else {
-                    return Ok(());
-                };
-                if slot.as_ref().is_none_or(|current| path < current.as_str()) {
-                    *slot = Some(path.to_owned());
-                }
-                Ok(())
-            },
-        )?;
-        Ok(exact
-            .map(|path| Related {
-                path,
-                reason: "equivalent_exists",
-            })
-            .or_else(|| {
-                candidate.map(|path| Related {
-                    path,
-                    reason: "equivalent_candidate",
-                })
-            }))
-    }
-}
-
-pub(crate) struct Related {
-    pub(crate) path: String,
-    pub(crate) reason: &'static str,
-}
-
-pub(crate) fn name_key(name: &OsStr) -> String {
-    Path::new(name)
-        .file_stem()
-        .and_then(OsStr::to_str)
-        .unwrap_or_default()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .nfc()
-        .flat_map(char::to_lowercase)
-        .nfc()
-        .collect()
 }
 
 pub(crate) fn valid_id(id: &str) -> bool {
@@ -2692,6 +2664,7 @@ mod tests {
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
                     pinned: None,
+                    unwritten: planned.unwritten.clone(),
                     before_bytes: None,
                 })],
             },
@@ -2793,6 +2766,7 @@ mod tests {
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
                     pinned: Some(("not-a-revision".into(), "{}\n".into())),
+                    unwritten: planned.unwritten.clone(),
                     before_bytes: None,
                 })],
             },
@@ -2898,6 +2872,7 @@ mod tests {
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
                     pinned: None,
+                    unwritten: planned.unwritten.clone(),
                     before_bytes: None,
                 })],
             },
@@ -2988,6 +2963,7 @@ mod tests {
                     tag_updates: planned.updates.clone(),
                     broken_links: Vec::new(),
                     pinned: None,
+                    unwritten: Vec::new(),
                     before_bytes: None,
                 })],
             },
@@ -3093,6 +3069,7 @@ mod tests {
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
                     pinned: None,
+                    unwritten: planned.unwritten.clone(),
                     before_bytes: None,
                 })],
             },
@@ -3216,6 +3193,7 @@ mod tests {
                 request_hash: hash,
                 entries: vec![
                     Some(Entry::Pending {
+                        unwritten: Vec::new(),
                         after_revision,
                         recovery_id: None,
                         link_revisions: Vec::new(),
@@ -3305,6 +3283,7 @@ mod tests {
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
                     pinned: None,
+                    unwritten: Vec::new(),
                     before_bytes: None,
                 })],
             },
@@ -3516,7 +3495,7 @@ mod tests {
                 source: "Body\n".into(),
             },
         );
-        assert_eq!(rejected_reason(&vault, &request), "equivalent_exists");
+        assert_eq!(rejected_reason(&vault, &request), "exists");
         assert_eq!(fs::read(root.path().join("Notes/Plan.md"))?, b"Kept\n");
         Ok(())
     }

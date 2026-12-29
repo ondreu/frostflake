@@ -11,7 +11,7 @@ import vm from "node:vm";
 const harness = readFileSync(new URL("../../../scripts/desktop_window.mjs", import.meta.url), "utf8");
 const lines = harness.split("\n");
 const second = harness.match(/const second = "([^"]+)"/)?.[1];
-assert.equal(second, "People/New Person 2.md", "the second pick names a unique note");
+assert.equal(second, "People/Untitled person 2.md", "the second pick names a unique note");
 
 const secondLine = lines.findIndex((line: string) => line.includes("const second ="));
 const waitIndex = lines.findIndex((line: string, index: number) =>
