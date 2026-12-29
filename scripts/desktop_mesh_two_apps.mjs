@@ -56,8 +56,17 @@ class Window {
   button(text) { return this.find("xpath", `//button[normalize-space()='${text}']`); }
   run(script, ...args) { return this.call("POST", "/execute/sync", { script, args }); }
   async click(element) {
-    await this.call("POST", "/execute/sync", { script: ARRIVE, args: [] });
-    return this.call("POST", `/element/${element}/click`, {});
+    // The driver does not reliably scroll inside the settings page: it then
+    // calls an element that is out of sight "not interactable".
+    const target = { [ELEMENT]: element };
+    await this.run(`${ARRIVE} arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });`, target);
+    try { return await this.call("POST", `/element/${element}/click`, {}); } catch (error) {
+      // Names of parts only: what stands there may be a code.
+      error.message += await this.run(`const box = arguments[0].getBoundingClientRect();
+        const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return "; box " + JSON.stringify(box) + " in " + innerWidth + "x" + innerHeight + ", on top: " + top?.tagName + "." + top?.className;`, target).catch(() => "");
+      throw error;
+    }
   }
   type(element, text) { return this.call("POST", `/element/${element}/value`, { text }); }
   clear(element) { return this.call("POST", `/element/${element}/clear`, {}); }
@@ -252,8 +261,7 @@ try {
       await new Promise((done) => setTimeout(done, 500));
     }
     await window.click(await window.button("Cancel"));
-    // The code above goes once it is taken back, and what is below moves up by
-    // its height: a click at that moment finds the button out of sight.
+    // The code above goes, and what is below moves up by its height.
     await window.until(free);
     // By its name: the choice before it is the project's relay, which a test must never use.
     await window.run("[...document.querySelectorAll('.outside-network .sync-setup-choice')].find((choice) => choice.textContent.startsWith('Own relay')).querySelector('input').click()");
@@ -348,17 +356,7 @@ try {
   }
 
   console.log("two-app: removing the second device from the first");
-  // The page was last scrolled to the code below the list.
-  const remove = ".device-list button[aria-label='Remove Laptop']";
-  const button = await first.css(remove);
-  await first.run("document.querySelector(arguments[0]).scrollIntoView({ block: 'center' })", remove);
-  await first.click(button).catch(async (error) => {
-    error.message += await first.run(`const button = document.querySelector(arguments[0]);
-      const box = button.getBoundingClientRect();
-      const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-      return "; box " + JSON.stringify(box) + " in " + innerWidth + "x" + innerHeight + ", on top: " + top?.outerHTML.slice(0, 300);`, remove);
-    throw error;
-  });
+  await first.click(await first.css(".device-list button[aria-label='Remove Laptop']"));
   await first.click(await first.button("Remove device"));
   await first.until(`return [...document.querySelectorAll('.device-list li[data-status=removed] .device-name')]
     .some((item) => item.textContent === 'Laptop')`);
