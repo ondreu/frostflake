@@ -26,7 +26,7 @@ on:
 
 concurrency:
   group: updates-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -50,6 +50,7 @@ jobs:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-on-failure: true
           workspaces: |
             .
             apps/desktop/src-tauri
@@ -92,6 +93,7 @@ jobs:
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-on-failure: true
           workspaces: |
             .
             apps/desktop/src-tauri
@@ -127,16 +129,19 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+          # Both tools have to look for the device in one place.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          trap 'tail -40 "$RUNNER_TEMP/emulator.log"' ERR
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n updates -k 'system-images;android-35;google_apis;x86_64' -d pixel_6 --force
           nohup "$ANDROID_HOME/emulator/emulator" -avd updates -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect -memory 3072 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          timeout 120 "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          timeout 180 "$ANDROID_HOME/platform-tools/adb" wait-for-device
           for _ in $(seq 150); do
             [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && exit 0
             sleep 2
           done
-          tail -30 "$RUNNER_TEMP/emulator.log"
-          exit 1
+          false
       - name: Update from one to the other
         timeout-minutes: 12
         run: scripts/android_update.sh "$RUNNER_TEMP/builds" "$RUNNER_TEMP/shots"
@@ -159,6 +164,7 @@ jobs:
           node-version: 22
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-on-failure: true
           workspaces: |
             .
             apps/desktop/src-tauri
