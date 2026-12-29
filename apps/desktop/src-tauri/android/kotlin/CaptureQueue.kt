@@ -199,8 +199,8 @@ class CaptureEntry private constructor(
 
     companion object {
         private const val ENTRY = "capture.json"
-        /** The import cap every other attachment path uses. */
-        private const val MAX_FILE = 64L * 1024 * 1024
+        /** The largest shared file; captures.rs has the same. */
+        private const val MAX_FILE = 2L * 1024 * 1024 * 1024
         /** The text is written here, in order, and never waits behind a long copy. */
         val words = Executors.newSingleThreadExecutor { task -> Thread(task, "capture words") }
         /** Copies files and moves entries, in order. */

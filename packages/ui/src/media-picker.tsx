@@ -1,3 +1,4 @@
+import { bytesOf } from "./file-upload";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { isBlank } from "./base-model.ts";
 import { rowsOf, someRows } from "./base-rows.ts";
@@ -97,7 +98,7 @@ export function MediaPicker({ host, from = "", role, value, onPick, onImported }
     if (!/^image\//.test(picked.type) && !/\.(png|jpe?g|webp|gif|avif|svg|bmp|heic|heif|tiff?)$/i.test(picked.name)) { setProblem(t("media.notPicture", "“{name}” is not a picture.", { name: picked.name })); return; }
     setBusy(true);
     try {
-      const made = await host.importAttachment({ bytes: new Uint8Array(await picked.arrayBuffer()), name: picked.name, ...(from ? { notePath: from } : {}) });
+      const made = await host.importAttachment({ bytes: await bytesOf(picked), name: picked.name, ...(from ? { notePath: from } : {}) });
       onImported?.();
       await choose(made.path);
     } catch (failure) { if (live.current) { setProblem(errorMessage(failure)); setBusy(false); } }

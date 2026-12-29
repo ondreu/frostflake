@@ -180,7 +180,7 @@ export function noteSearch(store: Source & { name: string; sharedByName?: boolea
 
 /** `store`, telling `wrote` after every change made through it. */
 export function noticing<T extends object>(store: T, wrote: () => void): T {
-  const writes = new Set(["put", "remove", "renameIf", "writeIf", "removeIf", "edit", "withFolders"]);
+  const writes = new Set(["put", "createFile", "remove", "renameIf", "writeIf", "removeIf", "edit", "withFolders"]);
   const wrapped = new Map<PropertyKey, { of: unknown; call: unknown }>();
   return new Proxy(store, {
     get(target, key) {

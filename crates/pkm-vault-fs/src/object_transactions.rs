@@ -5,7 +5,7 @@ use std::{
     path::Path,
 };
 
-use cap_fs_ext::MetadataExt;
+use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use pkm_core::Revision;
 use pkm_objects::value_kind;
 use pkm_objects::{
@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use crate::{
     SAVE_LOCK, Vault, VaultError,
+    attachments::{Incoming, copy_hashed, same_folder, stage_stream},
     batch::{
         BatchItem, BatchOperation, BatchOutcome, BatchStore, batch_fingerprint, journal_name,
         valid_id,
@@ -994,6 +995,16 @@ impl Vault {
         attachment: &str,
         bytes: &[u8],
     ) -> Result<ObjectOperationReceipt, VaultError> {
+        self.create_file_object_from(attachment, Incoming::Bytes(bytes))
+    }
+
+    /// A streamed file is copied before any lock is taken, so a long copy
+    /// keeps no note from being saved; one that is refused then leaves nothing.
+    pub(crate) fn create_file_object_from(
+        &self,
+        attachment: &str,
+        incoming: Incoming<'_>,
+    ) -> Result<ObjectOperationReceipt, VaultError> {
         self.require_object_notebook()?;
         validate_path(attachment)?;
         let (wrapper, source) =
@@ -1005,13 +1016,33 @@ impl Vault {
             })?;
         validate_path(&wrapper)?;
         let source = self.with_new_dates(source, &crate::typed::resolve_now(None, None)?)?;
-        if bytes.len() > 64 * 1024 * 1024 {
-            return Err(VaultError::TooLarge {
-                size: bytes.len() as u64,
-                limit: 64 * 1024 * 1024,
-            });
-        }
         let store = self.object_store()?;
+        let (parent, _) = attachment
+            .rsplit_once('/')
+            .ok_or(VaultError::InvalidNotePath)?;
+        let early;
+        let incoming = match incoming {
+            Incoming::Bytes(bytes) if bytes.len() > 64 * 1024 * 1024 => {
+                return Err(VaultError::TooLarge {
+                    size: bytes.len() as u64,
+                    limit: 64 * 1024 * 1024,
+                });
+            }
+            Incoming::Bytes(bytes) => Err(bytes),
+            Incoming::Stream { source, size } => {
+                for path in [attachment, &wrapper] {
+                    self.check_write(Path::new(path))?;
+                }
+                {
+                    let _guard = save_lock()?;
+                    for path in [attachment, &wrapper] {
+                        self.keep_links_locked(path)?;
+                    }
+                }
+                early = self.folder_directory(parent, true)?;
+                Ok(stage_stream(&early, source, size)?)
+            }
+        };
         let _guard = save_lock()?;
         let _file = store.lock()?;
         self.recover_object_locked(store)?;
@@ -1023,16 +1054,23 @@ impl Vault {
         for path in [attachment, &wrapper] {
             self.keep_links_locked(path)?;
         }
-        let (parent, _) = attachment
-            .rsplit_once('/')
-            .ok_or(VaultError::InvalidNotePath)?;
-        let directory = self.folder_directory(parent, true)?;
-        let mut staged = crate::staging::StagedFile::new(&directory)?;
-        staged.write_all(bytes)?;
-        crate::durable::sync_file(staged.as_file(), "created_file")?;
+        let directory;
+        let (staged, revision) = match incoming {
+            Ok(staged) => {
+                same_folder(staged.0.directory(), &self.folder_directory(parent, false)?)?;
+                staged
+            }
+            Err(bytes) => {
+                directory = self.folder_directory(parent, true)?;
+                let mut staged = crate::staging::StagedFile::new(&directory)?;
+                staged.write_all(bytes)?;
+                crate::durable::sync_file(staged.as_file(), "created_file")?;
+                (staged, Revision::of(bytes))
+            }
+        };
         let metadata = staged.as_file().metadata()?;
         let identity = (metadata.dev(), metadata.ino());
-        let revision = Revision::of(bytes).to_string();
+        let revision = revision.to_string();
         let id = batch_fingerprint(&("file", attachment, &revision, &wrapper))?;
         self.run_object_transaction(
             store,
@@ -1339,11 +1377,14 @@ impl Vault {
         }
         if let Some(binary) = &transaction.binary {
             self.check_write(Path::new(&binary.path))?;
-            if self
-                .read_vault_file(&binary.path, 64 * 1024 * 1024)?
-                .is_some()
-            {
-                return Err(stale());
+            let (parent, name) = binary
+                .path
+                .rsplit_once('/')
+                .ok_or(VaultError::InvalidNotePath)?;
+            match self.folder_directory(parent, false)?.symlink_metadata(name) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Ok(_) => return Err(stale()),
+                Err(error) => return Err(error.into()),
             }
         }
         let pending = pending_name(store);
@@ -1501,10 +1542,12 @@ impl Vault {
             .path
             .rsplit_once('/')
             .ok_or(VaultError::InvalidNotePath)?;
-        let metadata = match self
-            .folder_directory(parent, false)
-            .and_then(|directory| directory.symlink_metadata(name))
-        {
+        let directory = match self.folder_directory(parent, false) {
+            Ok(directory) => directory,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        let metadata = match directory.symlink_metadata(name) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error.into()),
@@ -1512,9 +1555,12 @@ impl Vault {
         if !metadata.is_file() || (metadata.dev(), metadata.ino()) != binary.identity {
             return Ok(false);
         }
-        Ok(self
-            .read_vault_file(&binary.path, 64 * 1024 * 1024)?
-            .is_some_and(|bytes| Revision::of(&bytes).to_string() == binary.revision))
+        // Read piece by piece: it may be longer than the memory.
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No);
+        let mut file = directory.open_with(name, &options)?;
+        let (revision, _) = copy_hashed(&mut file, &mut io::sink())?;
+        Ok(revision.to_string() == binary.revision)
     }
 
     fn relocate_object(&self, from: &str, to: &str) -> Result<(), VaultError> {

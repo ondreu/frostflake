@@ -255,7 +255,7 @@ try {
   // It looks like the desk, without setting anything up.
   const phoneLook = () => phone.evaluate(() => { const { noteFont, density, uiSize, accent, bodySize, mode } = JSON.parse(localStorage.getItem("pkm-settings")); return { noteFont, density, uiSize, accent, bodySize, mode, shown: document.documentElement.dataset.density }; });
   const deskLook = () => desk.run("return JSON.parse(localStorage.getItem('pkm-settings'))");
-  const look = await until("the desk's look on the phone", async () => { const now = await phoneLook(); return now.noteFont === "serif" && now; });
+  const look = await until("the desk's look on the phone", async () => { const now = await phoneLook(); return now.noteFont === "serif" && now.shown === now.density && now; });
   assert.deepEqual([look.density, look.shown, look.uiSize], ["comfortable", "comfortable", 13], "the interface size stays each device's own");
   assert.ok(await phone.evaluate(() => Object.keys(localStorage).some((name) => name.startsWith("pkm-line-mode:") && localStorage[name] === "full")), "the notebook's line width");
   const settings = async (section) => {

@@ -211,19 +211,19 @@ case_recreated() { # shared, left, killed and saved by the job; then Android bri
   type_text "Another"; tap "$PACKAGE:id/capture_save"; wait_for "the new note" 40 in_inbox "Another"
   [ "$(inbox | grep -c .)" = 2 ] || die "the share was saved twice: $(inbox)"
 }
-# One finished capture with a text, a good file and one over the 64 MiB cap.
+# One finished capture with a text, a good file and one over the 2 GiB cap.
 waiting_entry() {
   local id=00000000000000000000000000000001
   app "mkdir -p files/captures/$id/files"
   printf '{"text":"%s","created":"2026-12-22T14:05:01+01:00","ready":true,"vault":"%s"}' "$1" "${2:-}" > "$TMP/capture.json"
   "$ADB" push "$TMP/capture.json" /data/local/tmp/capture.json >/dev/null
   app "cp /data/local/tmp/capture.json files/captures/$id/capture.json"
-  [ -z "${3:-}" ] || app "sh -c 'echo small > files/captures/$id/files/01\ small.txt; truncate -s 67108865 files/captures/$id/files/02\ film.mp4'"
+  [ -z "${3:-}" ] || app "sh -c 'echo small > files/captures/$id/files/01\ small.txt; truncate -s 2147483649 files/captures/$id/files/02\ film.mp4'"
 }
 case_refused() { # one file too large: the rest is saved, and the file waits for the user
   fresh; waiting_entry "Holiday" "" yes; start
   wait_for "the note" 60 in_inbox "Holiday"
-  app "cat '$(note_of "Holiday")'" | grep "film.mp4 is not in this notebook: it is over 64 MB" >/dev/null || die "the note does not name the file"
+  app "cat '$(note_of "Holiday")'" | grep "film.mp4 is not in this notebook: it is over 2 GB" >/dev/null || die "the note does not name the file"
   wait_for "the row about the file" 20 on_screen "film.mp4 is only on this phone"; shot refused
   tap "$PACKAGE:id/capture_refused"; sleep 3; shot refused_dialog; tap "android:id/button1"; sleep 5
   [ -n "$(entries)" ] || die "a file still refused is gone"

@@ -42,7 +42,7 @@ import { infoWithHeight, type EmbedHeight, type BlockFacts } from "./block-menu-
 import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
 import { PhoneFormatBar } from "./phone-format-bar";
-import { pickFiles } from "./file-upload";
+import { bytesOf, copying, pickFiles } from "./file-upload";
 import { phoneNative, photoIntoNote } from "./phone-native.ts";
 import { VARIABLE_PATTERN, exampleOf, sampleNow, variableLabel, type Sample } from "./template-variables.ts";
 import { VariableMenu, VariablePicker } from "./variable-field";
@@ -1746,11 +1746,25 @@ class NoteController {
     const host = this.env.host;
     const notePath = this.base?.path;
     if (!host.importAttachment) return;
-    const doc = view.state.doc;
     const embeds: string[] = [];
+    // A long file takes a while to copy. What is written meanwhile moves the place, or takes it away.
+    let gone = false, wrote = false, over = false, replaced = view.state.doc.textBetween(from, to, "\n", "\ufffc");
+    const follow = ({ transaction }: { transaction: Transaction }) => {
+      if (!transaction.docChanged) return;
+      wrote = true;
+      // Only what stood there is replaced: words written at either end stay outside.
+      const [start, end] = [transaction.mapping.mapResult(from, from === to && !over ? -1 : 1), transaction.mapping.mapResult(to, over ? 1 : -1)];
+      gone ||= end.deletedAcross;
+      const same = end.pos >= start.pos && transaction.doc.textBetween(start.pos, end.pos, "\n", "\ufffc") === replaced;
+      // Written over or into it: that is what the user wants now, and the link goes after it.
+      if (same) [from, to] = [start.pos, end.pos];
+      else { from = to = transaction.mapping.map(to, 1); replaced = ""; over = true; }
+    };
+    this.editor.on("transaction", follow);
     for (const file of files) {
       try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (copying(file)) this.env.onStatus(copying(file));
+        const bytes = await bytesOf(file);
         if (view.isDestroyed || this.base?.path !== notePath || !this.env.canWrite) break;
         const imported = await host.importAttachment({ bytes, name: file.name, notePath });
         embeds.push(imported.embed);
@@ -1763,13 +1777,16 @@ class NoteController {
         break;
       }
     }
+    this.editor.off("transaction", follow);
     if (!embeds.length) return;
     this.env.onFilesImported?.();
-    if (view.isDestroyed || this.base?.path !== notePath || !this.env.canWrite || !view.state.doc.eq(doc)) {
+    if (view.isDestroyed || this.base?.path !== notePath || !this.env.canWrite || gone) {
       this.env.onStatus(t("files.dropNoteChanged", "The files were imported. The note changed before their links could be inserted."));
       return;
     }
-    view.dispatch(view.state.tr.insertText(embeds.join(" "), from, to));
+    const [before, after] = [view.state.doc.resolve(from).nodeBefore?.text ?? "", view.state.doc.resolve(to).nodeAfter?.text ?? ""];
+    const space = (beside: boolean) => wrote && beside ? " " : "";
+    view.dispatch(view.state.tr.insertText(space(/\S$/.test(before)) + embeds.join(" ") + space(/^\S/.test(after)), from, to));
     view.focus();
   }
 
@@ -5327,10 +5344,12 @@ class NoteController {
         const path = this.base?.path;
         void pickFiles(item.id === "photo").then((files) => {
           if (view.isDestroyed || this.base?.path !== path || !this.env.canWrite || !view.state.doc.eq(doc)) return;
-          if (files.length) void this.importFiles(view, files, menu.from, menu.to);
+          if (files.length && !files.some(copying)) void this.importFiles(view, files, menu.from, menu.to);
           else {
             view.dispatch(view.state.tr.delete(menu.from, menu.to));
             view.focus();
+            // The command does not stay in the text for as long as a long file takes.
+            if (files.length) void this.importFiles(view, files, menu.from, menu.from);
           }
         });
       }

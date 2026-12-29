@@ -468,8 +468,8 @@ export type LinkEdits = { edits: { path: string; start_byte: number; end_byte: n
 /** The captures grouped by source, newest first, as `listInbox` returns them. */
 export type InboxGroup = { source: string; notes: InboxEntry[] };
 
-/** What `importAttachment` asks for: the file's exact bytes and plain name, an optional explicit vault folder (an explorer drop target), and the note the file goes into when imported inside one. */
-export type ImportAttachmentRequest = { bytes: Uint8Array; name: string; folder?: string; notePath?: string };
+/** What `importAttachment` asks for: the file's exact bytes (a Blob is copied piece by piece, for one too long for memory) and plain name, an optional explicit vault folder (an explorer drop target), and the note the file goes into when imported inside one. */
+export type ImportAttachmentRequest = { bytes: Uint8Array | Blob; name: string; folder?: string; notePath?: string };
 
 /** A whole file's bytes, and the revision (their hash) a replacement of it must name. */
 export type AttachmentBytes = { bytes: Uint8Array<ArrayBuffer>; revision: string };

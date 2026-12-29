@@ -195,7 +195,7 @@ decision 4).
    Android included. Where the webview lacks them, the file opens in the
    default app with a message. Android WebView decodes AVIF natively.
    - Alternative: link dav1d and libheif behind a feature.
-5. **Limits:** 64 MiB for an attachment loaded into the webview (sound and video are played from the disk and have none), 2 MiB for a
+5. **Limits:** 64 MiB for an attachment loaded into the webview (sound and video are played from the disk and have none). An import is copied piece by piece: no limit in the desktop app, 1 GiB in the browser's own folder and a picked one, 2 GiB for a file shared on Android, and 64 MiB in a vault opened from a server or kept in IndexedDB. Files over 100 MiB do not sync. 2 MiB for a
    text view, 4096 px and 100 megapixels for conversion. Larger files still
    open externally.
 6. **An unknown or missing extension lists as `other`**, and opening sniffs the
