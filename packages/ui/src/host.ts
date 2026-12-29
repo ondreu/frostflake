@@ -52,7 +52,11 @@ export type Properties = { present: boolean; properties: [string, Json][] | null
 /** Keys to set (to JSON values) and keys to remove. */
 export type PropertyEdit = { set?: Record<string, Json>; remove?: string[] };
 
-export type Snapshot = { path: string; source: string; revision: string; recovery_id?: string };
+export type Snapshot = {
+  path: string; source: string; revision: string; recovery_id?: string;
+  /** After a move: the files in which a link to it could not be updated. */
+  unlinked?: string[];
+};
 
 /** Renames a note within its folder: the new file name without its extension. */
 export type RenameNoteRequest = { path: string; newTitle: string };
@@ -1036,6 +1040,8 @@ export type FolderPlan = {
   entries: FolderPlanEntry[];
   links: FolderLinkEdit[];
   problems: FolderLinkProblem[];
+  /** Links in properties that stay as they are; they do not refuse the move. */
+  unwritten?: FolderLinkProblem[];
   collisions: string[];
   revision: string;
 };

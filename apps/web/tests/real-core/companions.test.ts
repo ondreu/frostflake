@@ -14,8 +14,8 @@ const FILES = { "Plans/Map.canvas": MAP, "Plans/.Map.canvas.properties.md": PROP
 type Vault = Awaited<ReturnType<typeof realVault>>;
 
 /** The store as a browser without folder moves has it: one file at a time. */
-async function vault(files: Record<string, string> = FILES): Promise<Vault> {
-  return realVault(files);
+async function vault(files: Record<string, string> = FILES, folders = false): Promise<Vault> {
+  return realVault(files, { folders });
 }
 const userFiles = async (at: Vault) => (await at.paths()).filter((path) => !path.startsWith(".frostflake/") && !path.endsWith(".trashinfo") && !path.endsWith(".json"));
 const revision = async (at: Vault, path: string) => (await at.store.read(path)).revision;
@@ -153,4 +153,117 @@ test("files, search, quick open and the graph never name the hidden note", async
   ]);
   assert.match(said, /Map\.canvas/);
   assert.equal(said.includes(".properties.md"), false, said);
+});
+
+test("a new drawing, an imported table and a folder never take the properties another file left behind", async () => {
+  const at = await vault({
+    ".Sketch.excalidraw.properties.md": PROPS, "Files/.Parts.csv.properties.md": PROPS, "Old/.Map.canvas.properties.md": PROPS,
+  });
+  await at.host.createDrawing!("Sketch.excalidraw");
+  const { path } = await at.host.importAttachment!({ name: "Parts.csv", bytes: new TextEncoder().encode("a,b\n"), folder: "Files" } as never);
+  assert.equal(path, "Files/Parts.csv");
+  await at.host.importFolder!([["Old/Map.canvas", new TextEncoder().encode(MAP)]]);
+  const files = await userFiles(at);
+  assert.deepEqual(files.filter((file) => !file.startsWith(".trash/")), ["Files/Parts.csv", "Old/Map.canvas", "Sketch.excalidraw"]);
+  for (const file of ["Sketch.excalidraw", "Files/Parts.csv", "Old/Map.canvas"]) assert.equal(await at.text(`.trash/${file}.properties.md`), PROPS, "listed in the Trash");
+});
+
+test("a folder that is imported brings the properties of its files, also of one that gets another name", async () => {
+  const at = await vault({ "In/Map.canvas": MAP });
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  const { copied } = await at.host.importFolder!([
+    ["In/.Map.canvas.properties.md", bytes(PROPS)], ["In/Map.canvas", bytes("{}")], ["In/.Gone.csv.properties.md", bytes(PROPS)],
+  ]);
+  assert.deepEqual(copied, ["In/Map 1.canvas"]);
+  assert.deepEqual((await at.paths()).filter((path) => path.endsWith(".properties.md")), ["In/.Map 1.canvas.properties.md"]);
+});
+
+test("deleting for good, cut off anywhere, never leaves a file without its properties", async () => {
+  let stopped = true;
+  for (let stop = 0; stopped; stop += 1) {
+    assert.ok(stop < 10);
+    const at = await vault();
+    const { trashPath } = await at.host.deleteNote!({ path: "Plans/Map.canvas", expectedRevision: await revision(at, "Plans/Map.canvas") });
+    const reopen = closesAt(at, stop);
+    await at.host.deleteForever!(trashPath!).catch(() => undefined);
+    stopped = reopen();
+    const paths = await at.paths();
+    if (paths.includes(trashPath!)) assert.ok(paths.includes(".trash/Plans/.Map.canvas.properties.md"), `${stop}: ${paths}`);
+  }
+});
+
+test("a link to the file itself follows its new name, and Undo brings it back", async () => {
+  const own = (name: string) => `---\nabout: "[[${name}]]"\n---\n`;
+  const at = await vault({ "Plans/Map.canvas": MAP, "Plans/.Map.canvas.properties.md": own("Plans/Map.canvas") }, true);
+  const plan = await at.host.planFolder!({ kind: "move", path: "Plans/Map.canvas", new_path: "Else/Site.canvas" });
+  const { id } = await at.host.moveFolder!(plan);
+  assert.equal(await at.text("Else/.Site.canvas.properties.md"), own("Else/Site.canvas"));
+  await at.host.undoFolder!(id);
+  assert.equal(await at.text("Plans/.Map.canvas.properties.md"), own("Plans/Map.canvas"));
+});
+
+test("a delete names the links in properties that break, and not the file's own", async () => {
+  const at = await vault();
+  assert.deepEqual((await at.host.planDelete!("Ada.md")).map(({ path, link }) => [path, link]), [["Plans/.Map.canvas.properties.md", "[[Ada]]"]]);
+  const own = await vault({ "Map.canvas": MAP, ".Map.canvas.properties.md": '---\nabout: "[[Map.canvas]]"\n---\n' });
+  assert.deepEqual(await own.host.planDelete!("Map.canvas"), []);
+});
+
+test("a link that YAML would misread stays, and the move says so", async () => {
+  const single = (name: string) => `---\nowner: '[[${name}]]'\n---\n`;
+  const at = await vault({ "Ada.md": "# Ada\n", "People/Eva.md": "Eva\n", "Map.canvas": MAP, ".Map.canvas.properties.md": single("Ada"), "B.csv": "a\n", ".B.csv.properties.md": single("Map.canvas") }, true);
+  const moved = await at.host.moveNote!("Ada.md", await revision(at, "Ada.md"), "Ada O'Hara.md");
+  assert.deepEqual(moved.unlinked, [".Map.canvas.properties.md"]);
+  assert.equal(await at.text(".Map.canvas.properties.md"), single("Ada"), "never made unreadable");
+  // A canvas moves another way, with the same care.
+  assert.deepEqual((await at.host.moveNote!("Map.canvas", await revision(at, "Map.canvas"), "O'Map.canvas")).unlinked, [".B.csv.properties.md"]);
+  assert.equal(await at.text(".B.csv.properties.md"), single("Map.canvas"));
+  // Nothing is said when every link followed.
+  assert.equal((await at.host.moveNote!("People/Eva.md", await revision(at, "People/Eva.md"), "People/Eve.md")).unlinked, undefined);
+});
+
+for (const zip of [false, true]) for (const objects of [false, true]) test(`an exported vault imported ${zip ? "as a ZIP" : "as a folder"} ${objects ? "with objects" : "as it is"} has the same properties`, async () => {
+  const files: Record<string, string> = {
+    ...FILES, "Books/Dune.md": "---\ntype: Book\nauthor: Frank\n---\n", "Books/Emma.md": "---\ntype: Book\nauthor: Jane\n---\n",
+    "Data/Parts.csv": "a,b\n", "Data/.Parts.csv.properties.md": "---\nstatus: stock\n---\n",
+  };
+  const from = await vault(files);
+  const { writeExport } = await import("../../src/vault-export.ts");
+  const { webImportHost } = await import("../../src/import-host.ts");
+  const { loadImport } = await import("../../src/core.ts");
+  const { VaultList } = await import("../../src/vaults.ts");
+  const parts: Uint8Array[] = [];
+  await writeExport(from.store, { includeTrash: false, onProgress: () => {}, signal: new AbortController().signal } as never, async (bytes) => { parts.push(bytes.slice()); });
+  const archive = await new Blob(parts as BlobPart[]).arrayBuffer();
+  const picked = zip ? [{ name: "Old.zip", path: "Old.zip", size: archive.byteLength, arrayBuffer: async () => archive }]
+    : await Promise.all((await from.paths()).map(async (path) => {
+      const bytes = (await from.store.readBytes(path))!;
+      return { name: path.split("/").pop()!, path: `Old/${path}`, size: bytes.length, arrayBuffer: async () => new Uint8Array(bytes).buffer };
+    }));
+  const to = await vault({});
+  const kept = new Map<string, string>();
+  const list = new VaultList({ getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) } as never);
+  const host = webImportHost({ presets: async () => ({ presets: [], max: 2 }) } as never, list, () => {}, {
+    call: async (name, inputs) => (await loadImport("pkm_import.wasm")).call(name, inputs), pick: async () => ({ label: "Old", zip, files: picked }),
+    openStore: async () => ({ store: to.store }), deleteStore: async () => {}, newId: () => "a".repeat(32), initializeHearth: () => {}, opfsUnavailable: () => null,
+  } as never);
+  await (zip ? host.pickZip!() : host.pickSource!());
+  let choices: unknown;
+  if (objects) {
+    const { suggestions } = await host.suggest!("Old", "New");
+    assert.equal(JSON.stringify(suggestions).includes(".properties.md"), false, "properties are suggested for nothing");
+    choices = { types: suggestions.types.filter((type) => type.recommended).map(({ id, name, plural, icon }) => ({ name, plural, icon, from: [{ suggestion: id }] })) };
+  }
+  const { plan } = await host.preview("Old", "New", choices as never);
+  assert.ok(plan);
+  await host.run("Old", "New");
+  for (const [file, name, props] of [["Plans/Map.canvas", "Map.canvas", PROPS], ["Data/Parts.csv", "Parts.csv", files["Data/.Parts.csv.properties.md"]]]) {
+    const paths = await to.paths();
+    const now = paths.find((path) => path.split("/").pop() === name)!;
+    assert.ok(now, `${file}: ${paths}`);
+    if (!objects) assert.equal(now, file);
+    const beside = now.replace(/[^/]*$/, (leaf) => `.${leaf}.properties.md`);
+    const text = await to.text(beside);
+    assert.equal(objects ? text.replace(/\[\[[^\]]*Ada\]\]/, "[[Ada]]") : text, props);
+  }
 });

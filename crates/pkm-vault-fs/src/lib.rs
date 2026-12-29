@@ -226,6 +226,7 @@ pub const CRASH_POINTS: &[&str] = &[
     "many_replaced",
     "companion_copied",
     "delete_moved",
+    "deleted_forever",
 ];
 
 #[inline]

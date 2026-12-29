@@ -1017,6 +1017,7 @@ impl Vault {
             .rsplit_once('/')
             .ok_or(VaultError::InvalidNotePath)?;
         let directory = self.folder_directory(parent, true)?;
+        self.clear_leftover(attachment)?;
         let mut staged = crate::staging::StagedFile::new(&directory)?;
         staged.write_all(bytes)?;
         crate::durable::sync_file(staged.as_file(), "created_file")?;

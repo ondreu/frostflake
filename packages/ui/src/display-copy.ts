@@ -1,6 +1,7 @@
 // Pure display helpers shared by Bases cards and cells, the trash, and the
 // file explorer. No host calls, no React: these are the parts the tests pin.
 
+import { companionOwner } from "./companion.ts";
 import type { t } from "./i18n.ts";
 import { hasCaptureName, shownLink, titleOf } from "./note-names.ts";
 
@@ -148,6 +149,21 @@ export function folderParentChoices(folders: readonly string[]): string[] {
     if (clean && !clean.startsWith("/")) choices.add(clean);
   }
   return [...choices].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
+}
+
+/** What is said after a move or a rename: that links followed, or where one could not. */
+export function movedCopy(translate: typeof t, path: string, unlinked: readonly string[] = [], renamed = false): string {
+  const files = linkFiles(unlinked);
+  if (files.length) return `${renamed ? translate("note.renamedTo", "Renamed to {path}.", { path }) : translate("note.movedOnly", "Moved to {path}.", { path })} ${unlinkedCopy(translate, files)}`;
+  return renamed ? translate("note.renamedTo", "Renamed to {path}.", { path })
+    : translate("note.movedTo", "Moved to {path}. Links to it were updated.", { path });
+}
+/** The file a person knows for each path: a canvas, not the hidden note with its properties. */
+const linkFiles = (paths: readonly string[]) => [...new Set(paths.map((path) => companionOwner(path) ?? path))];
+export function unlinkedCopy(translate: typeof t, paths: readonly string[], several = false): string {
+  const files = linkFiles(paths).join(", ");
+  return several ? translate("explorer.groupUnlinked", "Links to them in {files} could not be updated. Change them there by hand.", { files })
+    : translate("note.unlinked", "A link to it in {files} could not be updated. Change it there by hand.", { files });
 }
 
 export function movedToTrashUndo(translate: typeof t): string {

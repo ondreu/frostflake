@@ -331,6 +331,198 @@ fn a_base_shows_the_file_with_its_properties() {
     assert!(shown(&vault).contains("\"Closed\""));
 }
 
+/// Another program, or an older version, deletes the canvas alone.
+fn with_leftover() -> Fixture {
+    let fixture = Fixture::new();
+    fs::remove_file(fixture.root.path().join(FILE)).unwrap();
+    fixture
+}
+
+#[test]
+fn a_new_file_never_takes_the_properties_another_left_behind() {
+    let aside = [".trash/Plans/Map.canvas.properties.md"];
+    let fixture = with_leftover();
+    let vault = fixture.vault();
+    vault
+        .create_canvas(FILE, Vec::new(), Vec::new(), None)
+        .unwrap();
+    assert_eq!(fixture.holders(), aside, "a new canvas");
+    assert_eq!(vault.list_trash().unwrap().len(), 1, "the Trash lists them");
+    // Its own properties are untouched when the name is taken.
+    vault.create_companion(FILE, "---\nown: 1\n---\n").unwrap();
+    assert!(
+        vault
+            .create_canvas(FILE, Vec::new(), Vec::new(), None)
+            .is_err()
+    );
+    assert_eq!(fixture.text(COMPANION).unwrap(), "---\nown: 1\n---\n");
+
+    let fixture = with_leftover();
+    fs::rename(
+        fixture.root.path().join(COMPANION),
+        fixture
+            .root
+            .path()
+            .join("Plans/.Map.excalidraw.properties.md"),
+    )
+    .unwrap();
+    go(
+        &fixture.vault(),
+        &request(
+            "new",
+            "Plans/Map.excalidraw",
+            BatchOperation::Create {
+                source: "{}".into(),
+                create_folders: false,
+            },
+        ),
+    );
+    assert_eq!(
+        fixture.holders(),
+        [".trash/Plans/Map.excalidraw.properties.md"],
+        "a new drawing"
+    );
+
+    let fixture = with_leftover();
+    fs::create_dir(fixture.root.path().join("Attachments")).unwrap();
+    fs::rename(
+        fixture.root.path().join(COMPANION),
+        fixture
+            .root
+            .path()
+            .join("Attachments/.Parts.csv.properties.md"),
+    )
+    .unwrap();
+    let made = fixture
+        .vault()
+        .import_attachment(b"a,b\n", "Parts.csv", Some("Attachments"), None)
+        .unwrap();
+    assert_eq!(made.path, "Attachments/Parts.csv");
+    assert_eq!(
+        fixture.holders(),
+        [".trash/Attachments/Parts.csv.properties.md"],
+        "an imported table"
+    );
+}
+
+#[test]
+fn a_folder_that_is_imported_brings_the_properties_of_its_files() {
+    let fixture = Fixture::new();
+    let own = b"---\nown: 1\n---\n".to_vec();
+    let report = fixture
+        .vault()
+        .import_folder(
+            &[
+                (COMPANION.into(), own.clone()),
+                (FILE.into(), b"{}".to_vec()),
+                ("Plans/.Gone.csv.properties.md".into(), own),
+            ],
+            1024,
+        )
+        .unwrap();
+    assert_eq!(report.copied, ["Plans/Map 1.canvas"]);
+    assert_eq!(report.skipped.len(), 1, "only the one without its file");
+    assert_eq!(
+        fixture.text("Plans/.Map 1.canvas.properties.md").unwrap(),
+        "---\nown: 1\n---\n"
+    );
+    assert_eq!(fixture.holders(), [COMPANION], "the one here is untouched");
+}
+
+#[test]
+fn properties_that_sync_brings_before_their_file_stay() {
+    let fixture = with_leftover();
+    fixture
+        .vault()
+        .sync_write(FILE, CANVAS.as_bytes(), None)
+        .unwrap();
+    assert_eq!(fixture.text(FILE).as_deref(), Some(CANVAS));
+    assert_eq!(fixture.holders(), [COMPANION]);
+}
+
+#[test]
+fn a_link_to_the_file_itself_follows_its_new_name() {
+    let fixture = Fixture::new();
+    let own = |name: &str| format!("---\nabout: \"[[{name}]]\"\nwho: \"[[Jana]]\"\n---\n");
+    fixture.write(COMPANION, &own("Plans/Map.canvas"));
+    let vault = fixture.vault();
+    go(
+        &vault,
+        &move_request(&vault, "a", FILE, "Archive/Site.canvas"),
+    );
+    assert_eq!(
+        fixture.text("Archive/.Site.canvas.properties.md").unwrap(),
+        own("Archive/Site.canvas")
+    );
+    go(
+        &vault,
+        &move_request(&vault, "b", "Archive/Site.canvas", FILE),
+    );
+    assert_eq!(fixture.text(COMPANION).unwrap(), own("Plans/Map.canvas"));
+}
+
+#[test]
+fn a_delete_names_the_links_in_properties_that_break() {
+    let fixture = Fixture::new();
+    let vault = fixture.vault();
+    let preview = vault
+        .preview_batch(&delete_request(&vault, "p", "Jana.md"))
+        .unwrap();
+    let applied = vault
+        .apply_batch(delete_request(&vault, "a", "Jana.md"))
+        .unwrap();
+    for (what, result) in [
+        ("preview", serde_json::to_value(&preview).unwrap()),
+        ("applied", serde_json::to_value(&applied).unwrap()),
+    ] {
+        let broken = &result["items"][0]["broken_links"];
+        assert_eq!(broken.as_array().map(Vec::len), Some(1), "{what}: {result}");
+        assert_eq!(broken[0]["path"], COMPANION);
+        assert_eq!(broken[0]["link"], "[[Jana]]");
+    }
+    // A link to the file in its own properties goes with it.
+    fixture.write("Home.md", "home\n");
+    fixture.write(COMPANION, "---\nabout: \"[[Plans/Map.canvas]]\"\n---\n");
+    let gone = vault
+        .preview_batch(&delete_request(&vault, "own", FILE))
+        .unwrap();
+    let gone = serde_json::to_value(&gone).unwrap();
+    assert!(gone["items"][0].get("broken_links").is_none(), "{gone}");
+}
+
+#[test]
+fn a_link_that_yaml_would_misread_stays_and_is_named() {
+    let fixture = Fixture::new();
+    // An apostrophe ends this value early.
+    let single = "---\nwho: '[[Jana]]'\n---\n";
+    fixture.write(COMPANION, single);
+    let vault = fixture.vault();
+    let result = vault
+        .apply_batch(move_request(&vault, "a", "Jana.md", "Jana O'Hara.md"))
+        .unwrap();
+    assert!(applied(&result));
+    let result = serde_json::to_value(&result).unwrap();
+    assert_eq!(
+        result["items"][0]["link_conflicts"],
+        serde_json::json!([COMPANION])
+    );
+    assert_eq!(fixture.text(COMPANION).unwrap(), single);
+
+    // The same when a folder moves.
+    fs::create_dir(fixture.root.path().join("People")).unwrap();
+    fixture.write("People/Ada.md", "Ada\n");
+    fixture.write(COMPANION, "---\nwho: '[[People/Ada]]'\n---\n");
+    let plan = vault
+        .plan_folder(FolderAction::Move {
+            path: "People".into(),
+            new_path: "O'Hara".into(),
+        })
+        .unwrap();
+    assert_eq!(plan.unwritten.len(), 1);
+    assert_eq!(plan.unwritten[0].path, COMPANION);
+    vault.apply_folder(&plan).unwrap();
+}
+
 /// Runs in a process of its own, which a crash point ends.
 #[test]
 fn child() {
@@ -345,6 +537,7 @@ fn child() {
             &move_request(&vault, "m", FILE, "Archive/Map.canvas"),
         ),
         "delete" => go(&vault, &delete_request(&vault, "d", FILE)),
+        "forever" => vault.delete_forever(&format!(".trash/{FILE}")).unwrap(),
         "many" => drop(vault.trash_many(&[FILE.into()])),
         "restore" => drop(vault.restore_from_trash(&format!(".trash/{FILE}"))),
         other => panic!("{other}"),
@@ -374,16 +567,7 @@ fn a_crash_between_the_two_files_leaves_the_properties_beside_the_file() {
             "delete" => Some(delete_request(&vault, "d", FILE)),
             _ => None,
         };
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "child", "--nocapture"])
-            .env("PKM_TEST_COMPANION_ROOT", fixture.root.path())
-            .env("PKM_TEST_COMPANION_STATE", fixture.state.path())
-            .env("PKM_TEST_COMPANION_WHAT", what)
-            .env("PKM_TEST_CRASH_AT", point)
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&output.stderr);
-        assert!(said.contains("aborting at crash point"), "{what}: {said}");
+        crash(&fixture, what, point);
 
         let places = [
             FILE.to_owned(),
@@ -419,4 +603,51 @@ fn a_crash_between_the_two_files_leaves_the_properties_beside_the_file() {
             assert_eq!(fixture.holders().len(), 1, "{what} at {point}");
         }
     }
+}
+
+/// Runs `child` until it dies at `point`.
+#[cfg(debug_assertions)]
+fn crash(fixture: &Fixture, what: &str, point: &str) {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "child", "--nocapture"])
+        .env("PKM_TEST_COMPANION_ROOT", fixture.root.path())
+        .env("PKM_TEST_COMPANION_STATE", fixture.state.path())
+        .env("PKM_TEST_COMPANION_WHAT", what)
+        .env("PKM_TEST_CRASH_AT", point)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("aborting at crash point"), "{what}: {said}");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_crash_while_deleting_for_good_never_leaves_a_file_without_its_properties() {
+    let fixture = Fixture::new();
+    let vault = fixture.vault();
+    go(&vault, &delete_request(&vault, "a", FILE));
+    crash(&fixture, "forever", "deleted_forever");
+    assert_eq!(fixture.text(&format!(".trash/{FILE}")), None);
+    assert!(fixture.vault().list_trash().unwrap().is_empty());
+    // What is left has no file, and a new file does not get it.
+    let vault = fixture.vault();
+    vault
+        .create_canvas(FILE, Vec::new(), Vec::new(), None)
+        .unwrap();
+    assert_eq!(fixture.text(COMPANION), None);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_move_cut_short_still_leads_the_files_own_link_to_it() {
+    let fixture = Fixture::new();
+    fixture.write(COMPANION, "---\nabout: \"[[Plans/Map.canvas]]\"\n---\n");
+    let vault = fixture.vault();
+    let again = move_request(&vault, "m", FILE, "Archive/Map.canvas");
+    crash(&fixture, "move", "move_renamed");
+    go(&fixture.vault(), &again);
+    assert_eq!(
+        fixture.text("Archive/.Map.canvas.properties.md").unwrap(),
+        "---\nabout: \"[[Archive/Map.canvas]]\"\n---\n"
+    );
 }

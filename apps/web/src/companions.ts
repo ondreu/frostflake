@@ -53,7 +53,20 @@ export async function withCompanion<T>(store: Files, from: string, to: string, m
   return done;
 }
 
-/** Deletes the properties of a trashed file for good, before the file itself. */
+/**
+ * Before the user makes a new file at `path`: properties an earlier file left
+ * there are not its own, so they go to the Trash. Never for a file that sync
+ * writes, whose properties may arrive first.
+ */
+export async function clearLeftover(store: Files, path: string): Promise<void> {
+  const companion = companionPath(path);
+  const left = companion && await store.readBytes(companion);
+  // A file that is there keeps its properties; making it is refused.
+  if (!companion || !left || await store.readBytes(path)) return;
+  await store.renameIf(companion, asidePath(companion, await store.list()), await sha256(left));
+}
+
+/** Deletes the properties of a trashed file for good, once the file is gone: a closed tab never leaves a file that comes back without them. */
 export async function removeCompanion(store: Files, path: string): Promise<void> {
   const companion = companionPath(path);
   const bytes = companion && await store.readBytes(companion);

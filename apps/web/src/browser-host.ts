@@ -1,5 +1,5 @@
 import { companionOwner, companionPath } from "../../../packages/ui/src/companion.ts";
-import { removeCompanion, withCompanion } from "./companions.ts";
+import { clearLeftover, removeCompanion, withCompanion } from "./companions.ts";
 import type { BulkChange, BulkPlan, ByteSplice, NotebookKind, ObjectOperationReceipt, SchemaChange, SchemaChangePlan, TypeChangeMode, TypeChangePlan } from "../../../packages/ui/src/host.ts";
 import { sameValue, type FolderChange, type FolderSession } from "./folder-storage.ts";
 import { sha256 } from "./storage.ts";
@@ -876,6 +876,10 @@ async function writeBase(store: NoteStore, core: Core, path: string, source: str
   return { status: "created", path, revision: core.revision(bytes) };
 }
 
+/** The file where it is now, with the files whose links to it could not follow. */
+const movedSnapshot = (moved: Snapshot, unwritten: { path: string }[] = []): Snapshot =>
+  unwritten.length ? { ...moved, unlinked: unwritten.map(({ path }) => path) } : moved;
+
 /** Largest attachment the browser loads into a blob URL, as the desktop does. */
 const MAX_ATTACHMENT_BYTES = 64 * 1024 * 1024;
 /** Largest text file shown read-only, as the desktop does. */
@@ -1438,7 +1442,7 @@ export function browserHost(
         }
         await folders.moveFolder(plan);
         const done = await store.read(newPath);
-        return snapshot(newPath, done.bytes, done.revision);
+        return movedSnapshot(snapshot(newPath, done.bytes, done.revision), plan.unwritten);
       }
       const { notes, files } = await vaultForMove();
       // A store without folder writes renames the file alone.
@@ -1522,7 +1526,7 @@ export function browserHost(
       }
       onWrite();
       const done = await store.read(newPath);
-      return snapshot(newPath, done.bytes, done.revision);
+      return movedSnapshot(snapshot(newPath, done.bytes, done.revision), plan.unwritten);
     },
     async renameNote(request: RenameNoteRequest) {
       const slash = request.path.lastIndexOf("/");
@@ -1633,8 +1637,8 @@ export function browserHost(
       const bytes = await store.readBytes(trashPath);
       if (!bytes) throw failed("not_found", "That trashed file is gone.");
       try {
-        await removeCompanion(store, trashPath);
         await store.removeIf(trashPath, await sha256(bytes));
+        await removeCompanion(store, trashPath);
       } catch (error) {
         throw failed("delete_failed", `The note could not be deleted forever: ${describe(error)}`);
       }
@@ -2166,6 +2170,7 @@ export function browserHost(
       }
       const bytes = new TextEncoder().encode(text);
       try {
+        await clearLeftover(store, path);
         await store.writeIf(path, bytes, null);
       } catch (error) {
         throw failed("storage_failed", `The browser could not save the drawing. ${describe(error)}`);
@@ -3314,6 +3319,7 @@ export function browserHost(
           continue;
         }
         try {
+          await clearLeftover(store, plan.path);
           if (objects && explicitFolder === "Attachments") {
             if (!store.withFolders) throw failed("object_unavailable", "This store cannot create a journaled File object.");
             const [wrapper, undated] = await core.notebook<[string, string]>({ op: "wrapper", path: plan.path });
@@ -3413,7 +3419,13 @@ export function browserHost(
       onWrite();
       return sha256(bytes);
     },
-    async importFolder(files) {
+    async importFolder(chosen) {
+      // The properties of a canvas, drawing or table are written after their
+      // file, beside wherever it went; without it they are a hidden file.
+      const given = new Set(chosen.map(([path]) => path));
+      const goesAlong = (path: string) => given.has(companionOwner(path) ?? "");
+      const files = chosen.filter(([path]) => !goesAlong(path));
+      const written = new Map<string, string>();
       const taken = await store.list();
       const plan = await core.planFolderImport(taken, files.map(([path]) => path));
       const skipped = [...plan.skipped];
@@ -3433,6 +3445,7 @@ export function browserHost(
           continue;
         }
         try {
+          await clearLeftover(store, target);
           await store.writeIf(target, bytes, null);
         } catch {
           // Taken between the listing and the write: retry once under the
@@ -3444,14 +3457,22 @@ export function browserHost(
             .map((path) => path.slice(face.length));
           const retry = `${face}${uniqueImportName(target.slice(face.length), nowTaken)}`;
           try {
+            await clearLeftover(store, retry);
             await store.writeIf(retry, bytes, null);
             copied.push(retry);
+            written.set(source, retry);
           } catch {
             skipped.push([source, "storage_failed"]);
           }
           continue;
         }
         copied.push(target);
+        written.set(source, target);
+      }
+      for (const [source, bytes] of chosen.filter(([path]) => goesAlong(path))) {
+        const target = companionPath(written.get(companionOwner(source)!) ?? "");
+        if (!target) { skipped.push([source, "hidden"]); continue; }
+        try { await store.writeIf(target, bytes, null); } catch { skipped.push([source, "storage_failed"]); }
       }
       onWrite();
       return { copied, skipped };

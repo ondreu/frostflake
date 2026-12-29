@@ -145,6 +145,48 @@ try {
     assert.equal(await r.source("Plans/.Map.canvas.properties.md"), "---\nstatus: open\n---\n");
     assert.deepEqual(r.errors, []);
 
+    // A canvas takes no properties that another one left behind here.
+    const left = await page.evaluate(async () => {
+      const { host, store } = window.pkmSpike, put = (path, text) => store.put(path, new TextEncoder().encode(text));
+      // The notebook decides the folder, so ask it with a first drawing.
+      const folder = (await host.createDrawing("First.excalidraw")).path.replace(/[^/]*$/, "");
+      await put(`${folder}.Old.excalidraw.properties.md`, "---\nstatus: left\n---\n");
+      await host.createDrawing(`${folder}Old.excalidraw`);
+      await put("Plans/.Data.csv.properties.md", "---\nwho: '[[Grace]]'\n---\n");
+      return (await store.list()).filter((path) => path.endsWith("Old.excalidraw.properties.md"));
+    });
+    assert.ok(left.length === 1 && left[0].startsWith(".trash/") && !left[0].includes("/.Old"), `set aside in the Trash: ${left}`);
+
+    // A name that YAML would misread: the link stays, and the rename says where.
+    await open("Grace");
+    if (phone) await page.evaluate(() => document.activeElement?.blur());
+    await page.getByLabel(phone ? "More" : "View options", { exact: true }).filter({ visible: true }).last().click();
+    await page.getByRole("button", { name: "Rename or move…" }).or(page.getByRole("menuitem", { name: "Rename or move…" })).filter({ visible: true }).first().click();
+    const dialog = page.getByRole("dialog", { name: "Rename or move" });
+    await dialog.getByLabel("Title").fill("Grace O'Neil");
+    await dialog.getByRole("button", { name: "Move note" }).click();
+    const told = page.getByRole("alert").filter({ hasText: "A link to it in Plans/Data.csv could not be updated." });
+    await told.waitFor();
+    assert.ok(await told.locator("span").first().evaluate((node) => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth), "all of it can be read");
+    assert.equal(await r.source("Plans/.Data.csv.properties.md"), "---\nwho: '[[Grace]]'\n---\n");
+    await page.waitForTimeout(300);
+    await shot("unlinked");
+    await told.getByRole("button", { name: "Dismiss" }).click();
+
+    // A task added while its daily note is open is in the note at once.
+    const today = await page.evaluate(async () => {
+      const now = new Date(), day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      return (await window.pkmSpike.host.dailyNote(day)).path;
+    });
+    await page.waitForTimeout(500);
+    await open(today.split("/").pop().replace(/\.md$/, ""));
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("frostflake:new-task", { detail: {} })));
+    const field = phone ? page.getByLabel("Add a task", { exact: true }).last() : page.locator("dialog[open]").getByLabel("Task name");
+    await field.fill("Water the plants");
+    await field.press("Enter");
+    await page.locator(".preview .ProseMirror").getByText("Water the plants").waitFor();
+    await shot("task");
+
     // One height for every property, whatever it holds.
     for (const [kind, files] of [["objects", { ...NOTES, "Trip.md": `---\ntype: Meeting\n${ALL}` }], ["plain", { "Trip.md": `---\n${ALL}`, "Ada.md": "# Ada\n", "Grace.md": "# Grace\n" }]]) {
       const other = await Rig.open(browser, server.url, files, { phone, theme });

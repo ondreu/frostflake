@@ -146,7 +146,7 @@ export const tauriHost: NoteHost = {
       batch_id: requestId(),
       items: [item(path, { kind: "move", expected_revision: revision, new_path: newPath, link_updates })],
     });
-    type Outcome = { status: string; reason?: string; link_updates?: LinkUpdate[] };
+    type Outcome = { status: string; reason?: string; link_updates?: LinkUpdate[]; link_conflicts?: string[] };
     const refused = (reason: string | undefined) => ({
       kind: "failed" as const, code: reason ?? "move_refused",
       message: `The note could not be moved.${reason ? ` (${reason})` : ""}`,
@@ -157,7 +157,9 @@ export const tauriHost: NoteHost = {
     const result = await invoke<{ items: Outcome[] }>("apply_batch", { request: request(plan.link_updates ?? []) });
     const outcome = result.items[0];
     if (!outcome || outcome.status !== "applied") throw refused(outcome?.reason);
-    return invoke<Snapshot>("read_note", { path: newPath });
+    const moved = await invoke<Snapshot>("read_note", { path: newPath });
+    const unlinked = (outcome.link_conflicts ?? []).filter((path) => !path.startsWith(".frostflake/"));
+    return unlinked.length ? { ...moved, unlinked } : moved;
   },
   async renameNote(request: RenameNoteRequest) {
     // A same-folder move: the folder is the note's, the name is the new

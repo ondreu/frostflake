@@ -170,7 +170,6 @@ impl Vault {
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
         let (directory, name) = self.open_parent(trash_path, false)?;
         let bytes = read_in(&directory, &name)?;
-        self.delete_companion(trash_path)?;
         self.audited(
             crate::audit::PlannedWrite {
                 kind: "delete_forever",
@@ -191,6 +190,8 @@ impl Vault {
             },
             |_| None,
         )?;
+        crate::crash_point("deleted_forever");
+        self.delete_companion(trash_path)?;
         self.remove_trash_meta(trash_path);
         Ok(())
     }

@@ -98,6 +98,8 @@ export type ExplorerUndo = {
   to?: string;
   revision?: string;
   trashPath?: string;
+  /** Files in which a link to what moved could not be updated. */
+  unlinked?: string[];
   /** Folder writes are reversed by receipt, never by guessing a path. */
   receiptId?: string;
   /** The receipt is for one file, such as a picture, not for a folder. */

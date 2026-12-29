@@ -9,7 +9,11 @@ use std::path::Path;
 
 use pkm_core::canvas;
 
-use crate::{Vault, VaultError, search::visit_files_and_companions};
+use crate::{
+    Vault, VaultError,
+    access::Access,
+    search::{visit_files, visit_files_and_companions},
+};
 
 pub use pkm_retrieval::link_update::{
     BrokenLink, LinkEdit, LinkPlan, LinkProblem, MOVABLE_EXTENSIONS, plan_attachment_updates,
@@ -114,6 +118,47 @@ impl CardResolver {
 }
 
 impl Vault {
+    /// The links in the properties of the file now at `to` that lead to it,
+    /// planned against the vault as it was with the file at `from`.
+    pub(crate) fn plan_own_properties(
+        &self,
+        from: &str,
+        to: &str,
+        properties: &pkm_core::Note,
+    ) -> Result<LinkPlan, VaultError> {
+        let mut notes: Vec<String> = Vec::new();
+        let mut files = Vec::new();
+        visit_files(
+            &self.root,
+            "",
+            &Access::default(),
+            false,
+            &mut |_, name, path| {
+                let extension = Path::new(name)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .map(str::to_ascii_lowercase);
+                let path = if path == to { from } else { path }.to_owned();
+                match extension.as_deref() {
+                    Some("md") => notes.push(path),
+                    Some(kind) if MOVABLE_EXTENSIONS.contains(&kind) => files.push(path),
+                    _ => {}
+                }
+                Ok(())
+            },
+        )?;
+        let own = pkm_core::companion::companion_path(from).ok_or(VaultError::InvalidNotePath)?;
+        let links = pkm_retrieval::metadata::links_to(properties.source(), MOVABLE_EXTENSIONS);
+        let mut texts: Vec<(&str, &str, &[pkm_retrieval::metadata::Link])> = notes
+            .iter()
+            .map(|path| (path.as_str(), "", [].as_slice()))
+            .collect();
+        texts.push((&own, properties.source(), &links));
+        Ok(pkm_retrieval::link_update::plan_link_updates_borrowed(
+            &texts, &files, from, to,
+        ))
+    }
+
     /// Plans the link edits a move of `from` (a note, sheet, canvas, or
     /// base) to `to` needs, without writing: links in notes, and file cards
     /// on canvases. Every note and canvas in the vault is read, because one
@@ -156,42 +201,48 @@ impl Vault {
         let mut paths = Vec::new();
         let mut visited: Vec<String> = Vec::new();
         let own = pkm_core::companion::companion_path(from);
-        visit_files_and_companions(&self.root, &mut |directory, name, path| {
-            // Properties may link to what moves; no link leads to them.
-            if !name.starts_with('.') {
-                paths.push(path.to_owned());
-            } else if own.as_deref() == Some(path) {
-                return Ok(());
-            }
-            let extension = Path::new(name)
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .map(str::to_ascii_lowercase);
-            match extension.as_deref() {
-                Some("md") => {
-                    if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
-                        notes.push((
-                            path.to_owned(),
-                            parsed.source().clone(),
-                            parsed.movable_links.clone(),
-                        ));
-                        visited.push(path.to_owned());
+        visit_files_and_companions(
+            &self.root,
+            &Access::default(),
+            &mut |directory, name, path| {
+                // Properties may link to what moves; no link leads to them.
+                if !name.starts_with('.') {
+                    paths.push(path.to_owned());
+                } else if own.as_deref() == Some(path) {
+                    // Its own properties follow once they are beside it again:
+                    // see `follow_own_properties`.
+                    return Ok(());
+                }
+                let extension = Path::new(name)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .map(str::to_ascii_lowercase);
+                match extension.as_deref() {
+                    Some("md") => {
+                        if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
+                            notes.push((
+                                path.to_owned(),
+                                parsed.source().clone(),
+                                parsed.movable_links.clone(),
+                            ));
+                            visited.push(path.to_owned());
+                        }
                     }
-                }
-                Some("canvas") => {
-                    files.push(path.to_owned());
-                    if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
-                        canvases.push((path.to_owned(), parsed.source().clone()));
-                        visited.push(path.to_owned());
+                    Some("canvas") => {
+                        files.push(path.to_owned());
+                        if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
+                            canvases.push((path.to_owned(), parsed.source().clone()));
+                            visited.push(path.to_owned());
+                        }
                     }
+                    Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
+                        files.push(path.to_owned());
+                    }
+                    _ => {}
                 }
-                Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
-                    files.push(path.to_owned());
-                }
-                _ => {}
-            }
-            Ok(())
-        })?;
+                Ok(())
+            },
+        )?;
         self.evict_note_cache(&visited)?;
         if from != to {
             notes.retain(|(path, _, _)| path != to);
@@ -264,7 +315,7 @@ impl Vault {
             .sort_by(|a, b| (&a.path, a.start_byte).cmp(&(&b.path, b.start_byte)));
         plan.problems
             .sort_by(|a, b| (&a.path, a.start_byte).cmp(&(&b.path, b.start_byte)));
-        for problem in &mut plan.problems {
+        for problem in plan.problems.iter_mut().chain(&mut plan.unwritten) {
             if !self.access.can_read(&problem.path) {
                 problem.path = String::new();
                 problem.start_byte = 0;

@@ -3932,6 +3932,7 @@ dependencies = [
  "pkm-retrieval",
  "pkm-syntax",
  "pkm-template",
+ "pkm-vault-fs",
  "schemars",
  "serde",
  "serde_json",

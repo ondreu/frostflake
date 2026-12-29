@@ -105,10 +105,10 @@ import { QuickAdd, TaskSettingsSection, TasksView, useTaskStoreValue, useTasks }
 import { TaskStoreContext, TaskToast } from "./task-parts";
 import { tagsOf } from "./note-tags.ts";
 import { TASKS_CHANGED_EVENT, TaskDialog, openTaskDialog } from "./task-dialog.tsx";
-import { taskNotice } from "./task-actions.ts";
+import { movedStatus, taskNotice } from "./task-actions.ts";
 import { widgetTask, type WidgetNews, type WidgetOpening } from "./tasks-widget.ts";
 import { TrashView } from "./trash-view";
-import { movedToTrashUndo, missingNoteCopy } from "./display-copy";
+import { movedCopy, movedToTrashUndo, missingNoteCopy } from "./display-copy";
 import { showBodyStatus } from "./editor-status.ts";
 import { badgeText, openCount } from "./tasks-model";
 import { importFiles, pickFiles } from "./file-upload.ts";
@@ -526,7 +526,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     void tasks.reload();
   }
   useEffect(() => {
-    const changed = () => { refreshFiles(); void tasks.reload(); };
+    // The note a task went into may be open: it shows it at once.
+    const changed = (event: Event) => {
+      const path = (event as CustomEvent<{ path?: string } | null>).detail?.path;
+      if (path) taskFileChanged(path); else refreshFiles();
+      void tasks.reload();
+    };
     window.addEventListener(TASKS_CHANGED_EVENT, changed);
     return () => window.removeEventListener(TASKS_CHANGED_EVENT, changed);
     // The event is the contract; the handler is intentionally re-bound only when its dependencies change.
@@ -1092,7 +1097,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setAttachment((current) => current?.path === path ? { ...current, path: moved.path } : current);
       setRecent((paths) => movedRecent(paths, path, moved.path));
       refreshFiles();
-      setStatus(t("note.renamedTo", "Renamed to {path}.", { path: moved.path }));
+      setStatus(movedStatus(movedCopy(t, moved.path, moved.unlinked, true), moved.unlinked));
     } catch (reason) {
       const code = (reason as { code?: string } | null)?.code ?? "";
       if (/exists|taken|collision/i.test(code) || /already exists|name is taken/i.test(errorMessage(reason))) {
@@ -2130,7 +2135,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               setAttachment((current) => current?.path === from ? { ...current, path: moved.path } : current);
               setRecent((paths) => movedRecent(paths, from, moved.path));
               refreshFiles();
-              setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
+              const unlinked = "unlinked" in moved ? moved.unlinked : undefined;
+              setStatus(movedStatus(movedCopy(t, moved.path, unlinked), unlinked));
             }}
             onImported={(message) => { refreshFiles(); setStatus(message); }}
             onInlineProblem={() => setStatus("")}
@@ -2467,7 +2473,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 setNote(moved);
                 setRecent((paths) => movedRecent(paths, from, moved.path));
                 refreshFiles();
-                setStatus(t("note.movedTo", "Moved to {path}. Links to it were updated.", { path: moved.path }));
+                const unlinked = "unlinked" in moved ? moved.unlinked : undefined;
+                setStatus(movedStatus(movedCopy(t, moved.path, unlinked), unlinked));
               }} />
           )}
           {organising?.what === "delete" && note?.path === organising.path && canWrite && host.deleteNote && (

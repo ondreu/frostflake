@@ -294,12 +294,15 @@ impl Reference<'_> {
             }
         }
         let mut summaries = Vec::new();
+        // A note that stands in several groups counts once.
+        let mut counted = std::collections::HashSet::new();
+        let once: Vec<&RowRef> = shown
+            .iter()
+            .flat_map(|(_, rows)| rows)
+            .filter_map(|(_, row)| counted.insert(&row.path).then_some(*row))
+            .collect();
         for (column, name) in &view.summaries {
-            let values: Vec<Value> = shown
-                .iter()
-                .flat_map(|(_, rows)| rows)
-                .map(|(_, row)| value_of(column, row))
-                .collect();
+            let values: Vec<Value> = once.iter().map(|row| value_of(column, row)).collect();
             let value = match (self.summaries.get(name), rows.first()) {
                 (Some(source), Some(row)) => {
                     let scope = Scope {

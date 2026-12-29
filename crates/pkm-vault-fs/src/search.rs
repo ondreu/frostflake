@@ -1004,10 +1004,10 @@ pub(crate) fn visit_files(
 /// drawings and tables: for what follows links, never for what lists files.
 pub(crate) fn visit_files_and_companions(
     directory: &Dir,
+    access: &crate::access::Access,
     visit: &mut impl FnMut(&Dir, &str, &str) -> Result<(), VaultError>,
 ) -> Result<(), VaultError> {
-    let access = crate::access::Access::default();
-    visit_shown(directory, "", &access, false, true, visit)
+    visit_shown(directory, "", access, false, true, visit)
 }
 
 fn visit_shown(

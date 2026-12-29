@@ -59,6 +59,7 @@ async function prepare(core: Core, session: FolderSession, action: FolderAction)
   let collisions: string[] = [];
   let links: FolderPlan["links"] = [];
   let problems: FolderPlan["problems"] = [];
+  let unwritten: FolderPlan["unwritten"];
   // The properties kept beside a single file go where it goes.
   const kept = source.directory ? null : companionPath(from);
   const properties = kept ? await session.readBytes(kept) : null;
@@ -80,11 +81,11 @@ async function prepare(core: Core, session: FolderSession, action: FolderAction)
       const notes: { path: string; source: string }[] = [];
       const canvases: typeof notes = [];
       // Properties may link to what moves; no link leads to them.
-      const companions = nodes.filter((entry) => !entry.directory && entry.path !== kept && companionOwner(entry.path) !== null && visible(plain(entry.path)));
+      const companions = nodes.filter((entry) => !entry.directory && companionOwner(entry.path) !== null && visible(plain(entry.path)));
       for (const path of [...paths, ...companions.map((entry) => entry.path)].filter((path) => /\.(md|canvas)$/i.test(path))) {
         const value = bytes.get(path) ?? await session.readBytes(path);
         if (!value) throw stale();
-        observed.push([path, await sha256(value)]);
+        if (path !== kept) observed.push([path, await sha256(value)]);
         try {
           (/\.md$/i.test(path) ? notes : canvases).push({ path, source: decoder.decode(value) });
           bytes.set(path, value);
@@ -93,6 +94,7 @@ async function prepare(core: Core, session: FolderSession, action: FolderAction)
       const result = core.planFolderLinks(notes, paths, from, to, canvases);
       links = result.edits;
       problems = result.problems;
+      unwritten = result.unwritten;
     }
   } else {
     if (indexed.get(".trash")?.directory === false) throw new Error("The Trash path is occupied.");
@@ -108,7 +110,7 @@ async function prepare(core: Core, session: FolderSession, action: FolderAction)
     if (!core.validFolderPath(name)) throw new Error("The Trash destination name is too long.");
     to = `.trash/${name}`;
   }
-  const plan = { action, from, to, entries, links, problems, collisions };
+  const plan = { action, from, to, entries, links, problems, ...(unwritten ? { unwritten } : {}), collisions };
   const revision = await sha256(encoder.encode(JSON.stringify([plan, observed, paths])));
   return { plan: { ...plan, revision }, nodes, bytes, properties };
 }
@@ -173,7 +175,8 @@ async function apply(
       changes.set(aside, { path: aside, before: null, after: there });
     }
     if (spelled && spelled !== next && there) changes.set(spelled, { path: spelled, before: there, after: null });
-    if (there || properties) changes.set(next, { path: next, before: spelled === next ? there : null, after: properties });
+    if (there || properties) changes.set(next, { path: next, before: spelled === next ? there : null, after: properties && rewrite(next, properties) });
+    byPath.delete(next);
     if (properties) changes.set(old, { path: old, before: properties, after: null });
   }
   for (const path of byPath.keys()) {

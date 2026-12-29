@@ -748,11 +748,28 @@ pub(crate) fn convert(
     let report_path = names.place("Notes", "Import report", ".md", "");
     let changes_path = names.place("Tables", "Import changes", ".csv", "");
 
-    let moved: HashMap<&str, &str> = fates
+    let mut moved: HashMap<&str, &str> = fates
         .iter()
         .map(|fate| (fate.entry.path.as_str(), fate.destination.as_str()))
         .collect();
-    let texts: Vec<(&str, &str)> = notes.iter().map(|note| (note.source, note.text)).collect();
+    // Properties go where their file goes. They are no notes, so no type,
+    // property rename or suggestion takes them in.
+    let companions =
+        plan::place_companions(snapshot, &|path| moved.get(path).map(|to| (*to).to_owned()));
+    moved.extend(
+        companions
+            .iter()
+            .map(|(entry, to)| (entry.path.as_str(), to.as_str())),
+    );
+    let texts: Vec<(&str, &str)> = notes
+        .iter()
+        .map(|note| (note.source, note.text))
+        .chain(
+            companions
+                .iter()
+                .filter_map(|(entry, _)| Some((entry.path.as_str(), entry.text()?))),
+        )
+        .collect();
     let canvases: Vec<(&str, &str)> = fates
         .iter()
         .filter(|fate| is_canvas(&fate.entry.path))
@@ -907,6 +924,9 @@ pub(crate) fn convert(
             bytes,
             copy: !fate.entry.loaded(),
         });
+    }
+    for (entry, destination) in &companions {
+        prepared.push(plan::prepare_companion(entry, destination.clone(), &edits));
     }
     for (path, text) in wrappers {
         prepared.push(made(path, text.into_bytes()));

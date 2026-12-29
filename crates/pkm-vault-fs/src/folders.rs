@@ -30,6 +30,9 @@ pub struct FolderPlan {
     pub entries: Vec<FolderEntry>,
     pub links: Vec<LinkEdit>,
     pub problems: Vec<LinkProblem>,
+    /// Links in properties that stay as they are (see `LinkPlan::unwritten`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unwritten: Vec<LinkProblem>,
     pub collisions: Vec<String>,
     pub revision: String,
 }
@@ -362,34 +365,38 @@ impl Vault {
     fn link_documents(&self, canvases: bool) -> Result<LinkInputs, VaultError> {
         let mut notes = BTreeMap::new();
         let mut paths = Vec::new();
-        visit_files_and_companions(&self.root, &mut |directory, name, path| {
-            // Properties may link to what moves; no link leads to them.
-            if !name.starts_with('.') {
-                paths.push(path.to_owned());
-            }
-            let canvas = canvases && is_canvas(path);
-            if canvas || extension(path).as_deref() == Some("md") {
-                let mut file = read_file(directory, OsStr::new(name))?;
-                let mut bytes = Vec::new();
-                Read::by_ref(&mut file)
-                    .take(crate::MAX_NOTE_BYTES + 1)
-                    .read_to_end(&mut bytes)?;
-                if bytes.len() as u64 > crate::MAX_NOTE_BYTES {
-                    // A canvas the app cannot open has no cards it shows.
-                    if canvas {
-                        return Ok(());
+        visit_files_and_companions(
+            &self.root,
+            &crate::access::Access::default(),
+            &mut |directory, name, path| {
+                // Properties may link to what moves; no link leads to them.
+                if !name.starts_with('.') {
+                    paths.push(path.to_owned());
+                }
+                let canvas = canvases && is_canvas(path);
+                if canvas || extension(path).as_deref() == Some("md") {
+                    let mut file = read_file(directory, OsStr::new(name))?;
+                    let mut bytes = Vec::new();
+                    Read::by_ref(&mut file)
+                        .take(crate::MAX_NOTE_BYTES + 1)
+                        .read_to_end(&mut bytes)?;
+                    if bytes.len() as u64 > crate::MAX_NOTE_BYTES {
+                        // A canvas the app cannot open has no cards it shows.
+                        if canvas {
+                            return Ok(());
+                        }
+                        return Err(VaultError::TooLarge {
+                            size: bytes.len() as u64,
+                            limit: crate::MAX_NOTE_BYTES,
+                        });
                     }
-                    return Err(VaultError::TooLarge {
-                        size: bytes.len() as u64,
-                        limit: crate::MAX_NOTE_BYTES,
-                    });
+                    if let Ok(source) = String::from_utf8(bytes) {
+                        notes.insert(path.to_owned(), source);
+                    }
                 }
-                if let Ok(source) = String::from_utf8(bytes) {
-                    notes.insert(path.to_owned(), source);
-                }
-            }
-            Ok(())
-        })?;
+                Ok(())
+            },
+        )?;
         paths.sort();
         Ok((notes, paths))
     }
@@ -481,6 +488,7 @@ impl Vault {
         }
         let mut links = Vec::new();
         let mut problems = Vec::new();
+        let mut unwritten = Vec::new();
         let mut notes = Documents::new();
         let mut paths = Vec::new();
         let (to, collisions) = if let Some(target) = target {
@@ -511,6 +519,7 @@ impl Vault {
                     .partition(|(path, _)| is_canvas(path));
                 let plan = plan_folder_links(&sources, &canvases, &paths, from, target);
                 problems = plan.problems;
+                unwritten = plan.unwritten;
                 for edit in plan.edits {
                     let original = folder_destination(&edit.path, target, from);
                     if self.access.can_write(&edit.path) && self.access.can_write(&original) {
@@ -524,7 +533,7 @@ impl Vault {
                         });
                     }
                 }
-                for problem in &mut problems {
+                for problem in problems.iter_mut().chain(&mut unwritten) {
                     if !self.access.can_read(&problem.path) {
                         problem.path.clear();
                         problem.start_byte = 0;
@@ -547,6 +556,7 @@ impl Vault {
             entries,
             links,
             problems,
+            unwritten,
             collisions,
             revision: String::new(),
         };

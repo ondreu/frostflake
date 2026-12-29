@@ -131,8 +131,25 @@ impl Vault {
         Ok(())
     }
 
-    /// Deletes the properties of a trashed file for good. A crash after it
-    /// leaves the file in the Trash, where the user deletes it again.
+    /// Before the user makes a new file at `path`: properties an earlier file
+    /// left there are not its own, so they go to the Trash. Never for a file
+    /// that sync writes, whose properties may arrive first.
+    pub(crate) fn clear_leftover(&self, path: &str) -> Result<(), VaultError> {
+        let Some(companion) = companion_path(path) else {
+            return Ok(());
+        };
+        // A file that is there keeps its properties; making it is refused.
+        if self.root.symlink_metadata(path).is_ok()
+            || self.read_vault_file(&companion, LIMIT)?.is_none()
+        {
+            return Ok(());
+        }
+        self.set_companion_aside(&companion)
+    }
+
+    /// Deletes the properties of a trashed file for good, once the file is
+    /// gone. A crash before it leaves properties no file has, never a file
+    /// that can be restored without them.
     pub(crate) fn delete_companion(&self, path: &str) -> Result<(), VaultError> {
         let Some(companion) = companion_path(path) else {
             return Ok(());
