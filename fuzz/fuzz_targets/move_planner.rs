@@ -33,9 +33,9 @@ fuzz_target!(|data: &[u8]| {
     for edit in &plan.edits {
         // The edit's note exists in the plan inputs under its new
         // path; removed text must be the exact source slice.
-        let carrier = notes.iter().find(|(path, _)| {
-            path == &edit.path || (from == *path && to == edit.path)
-        });
+        let carrier = notes
+            .iter()
+            .find(|(path, _)| path == &edit.path || (from == *path && to == edit.path));
         if let Some((_, carrier_source)) = carrier {
             assert_eq!(
                 &carrier_source[edit.start_byte..edit.end_byte],

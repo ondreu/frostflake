@@ -4610,12 +4610,7 @@ async fn create_drawing(
             session.wrote();
             Ok(snapshot)
         }
-        Err(reason)
-            if matches!(
-                reason.as_str(),
-                "exists" | "case_collision"
-            ) =>
-        {
+        Err(reason) if matches!(reason.as_str(), "exists" | "case_collision") => {
             Err(CommandError::Failed {
                 code: "exists",
                 message: "A file with this name already exists.".into(),

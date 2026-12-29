@@ -11,8 +11,7 @@ macro_rules! exercise {
         if let Ok(value) = serde_json::from_slice::<$ty>($data) {
             let again = serde_json::to_vec(&value).expect("serialise accepted value");
             assert!(again.len() <= $data.len() + 4096, "expansion on round-trip");
-            let second: $ty =
-                serde_json::from_slice(&again).expect("re-parse accepted value");
+            let second: $ty = serde_json::from_slice(&again).expect("re-parse accepted value");
             assert_eq!(second, value, "round-trip changed the value");
         }
     }};

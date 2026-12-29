@@ -6,8 +6,8 @@
 //! growing beyond the table.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use pkm_formula::{Cell, Table, NumberFormat, recalculate};
 use pkm_formula::parser::parse as parse_formula;
+use pkm_formula::{Cell, NumberFormat, Table, recalculate};
 use pkm_retrieval::bases::{Base, NoteInput};
 
 fuzz_target!(|data: &[u8]| {
@@ -34,8 +34,14 @@ fuzz_target!(|data: &[u8]| {
         ];
         let first = base.query(0, &notes, 0);
         let second = base.query(0, &notes, 0);
-        assert_eq!(first.total, second.total, "base evaluation must be deterministic");
-        assert!(first.total <= notes.len(), "base result exceeds the note set");
+        assert_eq!(
+            first.total, second.total,
+            "base evaluation must be deterministic"
+        );
+        assert!(
+            first.total <= notes.len(),
+            "base result exceeds the note set"
+        );
     }
     // Formula: parse is total; recalculation stays inside the table.
     let expr = parse_formula(source);
