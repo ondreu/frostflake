@@ -2679,6 +2679,16 @@ struct UndoFolder {
     id: String,
 }
 
+/// A finished folder operation, with the links in properties that stay as
+/// they are.
+#[derive(Serialize)]
+struct FolderApplied {
+    #[serde(flatten)]
+    receipt: pkm_vault_fs::folders::FolderReceipt,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unwritten: Vec<pkm_vault_fs::LinkProblem>,
+}
+
 #[derive(Deserialize, JsonSchema)]
 struct PreviewSchemaChange {
     type_name: String,
@@ -8176,7 +8186,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Apply a folder operation after preview_folder. Replans and checks expected_revision before writing. Requires a server that may write.",
+        description = "Apply a folder operation after preview_folder. Replans and checks expected_revision before writing. unwritten lists the links in properties that could not be written and stay as they are. Requires a server that may write.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -8199,7 +8209,9 @@ impl Server {
             if plan.revision != input.expected_revision {
                 return Err(VaultError::FolderChanged);
             }
-            vault.apply_folder(&plan)
+            let unwritten = plan.unwritten.clone();
+            let receipt = vault.apply_folder(&plan)?;
+            Ok(FolderApplied { receipt, unwritten })
         })
         .await
         .map_err(|_| ErrorData::internal_error("Folder operation failed", None))?;
@@ -11042,6 +11054,38 @@ mod tests {
                 .unwrap();
             assert_eq!(std::fs::read_to_string(&note).unwrap(), before);
         }
+    }
+
+    #[tokio::test]
+    async fn a_folder_move_names_the_links_it_could_not_write() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("People")).unwrap();
+        fs_write(&root.path().join("People/Ada.md"), "# Ada\n");
+        fs_write(
+            &root.path().join("Home.md"),
+            "---\nwho: [[People/Ada]]\n---\n",
+        );
+        let state = tempfile::tempdir().unwrap();
+        let vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        let writer = Server::new(vault, true, None, None);
+        let action = json!({"kind":"move", "path":"People", "new_path":"Family, close"});
+        let preview = structured(
+            &writer
+                .preview_folder(call_params::<PreviewFolder>(json!({"action": action})))
+                .await
+                .unwrap(),
+        );
+        let applied = structured(
+            &writer
+                .apply_folder(call_params::<ApplyFolder>(json!({
+                    "action": action,
+                    "expected_revision": preview["revision"]
+                })))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(applied["to"], "Family, close", "{applied}");
+        assert_eq!(applied["unwritten"][0]["path"], "Home.md", "{applied}");
     }
 
     #[tokio::test]

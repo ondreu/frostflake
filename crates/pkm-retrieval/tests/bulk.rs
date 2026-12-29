@@ -479,6 +479,57 @@ fn properties_beside_a_canvas_follow_a_moved_object() {
     assert_eq!(named, [Some("Map.canvas")]);
 }
 
+/// The hidden note is where the properties are, not what the person changed.
+#[test]
+fn a_changed_canvas_is_named_by_its_file_and_stays_with_its_properties() {
+    let mut vault = vault(&[
+        ("Papers/P.md", "---\ntype: Paper\nstatus: Queued\n---\n"),
+        (
+            "Plans/.Map.canvas.properties.md",
+            "---\ntype: Paper\nstatus: Queued\n---\n",
+        ),
+    ]);
+    vault.paths.retain(|path| !path.contains("/."));
+    vault.paths.push("Plans/Map.canvas".into());
+    let both = ["Papers/P.md", "Plans/Map.canvas"];
+    let rename = BulkChange::RenameProperty {
+        key: "status".into(),
+        to: "state".into(),
+    };
+    let made = plan(&vault, &rename).unwrap();
+    assert_eq!(made.objects, both);
+    let kind = BulkChange::ChangeKind {
+        key: "status".into(),
+        kind: PropertyKind::Number,
+        target: None,
+        many: false,
+    };
+    let made = plan(&vault, &kind).unwrap();
+    let kept: Vec<_> = made
+        .notices
+        .iter()
+        .filter(|notice| notice.code == "value_kept")
+        .map(|notice| notice.path.as_deref().unwrap())
+        .collect();
+    assert_eq!(kept, both);
+    let split = BulkChange::SplitType {
+        from: "Paper".into(),
+        name: "Essay".into(),
+        plural: "Essays".into(),
+        select: Selection::Paths {
+            paths: both.map(str::to_owned).to_vec(),
+        },
+    };
+    let made = plan(&vault, &split).unwrap();
+    assert_eq!(made.objects, both);
+    let after = apply(&vault, &made);
+    assert!(after.contains_key("Essays/P.md"), "{after:?}");
+    assert_eq!(
+        after["Plans/.Map.canvas.properties.md"],
+        "---\ntype: Essay\nstatus: Queued\n---\n"
+    );
+}
+
 type Change<'a> = &'a dyn Fn(&mut BulkVault);
 
 #[test]

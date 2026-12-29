@@ -754,7 +754,10 @@ impl Vault {
             after: Some(after),
         });
         for (path, edits) in edits {
-            validate_path(path)?;
+            // The hidden note with the properties of a canvas, drawing or
+            // table follows like any other; no other hidden file does.
+            let owner = pkm_core::companion::companion_owner(path);
+            validate_path(owner.as_deref().unwrap_or(path))?;
             let before = self.read_change(path)?.ok_or_else(stale)?;
             for link in link_plan.edits.iter().filter(|link| link.path == path) {
                 if before.get(link.start_byte..link.end_byte) != Some(link.removed.as_str()) {
@@ -1024,7 +1027,6 @@ impl Vault {
             .rsplit_once('/')
             .ok_or(VaultError::InvalidNotePath)?;
         let directory = self.folder_directory(parent, true)?;
-        self.clear_leftover(attachment)?;
         let mut staged = crate::staging::StagedFile::new(&directory)?;
         staged.write_all(bytes)?;
         crate::durable::sync_file(staged.as_file(), "created_file")?;
@@ -1355,6 +1357,8 @@ impl Vault {
                     .path
                     .rsplit_once('/')
                     .ok_or(VaultError::InvalidNotePath)?;
+                // Nothing refuses any more: what an earlier file left goes.
+                self.clear_leftover(&binary.path)?;
                 staged.commit_new(OsStr::new(name))?;
                 let directory = self.folder_directory(parent, false)?;
                 crate::durable::sync_directory_after(&directory, "created_directory")?;

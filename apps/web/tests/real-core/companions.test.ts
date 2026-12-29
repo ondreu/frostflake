@@ -300,3 +300,22 @@ test("objects that change type bring the links in the properties of a canvas alo
   await at.host.applyBulkChange!(change as never, two.id);
   assert.equal(await at.text(".Map.canvas.properties.md"), "---\na: '[[Papers/One]]'\nb: [[Papers/Two]]\n---\n");
 });
+
+test("on a disk where both Unicode forms are one file, a rename to the other form keeps the properties", async () => {
+  const { withCompanion } = await import("../../src/companions.ts");
+  const key = (path: string) => path.normalize("NFC").toLowerCase();
+  const disk = new Map<string, [string, Uint8Array]>();
+  const put = (path: string, text: string) => disk.set(key(path), [path, new TextEncoder().encode(text)]);
+  const store = {
+    list: async () => [...disk.values()].map(([path]) => path),
+    readBytes: async (path: string) => disk.get(key(path))?.[1] ?? null,
+    writeIf: async (path: string, bytes: Uint8Array) => { disk.set(key(path), [path, bytes]); },
+    removeIf: async (path: string) => { disk.delete(key(path)); },
+    renameIf: async (from: string, to: string) => { const [, bytes] = disk.get(key(from))!; disk.delete(key(from)); disk.set(key(to), [to, bytes]); },
+  };
+  const from = "Caf\u00e9.canvas", to = "Cafe\u0301.canvas";
+  put(from, MAP);
+  put(`.${from}.properties.md`, PROPS);
+  await withCompanion(store as unknown as Parameters<typeof withCompanion>[0], from, to, () => store.renameIf(from, to));
+  assert.deepEqual([...await store.list()].sort(), [`.${to}.properties.md`, to].sort());
+});

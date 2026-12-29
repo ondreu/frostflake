@@ -582,6 +582,10 @@ fn child() {
             &vault,
             &move_request(&vault, "m", FILE, "Archive/Map.canvas"),
         ),
+        "comma" => go(
+            &vault,
+            &move_request(&vault, "m", FILE, "Archive/Map, old.canvas"),
+        ),
         "delete" => go(&vault, &delete_request(&vault, "d", FILE)),
         "forever" => vault.delete_forever(&format!(".trash/{FILE}")).unwrap(),
         "many" => drop(vault.trash_many(&[FILE.into()])),
@@ -695,5 +699,33 @@ fn a_move_cut_short_still_leads_the_files_own_link_to_it() {
     assert_eq!(
         fixture.text("Archive/.Map.canvas.properties.md").unwrap(),
         "---\nabout: \"[[Archive/Map.canvas]]\"\n---\n"
+    );
+}
+
+/// Nothing links to the file, so only its own properties are still due.
+#[cfg(debug_assertions)]
+#[test]
+fn a_move_without_links_that_is_cut_short_is_still_finished() {
+    let fixture = Fixture::new();
+    // One link of its own to follow, and one that YAML would misread.
+    fixture.write("Home.md", "---\nsee: [[Plans/Map.canvas]]\n---\n");
+    fixture.write(COMPANION, "---\nabout: \"[[Plans/Map.canvas]]\"\n---\n");
+    let to = "Archive/Map, old.canvas";
+    let vault = fixture.vault();
+    let again = move_request(&vault, "m", FILE, to);
+    crash(&fixture, "comma", "move_renamed");
+    let result = fixture.vault().apply_batch(again).unwrap();
+    assert!(applied(&result));
+    let result = serde_json::to_value(&result).unwrap();
+    assert_eq!(
+        result["items"][0]["link_conflicts"],
+        serde_json::json!(["Home.md"])
+    );
+    assert_eq!(fixture.text(COMPANION), None);
+    assert_eq!(
+        fixture
+            .text("Archive/.Map, old.canvas.properties.md")
+            .unwrap(),
+        "---\nabout: \"[[Archive/Map, old.canvas]]\"\n---\n"
     );
 }

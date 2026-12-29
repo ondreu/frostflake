@@ -619,7 +619,11 @@ impl Vault {
                     continue;
                 }
                 match self.move_note_direct(&path, &target, batch_id) {
-                    Ok(()) => {}
+                    Ok(left) => receipt.warnings.extend(left.into_iter().map(|place| {
+                        let owner = pkm_core::companion::companion_owner(&place);
+                        let place = owner.unwrap_or(place);
+                        format!("a link to {target} in {place} could not be updated")
+                    })),
                     Err(error) => receipt.notes_skipped.push(format!("{path}: {error}")),
                 }
             }
@@ -664,8 +668,14 @@ impl Vault {
     /// plans the move (links included) with the same planner a batch
     /// uses, then renames under the save lock and applies each link
     /// update revision-checked. Works in plain, batch, and recovery
-    /// sessions alike, where a batch move would be refused or fail.
-    fn move_note_direct(&self, path: &str, target: &str, batch_id: &str) -> Result<(), VaultError> {
+    /// sessions alike, where a batch move would be refused or fail. Returns
+    /// the files with a link that could not follow.
+    fn move_note_direct(
+        &self,
+        path: &str,
+        target: &str,
+        batch_id: &str,
+    ) -> Result<Vec<String>, VaultError> {
         let note = self.read_note(path)?;
         let expected = note.revision().to_string();
         let item = BatchItem {
@@ -734,23 +744,28 @@ impl Vault {
                 .or_default()
                 .push(update);
         }
+        // The note has moved whatever happens here, so one that changed
+        // meanwhile is named and the others still follow.
+        let mut left = planned.unwritten;
         for (link_path, updates) in grouped {
-            if link_path == target {
-                continue;
-            }
-            self.apply_link_updates(
+            match self.apply_link_updates(
                 link_path,
                 &updates,
                 Some((&batch.0, &batch.1)),
                 reason,
                 "link_update",
-            )?;
+            ) {
+                Ok(()) => {}
+                Err(error) if error.is_sync_failed() => return Err(error),
+                Err(_) if left.iter().any(|path| path == link_path) => {}
+                Err(_) => left.push(link_path.to_owned()),
+            }
             crate::crash_point("move_link_updated");
         }
         if let Some((base, text)) = &planned.pinned {
             self.apply_pinned_update(*base, text, (&batch.0, &batch.1), reason)?;
         }
-        Ok(())
+        Ok(left)
     }
 
     /// Removes a type: deletes its template when it is still exactly the

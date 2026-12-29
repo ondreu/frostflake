@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use pkm_core::{Revision, trash};
+use pkm_core::{Revision, companion::companion_owner, trash};
 use pkm_objects::{
     Definition, PropertyKind, dates,
     join::{self, Difference, Pick},
@@ -208,7 +208,7 @@ impl From<&'static str> for BulkError {
 fn at(code: &'static str, at: &str) -> BulkError {
     BulkError {
         code,
-        at: Some(at.to_owned()),
+        at: Some(shown(at)),
     }
 }
 
@@ -346,6 +346,12 @@ fn folder_of(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
+/// The file a person knows: the canvas, drawing or table for the hidden note
+/// with its properties.
+fn shown(path: &str) -> String {
+    companion_owner(path).unwrap_or_else(|| path.to_owned())
+}
+
 fn title_of(path: &str) -> &str {
     let name = path.rsplit('/').next().unwrap_or(path);
     name.strip_suffix(".md").unwrap_or(name)
@@ -433,6 +439,7 @@ pub fn plan(vault: &BulkVault, change: &BulkChange) -> Result<BulkPlan, BulkErro
     let mut plan = planner.plan;
     plan.files.sort_by(|a, b| a.path.cmp(&b.path));
     plan.objects.sort();
+    plan.objects.dedup();
     let written: Vec<_> = plan
         .files
         .iter()
@@ -518,6 +525,10 @@ impl<'a> Planner<'a> {
         let key = pkm_core::paths::path_key;
         let mut taken: HashSet<String> = self.vault.paths.iter().map(|path| key(path)).collect();
         for path in objects {
+            // The properties of a canvas, drawing or table stay beside it.
+            if companion_owner(path).is_some() {
+                continue;
+            }
             let mut to = NotebookKind::Objects.file_path(path, Some(plural));
             if to == *path {
                 continue;
@@ -622,19 +633,19 @@ impl<'a> Planner<'a> {
     /// Links in properties that stay as they are, by the file they are of.
     fn notice_unwritten(&mut self, links: &link_update::LinkPlan) {
         for link in &links.unwritten {
-            let owner = pkm_core::companion::companion_owner(&link.path);
-            self.notice(
-                "link_unwritten",
-                owner.as_ref().or(Some(&link.path)).map(String::as_str),
-                None,
-            );
+            self.notice("link_unwritten", Some(&link.path), None);
         }
+    }
+
+    /// Counts what `path` holds as a changed object.
+    fn changed(&mut self, path: &str) {
+        self.plan.objects.push(shown(path));
     }
 
     fn notice(&mut self, code: &str, path: Option<&str>, name: Option<&str>) {
         self.plan.notices.push(BulkNotice {
             code: code.to_owned(),
-            path: path.map(str::to_owned),
+            path: path.map(shown),
             name: name.map(str::to_owned),
         });
     }
@@ -799,7 +810,7 @@ impl<'a> Planner<'a> {
             let Some(splice) = edit.splice else { continue };
             self.write(path, source, &apply(source, &splice));
             if !self.is_definition(path) && !self.is_further(path, source) {
-                self.plan.objects.push(path.to_owned());
+                self.changed(path);
             }
         }
         if let Some(word) = &known {
@@ -901,7 +912,7 @@ impl<'a> Planner<'a> {
                     text = apply(&text, &splice);
                 }
             } else if !template && text != source {
-                self.plan.objects.push(path.to_owned());
+                self.changed(path);
             }
             self.write(path, source, &text);
         }
@@ -1021,7 +1032,7 @@ impl<'a> Planner<'a> {
                 text.replace_range(edit.start_byte..edit.end_byte, &edit.replacement);
             }
             if text != source && object {
-                self.plan.objects.push(path.to_owned());
+                self.changed(path);
             }
             self.write(path, source, &text);
         }
@@ -1119,7 +1130,7 @@ impl<'a> Planner<'a> {
                 }
             }
             if text != source {
-                self.plan.objects.push(path.to_owned());
+                self.changed(path);
                 self.write(path, source, &text);
             }
         }
@@ -1128,7 +1139,10 @@ impl<'a> Planner<'a> {
 
     fn selected(&self, path: &str, source: &str, select: &Selection) -> Result<bool, BulkError> {
         Ok(match select {
-            Selection::Paths { paths } => paths.iter().any(|wanted| wanted == path),
+            Selection::Paths { paths } => {
+                let name = shown(path);
+                paths.iter().any(|wanted| wanted == path || *wanted == name)
+            }
             Selection::Folder { folder } => {
                 let folder = folder.trim_matches('/');
                 folder.is_empty()
@@ -1215,12 +1229,14 @@ impl<'a> Planner<'a> {
             let edit = plan_schema_edit(&text, &rename).map_err(|code| at(code, path))?;
             let splice = edit.splice.ok_or_else(|| at("unreadable_note", path))?;
             self.write(path, self.texts[path], &apply(&text, &splice));
-            self.plan.objects.push(path.to_owned());
+            self.changed(path);
         }
         let made = join::split_definition(&self.text(template), name, plural)
             .map_err(|code| at(code, template))?;
         if let Selection::Paths { paths } = select
-            && let Some(gone) = paths.iter().find(|path| !self.plan.objects.contains(path))
+            && let Some(gone) = paths
+                .iter()
+                .find(|path| !self.plan.objects.contains(&shown(path)))
         {
             // Changed or removed since it was ticked.
             return Err(at("not_this_type", gone));
@@ -1388,7 +1404,7 @@ impl<'a> Planner<'a> {
                 text = pkm_objects::mark_default_template(&text, false)
                     .map_err(|code| at(code, path))?;
             }
-            self.plan.objects.push(path.to_owned());
+            self.changed(path);
             self.write(path, source, &text);
             for key in kept {
                 if mapping.contains_key(&key) && unfit.insert((path, key.clone())) {
@@ -1560,7 +1576,8 @@ impl<'a> Planner<'a> {
             text = apply(&text, &splice);
         }
         self.write(keep, first, &text);
-        self.plan.objects = vec![keep.to_owned(), other.to_owned()];
+        self.changed(keep);
+        self.changed(other);
 
         let sources = self.vault.notes.iter().chain(&self.vault.canvases);
         for (path, source) in sources {

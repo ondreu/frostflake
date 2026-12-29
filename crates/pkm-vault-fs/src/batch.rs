@@ -616,6 +616,10 @@ enum Entry {
         /// pin update. Absent when the note is not pinned.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pinned: Option<(String, String)>,
+        /// For a move: the notes with a link in their properties that stays
+        /// as it is, so a replay names them too.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unwritten: Vec<String>,
         /// The bytes this item replaces (its base note, or a deleted
         /// note's bytes), so a later undo can restore them byte-exactly.
         /// Captured at apply time, before the write; absent in journals
@@ -1214,14 +1218,15 @@ impl Vault {
                     recovery_id: Some(id),
                     ..
                 }) => self.recover_batch_item(&item, after_revision, id)?,
-                // `read_movable` reads every file a batch item writes: the
-                // notes, and a moved sheet, canvas, or base.
+                // Never a move: its links and properties may still be due,
+                // which its own branch below looks after.
                 Some(Entry::Pending {
                     after_revision,
                     recovery_id: None,
                     link_revisions,
                     ..
-                }) if link_revisions.is_empty()
+                }) if !matches!(item.operation, BatchOperation::Move { .. })
+                    && link_revisions.is_empty()
                     && self
                         .read_movable(item.written_path())
                         .is_ok_and(|note| note.revision().to_string() == *after_revision) =>
@@ -1239,6 +1244,7 @@ impl Vault {
                 Some(Entry::Pending {
                     link_revisions,
                     pinned,
+                    unwritten,
                     ..
                 }) if matches!(item.operation, BatchOperation::Move { .. })
                     && self.read_movable(&item.path).is_err()
@@ -1280,6 +1286,11 @@ impl Vault {
                         Ok((revision, mut link_conflicts)) => {
                             link_conflicts.append(&mut own_conflicts);
                             link_conflicts.append(&mut pin_conflicts);
+                            for path in unwritten {
+                                if !link_conflicts.contains(path) {
+                                    link_conflicts.push(path.clone());
+                                }
+                            }
                             BatchOutcome::Applied {
                                 revision,
                                 recovery_id: None,
@@ -1381,6 +1392,7 @@ impl Vault {
                                 tag_updates: planned.updates.clone(),
                                 broken_links: Vec::new(),
                                 pinned: None,
+                                unwritten: Vec::new(),
                                 before_bytes: None,
                             });
                             store.save(&name, &journal)?;
@@ -1423,6 +1435,7 @@ impl Vault {
                                     .pinned
                                     .as_ref()
                                     .map(|(base, text)| (base.to_string(), text.clone())),
+                                unwritten: planned.unwritten.clone(),
                                 before_bytes: None,
                             });
                             store.save(&name, &journal)?;
@@ -1459,6 +1472,7 @@ impl Vault {
                                 .pinned
                                 .as_ref()
                                 .map(|(base, text)| (base.to_string(), text.clone())),
+                            unwritten: Vec::new(),
                             before_bytes: planned.before_bytes.clone(),
                         });
                         store.save(&name, &journal)?;
@@ -1521,6 +1535,7 @@ impl Vault {
                             tag_updates: Vec::new(),
                             broken_links: Vec::new(),
                             pinned: None,
+                            unwritten: Vec::new(),
                             before_bytes,
                         });
                         store.save(&name, &journal)?;
@@ -2644,6 +2659,7 @@ mod tests {
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
                     pinned: None,
+                    unwritten: planned.unwritten.clone(),
                     before_bytes: None,
                 })],
             },
@@ -2745,6 +2761,7 @@ mod tests {
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
                     pinned: Some(("not-a-revision".into(), "{}\n".into())),
+                    unwritten: planned.unwritten.clone(),
                     before_bytes: None,
                 })],
             },
@@ -2850,6 +2867,7 @@ mod tests {
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
                     pinned: None,
+                    unwritten: planned.unwritten.clone(),
                     before_bytes: None,
                 })],
             },
@@ -2940,6 +2958,7 @@ mod tests {
                     tag_updates: planned.updates.clone(),
                     broken_links: Vec::new(),
                     pinned: None,
+                    unwritten: Vec::new(),
                     before_bytes: None,
                 })],
             },
@@ -3045,6 +3064,7 @@ mod tests {
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
                     pinned: None,
+                    unwritten: planned.unwritten.clone(),
                     before_bytes: None,
                 })],
             },
@@ -3168,6 +3188,7 @@ mod tests {
                 request_hash: hash,
                 entries: vec![
                     Some(Entry::Pending {
+                        unwritten: Vec::new(),
                         after_revision,
                         recovery_id: None,
                         link_revisions: Vec::new(),
@@ -3257,6 +3278,7 @@ mod tests {
                     tag_updates: Vec::new(),
                     broken_links: Vec::new(),
                     pinned: None,
+                    unwritten: Vec::new(),
                     before_bytes: None,
                 })],
             },
