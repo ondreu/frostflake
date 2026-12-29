@@ -3414,7 +3414,8 @@ canvas with both, 712 MB for the video's tab, 625 MB for the sound's; no hidden 
 on the disk. An HEVC clip and a damaged OGG say what is wrong and offer another app.
 `main` fails it: over 64 MB nothing plays. The AppImage check failed at first in 2 of 4 runs:
 WebKitGTK stood still after a jump, 1 to 6 times in 24 at 80–160 Mbit/s, with a plain
-Node server as well, never at 32. With `unstick.ts` 0 of 96, and three runs of the check pass.
+Node server as well, never at 32. With `unstick.ts`, which watches the player as long as it
+plays, the check passed 20 times out of 20 on the AppImage.
 
 **The local server** (unit tests in `media_server.rs`): listens on 127.0.0.1 only;
 wrong address, other host name, a page's origin or referrer and a frame all get the
