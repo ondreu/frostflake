@@ -47,6 +47,7 @@ import { ImportWorkbook, isWorkbook } from "./sheet-import";
 import { isRemoteSource } from "./attachment-paths";
 import { FileOpening, hasFilePage, type FileRequest, type FileTools } from "./file-opening";
 import { FilePage, UnsavedMarks } from "./file-tab";
+import { holdsLeave } from "./leave-safely";
 import { askWith, fileMoved, findFile, forgetFiles, isUnsaved, keepFiles, lookAtFiles, mayLeave, openFile, unsavedFiles, watchFiles, type OpenFile } from "./open-files";
 import { placeIn, type AnnotationPlace } from "./pdf-annotations";
 import { setRunVault } from "./artifact-runs";
@@ -1391,6 +1392,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     before?.answer(false);
     return { files: going, answer: (leave) => { setLeaving(null); answer(leave); } };
   }))), []);
+  // Text that only this page shows, until somebody copies or answers it.
+  const unanswered = useRef(false);
+  unanswered.current = draftConflict !== null || Object.values(blockDrafts).some((drafts) => drafts.length > 0);
+  useEffect(() => holdsLeave(() => unanswered.current ? t("leave.unanswered", "Something you wrote could not be saved. Answer the message above the note, then restart.") : null), []);
   // The browser's own question, only while there is something to lose.
   useEffect(() => {
     const ask = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };

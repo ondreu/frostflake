@@ -130,7 +130,7 @@ async function main(desktopBinary) {
       .find(b => b.textContent.trim() === 'About').click(); return true;`);
       await window.until("return !!document.querySelector('.settings-workspace .about-source-link')");
       const shownRaw = await window.run(`return JSON.stringify((() => {
-        const link = document.querySelector('.settings-workspace .about-source-link');
+        const link = [...document.querySelectorAll('.settings-workspace .about-source-link')].find((one) => one.textContent.trim() === 'Source code');
         const license = document.querySelector('.settings-workspace .about-license');
         if (!link || !license) return null;
         const style = getComputedStyle(link);

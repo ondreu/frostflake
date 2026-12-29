@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Floating } from "./floating";
 import type { NoteHost } from "./host";
 import { t } from "./i18n";
 import type { WebEmbedSpec } from "./web-embed-url";
@@ -60,11 +61,11 @@ export function WebEmbed({ embed, load, openUrl, host, interactive = true, class
         {asCard && (load || loaded) && <button type="button" className="secondary" onClick={asCard}>{t("web.asCard", "Show as a card")}</button>}
         <button type="button" className="secondary" onClick={() => openUrl(embed.open)}>{t("web.openInBrowser", "Open in browser")}</button>
       </div>
-      {load || loaded ? src && (
+      {load || loaded ? src && <Floating fill className="web-embed-frame" style={{ width: embed.width, height: embed.height }}>
         <iframe className={interactive ? "web-embed-frame" : "web-embed-frame inert"} src={src}
           sandbox={EMBED_SANDBOX} allow={EMBED_ALLOW} allowFullScreen referrerPolicy={embed.provider === "youtube" ? "strict-origin" : "no-referrer"}
           loading="lazy" title={title} width={embed.width} height={embed.height} />
-      ) : (
+      </Floating> : (
         <div className="web-embed-off">
           <p>{t("web.notLoaded", "Web embed from {host} not loaded.", { host: embed.host })}</p>
           <button type="button" onClick={() => setLoaded(true)}>{t("web.load", "Load")}</button>

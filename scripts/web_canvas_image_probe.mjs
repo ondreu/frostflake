@@ -51,7 +51,7 @@ try {
       id: String(i), type: "text", text, x: (span - 240) * i / 2 - span / 2, y: -60, width: 240, height: 120, color: ["4","5","6"][i],
     }));
     const nodes = [{ type: "group", id: "g", x: -160, y: -100, width: 320, height: 200, label: "Day two", color: "5" }, ...cards];
-    const edges = ["Walk", "Climb"].map((label, i) => ({ id: label, fromNode: String(i), toNode: String(i+1), label }));
+    const edges = ["Walk along the river until the old bridge", "Climb"].map((label, i) => ({ id: label, fromNode: String(i), toNode: String(i+1), label }));
     await page.evaluate(source => window.showBoard(source), JSON.stringify({ nodes, edges }));
     await page.locator(".canvas-frame").waitFor();
     await page.evaluate(() => document.fonts.ready);
@@ -76,7 +76,7 @@ try {
         const svg = await readFile(file, "utf8");
         assert.doesNotMatch(svg, /foreignObject|var\(/i);
         const texts = await page.evaluate(svg => Array.from(new DOMParser().parseFromString(svg, "image/svg+xml").querySelectorAll("text"), el => el.textContent), svg);
-        for (const word of [...cards.map(card => card.text), "Day two", "Climb", "Walk"]) assert.ok(texts.includes(word), word);
+        for (const word of [...cards.map(card => card.text), "Day two", "Climb", "Walk along the river until", "the old bridge"]) assert.ok(texts.includes(word), word);
       } else {
         const pixels = await page.evaluate(async data => {
           const image = new Image();

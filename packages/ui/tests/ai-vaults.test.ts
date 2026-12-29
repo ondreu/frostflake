@@ -200,6 +200,8 @@ test("with the app on this computer an agent gets everything it needs to connect
   const setup = { folder: "/home/me/My notes", write: true, app: "/home/me/Apps/Frostflake.AppImage" };
   assert.equal(mcpSnippets(setup).claude, "claude mcp add --scope user frostflake -- /home/me/Apps/Frostflake.AppImage mcp '/home/me/My notes'");
   assert.deepEqual(JSON.parse(mcpSnippets(setup).json).mcpServers.frostflake, { command: setup.app, args: ["mcp", setup.folder] });
+  // A Flatpak is started by its name: the path in its sandbox means nothing outside.
+  assert.equal(mcpSnippets({ ...setup, app: "flatpak" }).claude, "claude mcp add --scope user frostflake -- flatpak run cz.frostflake.desktop mcp '/home/me/My notes'");
   for (const client of ["claude", "codex", "json"] as const) {
     const brief = mcpBrief(client, setup);
     assert.ok(brief.includes(mcpSnippets(setup)[client]));

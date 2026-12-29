@@ -2,7 +2,7 @@
 # The native desktop window checks: builds the desktop app with its bundled
 # frontend, starts Xvfb (unless DISPLAY is set) and tauri-driver, and runs
 # scripts/desktop_window.mjs, desktop_tags_search.mjs, desktop_daily_open.mjs,
-# desktop_attachments.mjs, desktop_embeds.mjs, desktop_sync.mjs, desktop_welcome.mjs,
+# desktop_attachments.mjs, desktop_media.mjs, desktop_embeds.mjs, desktop_canvas_live.mjs, desktop_sync.mjs, desktop_welcome.mjs,
 # desktop_mesh.mjs, desktop_mesh_setup.mjs, desktop_mesh_two_apps.mjs,
 # desktop_live_typing.mjs, and desktop_server_setup.mjs on synthetic vaults.
 #
@@ -14,7 +14,8 @@
 # --ci-part=build|window|rest1|rest2|rest3 (rest is all three rest parts in
 # sequence). Every stage still runs, exactly once; without --ci-part the whole
 # script runs in sequence (the local gate and the default invocation stay
-# unchanged).
+# unchanged). --ci-part=update is apart from them: it needs two AppImages, made
+# by scripts/update_test_builds.sh, in the folder PKM_UPDATE_BUILDS.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -85,8 +86,12 @@ rest1_scripts() {
   node scripts/desktop_safety_backup.mjs "$desktop"
   step "desktop attachments"
   node scripts/desktop_attachments.mjs "$desktop"
+  step "desktop sound and video over 2 GB"
+  node scripts/desktop_media.mjs "$desktop"
   step "desktop embeds"
   node scripts/desktop_embeds.mjs "$desktop"
+  step "desktop canvas with web pages and videos: sharp, in place, no lag"
+  node scripts/desktop_canvas_live.mjs "$desktop"
   step "desktop csv conversion"
   node scripts/desktop_csv_convert.mjs "$desktop"
   step "desktop PDF and vault export"
@@ -183,6 +188,13 @@ devices() {
   devices_scripts "$desktop"
 }
 
+update() {
+  step "desktop update, one AppImage to the next"
+  [[ -f "${PKM_UPDATE_BUILDS:-}/Frostflake-902.AppImage" ]] || scripts/update_test_builds.sh "${PKM_UPDATE_BUILDS:?}" appimage
+  start_display
+  node scripts/desktop_update.mjs "$PKM_UPDATE_BUILDS" ${PKM_UPDATE_SHOTS:+"$PKM_UPDATE_SHOTS"}
+}
+
 case "$part" in
   all)    build; window "$@"; rest "$@" ;;
   build)  build ;;
@@ -192,6 +204,7 @@ case "$part" in
   rest2)  rest2 "$@" ;;
   rest3)  rest3 "$@" ;;
   devices) devices ;;
+  update) update ;;
   *) printf 'unknown --ci-part: %s\n' "$part" >&2; exit 2 ;;
 esac
 

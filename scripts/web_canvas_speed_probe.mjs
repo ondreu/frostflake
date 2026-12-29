@@ -103,6 +103,25 @@ for (const phone of [false, true]) {
     console.log(`  ${count} elements for each step`);
     assert.ok(count < total / 20, `${count} of ${total} elements`);
   });
+  await check(`${name}: frames slower than the rest do not make the board rest between two steps of a zoom`, async () => {
+    const rests = await page.evaluate(async () => {
+      const frame = document.querySelector(".canvas-frame"), box = frame.getBoundingClientRect();
+      let rests = 0;
+      const watch = new MutationObserver(() => { if (!frame.hasAttribute("data-moving")) rests += 1; });
+      watch.observe(frame, { attributes: true, attributeFilter: ["data-moving"] });
+      for (let step = 0; step < 6; step += 1) {
+        frame.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: step < 3 ? -4 : 4, ctrlKey: true, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }));
+        // A frame that takes 180 ms; what was due meanwhile runs before the next.
+        for (const until = performance.now() + 180; performance.now() < until;);
+        await new Promise((done) => setTimeout(done));
+        await new Promise(requestAnimationFrame);
+      }
+      const during = rests;
+      await new Promise((done) => setTimeout(done, 500));
+      return { during, after: rests };
+    });
+    assert.deepEqual(rests, { during: 0, after: 1 });
+  });
   await check(`${name}: the lines of a drag do not stand among the cards, and a step of it is a matter of the card`, async () => {
     let guides = 0;
     const count = await restyled(30, async () => {

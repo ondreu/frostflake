@@ -198,7 +198,7 @@ pub async fn remove_local_agent(
 ) -> Result<(), CommandError> {
     let open = session.current()?;
     require_writable(&open)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::busy::spawn_blocking(move || {
         open.agents(|service| service.remove(&name))
             .ok_or_else(unavailable)?
             .map_err(|error| failed(error.code(), error.to_string()))

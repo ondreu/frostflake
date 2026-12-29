@@ -1,0 +1,212 @@
+name: updates
+
+# A real update from one build to the next on Windows and Android, and
+# Frostflake's own Flatpak in its real sandbox. Linux's AppImage is in
+# check.yml (desktop-update). Not a required check: it needs whole packages of
+# two versions, so it runs only when something that an update uses changes.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/updates.yml
+      - .github/workflows/nightly.yml
+      - apps/desktop/src-tauri/Cargo.lock
+      - apps/desktop/src-tauri/tauri.conf.json
+      - apps/desktop/src-tauri/android/updates/**
+      - apps/desktop/src-tauri/src/updates.rs
+      - apps/desktop/src-tauri/src/busy.rs
+      - apps/desktop/src-tauri/src/sandbox.rs
+      - packages/ui/src/app-update.ts
+      - packages/ui/src/update-notice.ts
+      - packaging/flatpak/**
+      - scripts/*update*
+      - scripts/webview_page.mjs
+      - scripts/flatpak_checks.*
+  workflow_dispatch:
+
+concurrency:
+  group: updates-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  windows-update:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          workspaces: |
+            .
+            apps/desktop/src-tauri
+      - name: Build two versions
+        run: scripts/update_test_builds.sh "$RUNNER_TEMP/builds" nsis
+      - name: Update from one to the other
+        timeout-minutes: 12
+        run: node scripts/windows_update.mjs "$RUNNER_TEMP/builds" "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-update-shots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 7
+
+  android-update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1' \
+            emulator 'system-images;android-35;google_apis;x86_64'
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          workspaces: |
+            .
+            apps/desktop/src-tauri
+      - name: Generate the Android project with the app helpers
+        run: |
+          set -euo pipefail
+          npm --prefix apps/desktop ci --no-audit --no-fund
+          (cd apps/desktop && npx tauri android init --ci)
+          cp -R apps/desktop/src-tauri/icons/android/. apps/desktop/src-tauri/gen/android/app/src/main/res/
+          scripts/android_capture.sh
+          scripts/android_open_intent.sh
+          scripts/android_secret_store.sh
+          scripts/android_updates.sh
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('apps/desktop/src-tauri/gen/android/**/*.gradle*', 'apps/desktop/src-tauri/gen/android/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+      - name: Build two versions
+        run: scripts/update_test_builds.sh "$RUNNER_TEMP/builds" apk
+      - name: The version codes grow
+        run: |
+          set -euo pipefail
+          for number in 901 902; do
+            "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "$RUNNER_TEMP/builds/Frostflake-$number.apk" | grep "versionCode='$number' versionName='0.0.$number'"
+          done
+      - name: Start an emulator
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          # Both tools have to look for the device in one place.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          trap 'tail -40 "$RUNNER_TEMP/emulator.log"' ERR
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n updates -k 'system-images;android-35;google_apis;x86_64' -d pixel_6 --force
+          nohup "$ANDROID_HOME/emulator/emulator" -avd updates -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -memory 3072 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 180 "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          for _ in $(seq 150); do
+            [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && exit 0
+            sleep 2
+          done
+          false
+      - name: Update from one to the other
+        timeout-minutes: 12
+        run: scripts/android_update.sh "$RUNNER_TEMP/builds" "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-update-shots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 7
+
+  flatpak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          workspaces: |
+            .
+            apps/desktop/src-tauri
+      - name: Install WebKitGTK, Flatpak and what the checks drive
+        run: |
+          sudo bash scripts/ci_apt_prepare.sh
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb xdotool \
+            flatpak appstream appstream-compose desktop-file-utils gnome-keyring xdg-desktop-portal xdg-desktop-portal-gtk
+          cargo install tauri-driver --locked
+      - name: Build the app and the other device
+        env:
+          FROSTFLAKE_VERSION: 0.0.902
+          FROSTFLAKE_CHANNEL: nightly
+        run: |
+          set -euo pipefail
+          npm --prefix apps/desktop ci --no-audit --no-fund
+          npm --prefix apps/desktop run build
+          cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
+          strip --strip-debug apps/desktop/src-tauri/target/debug/pkm-desktop
+          cargo build --locked -p pkm-sync-server -p pkm-sync-native
+      - name: Pack and install the Flatpak
+        run: |
+          set -euo pipefail
+          packaging/flatpak/build.sh apps/desktop/src-tauri/target/debug/pkm-desktop 0.0.902 "$RUNNER_TEMP/Frostflake.flatpak"
+          # Installed as a user does it: the file itself brings the runtime.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive "$RUNNER_TEMP/Frostflake.flatpak"
+          flatpak info --show-permissions cz.frostflake.desktop
+      - name: Use it in its sandbox
+        timeout-minutes: 12
+        run: |
+          # The runner's own session has a portal of its own on this folder.
+          systemctl --user stop xdg-document-portal.service xdg-desktop-portal.service 2>/dev/null || true
+          fusermount3 -uz "/run/user/$(id -u)/doc" 2>/dev/null || true
+          rmdir "/run/user/$(id -u)/doc" 2>/dev/null || true
+          scripts/flatpak_checks.sh target/debug "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flatpak-shots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 7

@@ -208,8 +208,8 @@ export function SetCard({ title, scope: kept, children }: { title?: string; scop
   );
 }
 
-function Choice<T extends string | number>({ label, value, options, onChange }: {
-  label: string; value: T; options: { value: T; label: ReactNode }[]; onChange: (value: T) => void;
+export function Choice<T extends string | number>({ label, value, options, onChange }: {
+  label: string; value: T; options: readonly { value: T; label: ReactNode }[]; onChange: (value: T) => void;
 }) {
   return (
     <div className="seg" role="group" aria-label={label}>

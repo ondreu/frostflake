@@ -1824,6 +1824,9 @@ export function browserHost(
       return folderPage(await store.list(), folder);
     },
     async fileKind(path) {
+      // Its first bytes say what it is; a long video is not read for them.
+      const file = await store.readFile?.(path);
+      if (file) return core.fileKind(path, new Uint8Array(await file.slice(0, 512).arrayBuffer()));
       const bytes = await store.readBytes(path);
       // A lazy attachment has no bytes yet; its name still classifies it, and
       // attachmentUrl will materialize it when a view opens it.
@@ -1865,6 +1868,12 @@ export function browserHost(
         const url = await attachments.objectUrl(path, mime);
         if (!url) throw notFound(path);
         return holdUrl(url, attachments.releaseUrl ?? revokeUrl);
+      }
+      if (/^(audio|video)\//.test(mime) && store.readFile) {
+        // The browser reads the file on the disk as far as it plays, whatever its size.
+        const file = await store.readFile(path);
+        if (!file) throw notFound(path);
+        return holdUrl(URL.createObjectURL(file.slice(0, file.size, mime)), revokeUrl);
       }
       const bytes = await store.readBytes(path);
       if (!bytes) throw notFound(path);

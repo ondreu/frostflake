@@ -334,6 +334,10 @@ The user approved the notebook choice from screenshots, with the choice that is 
 
 `node scripts/web_large_base_probe.mjs` opens a base over 1,500 notes on desktop 1440×900 and phone 390×844, light and dark: every view, the last row, finding, a bulk change of notes that are not on the screen with its Undo, and a note changed from outside. Looked at: [the end of a sorted table](../testing/large-databases-2026-12-26/desktop-light-table-end.png), [board](../testing/large-databases-2026-12-26/desktop-dark-board.png), [calendar](../testing/large-databases-2026-12-26/desktop-light-calendar.png), [timeline](../testing/large-databases-2026-12-26/desktop-dark-timeline.png), [every found note selected](../testing/large-databases-2026-12-26/desktop-light-all-selected.png), [table on a phone](../testing/large-databases-2026-12-26/phone-light-table.png), [calendar on a phone](../testing/large-databases-2026-12-26/phone-dark-calendar.png), [board on a phone](../testing/large-databases-2026-12-26/phone-light-board.png).
 
+## Updates (December 29, 2026)
+
+`node scripts/web_updates_look.mjs` shows the notice and eight states of Settings, About on desktop 1440×900 and phone 390×844, and checks that no text overflows and that the notice leaves the phone's bar and search field free. Looked at: the notice, [desktop light](../testing/updates-2026-12-29/notice-desktop-light.png), [desktop dark](../testing/updates-2026-12-29/notice-desktop-dark.png), [phone light](../testing/updates-2026-12-29/notice-phone-light.png), [phone dark](../testing/updates-2026-12-29/notice-phone-dark.png); Settings with a version that waits, [desktop light](../testing/updates-2026-12-29/settings-ready-desktop-light.png), [desktop dark](../testing/updates-2026-12-29/settings-ready-desktop-dark.png), [phone light](../testing/updates-2026-12-29/settings-ready-phone-light.png), [phone dark](../testing/updates-2026-12-29/settings-ready-phone-dark.png).
+
 ## Large canvases and HTML files (December 27, 2026)
 
 `node scripts/web_canvas_speed_probe.mjs` and `node scripts/web_html_page_probe.mjs` drive a canvas of 300 cards and plain `.html` files on desktop 1440×900 and phone 412×915. Looked at: a canvas with crisp card edges, [light](../testing/hearth-canvas-html-2026-12-27/canvas-desktop-light.png), [dark](../testing/hearth-canvas-html-2026-12-27/canvas-desktop-dark.png), [phone, light](../testing/hearth-canvas-html-2026-12-27/canvas-phone-light.png) and [dark](../testing/hearth-canvas-html-2026-12-27/canvas-phone-dark.png); a page whose scripts wait, [desktop](../testing/hearth-canvas-html-2026-12-27/html-desktop-scripts-wait.png), [dark](../testing/hearth-canvas-html-2026-12-27/html-desktop-scripts-wait-dark.png), [phone](../testing/hearth-canvas-html-2026-12-27/html-phone-scripts-wait.png), and [running](../testing/hearth-canvas-html-2026-12-27/html-phone-runs.png). The HTML page was also opened in WebKitGTK: its look, a link in it, its scripts after the press.
@@ -355,6 +359,14 @@ the same name picked together. The phone camera option was exercised with
 a supplied image. Chromium played and sought in synthetic MP4 (H.264/AAC),
 MOV, MKV and WebM clips. Native camera and AppImage/Android playback still
 need device checks.
+
+### Large sound and video, pages and videos on a canvas (December 29, 2026)
+
+The Linux app's window at 1280×900, light and dark: a board with two pages, two
+videos, a group, a line and a card over a page at 50, 100, 200 and 400%, playing,
+panned, with a card moved and resized. Pictures of the screen, before and after:
+[canvas-pages-videos-2026-12-29](../testing/canvas-pages-videos-2026-12-29/). The players
+and the board in Chromium at 1440×900 and 412×915 are as they were.
 
 ## Pages that use the vault (December 27, 2026)
 

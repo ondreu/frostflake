@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from "react";
 import { t } from "./i18n";
 import { annotateLabel, canAnnotate, canMark, useFileOpening } from "./file-opening";
 import { useFileVersion } from "./attachment-changes";
@@ -212,31 +212,25 @@ export function TextView({ host, path, language }: { host: NoteHost; path: strin
 /** A page of a PDF, from 1; a new object goes there again. */
 export type PdfPlace = { page: number };
 
-export function useVideoProblem(host: NoteHost, path: string, url: string | null) {
+/** Why a sound or a video does not play here, once its player says so. */
+export function useMediaProblem(host: NoteHost, path: string, mime: string, url: string | null) {
   const [failure, setFailure] = useState<{ url: string; message: string }>();
+  const look = (failed: boolean) => {
+    if (url) void import("./video-codecs").then(({ mediaProblem }) => mediaProblem(host, path, mime, url, failed))
+      .then((message) => { if (message) setFailure({ url, message }); }, () => undefined);
+  };
   return {
     message: failure?.url === url ? failure.message : null,
-    onError: () => {
-      if (url) void import("./video-codecs").then(({ videoProblem }) => videoProblem(host, path, url))
-        .then((message) => setFailure({ url, message }), () => setFailure({ url, message: t("attachments.videoError", "This video could not be played here.") }));
-    },
+    onError: () => look(true),
+    // A player without the picture's decoder plays the sound over an empty picture and calls that no error.
+    onLoaded: (event: SyntheticEvent<HTMLVideoElement>) => { if (!event.currentTarget.videoWidth) look(false); },
   };
 }
 
-/** A sound or a video with the browser's own controls. */
-export function MediaAttachment({ host, path, kind }: { host: NoteHost; path: string; kind: Extract<FileKind, { kind: "media" }> }) {
-  const { url, error } = useAttachmentUrl(host, path, kind.mime);
-  const [failed, setFailed] = useState(false);
-  const video = kind.mime.startsWith("video/");
-  const problem = useVideoProblem(host, path, url);
-  return <div className="attachment-media">
-    {error ? <p role="alert">{error}</p> : !url ? <p role="status">{t("attachments.loading", "Loading file…")}</p>
-      : video ? <video controls playsInline preload="metadata" aria-label={baseName(path)} src={url} onError={problem.onError} />
-        : <audio controls preload="metadata" aria-label={baseName(path)} src={url} onError={() => setFailed(true)} />}
-    {problem.message && <p role="alert">{problem.message}</p>}
-    {failed && <p role="alert">{t("attachments.audioError", "This audio could not be played.")}</p>}
-    <ExternalFile host={host} path={path} kind={kind} compact />
-  </div>;
+const MediaPage = lazy(() => import("./sound-embed").then((module) => ({ default: module.MediaPage })));
+/** A sound or a video in its own tab, with the player notes and canvases have. */
+export function MediaAttachment(props: { host: NoteHost; path: string; kind: Extract<FileKind, { kind: "media" }> }) {
+  return <Suspense fallback={<p role="status">{t("attachments.loading", "Loading file…")}</p>}><MediaPage {...props} /></Suspense>;
 }
 
 /** A file the apps do not show: opened with another app, downloaded, or opened in a new tab. */

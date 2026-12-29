@@ -20,6 +20,7 @@ import { announceWriting, cancelWriting } from "./ai-writing.ts";
 import { scopeOf, selectionRule, type ScopeBox, type SelectionScope } from "./ai-selection.ts";
 import type { DailySettings, NoteHost } from "./host.ts";
 import { t } from "./i18n.ts";
+import { holdsLeave } from "./leave-safely.ts";
 
 export type ChangeStatus = "pending" | "applying" | "applied" | "declined" | "undone" | "failed";
 
@@ -67,6 +68,8 @@ export type Conversation = {
   /** When the user chose `address`, and before when a message no longer counts: they did not want it sent there. */
   addressAt?: number; since?: number;
 };
+
+holdsLeave(() => chatState().running ? t("ai.leave", "The AI is still answering. Restart when it is done.") : null);
 
 export type ChatState = {
   conversations: Conversation[];

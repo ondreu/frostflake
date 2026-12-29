@@ -389,7 +389,7 @@ Tasks: ${await tasks.innerText()}`);
           await canvas.waitFor();
           assert.equal(await canvas.evaluate((surface) => surface.getContext("2d").getImageData(40, 60, 1, 1).data[0]), 0);
           await chooseFile(page, "Audio Wrapper", "Audio Wrapper.md");
-          const player = page.locator(".file-object-preview audio[controls]");
+          const player = page.locator(".file-object-preview .sound-row");
           await player.waitFor();
           await page.waitForFunction(() => document.querySelector(".file-object-preview audio")?.duration > 0);
           await page.evaluate(() => {

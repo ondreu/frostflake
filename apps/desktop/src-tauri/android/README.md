@@ -16,3 +16,7 @@ tests them.
 `ShellBridge.kt` is the exception: it belongs to the main window. It tells the
 page how much of the window the status bar, the gesture bar and the keyboard
 cover, and answers for the page's Back (`apps/desktop/src/phone-shell.ts`).
+
+`updates/` is not copied with the rest: `scripts/android_updates.sh` adds it to an
+APK that people download themselves, and never to a build for Google Play
+(docs/updates.md).
