@@ -906,8 +906,10 @@ with the line for an error in its code, and has **Run again** (December 24;
   ways in are a panel below. The kit is `welcome-art.tsx` and `welcome.css`.
 - **Notebooks first.** The one opened last is large, with its cover, when it was
   opened, and Open. The next ones are rows; Show all opens the rest. "…", a
-  right click or a long press gives Open and Delete… or Remove from this list;
-  deleting asks in the same place.
+  right click or a long press gives Open and, on the desktop, Remove from this
+  list and Move to trash…, on the web and Android Delete…. Move to trash and
+  Delete are red in the menu and in the confirmation in the same place, which
+  names the vault. Delete says that it cannot be undone.
 - **Other ways in**: New notebook, Open a folder, Join a synced notebook,
   Import notes…, Snowbox. With no notebook yet, the screen offers a notebook of
   objects, Snowbox and, smaller, My own way.
@@ -974,10 +976,12 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   have that mode. A choice applies at once; a note says so when it is for the
   mode not shown now. A scheme is one entry in `THEMES` (`theme.ts`), data only:
   notes, code, Hearth, graph, canvas, tasks, tables, diagrams and AI follow it.
-- **Adding a device** (`pairing.tsx`, December 24). The member shows a QR code
-  and the same code to type, with the time left. The new device scans (phone) or
-  types it, then names itself. Three steps are always visible: Find it, Confirm,
-  Copy notes. Nobody is asked how to connect. Both screens show the same number
+- **Adding a device** (`pairing.tsx`, December 24). On both devices the user
+  chooses "Show a code" or "Scan or type a code" (without a camera "Type a
+  code"), and numbered steps say what to do on the other one. The first shows a
+  QR code and the same code to type, with the time left. A code waits for its
+  relay and says so; a new one comes by itself when the relay changes. Three
+  steps are always visible: Find it, Confirm, Copy notes. Nobody is asked how to connect. Both screens show the same number
   and each person confirms. A search ends after 30 seconds and counts down. A
   failure names what happened and lists what to do, most likely first, from what
   both devices know (VPN, local-network permission, relay, expired or wrong
@@ -994,9 +998,10 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   the reason. Conflicts, a server restore to confirm and files that are too
   large stand at the top, never in a fold. While sync is off there are three
   choices: set it up here, join a synced notebook, restore from the recovery kit.
-  Only the desktop and Android then ask where, and only for setting up (between
-  my devices or a server). Setup shows its
+  Setting up then asks where (between my devices or a server). Setup shows its
   steps. Below come Devices, with Add a device in the same card, and What syncs.
+  Changing the way, or turning sync off and on, is the same on the web: every
+  tab of the vault follows.
   With device-to-device
   sync each other device has Remove, which asks first and offers the devices
   that one added. A removal that could not be saved stays in the status card
