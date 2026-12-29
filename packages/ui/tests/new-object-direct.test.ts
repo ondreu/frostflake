@@ -1,18 +1,13 @@
-import { numbered } from "../src/vault-paths.ts";
+import { createUntitled, namesItself, untitled } from "../src/new-untitled.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import vm from "node:vm";
 import * as model from "../src/objects-model.ts";
-import type { ObjectType } from "../src/host.ts";
+import type { NoteHost, ObjectType } from "../src/host.ts";
 
 // Choosing a type in New object must create the note straight away through the
 // revision-checked object-aware host path, from the type's template, with no
-// title/property form step. The tests execute the component's real create
-// handler (extracted from the TSX source with `vm`, because node cannot import
-// JSX) against host stand-ins, and pin the pure planning/selection helpers.
-// On base the old form handler refuses the empty title, so the first assertion
-// fails with 0 create calls: that is the RED contract.
+// title/property form step.
 const source = readFileSync(new URL("../src/new-object.tsx", import.meta.url), "utf8");
 
 const person: ObjectType = {
@@ -22,109 +17,48 @@ const person: ObjectType = {
   view: { kind: "table", name: "Person", columns: ["file.name", "company"], sort: [] },
 };
 
-/** Balanced-brace source of `function <marker>(`, skipping strings and comments. */
-function functionAt(marker: string): string {
-  const at = source.indexOf(marker);
-  assert.ok(at >= 0, `missing ${marker} in new-object.tsx`);
-  const open = source.indexOf("{", at + marker.length);
-  assert.ok(open >= 0, `no body for ${marker}`);
-  let depth = 0;
-  let quote = "";
-  let lineComment = false;
-  let blockComment = false;
-  for (let i = open; i < source.length; i += 1) {
-    const ch = source[i]!;
-    const next = source[i + 1]!;
-    if (lineComment) { if (ch === "\n") lineComment = false; continue; }
-    if (blockComment) { if (ch === "*" && next === "/") { blockComment = false; i += 1; } continue; }
-    if (quote) {
-      if (ch === "\\") { i += 1; continue; }
-      if (ch === quote) quote = "";
-      continue;
-    }
-    if (ch === "/" && next === "/") { lineComment = true; i += 1; continue; }
-    if (ch === "/" && next === "*") { blockComment = true; i += 1; continue; }
-    if (ch === '"' || ch === "'" || ch === "`") { quote = ch; continue; }
-    if (ch === "{") depth += 1;
-    if (ch === "}") {
-      depth -= 1;
-      if (depth === 0) return source.slice(at, i + 1);
-    }
-  }
-  throw new Error(`unclosed function for ${marker}`);
-}
-
-type Calls = {
-  createNote: Record<string, unknown>[];
-  createObject: Record<string, unknown>[];
-  created: { path: string; status: string }[];
-  selected: string[];
-  problem: string;
-};
-
-async function runHandler(): Promise<Calls> {
-  const fallback = source.includes("async function createDirect(") ? "async function createDirect(" : "async function create(";
-  const declaration = functionAt(fallback);
-  const calls: Calls = { createNote: [], createObject: [], created: [], selected: [], problem: "" };
-  const ctx = {
-    host: {
-      async createNote(request: Record<string, unknown>) {
-        calls.createNote.push(request);
-        return { path: "People/New Person.md", revision: "rev-1" };
-      },
-      async createObject(request: Record<string, unknown>) {
-        calls.createObject.push(request);
-        return { path: "People/New Person 2.md", revision: "rev-1", base: { status: "unchanged", path: person.base } };
-      },
-      async listPaths() { return ["People/New Person.md"]; },
+type Asked = { type: string; title: string };
+/** A vault that has `paths`, and refuses a name its folder has. */
+function vault(paths: string[], hidden: string[] = []) {
+  const asked: Asked[] = [];
+  const host = {
+    listPaths: async () => paths,
+    createObject: async (request: Asked) => {
+      asked.push(request);
+      const path = `People/${request.title}.md`;
+      if ([...paths, ...hidden].includes(path)) throw { kind: "failed", code: "exists", message: "taken" };
+      return { path, revision: "rev-1" };
     },
-    type: person,
-    title: "",
-    inputs: {},
-    busy: false,
-    canWrite: true,
-    started: { current: "" },
-    numbered,
-    newObjectTitle: (model as Record<string, unknown>).newObjectTitle,
-    setBusy: () => {},
-    setProblem: (value: string) => { calls.problem = value; },
-    precheckObject: model.precheckObject,
-    propertyValues: model.propertyValues,
-    objectErrorMessage: model.objectErrorMessage,
-    createdSentence: model.createdSentence,
-    template: undefined,
-    objectNotebook: false,
-    daily: undefined,
-    // Pre-fix stand-ins keep the old handler runnable; after the fix the real
-    // exported helpers are used by the component and present in this context.
-    directCreateRequest: (model as Record<string, unknown>).directCreateRequest
-      ?? ((type: ObjectType) => ({ type: type.name, title: "New Person 2" })),
-    selectCreatedTitle: (title: string) => { calls.selected.push(title); },
-    onCreated: (receipt: { path: string }, status: string) => { calls.created.push({ path: receipt.path, status }); },
-    t: (_key: string, fallbackText: string, vars?: Record<string, string>) =>
-      fallbackText.replace(/\{(\w+)\}/g, (_match, name: string) => vars?.[name] ?? ""),
-    document: {},
-    window: {},
-    requestAnimationFrame: (fn: () => void) => { fn(); },
-  };
-  // The VM cannot parse TypeScript's parameter annotation; the default value
-  // and the body are the behaviour under test.
-  const runnable = declaration.replace("chosen: ObjectType | undefined = type", "chosen = type");
-  const handler = vm.runInNewContext(`(${runnable})`, ctx) as () => Promise<void>;
-  await handler.call(ctx);
-  return calls;
+  } as unknown as NoteHost;
+  return { host, asked };
 }
 
-test("RED -> GREEN: picking a type calls the host create path once with no form step", async () => {
-  const calls = await runHandler();
-  assert.equal(calls.createObject.length, 1,
-    "choosing a type must create the note once through the host's object create path");
-  assert.equal(calls.createNote.length, 0, "no plain-note create duplicates the object");
-  assert.deepEqual(calls.createObject[0], { type: "Person", title: "New Person 2" },
-    "the note is made from the type, with a unique title and no hand-filled property values");
-  assert.deepEqual(calls.selected, ["New Person 2"], "the new title is selected for rename");
-  assert.equal(calls.created.length, 1, "the created note is reported once to the shell");
-  assert.match(calls.created[0]!.path, /People\/New Person 2\.md/);
+test("a chosen type makes its object at once, under a placeholder name", async () => {
+  assert.match(source, /await createUntitled\(host, chosen/, "the dialog asks for nothing first");
+  const { host, asked } = vault([]);
+  const made = await createUntitled(host, person);
+  assert.deepEqual(asked, [{ type: "Person", title: "Untitled person" }]);
+  assert.deepEqual([made.title, made.named], ["Untitled person", false]);
+});
+
+test("the placeholder is numbered within the type's own folder, also when another window was first", async () => {
+  const taken = vault(["People/untitled person.md", "Other/Untitled person 2.md"]);
+  assert.equal((await createUntitled(taken.host, person)).title, "Untitled person 2");
+  const raced = vault([], ["People/Untitled person.md"]);
+  assert.equal((await createUntitled(raced.host, person)).title, "Untitled person 2");
+  const failing = { listPaths: async () => [], createObject: async () => { throw { code: "template_missing" }; } } as unknown as NoteHost;
+  await assert.rejects(createUntitled(failing, person), { code: "template_missing" });
+});
+
+test("a type that names its objects by a pattern keeps that name", () => {
+  const log = { ...person, name: "Log", file_name: "{{type}} {{date}}" };
+  assert.ok(namesItself(log));
+  assert.match(untitled(log, 1).title, /^Log \d{4}-\d\d-\d\d$/);
+  assert.match(untitled(log, 2).title, /^Log \d{4}-\d\d-\d\d 2$/);
+  const meeting = { ...person, name: "Meeting", file_name: "{{date}} {{title}}" };
+  assert.ok(!namesItself(meeting));
+  assert.equal(untitled(meeting, 2).title, "Untitled meeting 2");
+  assert.match(untitled(meeting, 1).file, /^\d{4}-\d\d-\d\d Untitled meeting$/);
 });
 
 test("RED -> GREEN: NewObjectDialog renders no required title/property form", () => {
@@ -133,17 +67,6 @@ test("RED -> GREEN: NewObjectDialog renders no required title/property form", ()
   assert.ok(!dialog.includes("<form"), "there is no form to submit before creation");
   assert.ok(!dialog.includes("<input"), "there is no title/property input form");
   assert.ok(!dialog.includes("<select"), "there is no type select form");
-});
-
-test("RED -> GREEN: the direct title is unique and uses a stable i18n default", () => {
-  const newObjectTitle = (model as Record<string, unknown>).newObjectTitle;
-  assert.equal(typeof newObjectTitle, "function", "objects-model exports newObjectTitle");
-  const title = newObjectTitle as (name: string, paths?: string[]) => string;
-  assert.equal(title("Person", []), "New Person");
-  assert.equal(title("Person", ["People/New Person.md"]), "New Person 2",
-    "a second note of the same type must not collide on the file name");
-  assert.equal(title("Person", ["People/new person.md"]), "New Person 2",
-    "the collision check ignores capitals like the core does");
 });
 
 test("RED -> GREEN: the created note's title heading is selected in the editor", () => {

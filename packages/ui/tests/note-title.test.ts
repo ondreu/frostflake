@@ -83,3 +83,13 @@ test("a file with a name of its own still says it", () => {
   assert.ok(!namedForTitle("# Thoughts\n", "Something else", "{{title}}"));
   assert.ok(!namedForTitle("No heading.\n", "2026-12-20 Garden planning", "{{date}} {{title}}"));
 });
+
+test("a file named by the day and the title follows a changed title", async () => {
+  const { addsToTitle, retitledFile } = await import("../src/note-title.ts");
+  assert.ok(addsToTitle("{{date}} {{title}}"));
+  assert.ok(!addsToTitle("{{title}}") && !addsToTitle(undefined) && !addsToTitle("{{date}}"));
+  assert.equal(retitledFile("2026-12-28 Untitled meeting", "Untitled meeting", "Budget $& 2027"), "2026-12-28 Budget $& 2027");
+  assert.equal(retitledFile("2026-12-28 Untitled meeting", "Untitled meeting", "Untitled meeting"), null);
+  assert.equal(retitledFile("My own name", "Untitled meeting", "Budget"), null, "a name somebody chose stays");
+  assert.equal(retitledFile("2026-12-28 Untitled meeting", "Untitled meeting", ""), null);
+});

@@ -255,7 +255,7 @@ fn type_change_maps_properties_and_updates_links_in_both_directions() {
         .apply_type_change("Notes/A.md", "Person", &mode, &plan.id)
         .unwrap();
     let after = fs::read_to_string(root.join("People/A.md")).unwrap();
-    assert!(after.contains("active: true\r\n"));
+    assert!(after.contains("birthday:\r\n"));
     assert!(!after.contains("organization: active"));
 }
 
@@ -552,7 +552,12 @@ fn renaming_a_type_keeps_links_and_saved_views_and_undoes() {
     let types = vault.object_types().unwrap();
     assert!(types.get("Person").is_none());
     assert_eq!(types.get("Contact").unwrap().base, "Views/Contacts.base");
-    let lead = &types.get("Project").unwrap().properties[3];
+    let project = types.get("Project").unwrap();
+    let lead = project
+        .properties
+        .iter()
+        .find(|property| property.key == "lead")
+        .unwrap();
     assert_eq!(lead.target.as_deref(), Some("Contact"));
     assert_eq!(
         fs::read_to_string(root.join("People/Ada.md")).unwrap(),
@@ -634,4 +639,52 @@ fn a_further_template_stays_inside_the_write_scope() {
     assert_eq!(tree(dir.path()), before);
     vault.set_scopes(None, scope("Templates")).unwrap();
     vault.create_type_template("Book", "Novel").unwrap();
+}
+
+/// The properties of a canvas are in a hidden note, whose links follow too.
+#[test]
+fn a_type_change_leads_the_properties_of_a_canvas_along() {
+    let (dir, _state, vault) = fixture();
+    let root = dir.path();
+    note(root, "Notes/Ada.md", b"---\ntype: Note\n---\nhello\n");
+    note(root, "Plans/Map.canvas", br#"{"nodes":[],"edges":[]}"#);
+    let hidden = "Plans/.Map.canvas.properties.md";
+    let before = "---\nwho: '[[Notes/Ada]]'\n---\n";
+    note(root, hidden, before.as_bytes());
+    let mode = pkm_objects::schema::TypeChangeMode::Map {
+        mapping: Default::default(),
+    };
+    let plan = vault
+        .preview_type_change("Notes/Ada.md", "Person", &mode)
+        .unwrap();
+    let receipt = vault
+        .apply_type_change("Notes/Ada.md", "Person", &mode, &plan.id)
+        .unwrap();
+    let text = || fs::read_to_string(root.join(hidden)).unwrap();
+    assert_eq!(text(), "---\nwho: '[[People/Ada]]'\n---\n");
+    vault.undo_type_change(&receipt.id).unwrap();
+    assert_eq!(text(), before);
+}
+
+#[test]
+fn a_refused_file_object_leaves_old_properties_where_they_are() {
+    let (dir, _state, vault) = fixture();
+    let root = dir.path();
+    let hidden = "Attachments/.Parts.csv.properties.md";
+    note(root, hidden, b"---\nstatus: open\n---\n");
+    note(root, "Files/Parts.csv.md", b"mine\n");
+    let made = || vault.create_file_object("Attachments/Parts.csv", b"a,b\n");
+    assert!(made().is_err());
+    assert!(root.join(hidden).exists());
+    assert!(!root.join("Attachments/Parts.csv").exists());
+    fs::remove_file(root.join("Files/Parts.csv.md")).unwrap();
+    made().unwrap();
+    assert!(
+        !root.join(hidden).exists(),
+        "the new file does not get them"
+    );
+    assert!(
+        root.join(".trash/Attachments/Parts.csv.properties.md")
+            .exists()
+    );
 }

@@ -164,7 +164,7 @@ test("the core's codes become readable sentences with the core's message", () =>
   assert.equal(objectErrorMessage({ kind: "conflict", current_revision: "x" }), "types.json changed on disk. Reload and try again.");
   assert.equal(objectErrorMessage({ kind: "failed", code: "read_only", message: "whatever" }), "This vault is open read-only.");
   assert.match(objectErrorMessage({ kind: "failed", code: "exists", message: "People/Ada.md is already in this vault." }),
-    /^A note with this name already exists/);
+    /^This folder already has something with this name/);
   assert.equal(objectErrorMessage({ kind: "failed", code: "invalid_title" }), "The title cannot be used as a file name.");
   assert.equal(objectErrorMessage({ kind: "failed", code: "storage_failed", message: "disk" }), "disk");
   assert.equal(objectErrorMessage(new Error("boom")), "boom");

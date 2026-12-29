@@ -44,7 +44,8 @@ pub struct Options<'a> {
     pub legacy_note: bool,
     pub keep_unclosed: bool,
     pub escape: Option<&'a dyn Fn(&str) -> String>,
-    pub date_formatter: Option<&'a dyn Fn(&str, &str) -> Result<String, String>>,
+    /// Writes the variable `(name, value)` in a format: `(name, value, format)`.
+    pub date_formatter: Option<&'a dyn Fn(&str, &str, &str) -> Result<String, String>>,
     pub limits: Limits,
 }
 
@@ -290,14 +291,27 @@ impl<'a> Engine<'a> {
             match node {
                 Node::Text(text) => self.push(text),
                 Node::Comment => {}
-                Node::LegacyDate { format, raw } => {
+                Node::LegacyDate { name, format, raw } => {
                     if format.is_empty() {
                         self.push(raw);
                         continue;
                     }
-                    let date = self.vars.get("date").map_or_else(String::new, Value::text);
+                    // A host that does not know the variable leaves it as written.
+                    let Some(date) = self.vars.get(name).map(Value::text) else {
+                        if self.options.unknown == UnknownPolicy::Keep {
+                            self.push(raw);
+                        } else {
+                            self.result.errors.push(Diagnostic::new(
+                                Kind::UnknownVariable,
+                                format!("unknown variable {{{{{name}}}}}"),
+                                0,
+                                0,
+                            ));
+                        }
+                        continue;
+                    };
                     let value = match self.options.date_formatter {
-                        Some(formatter) => match formatter(&date, format) {
+                        Some(formatter) => match formatter(name, &date, format) {
                             Ok(value) => value,
                             Err(message) => {
                                 self.result.errors.push(Diagnostic::new(
@@ -328,6 +342,7 @@ impl<'a> Engine<'a> {
                 Node::Interpolate { expr, raw } => {
                     if self.options.legacy_note
                         && raw.trim_start_matches('{').trim_end_matches('}').trim() == "cursor"
+                        && self.vars.get("cursor").is_none()
                     {
                         if self.result.cursor_byte.is_none() {
                             self.result.cursor_byte = Some(self.result.output.len());

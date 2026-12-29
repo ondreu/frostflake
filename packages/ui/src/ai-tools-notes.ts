@@ -2,6 +2,7 @@
 // same host calls their views use.
 import { bytes, changeId, list, needs, problem, record, removeCreated, rewriteChange, str, type ProposedChange } from "./ai-change.ts";
 import { changedLines, noteNamed, oneFile, type AreaContext, type AreaModule } from "./ai-tool-kit.ts";
+import { companionOwner } from "./companion.ts";
 import { taskAt } from "./ai-vault-tools.ts";
 import { isDay, todayString } from "./daily-model.ts";
 import { applyPatches } from "./history.ts";
@@ -182,6 +183,7 @@ async function changeType(host: NoteHost, args: Record<string, unknown>): Promis
   const preview = { path, before: `${path}\ntype: ${was}`, after: [
     plan.to, `type: ${type.name}`, ...(plan.kept.length ? [`Kept as they are: ${plan.kept.join(", ")}`] : []),
     ...(links.length ? [`Links updated in: ${links.slice(0, 10).join(", ")}`] : []),
+    ...(plan.unwritten?.length ? [`A link in the properties cannot be updated in: ${[...new Set(plan.unwritten.map((link) => companionOwner(link.path) ?? link.path))].slice(0, 10).join(", ")}`] : []),
   ].join("\n") };
   return {
     id: changeId(), title: `Make ${path} a ${type.name}`, preview, reversible: !!host.undoTypeChange, also: links,

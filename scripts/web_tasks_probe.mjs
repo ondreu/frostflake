@@ -296,7 +296,7 @@ async function run({ name, width, height, dark = false }) {
       assert.match(object, /^type: Task$/m);
       assert.match(object, new RegExp(`^due: ${day(1)}$`, "m"));
       assert.doesNotMatch(object, /#task/);
-      change(HOME, `- [ ] Buy a gift 🎁 for Žofie [due:: ${day(1)}] #task #family`, "- [[Tasks/Buy a gift 🎁 for Žofie|Buy a gift 🎁 for Žofie]]");
+      change(HOME, `- [ ] Buy a gift 🎁 for Žofie [due:: ${day(1)}] #task #family`, "- [[Buy a gift 🎁 for Žofie]]");
       await files("a converted task");
       await panel("Buy a gift").waitFor();
       await unmarked("the note after converting");

@@ -61,3 +61,10 @@ test("a new icon sends the whole definition, so nothing of the type is emptied",
   assert.deepEqual({ ...sent, expected_revision: undefined, type: undefined }, { ...idea, icon: "star", color: null, expected_revision: undefined, type: undefined });
   assert.equal(sent.expected_revision, "r1");
 });
+
+test("a link that could not be written is named once the type is changed", async () => {
+  const { host } = recorder();
+  const plain = host.previewTypeChange!;
+  host.previewTypeChange = async (...ask) => ({ ...await plain(...ask), unwritten: [{ path: "Log.md", start_byte: 0, end_byte: 1, reason: "unrepresentable" }] });
+  assert.deepEqual((await changeTypes(host, ["Books/A.md"], "Idea", () => ({ mode: "template" }))).unlinked, ["Log.md"]);
+});

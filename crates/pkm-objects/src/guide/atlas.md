@@ -2,7 +2,6 @@
 type: Project
 status: In progress
 due:
-completed: false
 lead: "[[People/Ada Example]]"
 tags: [project]
 created:

@@ -112,6 +112,13 @@ async function run(name, settings, phone) {
     await card.waitFor();
     assert.equal(await card.innerText(), "Snow is white, mostly.");
     await shot("footnote");
+    // A save draws the note anew under a mouse that rests: the card is there again.
+    await page.evaluate(() => { window.__reference = document.querySelector(".footnote-ref a"); });
+    await page.keyboard.press("Control+Shift+z");
+    await page.keyboard.press("Control+z");
+    await until("the footnote is drawn anew", () => page.evaluate(() => !window.__reference.isConnected));
+    await page.waitForTimeout(500);
+    assert.equal(await card.count(), 1, "the card stays while the mouse rests on the footnote");
     await page.mouse.move(5, 5);
     await card.waitFor({ state: "detached" });
 

@@ -1,3 +1,6 @@
+import { useApart } from "./file-icon";
+import { filledPattern, hasVariables, type Sample } from "./template-variables.ts";
+import { VariableField, VariableRows, VariableText } from "./variable-field";
 import { LinkIcon } from "./file-icon";
 import { usePaths } from "./use-paths.ts";
 import { noteLink } from "./vault-paths.ts";
@@ -49,6 +52,7 @@ export function Value({ value, kind, relative, onOpen, onUrl, stars, tags = fals
   if (typeof value === "number") return <span className="bv-num">{numberLabel(value)}</span>;
   if (typeof value === "object") return <span className="bv-faint">{t("bases.fields", "{count} fields", { count: Object.keys(value!).length })}</span>;
   const text = String(value);
+  if (hasVariables(text)) return <VariableText text={text} />;
   if (tags) return <Value value={text.split(/[\s,]+/).filter(Boolean)} kind="tags" relative={relative} onOpen={onOpen} />;
   const parts = cellParts(text);
   if (parts.some((part) => part.kind !== "text")) {
@@ -109,7 +113,9 @@ export const editable = (value: Json | undefined): boolean =>
  * The right control for one value. Picking saves at once; what is typed
  * saves with Enter or a click outside (`flush`), and Escape drops it.
  */
-export function ValueEditor({ host, choice, kind, value: current, onSave: saved, flush }: {
+export function ValueEditor({ host, choice, kind, value: current, onSave: saved, flush, variables }: {
+  /** In a template a value can be filled in later: the examples say with what. */
+  variables?: Sample;
   host: NoteHost; choice: PropertyChoice; kind: ValueKind; value: Json | undefined;
   /** `more` keeps the editor open (a list takes several). */
   /** Also given the value the editor was opened on. */
@@ -129,6 +135,12 @@ export function ValueEditor({ host, choice, kind, value: current, onSave: saved,
   if (role) return <Suspense fallback={<div className="media-picker" />}><MediaPicker host={host} role={role} value={value} onPick={onSave} />
     <button type="button" className="ghost media-type" onClick={() => setTyped(true)}>{t("media.typeInstead", "Type text instead")}</button></Suspense>;
   if (choice.stars && kind === "number" && (isBlank(value) || Number.isInteger(value))) return <StarsEditor of={choice.stars} value={value} onSave={onSave} />;
+  if (variables && (kind === "date" || kind === "datetime")) return <div>
+    <DateEditor value={hasVariables(value) ? null : value} time={kind === "datetime"} onSave={onSave} flush={flush} />
+    <p className="bv-faint var-or">{t("variables.orDay", "Or the day it is made:")}</p>
+    <VariableRows place="date" sample={variables} value={typeof value === "string" ? value : ""} onPick={onSave} />
+  </div>;
+  if (variables && kind === "text") return <TextWithVariables name={choice.name} value={value} sample={variables} onSave={onSave} flush={flush} />;
   switch (kind) {
     case "date": case "datetime": return <DateEditor value={value} time={kind === "datetime"} onSave={onSave} flush={flush} />;
     case "choice": return <ChoiceEditor name={choice.name} options={choice.values} value={isBlank(value) ? null : String(value)} onSave={onSave} />;
@@ -146,6 +158,17 @@ export function ValueEditor({ host, choice, kind, value: current, onSave: saved,
 function PickRow({ label, on, onClick, active }: { label: ReactNode; on: boolean; onClick: () => void; active?: boolean }) {
   return <button type="button" className="bv-item" aria-pressed={on} data-active={active || undefined} onClick={onClick}>
     <span className="bv-item-label">{label}</span>{on && <Icon name="check" className="bv-item-check" />}</button>;
+}
+
+function TextWithVariables({ name, value, sample, onSave, flush }: {
+  name: string; value: Json | undefined; sample: Sample; onSave: (value: Json) => void; flush: { current: (() => void) | null };
+}) {
+  const initial = isBlank(value) ? "" : String(value);
+  const [text, setText] = useState(initial);
+  const save = () => { if (text !== initial) onSave(text.trim() ? text : null); };
+  flush.current = save;
+  return <div className="bv-form"><VariableField label={name} value={text} place="value" sample={sample} autoFocus onChange={setText} onEnter={() => { if (text === initial) onSave(value ?? null); else save(); }} />
+    {hasVariables(text) && filledPattern(text, sample) && <p className="bv-faint var-example">{t("variables.gives", "For example: {example}", { example: filledPattern(text, sample)! })}</p>}</div>;
 }
 
 function TextEditor({ name, number, value, onSave, flush }: {
@@ -272,6 +295,7 @@ function NotePicker({ host, name, target, onPick, taken = [], first, onDone, onB
   const shown = paths.filter((path) => !there.has(leaf(path).toLowerCase()) && (leaf(path).toLowerCase().includes(query) || shownName(path).toLowerCase().includes(query)))
     .sort((a, b) => Number(!leaf(a).toLowerCase().startsWith(query)) - Number(!leaf(b).toLowerCase().startsWith(query)) || leaf(a).localeCompare(leaf(b)))
     .slice(0, 30);
+  const apart = useApart(paths);
   const making = useRef(false);
   // What is typed on while a link is looked up is the next name, and stays.
   const asked = useRef(Promise.resolve());
@@ -290,7 +314,7 @@ function NotePicker({ host, name, target, onPick, taken = [], first, onDone, onB
       const typed = text;
       const made = target && host.createObject ? await host.createObject({ type: target.name, title: text.trim() })
         : await host.createNote!({ title: text.trim(), folder: "" });
-      picked(`[[${leaf(made.path)}]]`, typed);
+      picked(await noteLink(host, made.path), typed);
     } catch (error) {
       setProblem((error as { message?: string } | null)?.message ?? t("bases.noteFailed", "The note could not be created."));
     } finally { making.current = false; }
@@ -310,7 +334,7 @@ function NotePicker({ host, name, target, onPick, taken = [], first, onDone, onB
       {!query && first}
       {shown.map((path) => <button key={path} type="button" className="bv-item" title={shownPath(path)} onClick={() => choose(path)}>
         <Icon name={target ? iconFor(target.icon) : "file"} color={target && typeColor(target)} /><span className="bv-item-label">{shownName(path)}</span>
-        {!folder && path.includes("/") && <span className="bv-item-detail">{path.slice(0, path.lastIndexOf("/"))}</span>}</button>)}
+        {apart(path) ? <span className="bv-item-detail">{apart(path)}</span> : !folder && path.includes("/") && <span className="bv-item-detail">{path.slice(0, path.lastIndexOf("/"))}</span>}</button>)}
       {canCreate && <button type="button" className="bv-item"
         onClick={() => void create()}><Icon name="plus" />
         <span className="bv-item-label">{target ? t("objects.createNamed", "New {type} “{name}”", { type: target.name.toLowerCase(), name: text.trim() })

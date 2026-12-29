@@ -1,4 +1,4 @@
-import { FileIcon } from "./file-icon";
+import { FileIcon, useApart } from "./file-icon";
 import { usePaths } from "./use-paths.ts";
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { type NoteHost, type SearchHit } from "./host";
@@ -94,6 +94,8 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
   // Typing "new ..." asks for a command; otherwise notes come first.
   const commandsFirst = commandMode || (/^new\b/i.test(query.trim()) && found.length > 0);
   const items = commandsFirst ? [...found, ...files] : [...files, ...found];
+  const inList = items.flatMap((item) => item.kind === "command" ? [] : [keyOf(item)]);
+  const apart = useApart(useMemo(() => [...inList, ...(paths ?? [])], [inList.join("\n"), paths])); // eslint-disable-line react-hooks/exhaustive-deps
   const deep = onDeepSearch ? switcherDeepSearchItem(query) : null;
   const index = Math.max(0, items.findIndex((item) => keyOf(item) === active));
   const chosen = items[index];
@@ -187,7 +189,7 @@ export function QuickSwitcher({ host, recent, commands = [], onOpen, onClose, ac
             const path = keyOf(item);
             const before = items[at - 1];
             const heading = item.kind === "note" && named(search.groups) && !(before?.kind === "note" && before.by === item.by);
-            const where = typeOf ? typeOf(path) : folderOf(path);
+            const where = apart(path) ?? (typeOf ? typeOf(path) : folderOf(path));
             return <Fragment key={path}>
               {heading && item.kind === "note" && <li role="presentation" className="switcher-group">{groupLabel(item.by)}</li>}
               <li id={`${id}-${at}`} role="option" aria-selected={item === chosen} title={shownPath(path)}

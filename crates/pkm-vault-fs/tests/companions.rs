@@ -493,12 +493,12 @@ fn a_delete_names_the_links_in_properties_that_break() {
 #[test]
 fn a_link_that_yaml_would_misread_stays_and_is_named() {
     let fixture = Fixture::new();
-    // An apostrophe ends this value early.
-    let single = "---\nwho: '[[Jana]]'\n---\n";
-    fixture.write(COMPANION, single);
+    // A comma ends an entry of a list in brackets.
+    let bare = "---\nwho: [[Jana]]\nquoted: '[[Jana]]'\n---\n";
+    fixture.write(COMPANION, bare);
     let vault = fixture.vault();
     let result = vault
-        .apply_batch(move_request(&vault, "a", "Jana.md", "Jana O'Hara.md"))
+        .apply_batch(move_request(&vault, "a", "Jana.md", "O'Hara, Jana.md"))
         .unwrap();
     assert!(applied(&result));
     let result = serde_json::to_value(&result).unwrap();
@@ -506,21 +506,67 @@ fn a_link_that_yaml_would_misread_stays_and_is_named() {
         result["items"][0]["link_conflicts"],
         serde_json::json!([COMPANION])
     );
-    assert_eq!(fixture.text(COMPANION).unwrap(), single);
+    // What can be written is, as YAML asks.
+    assert_eq!(
+        fixture.text(COMPANION).unwrap(),
+        "---\nwho: [[Jana]]\nquoted: '[[O''Hara, Jana]]'\n---\n"
+    );
 
     // The same when a folder moves.
     fs::create_dir(fixture.root.path().join("People")).unwrap();
     fixture.write("People/Ada.md", "Ada\n");
-    fixture.write(COMPANION, "---\nwho: '[[People/Ada]]'\n---\n");
+    fixture.write(COMPANION, "---\nwho: [[People/Ada]]\n---\n");
     let plan = vault
         .plan_folder(FolderAction::Move {
             path: "People".into(),
-            new_path: "O'Hara".into(),
+            new_path: "Family, close".into(),
         })
         .unwrap();
     assert_eq!(plan.unwritten.len(), 1);
     assert_eq!(plan.unwritten[0].path, COMPANION);
     vault.apply_folder(&plan).unwrap();
+}
+
+/// A new file takes no link over from the properties of a canvas, whichever way
+/// it is made, and properties left at its own place do not count.
+#[test]
+fn a_new_file_takes_no_link_from_the_properties_of_a_canvas() {
+    let fixture = Fixture::new();
+    let props = "---\nwho: '[[Jana]]'\nsee: \"[[Parts.csv]]\"\n---\n";
+    let vault = fixture.vault();
+    fs::create_dir_all(fixture.root.path().join("Ann's")).unwrap();
+    fs::rename(
+        fixture.root.path().join("Jana.md"),
+        fixture.root.path().join("Ann's/Jana.md"),
+    )
+    .unwrap();
+    fixture.write("Ann's/Parts.csv", "a,b\n");
+    fixture.write(COMPANION, props);
+    // Left by a file another program deleted: it goes to the Trash as it is.
+    fixture.write(".Parts.csv.properties.md", props);
+    vault
+        .apply_batch(request(
+            "new",
+            "Jana.md",
+            BatchOperation::Create {
+                source: "# Jana\n".into(),
+                create_folders: false,
+            },
+        ))
+        .unwrap();
+    vault
+        .import_attachment(b"c,d\n", "Parts.csv", Some(""), None)
+        .unwrap();
+    assert_eq!(
+        fixture.text(COMPANION).unwrap(),
+        "---\nwho: '[[Ann''s/Jana]]'\nsee: \"[[Ann's/Parts.csv]]\"\n---\n"
+    );
+    assert!(
+        fixture
+            .text(".trash/Parts.csv.properties.md")
+            .unwrap()
+            .contains("[[Parts.csv]]")
+    );
 }
 
 /// Runs in a process of its own, which a crash point ends.
@@ -535,6 +581,10 @@ fn child() {
         "move" => go(
             &vault,
             &move_request(&vault, "m", FILE, "Archive/Map.canvas"),
+        ),
+        "comma" => go(
+            &vault,
+            &move_request(&vault, "m", FILE, "Archive/Map, old.canvas"),
         ),
         "delete" => go(&vault, &delete_request(&vault, "d", FILE)),
         "forever" => vault.delete_forever(&format!(".trash/{FILE}")).unwrap(),
@@ -650,4 +700,124 @@ fn a_move_cut_short_still_leads_the_files_own_link_to_it() {
         fixture.text("Archive/.Map.canvas.properties.md").unwrap(),
         "---\nabout: \"[[Archive/Map.canvas]]\"\n---\n"
     );
+}
+
+/// Nothing links to the file, so only its own properties are still due.
+#[cfg(debug_assertions)]
+#[test]
+fn a_move_without_links_that_is_cut_short_is_still_finished() {
+    let fixture = Fixture::new();
+    // One link of its own to follow, and one that YAML would misread.
+    fixture.write("Home.md", "---\nsee: [[Plans/Map.canvas]]\n---\n");
+    fixture.write(COMPANION, "---\nabout: \"[[Plans/Map.canvas]]\"\n---\n");
+    let to = "Archive/Map, old.canvas";
+    let vault = fixture.vault();
+    let again = move_request(&vault, "m", FILE, to);
+    crash(&fixture, "comma", "move_renamed");
+    let result = fixture.vault().apply_batch(again).unwrap();
+    assert!(applied(&result));
+    let result = serde_json::to_value(&result).unwrap();
+    assert_eq!(
+        result["items"][0]["link_conflicts"],
+        serde_json::json!(["Home.md"])
+    );
+    assert_eq!(fixture.text(COMPANION), None);
+    assert_eq!(
+        fixture
+            .text("Archive/.Map, old.canvas.properties.md")
+            .unwrap(),
+        "---\nabout: \"[[Archive/Map, old.canvas]]\"\n---\n"
+    );
+}
+
+/// The new path says whether a move that was cut short happened. A file made
+/// at the old one since stays as it is, with properties of its own.
+#[cfg(debug_assertions)]
+#[test]
+fn a_finished_move_leaves_a_new_file_at_the_old_path_alone() {
+    let own = "---\nabout: \"[[Plans/Map.canvas]]\"\n---\n";
+    let new = "---\nstatus: New\n---\n";
+    let to = "Archive/Map, old.canvas";
+    // The same bytes or others; its own properties, or the copy still there.
+    for (text, properties, left) in [
+        (CANVAS, new, Some(new)),
+        ("{}", new, Some(new)),
+        (CANVAS, own, None),
+    ] {
+        let fixture = Fixture::new();
+        fixture.write("Home.md", "---\nsee: [[Plans/Map.canvas]]\n---\n");
+        fixture.write(COMPANION, own);
+        let again = move_request(&fixture.vault(), "m", FILE, to);
+        crash(&fixture, "comma", "move_renamed");
+        fixture.write(FILE, text);
+        fixture.write(COMPANION, properties);
+        let result = fixture.vault().apply_batch(again).unwrap();
+        assert!(applied(&result));
+        let result = serde_json::to_value(&result).unwrap();
+        assert_eq!(
+            result["items"][0]["link_conflicts"],
+            serde_json::json!(["Home.md"])
+        );
+        assert_eq!(fixture.text(FILE).as_deref(), Some(text));
+        assert_eq!(fixture.text(COMPANION).as_deref(), left);
+        assert_eq!(fixture.text(to).as_deref(), Some(CANVAS));
+        assert_eq!(
+            fixture
+                .text("Archive/.Map, old.canvas.properties.md")
+                .unwrap(),
+            "---\nabout: \"[[Archive/Map, old.canvas]]\"\n---\n"
+        );
+    }
+}
+
+/// A link that already follows shows the file moved, wherever it is now.
+#[cfg(debug_assertions)]
+#[test]
+fn a_move_whose_links_follow_never_moves_another_file() {
+    let to = "Archive/Map.canvas";
+    let fixture = Fixture::new();
+    let again = move_request(&fixture.vault(), "m", FILE, to);
+    crash(&fixture, "move", "move_link_updated");
+    let home = fixture.text("Home.md").unwrap();
+    assert!(home.contains("[[Archive/Map.canvas]]"), "{home}");
+    fixture.write(FILE, CANVAS);
+    // Moved on by another program: the file at the old path is a new one.
+    fs::remove_file(fixture.root.path().join(to)).unwrap();
+    let result = fixture.vault().apply_batch(again.clone()).unwrap();
+    let result = serde_json::to_value(&result).unwrap();
+    assert_eq!(result["items"][0]["reason"], "conflict", "{result}");
+    assert_eq!(fixture.text(FILE).as_deref(), Some(CANVAS));
+    assert_eq!(fixture.text(to), None);
+
+    // Changed since at its new path: still the file that moved.
+    let fixture = Fixture::new();
+    crash(&fixture, "move", "move_link_updated");
+    fixture.write(FILE, CANVAS);
+    fixture.write(to, "{}");
+    go(&fixture.vault(), &again);
+    assert_eq!(fixture.text(FILE).as_deref(), Some(CANVAS));
+    assert_eq!(fixture.text(to).as_deref(), Some("{}"));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn an_unrelated_file_at_the_new_path_is_no_finished_move() {
+    let to = "Archive/Map.canvas";
+    for source_stays in [true, false] {
+        let fixture = Fixture::new();
+        let again = move_request(&fixture.vault(), "m", FILE, to);
+        crash(&fixture, "move", "batch_pending");
+        if !source_stays {
+            fs::remove_file(fixture.root.path().join(FILE)).unwrap();
+        }
+        fixture.write(to, "{}");
+        let home = fixture.text("Home.md");
+        let result = fixture.vault().apply_batch(again).unwrap();
+        let result = serde_json::to_value(&result).unwrap();
+        assert_eq!(result["items"][0]["reason"], "exists", "{result}");
+        assert_eq!(fixture.text(to).as_deref(), Some("{}"));
+        assert_eq!(fixture.text("Home.md"), home);
+        assert_eq!(fixture.holders(), [COMPANION]);
+        assert_eq!(fixture.text(FILE).is_some(), source_stays);
+    }
 }

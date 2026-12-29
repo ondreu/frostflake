@@ -35,6 +35,7 @@ for (const { side, dark } of sides) test(`${side.name}: every role is set and it
     for (const back of ["canvas", "surface", "surface-2"]) reads(ink, back);
   }
   for (const tone of ["success", "danger", "warning", "moss", "slate"]) { reads(tone, `${tone}-soft`); reads("text", `${tone}-soft`); }
+  reads("variable", "variable-soft"); reads("variable", "surface");
   for (const fill of ["accent", "accent-hover", "accent-pressed"]) reads("on-accent", fill);
   reads("border-strong", "surface", 3);
   const hues = Object.entries(vars).filter(([name]) => name.startsWith("--hue-") && !/plain|selection/.test(name)).map(([, color]) => color);

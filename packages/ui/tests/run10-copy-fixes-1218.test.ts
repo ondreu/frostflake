@@ -59,7 +59,7 @@ test("R10 #3 (RED): new-object fields start empty with examples as grey placehol
   const newObject = source("new-object.tsx").slice(source("new-object.tsx").indexOf("export function NewObjectDialog("));
   assert.doesNotMatch(newObject, /placeholder=|value=\{title\}/,
     "the note is created directly: no form asks for a title or property values first");
-  assert.match(newObject, /directCreateRequest\(/,
+  assert.match(newObject, /createUntitled\(/,
     "the direct path sends only the title, folder and template to the core");
   assert.match(source("ui.css"), /input::placeholder[^{]*\{\s*color:\s*var\(--faint\)/,
     "examples are grey placeholder text in both themes");

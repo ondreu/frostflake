@@ -11,6 +11,8 @@ import { declaredRows, linkAsks, linkTitles, linkValueTitle, type DeclaredRow } 
 import { t } from "./i18n";
 import { TagLink } from "./open-tag";
 import { Icon, iconFor } from "./icons";
+import { hasVariables, type Sample } from "./template-variables.ts";
+import { VariableField, VariableText } from "./variable-field";
 import { propertyIcon, propertiesSummary } from "./property-icon";
 import { usePendingList } from "./pending-list.ts";
 import type { MediaChoice } from "./add-property";
@@ -72,6 +74,8 @@ type Props = {
   onUrl?: (url: string) => void;
   /** Registry conflicts naming this note's declared type, if any. */
   typeConflicts?: string[];
+  /** The note is a template: its values may hold variables, shown with these examples. */
+  variables?: Sample;
 };
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -195,13 +199,24 @@ function Cell({ host, name, value, choice, canWrite, relativeDates, set, onOpen,
   </>;
 }
 
+function VariableValue({ name, value, sample, place, set }: { name: string; value: string; sample: Sample; place: "date" | "value"; set: (value: Json) => Promise<boolean> }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  const save = () => { if (text !== value) void set(text); };
+  return <VariableField label={name} value={text} place={place} sample={sample} onChange={setText} onEnter={save} onBlur={save} />;
+}
+
 /** How a value shows and edits, by its type. */
-function Value({ name, value, canWrite, relativeDates, set, declared, suggestions, registered, host, types, onOpen, onUrl }: {
-  host?: NoteHost; types: readonly ObjectType[]; onOpen?: (path: string) => void; onUrl?: (url: string) => void;
+function Value({ name, value, canWrite, relativeDates, set, declared, suggestions, registered, variables, host, types, onOpen, onUrl }: {
+  variables?: Sample; host?: NoteHost; types: readonly ObjectType[]; onOpen?: (path: string) => void; onUrl?: (url: string) => void;
   name: string; value: Json; canWrite: boolean; relativeDates: boolean; set: (value: Json) => Promise<boolean>;
   declared?: DeclaredRow["declared"]; suggestions?: string[]; registered?: string;
 }): ReactNode {
   const tags = /^tags?$/i.test(name);
+  // In a template: text and dates may be filled in when it is used.
+  if (variables && hasVariables(value)) {
+    return canWrite ? <VariableValue name={name} value={String(value)} sample={variables} place={(declared?.kind ?? registered) === "date" ? "date" : "value"} set={set} /> : <VariableText text={String(value)} />;
+  }
   const cell = (kind: PropertyChoice["kind"]) => <Cell host={host} name={name} value={value} canWrite={canWrite} relativeDates={relativeDates} set={set} onOpen={onOpen} onUrl={onUrl}
     choice={declared ? propertyChoice(declared, types) : { id: `note.${name}`, name, kind, values: [] }} />;
   if (declared?.kind !== "link" && (hasLink(value) || (isMoment(value) && !declared?.auto)) && !(tags && !Array.isArray(value)))
@@ -313,7 +328,7 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
   return <TextField label={name} value={text(value)} onCommit={(next) => set(next)} />;
 }
 
-export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts, media, onOpen, onUrl, host, stored, free = false, pictures }: Props) {
+export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts, media, onOpen, onUrl, variables, host, stored, free = false, pictures }: Props) {
   // In an object notebook a type owns its keys: values are edited here, keys
   // are added, renamed and removed only in Settings → Objects.
   const schemaLocked = useNotebook() === "objects" && !free;
@@ -384,7 +399,7 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
               </dt>
               <dd>
                 <Value name={name} value={current} canWrite={canWrite} relativeDates={relativeDates}
-                  host={host} types={types} onOpen={onOpen} onUrl={onUrl} declared={row.declared} suggestions={titles} registered={registered}
+                  host={host} types={types} onOpen={onOpen} onUrl={onUrl} declared={row.declared} suggestions={titles} registered={registered} variables={variables}
                   set={(next) => onEdit({ set: { [name]: next } })} />
                 {mismatch && (
                   <span className="prop-relative" role="status">

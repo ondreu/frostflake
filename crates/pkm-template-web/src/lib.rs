@@ -54,6 +54,9 @@ pub struct TemplateInsertRequest {
     pub at_byte: usize,
     #[serde(default)]
     pub replace_len: usize,
+    /// Where this runs, for `{{platform}}` and `{{device}}`.
+    #[serde(default)]
+    pub place: pkm_template::Place,
 }
 
 pub fn plan_template_insert(request: &[u8]) -> (i32, String) {
@@ -67,6 +70,7 @@ pub fn plan_template_insert(request: &[u8]) -> (i32, String) {
             );
         }
     };
+    pkm_template::set_place(request.place.clone());
     let rendered = match pkm_daily::render_note(
         &request.template,
         &request.title,
@@ -122,6 +126,9 @@ pub struct NewNoteRequest {
     #[serde(default)]
     pub metadata: serde_json::Map<String, serde_json::Value>,
     pub body: Option<String>,
+    /// Where this runs, for `{{platform}}` and `{{device}}`.
+    #[serde(default)]
+    pub place: pkm_template::Place,
 }
 
 /// What `pkm_new_note` returns: the note as JSON, or a status and an
@@ -137,6 +144,7 @@ pub fn new_note(request: &[u8]) -> (i32, String) {
             );
         }
     };
+    pkm_template::set_place(request.place.clone());
     let profile = request.profile.unwrap_or_else(pkm_profile::Profile::plain);
     let made = pkm_profile::Additions::from_json(&request.metadata, request.body.as_deref())
         .and_then(|additions| {
@@ -173,6 +181,9 @@ pub struct TemplateNoteRequest {
     /// The `{{type}}` value (empty for a plain new note).
     #[serde(default)]
     pub kind: String,
+    /// Where this runs, for `{{platform}}` and `{{device}}`.
+    #[serde(default)]
+    pub place: pkm_template::Place,
 }
 
 /// What `pkm_plan_note` returns: `{path, source, cursor_byte?}`, or a
@@ -189,6 +200,7 @@ pub fn plan_note(request: &[u8]) -> (i32, String) {
             );
         }
     };
+    pkm_template::set_place(request.place.clone());
     let title = request
         .title
         .split_whitespace()

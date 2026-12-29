@@ -214,9 +214,9 @@ test("a capture named by its time is shown by its title, whatever the title is",
   assert.equal(shown("Inbox/a-b 2.md", "a/b"), "a/b");
 });
 
-test("a finished capture is numbered while its name is in use anywhere", () => {
+test("a finished capture is numbered only while its folder has that name", () => {
   const at = "Inbox/202612240905.md";
-  assert.equal(finishedPath(at, "Žluť", null, [at, "A/zlut.md", "B/Žluť 2.md", "Žluť 3.csv"]), "Inbox/Žluť 3.md");
+  assert.equal(finishedPath(at, "Žluť", null, [at, "A/Žluť.md", "Inbox/žluť.md", "B/Žluť 2.md"]), "Inbox/Žluť 2.md");
   assert.equal(finishedPath(at, "Idea", "Filed/", [at, "Inbox/Idea.txt"]), "Filed/Idea.md");
   assert.equal(finishedPath("Inbox/Idea.md", "Else", "Filed", []), "Filed/Idea.md");
   const long = numberedTitle("x".repeat(300), 12);

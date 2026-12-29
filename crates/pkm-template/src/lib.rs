@@ -8,16 +8,32 @@
 use std::collections::BTreeMap;
 
 pub use crate::date::{
-    DateFormatError, DatePart, date_parts, format_date, format_parts, parse_date, parse_parts,
+    DateFormatError, DatePart, date_parts, format_date, format_parts, format_time, iso_week,
+    parse_date, parse_parts,
 };
+pub use crate::place::{Place, set_place};
 use serde::{Deserialize, Serialize};
 
 mod date;
 mod engine;
+mod place;
 
-/// The variables every pattern may use.
+/// The variables every pattern may use. No property can have one of these
+/// names, so this list does not grow: see [`MORE_VARIABLES`].
 pub const VARIABLES: [&str; 8] = [
     "title", "type", "date", "year", "month", "day", "time", "datetime",
+];
+
+/// Variables a type's own property (`platform` of a game) or a caller's
+/// variable of the same name wins over. `{{cursor}}` is no value: it marks
+/// where the caret goes.
+pub const MORE_VARIABLES: [&str; 6] = [
+    "weekday",
+    "week",
+    "yesterday",
+    "tomorrow",
+    "platform",
+    "device",
 ];
 
 /// The local date and time the pattern is rendered at; the caller converts
@@ -64,8 +80,9 @@ impl std::fmt::Display for TemplateError {
         match self {
             Self::UnknownVariable(name) => write!(
                 formatter,
-                "unknown variable {{{{{name}}}}}; use one of {}",
-                VARIABLES.join(", ")
+                "unknown variable {{{{{name}}}}}; use one of {}, {}",
+                VARIABLES.join(", "),
+                MORE_VARIABLES.join(", ")
             ),
             Self::Unclosed(pattern) => write!(formatter, "{pattern:?} has {{{{ without }}}}"),
             Self::InvalidVariableName(name) => write!(
@@ -143,6 +160,48 @@ impl<'a> Vars<'a> {
             .collect()
     }
 
+    fn day(&self) -> (i32, u32, u32) {
+        let LocalTime {
+            year, month, day, ..
+        } = self.now;
+        // A caller may pass anything; a day that is none counts as the first.
+        date::parse_date(&format!("{year:04}-{month:02}-{day:02}")).unwrap_or((2000, 1, 1))
+    }
+
+    /// `{{name:FORMAT}}`: a day or the time in a chosen format.
+    pub(crate) fn formatted(
+        &self,
+        name: &str,
+        value: &str,
+        format: &str,
+    ) -> Result<String, String> {
+        let own = self.extra.contains_key(name);
+        if own {
+            return Err(format!(
+                "{{{{{name}}}}} is a property here and takes no format"
+            ));
+        }
+        match name {
+            "time" => format_time(self.now.hour, self.now.minute, format),
+            "datetime" => {
+                // Its day, a space, then its time: every token has one meaning.
+                let date = self.date();
+                let whole = format_date(&date, format);
+                let both = format.match_indices(' ').find_map(|(at, _)| {
+                    let time = format_time(self.now.hour, self.now.minute, &format[at + 1..]);
+                    let day = format_date(&date, &format[..at]);
+                    Some(format!("{} {}", day.ok()?, time.ok()?))
+                });
+                match (whole, both) {
+                    (Err(_), Some(both)) => Ok(both),
+                    (whole, _) => whole,
+                }
+            }
+            _ => format_date(value, format),
+        }
+        .map_err(|error| error.to_string())
+    }
+
     /// The variable's value, or `None` when it does not exist.
     pub fn get(&self, name: &str) -> Option<String> {
         let LocalTime {
@@ -152,6 +211,11 @@ impl<'a> Vars<'a> {
             hour,
             minute,
         } = self.now;
+        if let Some(value) = self.extra.get(name) {
+            return Some((*value).to_owned());
+        }
+        let written =
+            |(year, month, day): (i32, u32, u32)| format!("{year:04}-{month:02}-{day:02}");
         Some(match name {
             "title" => self.title.to_owned(),
             "type" => self.kind.to_owned(),
@@ -163,30 +227,49 @@ impl<'a> Vars<'a> {
                 .time
                 .map_or_else(|| format!("{hour:02}.{minute:02}"), str::to_owned),
             "datetime" => format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}"),
-            other => return self.extra.get(other).map(|value| (*value).to_owned()),
+            "weekday" => format_parts(self.day(), &[DatePart::WeekdayLong]),
+            "week" => format!("{:02}", iso_week(self.day())),
+            "yesterday" => written(date::next_to(self.day(), false)),
+            "tomorrow" => written(date::next_to(self.day(), true)),
+            "platform" => place::place().platform,
+            "device" => place::place().device,
+            _ => return None,
         })
     }
 }
 
-/// Replaces `{{name}}` (spaces inside allowed) with `escape(value)`.
+/// Replaces `{{name}}` (spaces inside allowed) and `{{date:FORMAT}}` with
+/// `escape(value)`. A `{{cursor}}` leaves nothing.
 pub fn render(
     pattern: &str,
     vars: &Vars<'_>,
     escape: impl Fn(&str) -> String,
 ) -> Result<String, TemplateError> {
-    let registry = engine::registry();
-    let options = engine::options(pkm_knap::UnknownPolicy::Error, Some(&escape), false);
-    engine::result(
-        pkm_knap::render(pattern, &engine::vars_value(vars), &registry, &options),
-        pattern,
-    )
+    render_with_cursor(pattern, vars, escape).map(|rendered| rendered.text)
 }
 
-/// Like [`render`], for templates that keep unknown variables as written and
-/// accept `{{date:FMT}}`: only `recognized` names render, and an unclosed
-/// `{{` is left as text. The daily-note template uses this, so a template
-/// written for Obsidian's core plugin still shows an unknown `{{weather}}`
-/// instead of failing.
+/// [`render`], with the place of the first `{{cursor}}`.
+pub fn render_with_cursor(
+    pattern: &str,
+    vars: &Vars<'_>,
+    escape: impl Fn(&str) -> String,
+) -> Result<RenderedTemplate, TemplateError> {
+    let formatter = engine::formatter(vars);
+    let mut options = engine::options(pkm_knap::UnknownPolicy::Error, Some(&escape), &formatter);
+    options.keep_unclosed = false;
+    let rendered = pkm_knap::render(
+        pattern,
+        &engine::vars_value(vars),
+        &engine::registry(),
+        &options,
+    );
+    engine::with_cursor(rendered, pattern)
+}
+
+/// Like [`render`], for templates that keep unknown variables as written:
+/// only `recognized` names render, and an unclosed `{{` is left as text. The
+/// daily-note template uses this, so a template written for Obsidian's core
+/// plugin still shows an unknown `{{weather}}` instead of failing.
 pub fn render_keeping_unknown(
     pattern: &str,
     vars: &Vars<'_>,
@@ -195,7 +278,8 @@ pub fn render_keeping_unknown(
 ) -> Result<String, TemplateError> {
     let recognized_value = engine::recognized_vars(vars, recognized);
     let registry = engine::minimal_registry();
-    let options = engine::options(pkm_knap::UnknownPolicy::Keep, Some(&escape), true);
+    let formatter = engine::formatter(vars);
+    let options = engine::options(pkm_knap::UnknownPolicy::Keep, Some(&escape), &formatter);
     engine::result(
         pkm_knap::render(pattern, &recognized_value, &registry, &options),
         pattern,
@@ -222,13 +306,10 @@ pub fn render_note_template(
     vars: &Vars<'_>,
 ) -> Result<RenderedTemplate, TemplateError> {
     let registry = engine::minimal_registry();
-    let options = engine::options(pkm_knap::UnknownPolicy::Keep, None, true);
+    let formatter = engine::formatter(vars);
+    let options = engine::options(pkm_knap::UnknownPolicy::Keep, None, &formatter);
     let rendered = pkm_knap::render(pattern, &engine::vars_value(vars), &registry, &options);
-    let cursor_byte = rendered.cursor_byte;
-    Ok(RenderedTemplate {
-        text: engine::result(rendered, pattern)?,
-        cursor_byte,
-    })
+    engine::with_cursor(rendered, pattern)
 }
 
 /// `text` made safe as one path segment on Linux, Windows, Android, and in

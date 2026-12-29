@@ -1,6 +1,5 @@
 ---
 type: Note
-status: active
 tags: [guide]
 created:
 updated:
