@@ -228,6 +228,7 @@ impl Reference<'_> {
         let hidden_fields: Vec<&String> = [&view.date_field, &view.end_field, &view.cover_image]
             .into_iter()
             .flatten()
+            .chain(view.group_by.iter().map(|(id, _)| id))
             .filter(|id| !order.contains(id))
             .collect();
         let mut shown: Vec<(Value, Vec<(ResultRow, &RowRef)>)> = Vec::new();
@@ -243,9 +244,13 @@ impl Reference<'_> {
             };
             let key = group.unwrap_or(Value::Null);
             let key = if key.is_empty() { Value::Null } else { key };
-            match shown.iter_mut().find(|(k, _)| equal(k, &key)) {
-                Some((_, rows)) => rows.push((result, row)),
-                None => shown.push((key, vec![(result, row)])),
+            for key in group_keys(&key) {
+                match shown.iter_mut().find(|(k, _)| equal(k, key)) {
+                    Some((_, rows))
+                        if rows.last().is_some_and(|(_, last)| last.path == row.path) => {}
+                    Some((_, rows)) => rows.push((result.clone(), row)),
+                    None => shown.push((key.clone(), vec![(result.clone(), row)])),
+                }
             }
         }
         if let Some((_, ascending)) = &view.group_by {
@@ -289,12 +294,15 @@ impl Reference<'_> {
             }
         }
         let mut summaries = Vec::new();
+        // A note that stands in several groups counts once.
+        let mut counted = std::collections::HashSet::new();
+        let once: Vec<&RowRef> = shown
+            .iter()
+            .flat_map(|(_, rows)| rows)
+            .filter_map(|(_, row)| counted.insert(&row.path).then_some(*row))
+            .collect();
         for (column, name) in &view.summaries {
-            let values: Vec<Value> = shown
-                .iter()
-                .flat_map(|(_, rows)| rows)
-                .map(|(_, row)| value_of(column, row))
-                .collect();
+            let values: Vec<Value> = once.iter().map(|row| value_of(column, row)).collect();
             let value = match (self.summaries.get(name), rows.first()) {
                 (Some(source), Some(row)) => {
                     let scope = Scope {

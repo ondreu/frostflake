@@ -1341,6 +1341,9 @@ async function scenario(kind, url, workspace) {
   const skinToneUnits = await replaceOneGrapheme(page, "👋🏽", "👋");
   assert.equal(skinToneUnits, 4);
   let daily = fixture[DAILY].replace("👋🏽", "👋");
+  // The first edit of a daily note writes its day into it, once.
+  const day = DAILY.match(/\d{4}-\d{2}-\d{2}/)[0];
+  daily = daily.replace("\r\n---\r\n", `\r\ndate: ${day}\r\n---\r\n`);
 
   // English input into a selected range of a BOM and CRLF note matches MCP byte for byte.
   await writeFile(join(vault, DAILY), encode(daily));
@@ -1475,7 +1478,7 @@ async function scenario(kind, url, workspace) {
   await page.getByLabel("Property name").fill("status");
   await page.getByLabel("Property value").fill("draft");
   await page.getByRole("button", { name: "Add", exact: true }).click();
-  current = current.replace("tags: [daily, review]\r\n---", "tags: [daily, review]\r\nstatus: draft\r\n---");
+  current = current.replace(`date: ${day}\r\n---`, `date: ${day}\r\nstatus: draft\r\n---`);
   await waitForBytes(page, DAILY, encode(current));
   await page.getByLabel("status", { exact: true }).fill("final");
   await page.getByLabel("status", { exact: true }).press("Enter");
@@ -1494,7 +1497,7 @@ async function scenario(kind, url, workspace) {
       "Research/Café sources.md", "Inbox/Decomposed accents.md", "Drawings/Drawing embeds.md", "Inbox/Mobile capture.md",
       "Archive/Old survey.md", "Drawings/Pump.excalidraw.md", TASKS]);
   assert.deepEqual(await grid.locator("thead .bv-head").allTextContents(),
-    ["Name", "created", "inbox", "tags", "aliases", "excalidraw-plugin", "status", "processed", "updated"]);
+    ["Name", "created", "inbox", "tags", "aliases", "excalidraw-plugin", "status", "date", "processed"]);
   const OLD = "Archive/Old survey.md";
   const oldBytes = (await exportStore(page))[OLD];
   await grid.getByLabel("Edit status of Old survey").focus();
@@ -2877,7 +2880,7 @@ async function seeded(kind, url) {
       folderHash.update(`${path}\0${Buffer.from(source).toString("base64")}\n`);
     }
     assert.equal(folderPlan.length, 29);
-    assert.equal(folderHash.digest("hex"), "1fb84531983e14e4e972f0e848e2b9641f94eab9ac676056897a4371077da648");
+    assert.equal(folderHash.digest("hex"), "2ef21cbdf7b06b54fb7ccba8c92ce7d731b470a101b293bb4b80b4941de7deb4");
     report.rendering.push({ seeded: kind, files: plan.length });
     await context.close();
   } finally {
@@ -3873,7 +3876,7 @@ async function ephemeral(kind, url) {
     await openNote(page, DAILY);
     assert.equal(await replaceSelection(page, "Thursday", "Thursday notes"), "Saved.");
     const saved = (await exportStore(page))[DAILY];
-    assert.deepEqual(saved, encode(fixture[DAILY].replace("Thursday", "Thursday notes")));
+    assert.deepEqual(saved, encode(fixture[DAILY].replace("Thursday", "Thursday notes").replace("\r\n---\r\n", `\r\ndate: ${DAILY.slice(-13, -3)}\r\n---\r\n`)));
 
     let quota = "not checked: the quota override needs the Chromium DevTools protocol";
     if (cdp) {

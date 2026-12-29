@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { NoteHost, ObjectType, SchemaChangePlan } from "../src/host.ts";
 import {
-  changedObjects, countOf, draftOf, incoming, lostValues, linkQueries, linksTo, moreLinks, presetValue, propertyChanges, withPreset, type PropertyDraft, propertyKey, propertyLabel, shownPair, shownValue, typedChoices, typeNameOf,
+  changedObjects, countOf, draftOf, incoming, lostValues, propertyChoice, propertyDetail, withMany, linkQueries, linksTo, moreLinks, presetValue, propertyChanges, withPreset, type PropertyDraft, propertyKey, propertyLabel, shownPair, shownValue, typedChoices, typeNameOf,
 } from "../src/object-props.ts";
 
 const type = (name: string, plural: string, properties: ObjectType["properties"] = [], extra: Partial<ObjectType> = {}): ObjectType => ({
@@ -146,4 +146,17 @@ test("dates in a warning or a choice read as everywhere else", () => {
   const [one, two] = [`${year}-06-30T10:15:01Z`, `${year}-06-30T10:15:09Z`];
   assert.deepEqual(shownPair(one, two), [one, two]);
   assert.deepEqual(shownPair(1, "1"), ["1", '"1"']);
+});
+
+test("a list becomes several links and back without a word about its values", () => {
+  const attendees = { key: "attendees", kind: "list" } as const;
+  const draft = { ...draftOf(attendees, [person, book]), look: "link" as const };
+  assert.deepEqual(propertyChanges(attendees, draft), [{ action: "define", key: "attendees", kind: "link", target: "Person", many: true }]);
+  const links = { key: "attendees", kind: "link", target: "Person", many: true } as const;
+  assert.deepEqual(propertyChanges(links, draftOf(links, [person])), []);
+  assert.deepEqual(propertyChanges(links, { ...draftOf(links, [person]), many: false }), [{ action: "define", key: "attendees", kind: "link", target: "Person" }]);
+  assert.equal(propertyDetail(links), "Links to Person");
+  assert.equal(propertyChoice(links, [person]).many, true);
+  assert.deepEqual(withMany({ ...draftOf(book.properties[0], [person]), preset: "[[Ada]]" }, true).preset, ["[[Ada]]"]);
+  assert.equal(withMany({ ...draftOf(links, [person]), preset: ["[[Ada]]", "[[Bo]]"] }, false).preset, "[[Ada]]");
 });

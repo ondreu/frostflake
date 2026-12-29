@@ -3,8 +3,8 @@
 //! Random vaults of wikilinks, embeds, and Markdown links (relative,
 //! vault-absolute, percent-encoded, with and without `.md`, with headings,
 //! blocks, and aliases), duplicate basenames, case differences, unicode
-//! names, CRLF/BOM notes, and links inside code spans, fences, and
-//! frontmatter (which must never change). Properties: after a rename every
+//! names, CRLF/BOM notes, and links inside code spans and fences (which must
+//! never change) and in properties (which follow). Properties: after a rename every
 //! previously resolving link resolves to the new path (or the plan refuses
 //! with a problem), links that did not point at the renamed note are
 //! byte-identical, bytes outside link spans are unchanged, link style is
@@ -347,22 +347,51 @@ fn markdown_link_to_name_with_hash_is_percent_encoded_not_broken() {
     assert!(daily.contains("../Archive/x%20y.md"), "{daily:?}");
 }
 
+/// A link in a property follows the note it names, and nothing else changes.
 #[test]
-fn frontmatter_links_follow_the_note_like_links_in_the_text() {
-    let vault: Vec<(String, String)> = vec![
-        ("Research/Spills.md".into(), "# S\n".into()),
+fn links_in_properties_follow_a_renamed_note() {
+    let after = |front: &str, to: &str| {
+        let vault: Vec<(String, String)> = vec![
+            ("Research/Spills.md".into(), "# S\n".into()),
+            ("Kit.md".into(), "# K\n".into()),
+            (
+                "Daily/Today.md".into(),
+                format!("---\r\n{front}\r\n---\r\nBody [[Spills]] and `[[Spills]]`.\r\n"),
+            ),
+        ];
+        let plan = plan_link_updates(&vault, &[], "Research/Spills.md", to);
+        assert!(plan.problems.is_empty(), "{plan:?}");
+        let after = apply_plan(&vault, &plan, "Research/Spills.md", to);
+        let text = &after.iter().find(|(p, _)| p == "Daily/Today.md").unwrap().1;
+        let end = text.find("\r\n---\r\nBody").unwrap();
+        assert!(!text[end..].contains("Body [[Spills]]"), "{text}");
+        assert!(text.ends_with(" and `[[Spills]]`.\r\n"));
+        text[5..end].to_owned()
+    };
+    let to = "Archive/Spill kit.md";
+    for (front, expected) in [
+        ("related: \"[[Spills]]\"", "related: \"[[Spill kit]]\""),
         (
-            "Daily/Today.md".into(),
-            "---\r\nrelated: \"[[Spills]]\"\r\n---\r\nBody [[Spills]] and `[[Spills]]`.\r\n".into(),
+            "who: # people\r\n  - '[[Spills|S]]'\r\n  - \"[[Kit]]\"\r\n  - plain Spills",
+            "who: # people\r\n  - '[[Spill kit|S]]'\r\n  - \"[[Kit]]\"\r\n  - plain Spills",
         ),
-    ];
-    let plan = plan_link_updates(&vault, &[], "Research/Spills.md", "Archive/Spill kit.md");
-    assert!(plan.problems.is_empty(), "{plan:?}");
-    let after = apply_plan(&vault, &plan, "Research/Spills.md", "Archive/Spill kit.md");
-    let daily = &after.iter().find(|(p, _)| p == "Daily/Today.md").unwrap().1;
+        (
+            "who: [\"[[Research/Spills#A]]\", \"see [[Spills]] too\"]",
+            "who: [\"[[Archive/Spill kit#A]]\", \"see [[Spill kit]] too\"]",
+        ),
+        // Without quotes too: still a list in a list, with the new name.
+        ("bare: [[Spills]]", "bare: [[Spill kit]]"),
+    ] {
+        assert_eq!(after(front, to), expected);
+    }
+    // A name is quoted as the place it stands in asks.
     assert_eq!(
-        daily,
-        "---\r\nrelated: \"[[Spill kit]]\"\r\n---\r\nBody [[Spill kit]] and `[[Spills]]`.\r\n"
+        after("a: '[[Spills]]'", "Research/Jana's.md"),
+        "a: '[[Jana''s]]'"
+    );
+    assert_eq!(
+        after("a: \"[[Spills]]\"", "Research/Jana's.md"),
+        "a: \"[[Jana's]]\""
     );
 }
 

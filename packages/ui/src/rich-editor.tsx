@@ -50,6 +50,7 @@ import { usePlainTemplate } from "./templates";
 import { boxOf } from "./base-popover";
 import type { Box } from "./menu-anchor.ts";
 import { linkTarget } from "./link-name.ts";
+import { dayOfNote, dayType, localMoment, withDay } from "./day-note.ts";
 import { ObjectLinks, ObjectProperties } from "./object-page";
 import { NoteMedia } from "./note-media";
 import { mediaProperties } from "./object-media.ts";
@@ -4168,14 +4169,17 @@ class NoteController {
    * (a note typed into the moment it opens, on a busy machine) goes to no
    * element and is lost.
    */
-  private focusEnd(): void {
+  private focusEnd(opened = false): void {
     const index = this.emptyEnd();
     if (index < 0 || this.editor.isDestroyed) return;
     const { view } = this.editor;
     const target = offsetOf(view.state.doc, index) + 1;
     if (view.state.selection.from !== target || !view.state.selection.empty) {
-      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, target)).setMeta("frostflake", "local").scrollIntoView());
+      const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, target)).setMeta("frostflake", "local");
+      view.dispatch(opened ? tr : tr.scrollIntoView());
     }
+    // A note opens at its top, with its picture in sight; the first key goes to the caret.
+    if (opened) view.dom.focus({ preventScroll: true });
     view.focus();
   }
 
@@ -4187,7 +4191,7 @@ class NoteController {
   private readyCaret(): void {
     if (!this.env.canWrite) return;
     const ready = () => {
-      if (!this.editor.isDestroyed && this.emptyEnd() >= 0 && !this.editor.view.hasFocus() && this.focusStillWanted() && !this.readsFirst()) this.focusEnd();
+      if (!this.editor.isDestroyed && this.emptyEnd() >= 0 && !this.editor.view.hasFocus() && this.focusStillWanted() && !this.readsFirst()) this.focusEnd(true);
     };
     ready();
     // The view may not be on the page yet.
@@ -5715,6 +5719,17 @@ export default function RichEditor(props: PreviewProps) {
     return () => { live = false; };
   }, [host, note.path]);
   const noteTypeValue = properties?.properties?.find(([key]) => key === "type")?.[1];
+  // A daily note shows its day and its dates where the file does not say them yet.
+  const dailySettings = useDailySettings();
+  const day = propertiesOf === null || host.cardOnly ? null : props.day ?? dayOfNote(propertiesOf, typeof noteTypeValue === "string" ? noteTypeValue : null, dailySettings);
+  const [changedAt, setChangedAt] = useState<string | null>(null);
+  useEffect(() => {
+    setChangedAt(null);
+    if (!day || !host.fileInfo) return;
+    let live = true;
+    host.fileInfo(note.path).then(({ modified }) => { if (live && modified) setChangedAt(localMoment(new Date(modified))); }, () => {});
+    return () => { live = false; };
+  }, [host, note.path, note.revision, day]);
   const declaredObjectType = typeof noteTypeValue === "string"
     ? objectTypes.find((type) => type.name === noteTypeValue) : undefined;
   const loadPaths = useCallback(async (asks: PathAsk[]) => (await findPaths(host, asks)).flatMap(({ paths }) => paths), [host]);
@@ -6032,6 +6047,11 @@ export default function RichEditor(props: PreviewProps) {
         controller.editor.view.focus();
       }
     }
+    // The heading the note is named by is its top: the picture above it stays in sight.
+    if (controller.entries[0]?.unit?.kind === "heading" && target === root.current.querySelector(".ProseMirror .unit")) {
+      target.closest(".doc-scroll")?.scrollTo({ top: 0 });
+      return;
+    }
     target.scrollIntoView({ block: "start" });
     target.classList.add("anchored");
     const timer = window.setTimeout(() => target.classList.remove("anchored"), 1600);
@@ -6163,7 +6183,9 @@ export default function RichEditor(props: PreviewProps) {
   // A canvas's text card is no note: it has none.
   const showCard = base !== null && !host.cardOnly && (hasFrontmatter || (properties !== null && canWrite));
   // An object's page: its type's properties, in place, and what links to it.
-  const objectType = props.objects && typeof noteTypeValue === "string" ? props.objects.types.find((type) => type.name === noteTypeValue) : undefined;
+  const ownType = props.objects && typeof noteTypeValue === "string" ? props.objects.types.find((type) => type.name === noteTypeValue) : undefined;
+  const objectType = ownType && dayType(ownType, day);
+  const shownProperties = properties && withDay(properties, day, ownType ?? declaredObjectType, changedAt);
   const media = !host.cardOnly && base !== null && properties ? mediaProperties(properties.properties ?? [], objectType?.properties) : {};
   const mediaKeys = new Set(Object.values(media).filter((item) => item.media || canWrite).map((item) => item.key));
   const noteMedia = (mediaKeys.size > 0 || !!objectType && canWrite && !host.cardOnly && base !== null && !!properties) && <NoteMedia addsTarget={props.mediaAddsTarget} host={host} path={note.path} properties={properties!.properties ?? []} type={objectType} canWrite={canWrite} loadRemote={settings.loadRemote}
@@ -6176,15 +6198,15 @@ export default function RichEditor(props: PreviewProps) {
   const tagRow = props.tagsTarget !== undefined && !host.cardOnly && base !== null && properties?.properties
     ? <NoteTagRow key={propertiesOf} host={host} properties={properties.properties} canWrite={canWrite} busy={cardBefore} onEdit={(edit) => controller.editProperties(edit)} /> : null;
   const shownAbove = tagRow ? new Set([...mediaKeys, tagProperty(properties!.properties!).key]) : mediaKeys;
-  const objectPage = objectType && !host.cardOnly && properties ? <ObjectProperties host={host} type={objectType} types={props.objects!.types} properties={properties} shownAbove={shownAbove}
+  const objectPage = objectType && !host.cardOnly && properties ? <ObjectProperties host={host} type={objectType} types={props.objects!.types} properties={shownProperties!} shownAbove={shownAbove}
     propertyTypes={propertyTypes} canWrite={canWrite} relativeDates={settings.relativeDates} variables={isTemplate ? sample : undefined} onEdit={(edit) => controller.editProperties(edit)}
     onOpen={(path) => openPath(path)} media={mediaChoice} onTypeChanged={props.objects!.onTypeChanged && ((said) => void controller.flush().then(() => props.objects!.onTypeChanged!(said)))} /> : null;
   const placement = props.objects ? settings.objectProperties : settings.propertyPlacement;
   const propertiesInSide = placement === "side" && props.propertiesTarget !== undefined;
   const propertyCard = showCard && placement !== "hidden" && (objectPage ? <div className="unit k-frontmatter" data-unit="frontmatter" inert={cardBefore}>{objectPage}</div> :
     <div className="unit k-frontmatter" data-unit={hasFrontmatter ? "frontmatter" : undefined} inert={cardBefore}>
-      {properties && <PropertiesCard key={propertiesOf} onOpen={(path) => openPath(path)} onUrl={(url) => void host.openUrl(url)} properties={properties} media={mediaChoice} canWrite={canWrite && !host.cardOnly} relativeDates={settings.relativeDates}
-        declaredType={declaredObjectType} types={objectTypes} variables={isTemplate ? sample : undefined}
+      {properties && <PropertiesCard key={propertiesOf} onOpen={(path) => openPath(path)} onUrl={(url) => void host.openUrl(url)} host={host} properties={shownProperties!} stored={properties.properties} media={mediaChoice} canWrite={canWrite && !host.cardOnly} relativeDates={settings.relativeDates}
+        declaredType={declaredObjectType && dayType(declaredObjectType, day)} types={objectTypes} variables={isTemplate ? sample : undefined}
         loadPaths={loadPaths} unknownType={unknownObjectType}
         propertyTypes={propertyTypes}
         typeConflicts={declaredObjectType ? conflictLines(declaredObjectType, propertyTypes) : undefined}
@@ -6209,7 +6231,7 @@ export default function RichEditor(props: PreviewProps) {
   );
   // On a phone the note must read first: the properties stay reachable behind
   // one chip under the title, which opens them in a bottom sheet.
-  const propertyCount = properties?.properties?.length ?? 0;
+  const propertyCount = shownProperties?.properties?.length ?? 0;
   // A note that starts with a level-1 heading reads it as its title: the tags
   // and the in-note properties go right under it. Any other heading is text,
   // and comes after them, except in a side panel, where it is the title.
@@ -6563,7 +6585,7 @@ export default function RichEditor(props: PreviewProps) {
       {!phone && atToolbar(formatting)}
       {noteMedia && (props.mediaTarget ? createPortal(noteMedia, props.mediaTarget) : props.mediaTarget === undefined && noteMedia)}
       {propertiesInSide ? (props.propertiesTarget && base !== null ? createPortal(<>
-        {properties?.properties?.length === 0 && <p className="ctx-empty">{t("panel.noProperties", "No properties.")}</p>}
+        {shownProperties?.properties?.length === 0 && <p className="ctx-empty">{t("panel.noProperties", "No properties.")}</p>}
         {propertyCard}
       </>, props.propertiesTarget) : null)
         : (phone && !objectPage) || !propertyCard || titleBlock ? null : objectPage ? propertyCard : <PropertiesFold count={propertyCount}>{propertyCard}</PropertiesFold>}

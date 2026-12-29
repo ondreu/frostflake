@@ -1,12 +1,12 @@
 // Pure display helpers shared by Bases cards and cells, the trash, and the
 // file explorer. No host calls, no React: these are the parts the tests pin.
 
+import { companionOwner } from "./companion.ts";
 import type { t } from "./i18n.ts";
 import { hasCaptureName, shownLink, titleOf } from "./note-names.ts";
 
-export type CellPart = { kind: "text"; text: string } | { kind: "link"; text: string; path: string };
+export type CellPart = { kind: "text"; text: string } | { kind: "link"; text: string; path: string } | { kind: "web"; text: string; target: string };
 
-/** Splits a cell's text into plain text and clickable [[wiki links]]. */
 /** A value that is one Markdown link: its words and where it leads. A path is given as it is in the vault. */
 export function markdownLink(text: string): { text: string; target: string } | null {
   const found = /^\s*\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^\s()]+))\s*\)\s*$/.exec(text);
@@ -18,13 +18,22 @@ export function markdownLink(text: string): { text: string; target: string } | n
   return path ? { text: found[1] || path, target: path } : null;
 }
 
+/** Splits a cell's text into plain text and what can be clicked: `[[wiki links]]` and `[words](address)`. */
 export function cellParts(text: string): CellPart[] {
   const parts: CellPart[] = [];
-  const links = /\[\[([^\[\]\n]+)\]\]/g;
+  const links = /\[\[([^\[\]\n]+)\]\]|!?(\[[^\[\]\n]*\]\(\s*(?:<[^>\n]+>|[^\s()]+)\s*\))/g;
   let last = 0;
   let match: RegExpExecArray | null;
   while ((match = links.exec(text)) !== null) {
     if (match.index > last) parts.push({ kind: "text", text: text.slice(last, match.index) });
+    last = links.lastIndex;
+    if (match[2]) {
+      const written = markdownLink(match[2]);
+      if (!written || (/^[a-z][a-z0-9+.-]*:/i.test(written.target) && !/^https?:/i.test(written.target))) parts.push({ kind: "text", text: written?.text ?? match[0] });
+      else if (/^https?:/i.test(written.target)) parts.push({ kind: "web", ...written });
+      else parts.push({ kind: "link", text: written.text, path: written.target });
+      continue;
+    }
     const inner = match[1];
     const pipe = inner.indexOf("|");
     const rawTarget = (pipe < 0 ? inner : inner.slice(0, pipe)).trim();
@@ -39,7 +48,6 @@ export function cellParts(text: string): CellPart[] {
     } else {
       parts.push({ kind: "text", text: match[0] });
     }
-    last = links.lastIndex;
   }
   if (last < text.length) parts.push({ kind: "text", text: text.slice(last) });
   return parts.length ? parts : [{ kind: "text", text }];
@@ -141,6 +149,21 @@ export function folderParentChoices(folders: readonly string[]): string[] {
     if (clean && !clean.startsWith("/")) choices.add(clean);
   }
   return [...choices].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
+}
+
+/** What is said after a move or a rename: that links followed, or where one could not. */
+export function movedCopy(translate: typeof t, path: string, unlinked: readonly string[] = [], renamed = false): string {
+  const files = linkFiles(unlinked);
+  if (files.length) return `${renamed ? translate("note.renamedTo", "Renamed to {path}.", { path }) : translate("note.movedOnly", "Moved to {path}.", { path })} ${unlinkedCopy(translate, files)}`;
+  return renamed ? translate("note.renamedTo", "Renamed to {path}.", { path })
+    : translate("note.movedTo", "Moved to {path}. Links to it were updated.", { path });
+}
+/** The file a person knows for each path: a canvas, not the hidden note with its properties. */
+const linkFiles = (paths: readonly string[]) => [...new Set(paths.map((path) => companionOwner(path) ?? path))];
+export function unlinkedCopy(translate: typeof t, paths: readonly string[], several = false): string {
+  const files = linkFiles(paths).join(", ");
+  return several ? translate("explorer.groupUnlinked", "Links to them in {files} could not be updated. Change them there by hand.", { files })
+    : translate("note.unlinked", "A link to it in {files} could not be updated. Change it there by hand.", { files });
 }
 
 export function movedToTrashUndo(translate: typeof t): string {

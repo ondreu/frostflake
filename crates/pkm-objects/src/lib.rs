@@ -98,6 +98,9 @@ pub struct Property {
     /// The app keeps this value itself: `created` or `updated` (see [`dates`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto: bool,
+    /// A link that holds several: a note keeps a plain list of links.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub many: bool,
 }
 
 impl Property {
@@ -118,6 +121,7 @@ impl Property {
             self.stars = None;
         }
         self.auto &= self.kind == PropertyKind::Date && dates::DATES.contains(&&*self.key);
+        self.many &= self.kind == PropertyKind::Link;
     }
 
     /// Takes the kind the vault already uses for this key. What was written
@@ -137,12 +141,26 @@ impl Property {
         }
     }
 
+    /// The kind of value a note keeps: several links are a list.
+    pub fn value_kind(&self) -> PropertyKind {
+        value_kind(self.kind, self.many)
+    }
+
     /// The word this property gets in the vault-wide registry.
     pub fn registry_word(&self) -> &'static str {
         if self.auto {
             return "datetime";
         }
-        schema::property_kind_registry_word(self.kind)
+        schema::property_kind_registry_word(self.value_kind())
+    }
+}
+
+/// The kind of value a property keeps: several links are a list.
+pub fn value_kind(kind: PropertyKind, many: bool) -> PropertyKind {
+    if many && kind == PropertyKind::Link {
+        PropertyKind::List
+    } else {
+        kind
     }
 }
 
@@ -755,7 +773,7 @@ impl TypeSet {
                     _ => {}
                 }
                 if let Some(default) = &property.default
-                    && !check_default(property.kind, default)
+                    && !check_default(property.value_kind(), default)
                 {
                     return Err(invalid(
                         &kind.name,
@@ -933,13 +951,32 @@ pub fn plan_object(
     for property in &kind.properties {
         if let Some(default) = &property.default {
             let value = if has_variables(default) {
-                filled_default(&property.key, property.kind, default, &plain)?
+                filled_default(&property.key, property.value_kind(), default, &plain)?
             } else {
                 default.clone()
             };
             defaults.insert(property.key.clone(), value);
         }
     }
+    let mut caller = std::borrow::Cow::Borrowed(caller);
+    if kind.name == dates::DAILY
+        && caller
+            .get(dates::DAY)
+            .is_none_or(|day| day.trim().is_empty())
+        && kind
+            .properties
+            .iter()
+            .any(|property| property.key == dates::DAY)
+    {
+        // A day's page says which day, by its name where that is one.
+        let day = if is_calendar_date(&title) {
+            title.clone()
+        } else {
+            format!("{:04}-{:02}-{:02}", now.year, now.month, now.day)
+        };
+        caller.to_mut().insert(dates::DAY.into(), day);
+    }
+    let caller = &*caller;
     // A template may use any declared property, filled from the caller, its
     // default, or the empty value of its kind, besides the caller's own
     // variables.
@@ -960,6 +997,12 @@ pub fn plan_object(
             .iter()
             .map(|(key, value)| (key.clone(), value.clone())),
     );
+    // A property may be called like a built-in variable, as `date` is: the
+    // variable keeps its meaning in the text, the value goes to the property.
+    values.retain(|key, _| {
+        !pkm_template::VARIABLES.contains(&key.as_str())
+            || !kind.properties.iter().any(|property| property.key == *key)
+    });
     // Every caller value for a declared property is checked before the first
     // byte is planned, even when the template sets that key itself.
     let checked = kind
@@ -967,8 +1010,12 @@ pub fn plan_object(
         .iter()
         .filter_map(|property| {
             caller.get(&property.key).map(|text| {
-                property_value(&property.key, property.kind, &Json::String(text.clone()))
-                    .map(|value| (property.key.clone(), value))
+                property_value(
+                    &property.key,
+                    property.value_kind(),
+                    &Json::String(text.clone()),
+                )
+                .map(|value| (property.key.clone(), value))
             })
         })
         .collect::<Result<BTreeMap<String, Json>, _>>()
@@ -1099,7 +1146,7 @@ fn assemble(
         }
         match filled.get(&property.key).or(defaults.get(&property.key)) {
             Some(value) => written.push_str(&yaml_line(&property.key, value, eol)),
-            None => written.push_str(&empty_line(&property.key, property.kind, eol)),
+            None => written.push_str(&empty_line(&property.key, property.value_kind(), eol)),
         }
     }
     // The added lines must still read as one YAML mapping.
@@ -1181,6 +1228,24 @@ fn frontmatter_keys(frontmatter: &str) -> Result<BTreeSet<String>, ObjectError> 
     }
 }
 
+/// The items of a list written as one text; a comma inside `[[…]]` belongs to
+/// the name it is in.
+pub fn split_items(text: &str) -> impl Iterator<Item = &str> {
+    let mut inside = false;
+    let mut last = '\0';
+    text.split(move |now: char| {
+        match (last, now) {
+            ('[', '[') => inside = true,
+            (']', ']') => inside = false,
+            _ => {}
+        }
+        last = now;
+        now == ',' && !inside
+    })
+    .map(str::trim)
+    .filter(|item| !item.is_empty())
+}
+
 /// The one value check every writer uses: a caller's text or JSON value as
 /// the declared kind of its property. Forms send text; MCP sends JSON. Values
 /// that are a valid form of the kind are normalized as the note writes them
@@ -1247,9 +1312,7 @@ pub fn property_value(
                 Json::Array(text)
             }
             Json::String(text) => Json::Array(
-                text.split(',')
-                    .map(str::trim)
-                    .filter(|item| !item.is_empty())
+                split_items(text)
                     .map(|item| Json::String(item.to_owned()))
                     .collect(),
             ),
@@ -1519,10 +1582,12 @@ fn type_base(kind: &ObjectType, extras: Extras) -> String {
     };
     // A table of names alone says little: without a property worth a column
     // the objects show as cards.
+    // A day is already named after its date.
     let bare = kind.view.kind == ViewKind::Table
-        && columns
-            .iter()
-            .all(|column| matches!(*column, "tags" | "aliases"));
+        && columns.iter().all(|column| {
+            matches!(*column, "tags" | "aliases")
+                || kind.name == dates::DAILY && *column == dates::DAY
+        });
     let picture = picture_of(kind).filter(|_| extras.gallery);
     let gallery = |out: &mut String, name: &str| {
         let cover = picture.map(|(key, _)| key);
@@ -1772,11 +1837,8 @@ pub fn default_types() -> TypeSet {
                     ..Default::default()
                 },
                 Property {
-                    key: "attendees".into(),
-                    kind: PropertyKind::List,
-                    target: None,
-                    default: None,
-                    ..Default::default()
+                    many: true,
+                    ..link("attendees", "Person")
                 },
                 text("location", ""),
             ],
@@ -1963,7 +2025,12 @@ pub fn object_notebook_types() -> TypeSet {
             "file",
             vec![property("file", PropertyKind::Text, None)],
         ),
-        ("Daily", "Daily", "calendar", Vec::new()),
+        (
+            "Daily",
+            "Daily",
+            "calendar",
+            vec![property("date", PropertyKind::Date, None)],
+        ),
     ] {
         set.types.push(ObjectType {
             name: name.into(),
@@ -2056,7 +2123,7 @@ pub fn generated_template(kind: &ObjectType) -> String {
     for property in &kind.properties {
         match &property.default {
             Some(value) => out.push_str(&yaml_line(&property.key, value, "\n")),
-            None => out.push_str(&empty_line(&property.key, property.kind, "\n")),
+            None => out.push_str(&empty_line(&property.key, property.value_kind(), "\n")),
         }
     }
     out.push_str("---\n");
@@ -2108,7 +2175,7 @@ fn own_file_name(kind: &ObjectType) -> Option<&str> {
 }
 
 /// The maps of the `frostflake:` block that describe single properties.
-pub(crate) const SECTIONS: [&str; 4] = ["links", "choices", "stars", "auto"];
+pub(crate) const SECTIONS: [&str; 5] = ["links", "many", "choices", "stars", "auto"];
 
 /// What `property` says in one of the [`SECTIONS`], as inline YAML.
 pub(crate) fn section_value(section: &str, property: &Property, own_type: &str) -> Option<String> {
@@ -2116,6 +2183,7 @@ pub(crate) fn section_value(section: &str, property: &Property, own_type: &str) 
         "links" if property.kind == PropertyKind::Link => {
             Some(yaml_scalar(property.target.as_deref().unwrap_or(own_type)))
         }
+        "many" => (property.many && property.kind == PropertyKind::Link).then(|| "true".into()),
         "choices" => property.choices.as_ref().map(|choices| {
             let items: Vec<String> = choices.iter().map(|choice| flow_scalar(choice)).collect();
             format!("[{}]", items.join(", "))
@@ -2298,6 +2366,18 @@ pub fn further_templates<'a>(
     )
 }
 
+/// `held_on: {{date}}`: a template that puts the day in. YAML reads the braces
+/// as a map in a map.
+fn fills_in_a_date(value: &yaml_rust2::Yaml) -> bool {
+    let only = |value: &yaml_rust2::Yaml| {
+        let map = value.as_hash()?;
+        (map.len() == 1).then(|| map.front().map(|(key, _)| key.clone()))?
+    };
+    only(value)
+        .and_then(|inner| only(&inner))
+        .is_some_and(|name| matches!(name.as_str(), Some("date" | "datetime")))
+}
+
 /// The properties of a compact definition come from plain frontmatter. A
 /// preset is the plain value; an empty value is a variable. Only link targets
 /// need the namespace, because a plain value cannot name a target type.
@@ -2315,11 +2395,15 @@ fn compact_definition(
             || key == "frostflake"
             || !valid_property_key(key)
             || VARIABLES.contains(&key)
-            || matches!(value, yaml_rust2::Yaml::Hash(_))
+            || (matches!(value, yaml_rust2::Yaml::Hash(_)) && !fills_in_a_date(value))
         {
             continue;
         }
-        let (kind, preset) = preset_of(value);
+        let (kind, preset) = if fills_in_a_date(value) {
+            (PropertyKind::Date, None)
+        } else {
+            preset_of(value)
+        };
         properties.push(DefinitionProperty {
             key: key.to_owned(),
             kind,
@@ -2328,6 +2412,7 @@ fn compact_definition(
             choices: None,
             stars: None,
             auto: false,
+            many: false,
         });
     }
     if let Some(links) = get("links").and_then(|value| value.as_hash()) {
@@ -2350,6 +2435,7 @@ fn compact_definition(
                     choices: None,
                     stars: None,
                     auto: false,
+                    many: false,
                 });
             }
         }
@@ -2361,6 +2447,13 @@ fn compact_definition(
             .flatten()
             .filter_map(|(key, value)| Some((key.as_str()?.to_owned(), value)))
     };
+    for (key, value) in hints("many") {
+        if value.as_bool() == Some(true)
+            && let Some(property) = properties.iter_mut().find(|property| property.key == key)
+        {
+            property.many = property.target.is_some();
+        }
+    }
     for (key, value) in hints("choices") {
         let (Some(property), Some(items)) = (
             properties.iter_mut().find(|property| property.key == key),
@@ -2407,6 +2500,7 @@ fn compact_definition(
                 choices: None,
                 stars: None,
                 auto: true,
+                many: false,
             }),
         }
     }
@@ -2475,6 +2569,7 @@ pub struct DefinitionProperty {
     pub choices: Option<Vec<String>>,
     pub stars: Option<u8>,
     pub auto: bool,
+    pub many: bool,
 }
 
 impl Definition {
@@ -2516,6 +2611,7 @@ impl Definition {
                     choices: property.choices.clone(),
                     stars: property.stars,
                     auto: property.auto,
+                    many: property.many,
                 })
                 .collect(),
             view: BaseView::default(),
@@ -2655,7 +2751,7 @@ pub fn sync_template(current: &str, before: &ObjectType, next: &ObjectType) -> S
         }
         let line = match &property.default {
             Some(value) => yaml_line(&property.key, value, eol),
-            None => empty_line(&property.key, property.kind, eol),
+            None => empty_line(&property.key, property.value_kind(), eol),
         };
         out.push_str(line.trim_end_matches(['\r', '\n']));
         out.push_str(eol);
@@ -2790,6 +2886,10 @@ frostflake:
   plural: Meetings
   icon: calendar
   file_name: \"{{date}} {{title}}\"
+  links:
+    attendees: Person
+  many:
+    attendees: true
   auto:
     created: true
     updated: true

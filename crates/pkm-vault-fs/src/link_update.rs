@@ -11,13 +11,18 @@ use std::{
     sync::Arc,
 };
 
-use pkm_core::{Note, canvas};
+use pkm_core::{Note, canvas, companion::companion_path};
 use pkm_retrieval::{
     links::LinkResolver,
     metadata::{Link, LinkKind},
 };
 
-use crate::{Vault, VaultError, moves::LinkUpdate, search::visit_files};
+use crate::{
+    Vault, VaultError,
+    access::Access,
+    moves::LinkUpdate,
+    search::{visit_files, visit_files_and_companions},
+};
 
 pub use pkm_retrieval::link_update::{
     BrokenLink, LinkEdit, LinkPlan, LinkProblem, MOVABLE_EXTENSIONS, plan_attachment_updates,
@@ -179,7 +184,8 @@ thread_local! {
 }
 
 impl Vault {
-    /// Reads every note and canvas and lists every other file, whatever this
+    /// Reads every note and canvas, and the hidden notes with the properties
+    /// of canvases, drawings and tables, and lists every other file, whatever this
     /// client may see: a link in a place it may not see still has to keep its
     /// note. What it may not see is withheld from the plan
     /// ([`Vault::within_scope`]).
@@ -192,13 +198,14 @@ impl Vault {
     fn linked(&self) -> Result<Linked, VaultError> {
         let mut linked = Linked::default();
         let mut visited: Vec<String> = Vec::new();
-        visit_files(
+        visit_files_and_companions(
             &self.root,
-            "",
-            &crate::access::Access::default(),
-            false,
+            &Access::default(),
             &mut |directory, name, path| {
-                linked.paths.push(path.to_owned());
+                // Properties may link to a file; no link leads to them.
+                if !name.starts_with('.') {
+                    linked.paths.push(path.to_owned());
+                }
                 let extension = Path::new(name)
                     .extension()
                     .and_then(|extension| extension.to_str())
@@ -259,11 +266,52 @@ impl Vault {
         &self,
         from: &str,
         to: &str,
-    ) -> Result<(Vec<LinkProblem>, Vec<LinkUpdate>), VaultError> {
+    ) -> Result<(LinkPlan, Vec<LinkUpdate>), VaultError> {
         let (plan, linked) = self.read_move_links(from, to)?;
         let before = |path: &str| if path == to { from } else { path }.to_owned();
         let updates = linked.updates(&plan, before).ok_or_else(changed)?;
-        Ok((plan.problems, updates))
+        Ok((plan, updates))
+    }
+
+    /// The links in the properties of the file now at `to` that lead to it,
+    /// planned against the vault as it was with the file at `from`.
+    pub(crate) fn plan_own_properties(
+        &self,
+        from: &str,
+        to: &str,
+        properties: &Note,
+    ) -> Result<LinkPlan, VaultError> {
+        let mut notes: Vec<String> = Vec::new();
+        let mut files = Vec::new();
+        visit_files(
+            &self.root,
+            "",
+            &Access::default(),
+            false,
+            &mut |_, name, path| {
+                let extension = Path::new(name)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .map(str::to_ascii_lowercase);
+                let path = if path == to { from } else { path }.to_owned();
+                match extension.as_deref() {
+                    Some("md") => notes.push(path),
+                    Some(kind) if MOVABLE_EXTENSIONS.contains(&kind) => files.push(path),
+                    _ => {}
+                }
+                Ok(())
+            },
+        )?;
+        let own = companion_path(from).ok_or(VaultError::InvalidNotePath)?;
+        let links = pkm_retrieval::metadata::links_to(properties.source(), MOVABLE_EXTENSIONS);
+        let mut texts: Vec<(&str, &str, &[Link])> = notes
+            .iter()
+            .map(|path| (path.as_str(), "", [].as_slice()))
+            .collect();
+        texts.push((&own, properties.source(), &links));
+        Ok(pkm_retrieval::link_update::plan_link_updates_borrowed(
+            &texts, &files, from, to,
+        ))
     }
 
     fn read_move_links(&self, from: &str, to: &str) -> Result<(LinkPlan, Linked), VaultError> {
@@ -274,6 +322,13 @@ impl Vault {
             linked.files.retain(|path| path != to);
             linked.paths.retain(|path| path != to);
         }
+        // Its own properties follow once they are beside it again (see
+        // `follow_own_properties`), and what an earlier file left at `to` goes
+        // to the Trash: neither is written by this plan.
+        let beside = [companion_path(from), companion_path(to)];
+        linked
+            .notes
+            .retain(|text| !beside.iter().flatten().any(|own| *own == text.path));
         // Borrowed: copies of every source and link cost ~300 ms of a cold
         // preview of 10,000 notes.
         let notes: Vec<(&str, &str, &[Link])> = linked
@@ -311,6 +366,7 @@ impl Vault {
                 .chain(
                     plan.problems
                         .iter()
+                        .chain(&plan.unwritten)
                         .filter(|problem| problem.path == to)
                         .map(|problem| (problem.start_byte, problem.end_byte)),
                 )
@@ -340,7 +396,7 @@ impl Vault {
         use pkm_retrieval::link_update::has_namesake;
         let mut namesake = has_namesake(planned.keys().map(String::as_str), to);
         // Also one this client may not see: a link to it must not change hands.
-        let everything = crate::access::Access::default();
+        let everything = Access::default();
         visit_files(&self.root, "", &everything, false, &mut |_, _, path| {
             namesake |= has_namesake([path], to);
             Ok(())
@@ -349,6 +405,11 @@ impl Vault {
             return Ok(Default::default());
         }
         let mut linked = self.linked()?;
+        // Properties an earlier file left there go to the Trash.
+        let left = companion_path(to);
+        linked
+            .notes
+            .retain(|text| Some(&text.path) != left.as_ref());
         for (path, note) in planned {
             let extension = path.rsplit('.').next().unwrap_or_default();
             let texts = match extension.to_ascii_lowercase().as_str() {
@@ -365,7 +426,8 @@ impl Vault {
                     revision: note.revision().to_string(),
                 });
             }
-            if !linked.paths.contains(path) {
+            let hidden = pkm_core::companion::companion_owner(path).is_some();
+            if !hidden && !linked.paths.contains(path) {
                 linked.paths.push(path.clone());
             }
         }
@@ -397,12 +459,13 @@ impl Vault {
     /// Written first, so whatever stops this in between, no link has changed
     /// where it leads. The caller holds the save lock.
     pub(crate) fn keep_links_locked(&self, path: &str) -> Result<(), VaultError> {
-        if path.split('/').any(|part| part.starts_with('.')) {
+        if is_hidden(path) {
             return Ok(());
         }
         let (problems, updates) = self.plan_new_links(path, &HashMap::new())?;
         if let Some(problem) = problems.first() {
-            let place = match problem.path.as_str() {
+            let owner = pkm_core::companion::companion_owner(&problem.path);
+            let place = match owner.as_ref().unwrap_or(&problem.path).as_str() {
                 "" => "a link in a place this client may not change",
                 path => &format!("a link in {path}"),
             };
@@ -417,6 +480,11 @@ impl Vault {
     }
 
     pub(crate) fn keep_links(&self, path: &str) -> Result<(), VaultError> {
+        // No link leads to a hidden file, and whoever writes one may hold the
+        // lock already.
+        if is_hidden(path) {
+            return Ok(());
+        }
         let _guard = crate::SAVE_LOCK
             .lock()
             .map_err(|_| std::io::Error::other("vault save lock is poisoned"))?;
@@ -479,7 +547,7 @@ impl Vault {
             .sort_by(|a, b| (&a.path, a.start_byte).cmp(&(&b.path, b.start_byte)));
         plan.problems
             .sort_by(|a, b| (&a.path, a.start_byte).cmp(&(&b.path, b.start_byte)));
-        for problem in &mut plan.problems {
+        for problem in plan.problems.iter_mut().chain(&mut plan.unwritten) {
             if !self.access.can_read(&problem.path) {
                 problem.path = String::new();
                 problem.start_byte = 0;
@@ -495,6 +563,10 @@ fn borrowed(texts: &[LinkedText]) -> Vec<(&str, &str)> {
         .iter()
         .map(|text| (text.path.as_str(), text.source.as_ref()))
         .collect()
+}
+
+fn is_hidden(path: &str) -> bool {
+    path.split('/').any(|part| part.starts_with('.'))
 }
 
 /// A note is not what the plan was made for.
@@ -580,7 +652,7 @@ mod tests {
                 removed: "Dune".into(),
                 inserted: "Shelf/Dune".into(),
             }],
-            problems: Vec::new(),
+            ..LinkPlan::default()
         };
         assert!(linked.updates(&edit(6), str::to_owned).is_some());
         assert!(linked.updates(&edit(5), str::to_owned).is_none());

@@ -70,6 +70,8 @@ export type EditResult =
 export type LinkPlan = {
   edits: { path: string; start_byte: number; end_byte: number; removed: string; inserted: string }[];
   problems: { path: string; start_byte: number; end_byte: number; reason: string }[];
+  /** Links in properties that stay as they are: YAML would misread the new name. */
+  unwritten?: LinkPlan["problems"];
 };
 
 /** A property value: text, or a list of text (a YAML list). */

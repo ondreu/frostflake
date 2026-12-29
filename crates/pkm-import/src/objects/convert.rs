@@ -317,6 +317,10 @@ fn define(
             };
             let shipped = before.iter().find(|property| property.key == *to);
             let kind_of = kind_from(&map.kind).unwrap_or_default();
+            // A list the type keeps as links to objects stays that.
+            let many =
+                kind_of == PropertyKind::List && shipped.is_some_and(|property| property.many);
+            let kind_of = if many { PropertyKind::Link } else { kind_of };
             let target = (kind_of == PropertyKind::Link).then(|| {
                 link_target(&map.from, &kind.members, notes, types, chosen)
                     .or_else(|| shipped.and_then(|property| property.target.clone()))
@@ -339,6 +343,7 @@ fn define(
                     .filter(|_| small && kind_of == PropertyKind::Number),
                 // The app keeps dates only where the person says so.
                 auto: false,
+                many,
             });
         }
         if known.properties.is_empty() {
@@ -399,7 +404,7 @@ fn define(
     for kind in &mut all {
         for property in &mut kind.properties {
             if let Some(chosen) = settled.get(property.key.as_str())
-                && registry_word(*chosen) != registry_word(property.kind)
+                && registry_word(*chosen) != property.registry_word()
             {
                 property.kind = if *chosen == PropertyKind::Link {
                     PropertyKind::Text
@@ -743,11 +748,28 @@ pub(crate) fn convert(
     let report_path = names.place("Notes", "Import report", ".md", "");
     let changes_path = names.place("Tables", "Import changes", ".csv", "");
 
-    let moved: HashMap<&str, &str> = fates
+    let mut moved: HashMap<&str, &str> = fates
         .iter()
         .map(|fate| (fate.entry.path.as_str(), fate.destination.as_str()))
         .collect();
-    let texts: Vec<(&str, &str)> = notes.iter().map(|note| (note.source, note.text)).collect();
+    // Properties go where their file goes. They are no notes, so no type,
+    // property rename or suggestion takes them in.
+    let companions =
+        plan::place_companions(snapshot, &|path| moved.get(path).map(|to| (*to).to_owned()));
+    moved.extend(
+        companions
+            .iter()
+            .map(|(entry, to)| (entry.path.as_str(), to.as_str())),
+    );
+    let texts: Vec<(&str, &str)> = notes
+        .iter()
+        .map(|note| (note.source, note.text))
+        .chain(
+            companions
+                .iter()
+                .filter_map(|(entry, _)| Some((entry.path.as_str(), entry.text()?))),
+        )
+        .collect();
     let canvases: Vec<(&str, &str)> = fates
         .iter()
         .filter(|fate| is_canvas(&fate.entry.path))
@@ -902,6 +924,9 @@ pub(crate) fn convert(
             bytes,
             copy: !fate.entry.loaded(),
         });
+    }
+    for (entry, destination) in &companions {
+        prepared.push(plan::prepare_companion(entry, destination.clone(), &edits));
     }
     for (path, text) in wrappers {
         prepared.push(made(path, text.into_bytes()));

@@ -1066,7 +1066,12 @@ impl Vault {
                 && let Some(block) = pkm_retrieval::metadata::frontmatter(&source)
                 && let Some(values) = block.value
                 && let Some(value) = values.get(property)
+                // A property nobody filled in is of no wrong kind.
+                && !value.is_null()
                 && !value_fits_kind(value, kind)
+                // A day and a moment stand for each other.
+                && !(matches!(kind, "date" | "datetime")
+                    && (value_fits_kind(value, "date") || value_fits_kind(value, "datetime")))
             {
                 out.push(path);
             }
@@ -1091,8 +1096,9 @@ impl Vault {
                     continue;
                 }
                 if let Some(registered) = registry.get(&property.key).and_then(Json::as_str) {
-                    let declared = property_kind_registry_word(property.kind);
-                    if registered != declared {
+                    let declared = property_kind_registry_word(property.value_kind());
+                    let date = property.auto && matches!(registered, "date" | "datetime");
+                    if registered != declared && !date {
                         out.push(format!(
                             "{}: declared as {} but the vault registry says {}",
                             property.key, declared, registered
@@ -1269,7 +1275,7 @@ impl Vault {
         let mut checked = Map::new();
         for (key, value) in set {
             let normalized = match kind.properties.iter().find(|property| property.key == *key) {
-                Some(property) => pkm_objects::property_value(key, property.kind, value)
+                Some(property) => pkm_objects::property_value(key, property.value_kind(), value)
                     .map_err(object_kind_error)?,
                 None => value.clone(),
             };

@@ -3,6 +3,7 @@
 // fails takes back the ones before it. No React: node --test covers it.
 
 import type { DailySettings, InboxDone, Json, NewTaskDetails, NoteHost, Snapshot, VaultRules } from "./host";
+import { companionOwner } from "./companion.ts";
 import { fileStem } from "./note-names.ts";
 import { numbered } from "./vault-paths.ts";
 import { appendCaptureBody, captureBody, finishedPath, hasCaptureName, inboxTitle, moveTarget, numberedTitle, shownTitle, titleFileName, type ProcessingMode } from "./inbox-model.ts";
@@ -51,8 +52,9 @@ type Edits = Map<string, { startByte: number; endByte: number; replacement: stri
 async function planLinks(host: NoteHost, from: string, to: string): Promise<Edits> {
   const edits: Edits = new Map();
   const plan = await host.planLinks?.(from, to);
-  const problem = plan?.problems?.find(({ path }) => path !== from && path !== to);
-  if (problem) throw failed("link_problems", `A link in ${problem.path || "a note"} could not follow. Change that link first.`);
+  // Also one in properties that cannot be written: left as it is, it would lead to the Trash.
+  const problem = [...plan?.problems ?? [], ...plan?.unwritten ?? []].find(({ path }) => path !== from && path !== to);
+  if (problem) throw failed("link_problems", `A link in ${companionOwner(problem.path) ?? (problem.path || "a note")} could not follow. Change that link first.`);
   for (const { path, start_byte, end_byte, inserted } of plan?.edits ?? []) {
     if (path === from || path === to) continue;
     edits.set(path, [...edits.get(path) ?? [], { startByte: start_byte, endByte: end_byte, replacement: inserted }]);

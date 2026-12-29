@@ -162,7 +162,7 @@ impl Vault {
                             format!("Unknown property {key:?}."),
                         )
                     })?;
-                let value = pkm_objects::property_value(key, property.kind, value)
+                let value = pkm_objects::property_value(key, property.value_kind(), value)
                     .map_err(crate::objects::object_kind_error)?;
                 vars.insert(
                     key.clone(),

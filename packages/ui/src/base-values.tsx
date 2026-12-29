@@ -9,10 +9,10 @@ import { mediaOf, mediaRole } from "./object-media.ts";
 import { typeColor } from "./type-color.ts";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  addDays, addMonths, dateLabel, dayOf, isBlank, kindOfValue, longDay, monthDays, monthLabel, numberLabel, plainLink, todayIso,
+  addDays, addMonths, dateLabel, dayOf, isBlank, kindOfValue, isLink, longDay, monthDays, monthLabel, numberLabel, plainLink, todayIso,
   toneOf, weekdayLabel, type PropertyChoice, type ValueKind,
 } from "./base-model.ts";
-import { cellParts, markdownLink } from "./display-copy.ts";
+import { cellParts } from "./display-copy.ts";
 import type { Json, NoteHost, ObjectType } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor, type IconName } from "./icons";
@@ -54,18 +54,16 @@ export function Value({ value, kind, relative, onOpen, onUrl, stars, tags = fals
   const text = String(value);
   if (hasVariables(text)) return <VariableText text={text} />;
   if (tags) return <Value value={text.split(/[\s,]+/).filter(Boolean)} kind="tags" relative={relative} onOpen={onOpen} />;
-  if (text.includes("[[")) {
-    return <span>{cellParts(text).map((part, index) => part.kind === "link"
+  const parts = cellParts(text);
+  if (parts.some((part) => part.kind !== "text")) {
+    const alone = parts.length === 1;
+    return <span className={alone ? undefined : "bv-text"}>{parts.map((part, index) => part.kind === "web"
+      ? onUrl ? <button key={index} type="button" className="bv-link" title={part.target} onClick={(event) => { event.stopPropagation(); onUrl(part.target); }}>{part.text}</button>
+        : <span key={index} title={part.target}>{part.text}</span>
+      : part.kind === "link"
       ? <button key={index} type="button" className="bv-link base-wikilink" data-wikilink={part.path}
           onClick={(event) => { event.stopPropagation(); onOpen(part.path); }}><LinkIcon target={part.path} />{part.text === part.path.replace(/\.md$/i, "") ? plainLink(`[[${part.text}]]`) : part.text}</button>
       : <span key={index}>{part.text}</span>)}</span>;
-  }
-  // "[text](address)": the text is shown, a click opens it.
-  const written = markdownLink(text);
-  if (written) {
-    const web = /^https?:\/\//i.test(written.target);
-    if (web ? onUrl : !/^[a-z][a-z0-9+.-]*:/i.test(written.target)) return <button type="button" className="bv-link" title={written.target}
-      onClick={(event) => { event.stopPropagation(); if (web) onUrl!(written.target); else onOpen(written.target); }}>{written.text}</button>;
   }
   const day = dayOf(text);
   if (day) return <time dateTime={text} title={text}>{relative && text.length === 10 ? relativeDate(day, new Date()) : dateLabel(text)}</time>;
@@ -129,6 +127,9 @@ export function ValueEditor({ host, choice, kind, value: current, onSave: saved,
   const [value] = useState(current);
   const onSave = (next: Json) => saved(next, value);
   const [typed, setTyped] = useState(false);
+  // Several links, also where nobody said so but every entry is one.
+  if (choice.many || (kind === "list" && Array.isArray(value) && value.length > 0 && value.every(isLink)))
+    return <LinksField host={host} choice={choice} value={value} onSave={onSave} flush={flush} />;
   // A chosen picture is a link in the note; a link to a type of object is that.
   const role = (kind === "text" || (kind === "link" && !choice.target)) && !typed && (isBlank(value) || mediaOf(value)) ? mediaRole(choice.id) : null;
   if (role) return <Suspense fallback={<div className="media-picker" />}><MediaPicker host={host} role={role} value={value} onPick={onSave} />
@@ -253,7 +254,7 @@ function ListEditor({ name, options, value, onSave, flush }: {
   return <div className="bv-menu" onKeyDown={arrows}>
     <div className="bv-tokens">
       {items.map((item, index) => <span key={index} className="bv-chip">{typeof item === "string" ? plainLink(item) : String(item)}
-        <button type="button" aria-label={t("bases.removeNamed", "Remove {name}", { name: String(item) })}
+        <button type="button" aria-label={t("bases.removeNamed", "Remove {name}", { name: typeof item === "string" ? plainLink(item) : String(item) })}
           onClick={() => setItems(items.filter((_, at) => at !== index))}><Icon name="x" /></button></span>)}
       <input autoFocus data-autofocus aria-label={t("bases.addTo", "Add to {name}", { name })} value={text} placeholder={t("bases.add", "Add…")}
         onChange={(event) => /,$/.test(event.currentTarget.value) ? add(event.currentTarget.value.slice(0, -1)) : setText(event.currentTarget.value)}
@@ -271,7 +272,18 @@ function ListEditor({ name, options, value, onSave, flush }: {
   </div>;
 }
 
-export function LinkEditor({ host, name, target, value, onSave }: { host: NoteHost; name: string; target?: ObjectType; value: Json | undefined; onSave: (value: Json) => void }) {
+/** Finds a note, or makes the one that was typed. */
+function NotePicker({ host, name, target, onPick, taken = [], first, onDone, onBack }: {
+  host: NoteHost; name: string; target?: ObjectType; onPick: (link: string) => void;
+  /** Names that are there already. */
+  taken?: readonly string[];
+  /** Stands above the notes while nothing is typed. */
+  first?: ReactNode;
+  /** Enter with nothing typed. */
+  onDone?: () => void;
+  /** Backspace with nothing typed. */
+  onBack?: () => void;
+}) {
   const [text, setText] = useState("");
   // A link to a type offers that type's objects; without a folder of its own, every note.
   const folder = target && target.folder && !target.folder.includes("{{") ? `${target.folder}/` : "";
@@ -279,38 +291,106 @@ export function LinkEditor({ host, name, target, value, onSave }: { host: NoteHo
   const [problem, setProblem] = useState("");
   const query = text.trim().toLowerCase();
   const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
-  const shown = paths.filter((path) => (leaf(path).toLowerCase().includes(query) || shownName(path).toLowerCase().includes(query)))
+  const there = new Set(taken.map((item) => item.toLowerCase()));
+  const shown = paths.filter((path) => !there.has(leaf(path).toLowerCase()) && (leaf(path).toLowerCase().includes(query) || shownName(path).toLowerCase().includes(query)))
     .sort((a, b) => Number(!leaf(a).toLowerCase().startsWith(query)) - Number(!leaf(b).toLowerCase().startsWith(query)) || leaf(a).localeCompare(leaf(b)))
     .slice(0, 30);
   const apart = useApart(paths);
-  const choose = (path: string) => void noteLink(host, path).then(onSave);
+  const making = useRef(false);
+  // What is typed on while a link is looked up is the next name, and stays.
+  const asked = useRef(Promise.resolve());
+  const latest = useRef({ onPick, onDone });
+  latest.current = { onPick, onDone };
+  const picked = (link: string, typed: string) => { setText((now) => now === typed ? "" : now); setProblem(""); latest.current.onPick(link); };
+  const choose = (path: string) => {
+    setText("");
+    asked.current = asked.current.then(async () => picked(await noteLink(host, path), ""));
+  };
+  const canCreate = !!query && !!host.createNote && !paths.some((path) => leaf(path).toLowerCase() === query);
   const create = async () => {
+    if (making.current) return;
+    making.current = true;
     try {
+      const typed = text;
       const made = target && host.createObject ? await host.createObject({ type: target.name, title: text.trim() })
         : await host.createNote!({ title: text.trim(), folder: "" });
-      onSave(await noteLink(host, made.path));
+      picked(await noteLink(host, made.path), typed);
     } catch (error) {
       setProblem((error as { message?: string } | null)?.message ?? t("bases.noteFailed", "The note could not be created."));
-    }
+    } finally { making.current = false; }
   };
-  return <div className="bv-menu" onKeyDown={arrows}>
+  return <>
     <input autoFocus data-autofocus aria-label={name} value={text} placeholder={target ? t("objects.findOrCreate", "Find or add…") : t("bases.findNote", "Find a note…")}
       onChange={(event) => setText(event.currentTarget.value)}
-      onKeyDown={(event) => { if (event.key === "Enter" && shown[0]) { event.preventDefault(); choose(shown[0]); } }} />
+      onKeyDown={(event) => {
+        if (event.key === "Backspace" && !text) onBack?.();
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        if (!query && onDone) void asked.current.then(() => latest.current.onDone?.());
+        else if (shown[0]) choose(shown[0]);
+        else if (canCreate) asked.current = asked.current.then(create);
+      }} />
     <div className="bv-list">
-      {!isBlank(value) && !query && <PickRow label={plainLink(String(value))} on onClick={() => onSave(value!)} />}
+      {!query && first}
       {shown.map((path) => <button key={path} type="button" className="bv-item" title={shownPath(path)} onClick={() => choose(path)}>
         <Icon name={target ? iconFor(target.icon) : "file"} color={target && typeColor(target)} /><span className="bv-item-label">{shownName(path)}</span>
         {apart(path) ? <span className="bv-item-detail">{apart(path)}</span> : !folder && path.includes("/") && <span className="bv-item-detail">{path.slice(0, path.lastIndexOf("/"))}</span>}</button>)}
-      {query && host.createNote && !paths.some((path) => leaf(path).toLowerCase() === query) && <button type="button" className="bv-item"
+      {canCreate && <button type="button" className="bv-item"
         onClick={() => void create()}><Icon name="plus" />
         <span className="bv-item-label">{target ? t("objects.createNamed", "New {type} “{name}”", { type: target.name.toLowerCase(), name: text.trim() })
           : t("bases.createNoteNamed", "Create note “{name}”", { name: text.trim() })}</span></button>}
     </div>
     {problem && <p className="bv-problem" role="alert">{problem}</p>}
+  </>;
+}
+
+export function LinkEditor({ host, name, target, value, onSave }: { host: NoteHost; name: string; target?: ObjectType; value: Json | undefined; onSave: (value: Json) => void }) {
+  return <div className="bv-menu" onKeyDown={arrows}>
+    <NotePicker host={host} name={name} target={target} onPick={onSave}
+      first={!isBlank(value) && <PickRow label={plainLink(String(value))} on onClick={() => onSave(value!)} />} />
     {!isBlank(value) && <button type="button" className="bv-item bv-faint" onClick={() => onSave(null)}>
       <Icon name="x" /><span className="bv-item-label">{t("common.clear", "Clear")}</span></button>}
   </div>;
+}
+
+/** Several links: each can go, another one is found or made. What is there and is no link stays as it is written. */
+export function LinksEditor({ host, name, target, items, onChange, onDone }: {
+  host: NoteHost; name: string; target?: ObjectType; items: Json[]; onChange: (items: Json[]) => void; onDone?: () => void;
+}) {
+  const shown = (item: Json) => typeof item === "string" ? plainLink(item) : String(item);
+  // Two picked in a row both count, also before the first is drawn.
+  const now = useRef(items);
+  now.current = items;
+  const change = (next: Json[]) => { now.current = next; onChange(next); };
+  return <div className="bv-menu" data-links onKeyDown={arrows}>
+    {items.length > 0 && <div className="bv-tokens" role="group" aria-label={name}>
+      {items.map((item, index) => <span key={index} className="bv-chip">{shown(item)}
+        <button type="button" aria-label={t("bases.removeNamed", "Remove {name}", { name: shown(item) })}
+          onClick={() => onChange(items.filter((_, at) => at !== index))}><Icon name="x" /></button></span>)}</div>}
+    <NotePicker host={host} name={t("bases.addTo", "Add to {name}", { name })} target={target} taken={items.map(shown)} onDone={onDone}
+      onBack={() => { if (now.current.length) change(now.current.slice(0, -1)); }}
+      onPick={(link) => { if (!now.current.includes(link)) change([...now.current, link]); }} />
+    {onDone && <div className="bv-done"><button type="button" className="secondary" onClick={onDone}>{t("common.done", "Done")}</button></div>}
+  </div>;
+}
+
+function LinksField({ host, choice, value, onSave, flush }: {
+  host: NoteHost; choice: PropertyChoice; value: Json | undefined; onSave: (value: Json) => void; flush: { current: (() => void) | null };
+}) {
+  const initial = useMemo<Json[]>(() => Array.isArray(value) ? value : isBlank(value) ? [] : [value as Json], []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [items, setItems] = useState(initial);
+  const now = useRef(initial);
+  const done = useRef(false);
+  const save = () => { if (done.current) return; done.current = true; onSave(now.current.length ? now.current : null); };
+  flush.current = () => { if (now.current !== initial) save(); };
+  // An object still being made when the window closes is saved when it is there.
+  const open = useRef(true);
+  useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
+  const change = (next: Json[]) => {
+    now.current = next;
+    if (open.current && !done.current) setItems(next); else onSave(next.length ? next : null);
+  };
+  return <LinksEditor host={host} name={choice.name} target={choice.target} items={items} onChange={change} onDone={save} />;
 }
 
 function DateEditor({ value, time, onSave, flush }: {

@@ -1,6 +1,7 @@
 // Keeps the rows of bases in step with a store. The core holds them packed;
 // it is handed only files that are new or changed since the last question.
 
+import { companionOwner, companionPath } from "../../../packages/ui/src/companion.ts";
 import { eachAtOnce } from "./note-open.ts";
 import { noteSteps, type Source } from "./note-texts.ts";
 import { isTemplatePath } from "../../../packages/ui/src/objects-model.ts";
@@ -31,18 +32,24 @@ export function baseFeed(store: Source, sink: BaseSink, clock: () => number = Da
   let templates: string | null = null;
   /** Files that are no notes, with their size. */
   let others = new Map<string, number | null>();
+  /** The text of the properties beside a canvas, drawing or table, by that file. */
+  const beside = new Map<string, string>();
   /** What the core has of a store that knows no times: its notes are read again on each look. */
   const held = new Map<string, string>();
   /** Files that `some` handed over, which `steps` does not know of. */
   const told = new Set<string>();
 
-  const wanted = (path: string) => isVisible(path) && !isTemplatePath(path, templates);
+  const shown = (path: string) => isVisible(path) && !isTemplatePath(path, templates);
+
+  const wanted = (path: string) => shown(companionOwner(path) ?? path);
+  /** A file that is no note, with the properties kept beside it. */
+  const other = (path: string, size: number | null) => row(path, size ?? 0, beside.get(path));
 
   async function all(large: boolean) {
     const began = clock();
     const rough = large && !looked && store.list !== undefined && store.readMany !== undefined;
     let count = 0;
-    steps ??= noteSteps(store, clock, large ? () => [] : undefined);
+    steps ??= noteSteps(store, clock, large ? () => [] : undefined, true);
     for await (const { files, changed, gone } of steps()) {
       if (files) {
         count = files.length;
@@ -53,28 +60,46 @@ export function baseFeed(store: Source, sink: BaseSink, clock: () => number = Da
         const fresh = [...next].filter(([path, size]) => !others.has(path) || others.get(path) !== size);
         others = next;
         for (const path of lost) held.delete(path);
-        await sink({ files: [], gone: lost });
+        const owners = lost.flatMap((path) => { const owner = companionOwner(path); return owner && beside.delete(owner) && next.has(owner) ? [owner] : []; });
+        await sink({ files: owners.map((path) => other(path, next.get(path) ?? null)), gone: lost.filter((path) => !companionOwner(path)) });
         for (let from = 0; from < fresh.length; from += PIECE) {
-          await sink({ files: fresh.slice(from, from + PIECE).map(([path, size]) => row(path, size ?? 0)), gone: [] });
+          await sink({ files: fresh.slice(from, from + PIECE).map(([path, size]) => other(path, size)), gone: [] });
         }
         continue;
       }
       const fresh = changed.filter(({ path, revision, modified }) => wanted(path) && !(modified === null && held.get(path) === revision));
       for (const { path, revision, modified } of fresh) if (modified === null) held.set(path, revision);
-      for (const path of gone) held.delete(path);
-      if (fresh.length || gone.length) await sink({ files: fresh.map(({ path, size, source }) => row(path, size, source)), gone });
+      for (const path of gone) {
+        held.delete(path);
+        // Properties that are no text any more: the file is shown without them.
+        beside.delete(companionOwner(path) ?? "");
+      }
+      const rows = fresh.flatMap(({ path, size, source }) => {
+        const owner = companionOwner(path);
+        if (!owner) return [row(path, size, source)];
+        beside.set(owner, source);
+        return others.has(owner) ? [other(owner, others.get(owner)!)] : [];
+      });
+      if (rows.length || gone.length) await sink({ files: rows, gone });
     }
     looked = { began, took: clock() - began, rough, files: count };
   }
 
   async function some(paths: readonly string[]) {
     const files: BaseFile[] = [], gone: string[] = [];
-    await eachAtOnce([...new Set(paths)].filter(wanted), 8, async (path) => {
+    await eachAtOnce([...new Set(paths.map((path) => companionOwner(path) ?? path))].filter(shown), 8, async (path) => {
       const stored = await store.read(path).catch(() => null);
       told.add(path);
       held.delete(path);
       if (!isNote(path)) others.set(path, stored?.bytes.length ?? null);
       if (!stored) { others.delete(path); gone.push(path); return; }
+      const companion = companionPath(path);
+      if (companion) {
+        const kept = await store.read(companion).then(({ bytes }) => new TextDecoder().decode(bytes), () => null);
+        if (kept === null) beside.delete(path); else beside.set(path, kept);
+        files.push(other(path, stored.bytes.length));
+        return;
+      }
       try {
         files.push(row(path, stored.bytes.length, isNote(path) ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes) : ""));
       } catch { gone.push(path); }
@@ -90,6 +115,7 @@ export function baseFeed(store: Source, sink: BaseSink, clock: () => number = Da
       templates = look.templates;
       others = new Map();
       held.clear();
+      beside.clear();
       told.clear();
       await sink({ files: [], gone: [], clear: true });
     }

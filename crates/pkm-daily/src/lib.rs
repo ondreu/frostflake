@@ -648,7 +648,7 @@ pub fn plan_daily_note(
 /// A new daily note's text with its day in the `date` property. A template's
 /// own value stays, a blank one is filled, and frontmatter nobody can read is
 /// left as the template wrote it.
-fn with_date(mut source: String, date: &str) -> String {
+pub fn with_date(mut source: String, date: &str) -> String {
     let fields = metadata::frontmatter(&source).and_then(|front| front.value);
     let own = fields.as_ref().and_then(|value| value.as_object());
     let name = own

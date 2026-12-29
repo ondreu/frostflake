@@ -3,7 +3,7 @@
 {"text": "Ada Example will send the plan to ben@example.org tomorrow", "type": null, "title": "Ada Example will send the plan to ben@example.org tomorrow", "properties": {}},
 {"text": "Narozeniny: maminka 14. 3.", "type": null, "title": "Narozeniny: maminka 14. 3.", "properties": {}},
 {"text": "Porada s účetní zítra v 10:00", "type": "Meeting", "title": "Porada s účetní", "properties": {"held_on": "2026-12-29"}},
-{"text": "Weekly standup\nAttendees: Ada, Ben\nAction items: order soil", "type": "Meeting", "title": "Weekly standup", "properties": {"attendees": "Ada, Ben"}},
+{"text": "Weekly standup\nAttendees: Ada, Ben\nAction items: order soil", "type": "Meeting", "title": "Weekly standup", "properties": {"attendees": "[[Ada]], [[Ben]]"}},
 {"text": "Reading The Left Hand of Darkness by Ursula Le Guin", "type": "Book", "title": "The Left Hand of Darkness", "properties": {"author": "[[Ursula Le Guin]]"}},
 {"text": "Podívat se na střechu", "type": null, "title": "Podívat se na střechu", "properties": {}},
 {"text": "Song by Ada Example that I liked", "type": null, "title": "Song by Ada Example that I liked", "properties": {}},

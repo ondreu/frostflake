@@ -7,6 +7,7 @@ use std::{
 
 use cap_fs_ext::MetadataExt;
 use pkm_core::Revision;
+use pkm_objects::value_kind;
 use pkm_objects::{
     notebook::NotebookKind,
     schema::{
@@ -64,6 +65,9 @@ pub struct TypeChangePlan {
     /// Properties the new type does not have; they stay in the note.
     pub kept: Vec<String>,
     pub links: Vec<crate::LinkEdit>,
+    /// Links in properties that cannot be written and stay as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unwritten: Vec<crate::LinkProblem>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -308,14 +312,19 @@ impl Vault {
             .unwrap_or_default();
         let kind_at_key = |key| registry.get(key).and_then(Value::as_str);
         let entry = match action {
-            SchemaChange::Add { key, kind, .. } => {
+            SchemaChange::Add {
+                key, kind, many, ..
+            } => {
                 if declared.is_some() {
                     return Err(error(
                         "property_exists",
                         "This type already declares the property.",
                     ));
                 }
-                Some((key.as_str(), property_kind_registry_word(*kind)))
+                Some((
+                    key.as_str(),
+                    property_kind_registry_word(value_kind(*kind, *many)),
+                ))
             }
             SchemaChange::Rename { to, .. } => {
                 let property = declared.ok_or_else(|| {
@@ -342,7 +351,9 @@ impl Vault {
                                 .then(|| self.infer_property_type(action.key()))
                                 .flatten()
                         })
-                        .unwrap_or_else(|| property_kind_registry_word(property.kind)),
+                        .unwrap_or_else(|| {
+                            property_kind_registry_word(value_kind(property.kind, property.many))
+                        }),
                 ))
             }
             SchemaChange::Move { .. } => {
@@ -365,9 +376,12 @@ impl Vault {
                     )
                 })?;
                 match action {
-                    SchemaChange::Define { key, kind, .. } => {
-                        Some((key.as_str(), property_kind_registry_word(*kind)))
-                    }
+                    SchemaChange::Define {
+                        key, kind, many, ..
+                    } => Some((
+                        key.as_str(),
+                        property_kind_registry_word(value_kind(*kind, *many)),
+                    )),
                     _ => None,
                 }
             }
@@ -412,7 +426,10 @@ impl Vault {
                     let current = if property.target.is_none() && property.preset.is_none() {
                         self.infer_property_type(key)
                     } else {
-                        Some(property_kind_registry_word(property.kind))
+                        Some(property_kind_registry_word(value_kind(
+                            property.kind,
+                            property.many,
+                        )))
                     };
                     if current.is_some_and(|current| current != word) {
                         return Err(error(
@@ -776,6 +793,7 @@ impl Vault {
             },
             kept,
             links: link_plan.edits,
+            unwritten: link_plan.unwritten,
         };
         let mut files: Vec<_> = changes.iter().map(|change| change.path.clone()).collect();
         if let Some(relocation) = &relocation {
@@ -1006,6 +1024,7 @@ impl Vault {
             .rsplit_once('/')
             .ok_or(VaultError::InvalidNotePath)?;
         let directory = self.folder_directory(parent, true)?;
+        self.clear_leftover(attachment)?;
         let mut staged = crate::staging::StagedFile::new(&directory)?;
         staged.write_all(bytes)?;
         crate::durable::sync_file(staged.as_file(), "created_file")?;
@@ -1077,7 +1096,7 @@ impl Vault {
             planned.start_byte,
         );
         let (range, replacement, time) = match stamped {
-            Some(edit) => (edit.range, edit.replacement, Some(edit.time)),
+            Some(edit) => (edit.range, edit.replacement, edit.time),
             None => (link, planned.replacement.clone(), None),
         };
         self.check_write(Path::new(&planned.path))?;
@@ -1767,6 +1786,7 @@ mod tests {
             target: None,
             choices: None,
             stars: None,
+            many: false,
             auto: false,
         };
         let (_, transaction) = vault.build_schema_change("Note", &action).unwrap();

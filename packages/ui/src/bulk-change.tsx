@@ -8,6 +8,7 @@ import { isStopped, rowsOf, someRows } from "./base-rows.ts";
 import type { BulkChange, BulkPick, BulkPlan, BulkSelection, NoteHost, ObjectType } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
+import { AllowSeveral } from "./kind-tiles";
 import { useIsMobile } from "./mobile";
 import { KIND_ICONS } from "./base-values";
 import { MediaPicker } from "./media-picker";
@@ -352,12 +353,13 @@ export function ChangeKind({ host, propertyKey: key, name, onClose, onDone }: {
   const [kind, setKind] = useState<PropertyKind | null>(null);
   const [types, setTypes] = useState<string[]>([]);
   const [target, setTarget] = useState("");
+  const [many, setMany] = useState(false);
   useEffect(() => {
     let live = true;
     host.objectTypes?.().then((set) => { if (live) setTypes(set.types.map((type) => type.name)); }, () => {});
     return () => { live = false; };
   }, [host]);
-  const change: BulkChange | null = !kind || (kind === "link" && !target) ? null : { action: "change_kind", key, kind, ...(kind === "link" ? { target } : {}) };
+  const change: BulkChange | null = !kind || (kind === "link" && !target) ? null : { action: "change_kind", key, kind, ...(kind === "link" ? { target, ...(many ? { many: true } : {}) } : {}) };
   return <BulkWindow host={host} title={t("bulk.kindTitle", "What {name} holds in all notes", { name })} from={name} change={change} action={t("bulk.kindAction", "Change everywhere")} onClose={onClose}
     summary={(plan) => <><p><strong>{inNotes(plan)}</strong> {t("bulk.kindHint", "A value that reads the same as the new kind is written that way. Nothing you wrote is removed.")}</p><Names paths={plan.objects} /></>}
     onDone={(plan, undo) => onDone({ text: plan.objects.length ? t("bulk.kindDone", "{name} is now {kind}. Changed {count} notes.", { name, kind: kindLabel(kind!), count: plan.objects.length })
@@ -365,7 +367,7 @@ export function ChangeKind({ host, propertyKey: key, name, onClose, onDone }: {
     <div className="bv-kinds" role="group" aria-label={t("bases.propertyKind", "What it holds")}>
       {PROPERTY_KINDS.map((item) => <button key={item} type="button" className="secondary" data-kind={item} aria-pressed={kind === item} onClick={() => setKind(item)}>
         <Icon name={KIND_ICONS[item]} />{kindLabel(item)}</button>)}</div>
-    {kind === "link" && <label className="bulk-field">{t("bulk.linksTo", "Links to")}<select data-kind-target value={target} onChange={(event) => setTarget(event.currentTarget.value)}>
-      <option value="">{t("bulk.chooseType", "Choose a type")}</option>{types.map((type) => <option key={type}>{type}</option>)}</select></label>}
+    {kind === "link" && <><label className="bulk-field">{t("bulk.linksTo", "Links to")}<select data-kind-target value={target} onChange={(event) => setTarget(event.currentTarget.value)}>
+      <option value="">{t("bulk.chooseType", "Choose a type")}</option>{types.map((type) => <option key={type}>{type}</option>)}</select></label><AllowSeveral value={many} onChange={setMany} /></>}
   </BulkWindow>;
 }

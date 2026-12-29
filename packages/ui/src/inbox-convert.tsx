@@ -20,7 +20,7 @@ import { TemplatePicker, useTemplates } from "./templates";
 import { withDrawingSaved } from "./drawing-model";
 import { shownName } from "./note-names.ts";
 import { usePaths } from "./use-paths.ts";
-import { foldersOfVault, noteLink, NOTES, pathsOf } from "./vault-paths.ts";
+import { foldersOfVault, noteLink, NOTES, pathsOf, pathsThere } from "./vault-paths.ts";
 
 // The windows over the Inbox: make a note (or, in an object notebook, an
 // object) of a capture, and add one to a note. Loaded when first needed.
@@ -213,19 +213,28 @@ export function listCompletions(typed: string, used: readonly string[]): string[
 }
 
 /** One property of the new object, asked for in its own kind. */
-function PropertyField({ property: { key, kind, choices, stars, default: usual }, value, busy, host, target, used = [], onChange }: {
+function PropertyField({ property: { key, kind, many, choices, stars, default: usual }, value, busy, host, target, used = [], onChange }: {
   property: ObjectProperty; value: string; busy: boolean; host: NoteHost; target?: ObjectType; onChange: (value: string) => void;
   /** Values other objects have here. */
   used?: readonly string[];
 }) {
   const id = useId();
   const picked = useRef("");
-  const links = usePaths(host, kind === "link" ? { endings: [".md"], outside: "Templates", folder: target?.folder } : null, value.replace(/^\[\[|\]\]$/g, "")).paths ?? [];
+  const [names, setNames] = useState("");
+  const links = usePaths(host, kind === "link" ? { endings: [".md"], outside: "Templates", folder: target?.folder } : null, (many ? value.split(",").at(-1)! : value).trim().replace(/^\[\[|\]\]$/g, "")).paths ?? [];
   if (kind === "checkbox") return <div className="task-form-field"><span>{propertyLabel(key)}</span>
     <div className="inbox-toggle"><Toggle label={key} on={value === "true"} onChange={(on) => onChange(String(on))} /></div></div>;
   return <label className="task-form-field"><span>{propertyLabel(key)}</span>
     {choices?.length && kind === "text" ? <select value={value} disabled={busy} onChange={(event) => onChange(event.currentTarget.value)}>
       <option value="">{typeof usual === "string" && usual && !hasVariables(usual) ? t("inbox.usual", "{value} (usual)", { value: usual }) : t("inbox.empty", "Empty")}</option>{choices.map((choice) => <option key={choice}>{choice}</option>)}</select>
+    : kind === "link" && many ? <><input list={id} disabled={busy} defaultValue={value.replace(/\[\[|\]\]/g, "")} placeholder={t("inbox.pickNotes", "Pick notes, with commas between them")}
+      onInput={(event) => setNames(event.currentTarget.value)}
+      onChange={(event) => { const typed = event.currentTarget.value; picked.current = typed; const all = typed.split(",").map((one) => one.trim()).filter(Boolean);
+        const links = all.map((one) => one.startsWith("[[") ? one : wikilink(one)); onChange(links.join(", "));
+        // Notes of the vault: written by their name, with the folder only when another has that name.
+        void pathsThere(host, all.map((one) => `${one}.md`)).then((there) => there.size ? Promise.all(all.map((one, at) => there.has(`${one}.md`) ? noteLink(host, `${one}.md`) : links[at])) : null)
+          .then((named) => { if (named && picked.current === typed) onChange(named.join(", ")); }, () => undefined); }} />
+      <datalist id={id}>{listCompletions(names, links.map((path) => path.replace(/\.md$/i, ""))).slice(0, 50).map((one) => <option key={one} value={one} />)}</datalist></>
     : kind === "link" ? <><input list={id} disabled={busy} key={value === "" || document.activeElement?.id !== `${id}-link` ? value : "typing"} id={`${id}-link`} defaultValue={value.replace(/^\[\[|\]\]$/g, "")} placeholder={t("inbox.pickNote", "Pick a note")}
       onChange={(event) => { const typed = event.currentTarget.value.trim(); picked.current = typed; onChange(!typed || typed.startsWith("[[") ? typed : wikilink(typed));
         // One of the notes offered: written by its name, with the folder only when another has that name.

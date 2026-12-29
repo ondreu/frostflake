@@ -436,6 +436,49 @@ fn objects_move_to_the_folder_of_their_type_with_every_link() {
     );
 }
 
+/// The hidden properties of a canvas follow too, and a link YAML would read
+/// otherwise stays and is named by the file a person knows.
+#[test]
+fn properties_beside_a_canvas_follow_a_moved_object() {
+    let mut vault = vault(&[
+        ("Papers/Old/Shelf/P.md", "---\ntype: Paper\n---\nP\n"),
+        ("Papers/Old/Shelf/Q.md", "---\ntype: Paper\n---\nQ\n"),
+        ("Short, one/P.md", "Another P\n"),
+        (
+            ".Map.canvas.properties.md",
+            "---\na: 'don''t [[Papers/Old/Shelf/Q]]'\nb: [[P]]\nc: '[[P]]'\n---\n",
+        ),
+    ]);
+    vault.paths.retain(|path| !path.starts_with('.'));
+    vault.paths.push("Map.canvas".into());
+    let change = BulkChange::SplitType {
+        from: "Paper".into(),
+        name: "Essay".into(),
+        plural: "Essays".into(),
+        select: Selection::Paths {
+            paths: vec![
+                "Papers/Old/Shelf/P.md".into(),
+                "Papers/Old/Shelf/Q.md".into(),
+            ],
+        },
+    };
+    let made = plan(&vault, &change).unwrap();
+    let after = apply(&vault, &made);
+    assert!(after.contains_key("Essays/P.md"), "{after:?}");
+    // Two entries of a list is what a comma would make of the bare one.
+    assert_eq!(
+        after[".Map.canvas.properties.md"],
+        "---\na: 'don''t [[Essays/Q]]'\nb: [[P]]\nc: '[[Short, one/P]]'\n---\n"
+    );
+    let named: Vec<_> = made
+        .notices
+        .iter()
+        .filter(|notice| notice.code == "link_unwritten")
+        .map(|notice| notice.path.as_deref())
+        .collect();
+    assert_eq!(named, [Some("Map.canvas")]);
+}
+
 type Change<'a> = &'a dyn Fn(&mut BulkVault);
 
 #[test]
@@ -538,6 +581,7 @@ fn change_kind(key: &str, kind: PropertyKind) -> BulkChange {
         key: key.into(),
         kind,
         target: None,
+        many: false,
     }
 }
 
@@ -746,6 +790,7 @@ fn a_changed_kind_restates_every_definition() {
         key: "author".into(),
         kind: PropertyKind::Link,
         target: target.map(str::to_owned),
+        many: false,
     };
     assert_eq!(refused(&vault, &link(None)).0, "missing_link_target");
     assert_eq!(refused(&vault, &link(Some("Nobody"))).0, "unknown_type");

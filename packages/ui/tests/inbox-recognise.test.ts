@@ -35,6 +35,13 @@ test("every value stands in the text it is taken from", () => {
   }
 });
 
+test("several people are several links, or none when one of them is no name for a note", () => {
+  const people = (line: string) => recognise(`Weekly standup\nAttendees: ${line}\nAction items: order soil`, TYPES, { made: MADE }).properties.attendees;
+  assert.equal(people("Ada, Ben and Eva"), "[[Ada]], [[Ben]], [[Eva]]");
+  assert.equal(people("Jana a Petr"), "[[Jana]], [[Petr]]");
+  assert.equal(people("Ada, Ben|Eva"), undefined);
+});
+
 test("only a type that is there is named, and another is not offered in its place", () => {
   const only = (...names: string[]) => TYPES.filter(({ name }) => names.includes(name));
   assert.equal(recognise("Tomato soup\n800 g tomatoes\n1 onion\n2 cloves garlic", only("Note", "Person")).type, null);

@@ -18,6 +18,7 @@ use pkm_objects::{
         plan_link_retarget, plan_schema_edit, plan_template_schema_edit, plan_type_frontmatter,
         property_kind_registry_word, set_property_type_text,
     },
+    value_kind,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -97,6 +98,9 @@ pub enum BulkChange {
         /// The type a link points at.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<String>,
+        /// A link that holds several.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        many: bool,
     },
     /// The template new objects of a type start from; without one it is the
     /// type's own.
@@ -326,24 +330,11 @@ fn as_kind(value: &Value, kind: PropertyKind) -> Option<Value> {
         PropertyKind::Date => pkm_objects::property_value("", kind, value).ok(),
         PropertyKind::List if value.is_array() => pkm_objects::property_value("", kind, value).ok(),
         // `[[Smith, John]]` is one entry.
-        PropertyKind::List => {
-            let (mut items, mut from, mut depth) = (Vec::new(), 0, 0_usize);
-            for (at, character) in text.char_indices() {
-                match character {
-                    '[' => depth += 1,
-                    ']' => depth = depth.saturating_sub(1),
-                    ',' if depth == 0 => {
-                        items.push(&text[from..at]);
-                        from = at + 1;
-                    }
-                    _ => {}
-                }
-            }
-            items.push(&text[from..]);
-            let items = items.iter().map(|item| item.trim());
-            let items = items.filter(|item| !item.is_empty());
-            Some(items.map(|item| Value::String(item.to_owned())).collect())
-        }
+        PropertyKind::List => Some(
+            pkm_objects::split_items(text)
+                .map(|item| Value::String(item.to_owned()))
+                .collect(),
+        ),
     }
 }
 
@@ -417,8 +408,13 @@ pub fn plan(vault: &BulkVault, change: &BulkChange) -> Result<BulkPlan, BulkErro
             choices,
         } => planner.merge_objects(keep, other, choices)?,
         BulkChange::RenameProperty { key, to } => planner.rename_property(key, to)?,
-        BulkChange::ChangeKind { key, kind, target } => {
-            planner.change_kind(key, *kind, target.as_deref())?;
+        BulkChange::ChangeKind {
+            key,
+            kind,
+            target,
+            many,
+        } => {
+            planner.change_kind(key, *kind, target.as_deref(), *many)?;
         }
         BulkChange::DefaultTemplate { name, template } => {
             planner.default_template(name, template.as_deref())?;
@@ -546,7 +542,10 @@ impl<'a> Planner<'a> {
         let moved = |path: &str| moves.get(path).map_or(path, String::as_str).to_owned();
         let links = link_update::plan_moved_links(&vault.notes, &vault.paths, &moved, added);
         let cards = link_update::plan_moved_cards(&vault.canvases, &vault.paths, moves);
-        if let Some(problem) = links.problems.iter().chain(&cards.problems).next() {
+        let starts = |link: &&link_update::LinkProblem| link.reason == "would_resolve_elsewhere";
+        let starting = links.unwritten.iter().filter(starts);
+        let refused = links.problems.iter().chain(&cards.problems).chain(starting);
+        if let Some(problem) = refused.min_by_key(|problem| &problem.path) {
             return Err(at("link_problems", &problem.path));
         }
         let mut edits: BTreeMap<&str, Vec<&link_update::LinkEdit>> = BTreeMap::new();
@@ -562,6 +561,7 @@ impl<'a> Planner<'a> {
         }
         self.plan.links = links.edits.len() + cards.edits.len();
         self.relinked = relinked;
+        self.notice_unwritten(&links);
         Ok(())
     }
 
@@ -617,6 +617,18 @@ impl<'a> Planner<'a> {
             to: None,
         });
         Ok(())
+    }
+
+    /// Links in properties that stay as they are, by the file they are of.
+    fn notice_unwritten(&mut self, links: &link_update::LinkPlan) {
+        for link in &links.unwritten {
+            let owner = pkm_core::companion::companion_owner(&link.path);
+            self.notice(
+                "link_unwritten",
+                owner.as_ref().or(Some(&link.path)).map(String::as_str),
+                None,
+            );
+        }
     }
 
     fn notice(&mut self, code: &str, path: Option<&str>, name: Option<&str>) {
@@ -813,9 +825,10 @@ impl<'a> Planner<'a> {
         key: &str,
         kind: PropertyKind,
         target: Option<&str>,
+        many: bool,
     ) -> Result<(), BulkError> {
         self.own_property(key)?;
-        if (kind == PropertyKind::Link) != target.is_some() {
+        if (kind == PropertyKind::Link) != target.is_some() || many && kind != PropertyKind::Link {
             return Err("missing_link_target".into());
         }
         if let Some(target) = target {
@@ -833,7 +846,7 @@ impl<'a> Planner<'a> {
                 self.notice("value_kept", Some(path), Some("{…}"));
                 continue;
             }
-            let fitted = as_kind(&value, kind);
+            let fitted = as_kind(&value, value_kind(kind, many));
             let template = self.is_definition(path) || self.is_further(path, source);
             let mut text = source.to_owned();
             // A preset that does not fit would go into every new object.
@@ -879,6 +892,7 @@ impl<'a> Planner<'a> {
                     target: target.map(str::to_owned),
                     choices: choices.filter(|_| kind == PropertyKind::Text),
                     stars: stars.filter(|_| kind == PropertyKind::Number),
+                    many,
                     preset: None,
                 };
                 let edit =
@@ -893,7 +907,7 @@ impl<'a> Planner<'a> {
         }
         let word = match kind {
             PropertyKind::Date if timed => "datetime",
-            kind => property_kind_registry_word(kind),
+            kind => property_kind_registry_word(value_kind(kind, many)),
         };
         let next = match &known {
             Some(known) if known == word => self.vault.registry.clone(),
@@ -1048,6 +1062,7 @@ impl<'a> Planner<'a> {
                             target: None,
                             choices: None,
                             stars: None,
+                            many: false,
                             auto: true,
                         };
                         let edit = plan_template_schema_edit(&text, &add)
@@ -1095,6 +1110,7 @@ impl<'a> Planner<'a> {
                     target: None,
                     choices: None,
                     stars: None,
+                    many: false,
                     auto: true,
                 };
                 let edit = plan_schema_edit(&text, &add).map_err(|code| at(code, path))?;
@@ -1283,6 +1299,7 @@ impl<'a> Planner<'a> {
                 target: target.map(|to| if to == from { into } else { to }.to_owned()),
                 choices: property.choices.clone(),
                 stars: property.stars,
+                many: property.many,
                 auto: property.auto,
             };
             add.validate().map_err(|code| at(code, key))?;
@@ -1310,6 +1327,7 @@ impl<'a> Planner<'a> {
                 target: None,
                 choices: Some(choices),
                 stars: None,
+                many: false,
                 preset: None,
             };
             define.validate().map_err(|code| at(code, to))?;
@@ -1459,6 +1477,7 @@ impl<'a> Planner<'a> {
         if let Some(problem) = links.problems.first() {
             return Err(at("link_problems", &problem.path));
         }
+        self.notice_unwritten(&links);
         self.plan.links = links.edits.iter().filter(|edit| edit.path != other).count();
         let mut edits: BTreeMap<&str, Vec<&link_update::LinkEdit>> = BTreeMap::new();
         for edit in &links.edits {

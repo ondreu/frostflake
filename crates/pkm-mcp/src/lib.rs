@@ -1454,6 +1454,8 @@ struct TypeProperty {
     choices: Option<Vec<String>>,
     /// The highest rating (2 to 10) a number property shows as stars.
     stars: Option<u8>,
+    /// true for a link that holds several: its value is a list of links.
+    many: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -2681,7 +2683,8 @@ struct UndoFolder {
 struct PreviewSchemaChange {
     type_name: String,
     /// One of: add (key, kind, and optional preset, target for a link,
-    /// choices for text, stars for a number), remove (key), rename (key,
+    /// many: true for a link that holds several, choices for text, stars for
+    /// a number), remove (key), rename (key,
     /// to), define (key, kind, and the same optional fields: restates the
     /// property, values stay), rename_choice (key, from, to; swap: true when the
     /// two options trade names), move (key, and before: the
@@ -6460,7 +6463,11 @@ impl Server {
                 next.properties = properties
                     .into_iter()
                     .map(|property| pkm_objects::Property {
-                        // Options and stars a caller does not mention stay.
+                        // Options, stars and several links a caller does not mention stay.
+                        many: property.kind == "link"
+                            && property.many.unwrap_or_else(|| {
+                                known(&property.key).is_some_and(|known| known.many)
+                            }),
                         choices: property
                             .choices
                             .or_else(|| known(&property.key)?.choices.clone()),
@@ -9246,6 +9253,7 @@ fn type_kind_from(
                 default: property.preset,
                 choices: property.choices,
                 stars: property.stars,
+                many: property.many == Some(true) && property.kind == "link",
                 auto: false,
             })
             .collect(),
@@ -12057,7 +12065,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_task_appends_to_todays_daily_note_without_touching_other_bytes() {
+    async fn add_task_appends_to_todays_daily_note_and_writes_only_its_day() {
         let root = tempfile::tempdir().unwrap();
         let batch = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("Daily")).unwrap();
@@ -12082,9 +12090,11 @@ mod tests {
             .structured_content
             .unwrap();
         assert_eq!(result["path"], json!("Daily/2026-12-10.md"), "{result}");
-        assert_eq!(result["start_byte"], json!(before.len()), "{result}");
+        // An edited daily note also gets its day; nothing else changes.
+        let dated = before.replace("[daily]\r\n", "[daily]\r\ndate: 2026-12-10\r\n");
+        assert_eq!(result["start_byte"], json!(dated.len()), "{result}");
         let after = std::fs::read_to_string(root.path().join("Daily/2026-12-10.md")).unwrap();
-        assert_eq!(after, format!("{before}\r\n- [ ] Call Ada #task\r\n"));
+        assert_eq!(after, format!("{dated}\r\n- [ ] Call Ada #task\r\n"));
     }
 
     #[tokio::test]

@@ -134,20 +134,22 @@ export function PanelSection({ id, title, count, label, busy, children }: {
  * target; in the Source view the panel shows them read-only.
  */
 export function PropertiesSection(props: { target: (element: HTMLDivElement | null) => void }
-  | { host: NoteHost; source: string }) {
+  | { host: NoteHost; source: string; onOpen?: (path: string) => void } | { children: ReactNode }) {
   const { settings } = useSettings();
   const objects = useNotebook() === "objects";
-  if ((objects ? settings.objectProperties : settings.propertyPlacement) !== "side") return null;
+  const placement = objects ? settings.objectProperties : settings.propertyPlacement;
+  // A canvas, drawing or table has no other place for them than here.
+  if (placement !== "side" && !("children" in props && placement !== "hidden")) return null;
   return (
     <PanelSection id="properties" title={t("panel.properties", "Properties")}>
-      {"target" in props ? <div ref={props.target} className="properties-target" />
-        : <SourceProperties host={props.host} source={props.source} relativeDates={settings.relativeDates} />}
+      {"children" in props ? props.children : "target" in props ? <div ref={props.target} className="properties-target" />
+        : <SourceProperties host={props.host} source={props.source} onOpen={props.onOpen} relativeDates={settings.relativeDates} />}
     </PanelSection>
   );
 }
 
 /** Read-only properties of the text in the Source view; editing them happens in the text itself. */
-function SourceProperties({ host, source, relativeDates }: { host: NoteHost; source: string; relativeDates: boolean }) {
+function SourceProperties({ host, source, relativeDates, onOpen }: { host: NoteHost; source: string; onOpen?: (path: string) => void; relativeDates: boolean }) {
   const [properties, setProperties] = useState<Properties | null>(null);
   useEffect(() => {
     let live = true;
@@ -160,7 +162,7 @@ function SourceProperties({ host, source, relativeDates }: { host: NoteHost; sou
     <p className="ctx-empty">{t("panel.propertiesInSource", "Read-only in the Source view.")}</p>
     <div className="unit k-frontmatter">
       <Suspense fallback={null}>
-        <PropertiesCard properties={properties} canWrite={false} relativeDates={relativeDates} onEdit={async () => false} />
+        <PropertiesCard properties={properties} host={host} onOpen={onOpen} onUrl={(url) => void host.openUrl(url)} canWrite={false} relativeDates={relativeDates} onEdit={async () => false} />
       </Suspense>
     </div>
   </div>;

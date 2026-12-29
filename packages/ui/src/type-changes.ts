@@ -100,22 +100,25 @@ export function carryMode(rows: readonly Carry[], properties: readonly [string, 
   return { mode: "map", mapping: Object.fromEntries(rows.filter((row) => row.to !== undefined && own.has(row.from)).map((row) => [row.from, row.to as string | null])) };
 }
 
-export type TypeChangeResult = { moved: { from: string; to: string }[]; undo: () => Promise<void>; problem?: unknown };
+/** `unlinked` are the files with a link in their properties that could not be written and stays as it was. */
+export type TypeChangeResult = { moved: { from: string; to: string }[]; unlinked: string[]; undo: () => Promise<void>; problem?: unknown };
 
 /** Changes the type of objects one by one. A refusal stops there; what was changed can still be undone. */
 export async function changeTypes(host: NoteHost, paths: readonly string[], destination: string, modeOf: (path: string) => TypeChangeMode): Promise<TypeChangeResult> {
   const done: string[] = [];
   const moved: { from: string; to: string }[] = [];
+  const unlinked: string[] = [];
   let problem: unknown;
   for (const path of paths) {
     try {
       const plan: TypeChangePlan = await host.previewTypeChange!(path, destination, modeOf(path));
       done.push((await host.applyTypeChange!(path, destination, modeOf(path), plan.id)).id);
       moved.push({ from: path, to: plan.to });
+      unlinked.push(...(plan.unwritten ?? []).map((link) => link.path));
     } catch (failure) {
       problem = failure;
       break;
     }
   }
-  return { moved, problem, undo: async () => { while (done.length) { await host.undoTypeChange!(done[done.length - 1]); done.pop(); } } };
+  return { moved, unlinked, problem, undo: async () => { while (done.length) { await host.undoTypeChange!(done[done.length - 1]); done.pop(); } } };
 }

@@ -52,7 +52,11 @@ export type Properties = { present: boolean; properties: [string, Json][] | null
 /** Keys to set (to JSON values) and keys to remove. */
 export type PropertyEdit = { set?: Record<string, Json>; remove?: string[] };
 
-export type Snapshot = { path: string; source: string; revision: string; recovery_id?: string };
+export type Snapshot = {
+  path: string; source: string; revision: string; recovery_id?: string;
+  /** After a move: the files in which a link to it could not be updated. */
+  unlinked?: string[];
+};
 
 /** Renames a note within its folder: the new file name without its extension. */
 export type RenameNoteRequest = { path: string; newTitle: string };
@@ -235,6 +239,8 @@ export type ObjectProperty = {
   kind: "text" | "number" | "date" | "checkbox" | "list" | "link";
   /** The type a `link` property points at. */
   target?: string;
+  /** A `link` property that holds several links; a note keeps them as a list. */
+  many?: boolean;
   /** The value a property takes when the caller and the template set none. */
   default?: Json;
   /** The options a text property offers. */
@@ -457,7 +463,7 @@ export type RulePreview = { count: number; finished: number; undated: number; pa
 export type InboxEntry = { path: string; source: string; created: string; preview: string; /** Its `title` property, else its file name. */ title?: string };
 
 /** Edits a move of a note needs in the notes that link to it, and the links that cannot follow (`path` is empty where this app may not look). */
-export type LinkEdits = { edits: { path: string; start_byte: number; end_byte: number; inserted: string }[]; problems?: { path: string }[] };
+export type LinkEdits = { edits: { path: string; start_byte: number; end_byte: number; inserted: string }[]; problems?: { path: string }[]; unwritten?: { path: string }[] };
 
 /** The captures grouped by source, newest first, as `listInbox` returns them. */
 export type InboxGroup = { source: string; notes: InboxEntry[] };
@@ -690,7 +696,10 @@ export type BaseResult = {
   /** Notes that match, before the view's own limit. */
   total: number;
   /** Rows in the view: within its limit, and with what was searched for. */
+  /** A note that stands in several groups counts in each. */
   shown: number;
+  /** The notes and files among those rows, each counted once. */
+  notes: number;
   /** Another one when other rows are shown or in another order. */
   order: string;
   /** Files may have changed since these rows were read: ask again without `changed`. */
@@ -1038,17 +1047,19 @@ export type FolderPlan = {
   entries: FolderPlanEntry[];
   links: FolderLinkEdit[];
   problems: FolderLinkProblem[];
+  /** Links in properties that stay as they are; they do not refuse the move. */
+  unwritten?: FolderLinkProblem[];
   collisions: string[];
   revision: string;
 };
 export type NotebookKind = "folders" | "objects";
 export type NotebookPropertyKind = "text" | "number" | "date" | "checkbox" | "list" | "link";
 export type SchemaChange =
-  | { action: "add"; key: string; kind: NotebookPropertyKind; preset?: unknown; target?: string; choices?: string[]; stars?: number; /** `created` or `updated`, kept by the app. */ auto?: true }
+  | { action: "add"; key: string; kind: NotebookPropertyKind; preset?: unknown; target?: string; many?: boolean; choices?: string[]; stars?: number; /** `created` or `updated`, kept by the app. */ auto?: true }
   | { action: "remove"; key: string }
   | { action: "rename"; key: string; to: string }
   /** Restates what the property is; objects keep their values. An empty preset clears it. */
-  | { action: "define"; key: string; kind: NotebookPropertyKind; preset?: unknown; target?: string; choices?: string[]; stars?: number }
+  | { action: "define"; key: string; kind: NotebookPropertyKind; preset?: unknown; target?: string; many?: boolean; choices?: string[]; stars?: number }
   | { action: "rename_choice"; key: string; from: string; to: string; /** The two options trade names in one step. */ swap?: true }
   /** Puts a property before another one, or last. */
   | { action: "move"; key: string; before?: string }
@@ -1075,6 +1086,8 @@ export type TypeChangePlan = {
   /** Properties the new type does not have: they stay in the note. */
   kept: string[];
   links: FolderLinkEdit[];
+  /** Links in properties that cannot be written and stay as they are. */
+  unwritten?: FolderLinkProblem[];
 };
 export type BulkPick = "keep" | "other" | "both";
 /** Which objects of a type a split takes. */
@@ -1091,7 +1104,7 @@ export type BulkChange =
   /** In every note, template and saved view. */
   | { action: "rename_property"; key: string; to: string }
   /** Values that do not fit stay as written and are named in the notices. */
-  | { action: "change_kind"; key: string; kind: NotebookPropertyKind; target?: string }
+  | { action: "change_kind"; key: string; kind: NotebookPropertyKind; target?: string; many?: boolean }
   /** What new objects of the type start from; null is the type's own template. */
   | { action: "default_template"; name: string; template: string | null }
   /** The template and the objects without a value, or with the template's one, get this; null takes it away again. */
@@ -1174,6 +1187,12 @@ export interface NoteHost {
   detectConventions(want?: { /** Only the daily rule and the templates folder, which need no note to be read. */ rulesOnly?: boolean }): Promise<Conventions>;
   /** Applies every patch of the request or none; a conflict or an invalid patch changes nothing. */
   editNote(request: EditRequest): Promise<Snapshot>;
+  /**
+   * Writes the first properties of the canvas, drawing or table at `path`
+   * into the hidden note beside it (companion.ts) and gives that note, which
+   * is then read and edited by its own path. Throws `exists` when it is there.
+   */
+  createCompanion?(path: string, source: string): Promise<Snapshot>;
   /**
    * Stores one unsaved editor draft outside the vault (never inside it):
    * the web keeps it in a side IndexedDB area, the desktop in the app data

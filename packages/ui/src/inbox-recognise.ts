@@ -165,6 +165,11 @@ export function fits(property: ObjectProperty, value: string, made: string | nul
     return (value.match(/\d+(?:[.,]\d+)?/g) ?? []).length === 1 || property.stars || /\d[ \u00a0]\d{3}/.test(value) ? found : undefined;
   }
   if (property.kind === "checkbox") return has(plain(text), "yes|true|ano") ? "true" : has(plain(text), "no|false|ne") ? "false" : undefined;
+  if (property.kind === "link" && property.many) {
+    // Each one its own link: "Ada, Ben and Eva" is no note.
+    const links = value.split(/\s*[,;&]\s*|\s+(?:and|a)\s+/i).filter((one) => one.trim()).map((one) => fits({ ...property, many: false }, one, made));
+    return links.length && links.every(Boolean) ? [...new Set(links)].join(", ") : undefined;
+  }
   if (property.kind === "link") return /[[\]|#]/.test(text) || text.length > 80 ? undefined : `[[${text}]]`;
   if (property.choices?.length) return property.choices.find((choice) => plain(choice) === plain(text));
   if (property.key === "email") return EMAIL.exec(value)?.[0];

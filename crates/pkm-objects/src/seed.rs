@@ -82,7 +82,7 @@ fn kind_registry(types: &[crate::ObjectType]) -> String {
     let mut text: Option<String> = None;
     for kind in types {
         for property in &kind.properties {
-            let word = crate::schema::property_kind_registry_word(property.kind);
+            let word = property.registry_word();
             if word != "text" {
                 text = Some(crate::schema::set_property_type_text(
                     text.as_deref(),

@@ -54,7 +54,7 @@ export function propertyDetail(property: ObjectProperty): string {
   if (property.auto) return t("objects.autoDate", "Filled in for you");
   const look = lookOf(property);
   if (look === "choice") return t("objects.choiceCount", "Choice · {count}", { count: property.choices!.length });
-  if (look === "link" && property.target) return t("objects.linkTo", "Link to {type}", { type: property.target });
+  if (look === "link" && property.target) return property.many ? t("objects.linksTo", "Links to {type}", { type: property.target }) : t("objects.linkTo", "Link to {type}", { type: property.target });
   return lookLabel(look);
 }
 
@@ -106,7 +106,7 @@ export function propertyChoice(property: ObjectProperty, types: readonly ObjectT
   const target = property.target ? types.find((type) => type.name === property.target) : undefined;
   return {
     id: columnId(property.key), name: propertyLabel(property.key), kind: VALUE_KINDS[look], values: options,
-    ...(look === "stars" ? { stars: property.stars } : {}), ...(target ? { target } : {}),
+    ...(look === "stars" ? { stars: property.stars } : {}), ...(target ? { target } : {}), ...(property.many && look === "link" ? { many: true } : {}),
     icon: target ? target.icon : LOOK_ICONS[look],
   };
 }
@@ -176,7 +176,7 @@ export function changedObjects(type: ObjectType, plan: SchemaChangePlan): number
 /** `starts` marks the option picked for new objects: it stays that option whatever it is called next. */
 export type OptionDraft = { from: string | null; name: string; starts?: true };
 export type PropertyDraft = {
-  label: string; look: PropertyLook; target: string; options: OptionDraft[]; stars: number;
+  label: string; look: PropertyLook; target: string; /** Of a link: it holds several. */ many: boolean; options: OptionDraft[]; stars: number;
   /** The value a new object starts with. Of an option, the name it had before this edit, unless one is marked `starts`. */
   preset: Json;
 };
@@ -185,6 +185,8 @@ export function draftOf(property: ObjectProperty | null, types: readonly ObjectT
   return {
     label: property ? propertyLabel(property.key) : "", look: property ? lookOf(property) : "text",
     target: property?.target ?? types.find((type) => type.name === "Person")?.name ?? types[0]?.name ?? "",
+    // A list that becomes links keeps all of its values.
+    many: property?.many ?? property?.kind === "list",
     options: (property?.choices ?? []).map((name) => ({ from: name, name })), stars: property?.stars ?? 5,
     preset: property?.default ?? null,
   };
@@ -206,13 +208,22 @@ export function withPreset(draft: PropertyDraft, preset: Json): PropertyDraft {
   return { ...draft, preset: null, options: draft.options.map(({ from, name }, index) => index === at ? { from, name, starts: true } : { from, name }) };
 }
 
+/** The property a draft describes, for the editor of its first value. */
+export const draftShape = (draft: PropertyDraft, key: string): ObjectProperty => ({ key, ...definition(draft) });
+
+/** The draft with one link or several; a first value it has goes along. */
+export function withMany(draft: PropertyDraft, many: boolean): PropertyDraft {
+  const { preset } = draft;
+  return { ...draft, many, preset: isBlank(preset) ? null : many ? (Array.isArray(preset) ? preset : [preset]) : Array.isArray(preset) ? preset[0] ?? null : preset };
+}
+
 function definition(draft: PropertyDraft) {
   const { look } = draft;
   const choices = [...new Set(draft.options.map((option) => option.name.trim()).filter(Boolean))];
   return {
     kind: (look === "choice" ? "text" : look === "stars" ? "number" : look) as ObjectProperty["kind"],
     ...(look === "choice" ? { choices } : {}), ...(look === "stars" ? { stars: draft.stars } : {}),
-    ...(look === "link" ? { target: draft.target } : {}),
+    ...(look === "link" ? { target: draft.target, ...(draft.many ? { many: true } : {}) } : {}),
   };
 }
 
@@ -250,7 +261,7 @@ export function propertyChanges(property: ObjectProperty | null, draft: Property
     }
   }
   const presetChanged = JSON.stringify(preset) !== JSON.stringify(isBlank(start) ? null : start);
-  const same = lookOf(property) === draft.look && (next.target ?? null) === (property.target ?? null)
+  const same = lookOf(property) === draft.look && (next.target ?? null) === (property.target ?? null) && (next.many ?? false) === (property.many ?? false)
     && (next.stars ?? null) === (property.stars ?? null)
     && (draft.look !== "choice" || JSON.stringify(next.choices) === JSON.stringify(options));
   if (!same || presetChanged) changes.push({ action: "define", key, ...next, ...(presetChanged ? { preset: preset ?? "" } : {}) });

@@ -62,6 +62,9 @@ offset, `2026-12-22T21:10:14+01:00`.
   inserted template. It is part of the same save, at most once per editing
   session: one window or process and one note, ended by 30 quiet minutes. A
   move keeps the session.
+- **A daily note's `date`** is its day, from the file name by the vault's own
+  rule. Where it is missing it is shown but not written; the first edit of the
+  note, in the app or through MCP, saves it. No other note is written to.
 - **Never written by:** opening, sync, import, moving or renaming, the link
   edits these cause, renaming a tag, a schema change, or a bulk change of a
   type. A template is no object and has no dates.
@@ -194,6 +197,17 @@ with the type; a hand-edited base is never overwritten wholesale. Edits update
 the template and the base in step: added properties appear, renamed ones
 follow, hand edits preserved.
 
+A link property that takes several objects says so in the template, beside the
+type it links to; the value is then a list of links:
+
+```yaml
+frostflake:
+  links:
+    attendees: Person
+  many:
+    attendees: true
+```
+
 ## Vault-wide property types
 
 A key has one type for the whole vault, stored in Obsidian's own
@@ -305,6 +319,26 @@ The note keeps one line of text, which other apps read too:
 
 A bare path and `![[…]]` are read as well. Any other text stays an ordinary
 property. Nothing is written until something is chosen.
+
+## Properties of canvases, drawings and tables
+
+These files have no place for frontmatter, so their properties stand in a
+hidden Markdown note in the same folder: `Plans/Map.canvas` has
+`Plans/.Map.canvas.properties.md`. It is made when the first property is filled
+in, for `.canvas`, `.csv` and `.excalidraw` files. A drawing kept as
+`.excalidraw.md` is a note and has its properties in its own frontmatter.
+
+- A base shows the file itself with these values; the note is in no list,
+  search, graph or tag count.
+- **Both go together.** Rename, move, delete, restore and their Undo take the
+  note along, and it syncs exactly when its file does. The note is copied to the
+  new place first, then the file is moved, then the old copy is removed. After a
+  crash between the two the file has its properties wherever it is, and a retry
+  finishes; a copy that is left over is never read as another file's.
+- A note without a file, in the way of a new one, is moved to the Trash under a
+  name that can be seen, never written over.
+- Code: `crates/pkm-core/src/companion.rs` (the name),
+  `crates/pkm-vault-fs/src/companions.rs`, `apps/web/src/companions.ts`.
 
 ## The object list
 

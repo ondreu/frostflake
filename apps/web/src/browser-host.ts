@@ -1,3 +1,5 @@
+import { companionOwner, companionPath } from "../../../packages/ui/src/companion.ts";
+import { clearLeftover, removeCompanion, withCompanion } from "./companions.ts";
 import type { BulkChange, BulkPlan, ByteSplice, NotebookKind, ObjectOperationReceipt, SchemaChange, SchemaChangePlan, TypeChangeMode, TypeChangePlan } from "../../../packages/ui/src/host.ts";
 import { sameValue, type FolderChange, type FolderSession } from "./folder-storage.ts";
 import { sha256 } from "./storage.ts";
@@ -308,7 +310,8 @@ async function browserObjectTypes(core: Core, store: Pick<NoteStore, "readBytes"
 }
 
 type ObjectMutation<P> = { plan: P; changes: FolderChange[] };
-type LockedNotebook = Pick<NoteStore, "readBytes" | "list">;
+/** `companions` are the hidden notes with the properties of canvases, drawings and tables. */
+type LockedNotebook = Pick<NoteStore, "readBytes" | "list"> & { companions(): Promise<string[]> };
 type NotebookOperation = "schema" | "type" | "bulk";
 
 function mutationReceipt(id: string, changes: FolderChange[]): ObjectOperationReceipt {
@@ -483,13 +486,14 @@ async function previewBrowserType(
   if (!destination) throw failed("unknown_type", "Unknown object type.");
   const to = await objectPlacement(core, path, destination.plural ?? destination.folder);
   const paths = await view.list();
+  const beside = await view.companions();
   if (to !== path && paths.some((candidate) => sameNameKey(candidate) === sameNameKey(to))) {
     throw failed("exists", "The destination already exists.");
   }
   const notes: { path: string; source: string }[] = [];
   const canvases: { path: string; source: string }[] = [];
   const contents = new Map<string, Uint8Array>();
-  for (const candidate of paths) {
+  for (const candidate of [...paths, ...beside]) {
     if (!/\.(md|canvas)$/i.test(candidate)) continue;
     const value = await view.readBytes(candidate);
     if (!value) throw failed("conflict", "A file disappeared while planning the move.");
@@ -499,7 +503,7 @@ async function previewBrowserType(
   }
   const bytes = contents.get(path);
   if (!bytes) throw failed("not_found", "The note is unavailable.");
-  const linkPlan = to === path ? { edits: [], problems: [] } : core.planFolderLinks(notes, paths, path, to);
+  const linkPlan: ReturnType<Core["planFolderLinks"]> = to === path ? { edits: [], problems: [] } : core.planFolderLinks(notes, paths, path, to);
   if (linkPlan.problems.length) throw failed("link_problems", "Moving the note would change existing link targets.");
   if (to !== path) {
     // The existing canvas resolver reports the file cards that resolve to
@@ -555,7 +559,8 @@ async function previewBrowserType(
   ]);
   const digest = await sha256(notebookEncoder.encode(JSON.stringify([newType, mode, revisions])));
   return {
-    plan: { id: `type-${digest}`, from: path, to, expected_revision: core.revision(bytes), frontmatter, kept, links: linkPlan.edits },
+    plan: { id: `type-${digest}`, from: path, to, expected_revision: core.revision(bytes), frontmatter, kept, links: linkPlan.edits,
+      ...(linkPlan.unwritten?.length ? { unwritten: linkPlan.unwritten } : {}) },
     changes,
   };
 }
@@ -568,6 +573,7 @@ async function previewBrowserBulk(
   core: Core, session: FolderSession, view: LockedNotebook, change: BulkChange,
 ): Promise<ObjectMutation<BulkPlan>> {
   const paths = await view.list();
+  const beside = await view.companions();
   const sources = new Map<string, Uint8Array>();
   const read = async (path: string): Promise<string | null> => {
     const bytes = await view.readBytes(path);
@@ -575,9 +581,9 @@ async function previewBrowserBulk(
     sources.set(path, bytes);
     return notebookDecoder.decode(bytes);
   };
-  const all = async (extension: RegExp): Promise<[string, string][]> => {
+  const all = async (extension: RegExp, among = paths): Promise<[string, string][]> => {
     const found: [string, string][] = [];
-    for (const path of paths) {
+    for (const path of among) {
       if (!extension.test(path)) continue;
       // A note that is no text stays out; the plan names it.
       const text = await read(path).catch(() => null);
@@ -589,7 +595,8 @@ async function previewBrowserBulk(
   const answer = await core.notebook<{ plan: BulkPlan } | { refused: { code: string; at: string | null } }>({
     op: "bulk", change,
     vault: {
-      notes: await all(/\.md$/i), paths,
+      // The properties of canvases, drawings and tables link to notes; no link leads to them.
+      notes: await all(/\.md$/i, [...paths, ...beside]), paths,
       canvases: NO_CANVASES.has(change.action) ? [] : await all(/\.canvas$/i),
       bases: await all(/\.base$/i),
       templates: await templatesFolder(view),
@@ -628,6 +635,9 @@ function objectNotebookMethods(core: Core, store: NoteStore, onWrite: () => void
         readBytes: (path) => session.readBytes(path),
         list: async () => (await session.inventory())
           .filter(({ path, directory }) => !directory && !path.split("/").some((part) => part.startsWith(".")))
+          .map(({ path }) => path).sort(),
+        companions: async () => (await session.inventory())
+          .filter(({ path, directory }) => { const owner = companionOwner(path); return !directory && owner !== null && !hidden(owner); })
           .map(({ path }) => path).sort(),
       };
       if (await notebookKind(core, view) !== "objects") throw failed("not_object_notebook", "This operation requires an object notebook.");
@@ -890,6 +900,10 @@ async function writeBase(store: NoteStore, core: Core, path: string, source: str
   return { status: "created", path, revision: core.revision(bytes) };
 }
 
+/** The file where it is now, with the files whose links to it could not follow. */
+const movedSnapshot = (moved: Snapshot, unwritten: { path: string }[] = []): Snapshot =>
+  unwritten.length ? { ...moved, unlinked: unwritten.map(({ path }) => path) } : moved;
+
 /** Largest attachment the browser loads into a blob URL, as the desktop does. */
 const MAX_ATTACHMENT_BYTES = 64 * 1024 * 1024;
 /** Largest text file shown read-only, as the desktop does. */
@@ -962,7 +976,7 @@ export function browserHost(
     return bytes === null ? "" : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   };
   /** The user's own rules file; null when this vault has none, and then nothing about it is loaded. */
-  const rulesText = () => readTextFile(store, RULES_PATH).catch((error) => {
+  const rulesText = (files: Pick<NoteStore, "readBytes"> = store) => readTextFile(files, RULES_PATH).catch((error) => {
     // Bytes that are no text are rules nobody can read, like a text that is not JSON.
     if (error instanceof TypeError) return "";
     throw error;
@@ -1086,8 +1100,10 @@ export function browserHost(
     const files: string[] = [];
     const canvases: { path: string; source: string; revision: string }[] = [];
     const allPaths: string[] = [];
-    const visible = (await store.list()).filter((path) => !path.split("/").some((part) => part.startsWith(".")));
-    const texts = visible.filter((path) => /\.md$/i.test(path));
+    const stored = await store.list();
+    const visible = stored.filter((path) => !hidden(path));
+    // Properties kept beside a canvas, drawing or table may link to what moves.
+    const texts = [...visible.filter((path) => /\.md$/i.test(path)), ...stored.filter((path) => { const owner = companionOwner(path); return owner !== null && !hidden(owner); })];
     // Always the stored bytes, never what is kept in memory: links are rewritten in them.
     for (let from = 0; from < texts.length; from += 256) {
       const paths = texts.slice(from, from + 256);
@@ -1138,18 +1154,20 @@ export function browserHost(
   const keepLinks = async (path: string) => {
     const name = linkName(path);
     if (hidden(path) || !(await store.list()).some((other) => other !== path && !hidden(other) && linkName(other) === name)) return;
-    const { notes, canvases, allPaths } = await vaultForMove();
+    const { notes: every, canvases, allPaths } = await vaultForMove();
+    // Properties an earlier file left there go to the Trash.
+    const notes = every.filter((note) => note.path !== companionPath(path));
     const plan = core.planMoveLinks(notes.map(textOf), allPaths.filter((at) => !/\.(md|canvas)$/i.test(at)), "", path, canvases.map(textOf));
     const said = fileLabel(path);
     if (plan.problems.length > 0) {
-      throw failed("link_problems", `“${said}” was not made: a link in ${plan.problems[0].path} could not keep the file it leads to.`);
+      throw failed("link_problems", `“${said}” was not made: a link in ${companionOwner(plan.problems[0].path) ?? plan.problems[0].path} could not keep the file it leads to.`);
     }
     const texts = new Map([...notes, ...canvases].map((text) => [text.path, text]));
     for (const at of new Set(plan.edits.map((edit) => edit.path))) {
       const { source, revision } = texts.get(at)!;
       const patches = linkPatches(source, plan.edits.filter((edit) => edit.path === at));
       const result = patches && await store.edit({ path: at, expectedRevision: revision, patches });
-      if (!result?.ok) throw failed("link_update_failed", `“${said}” was not made: the links in ${at} could not be written (${result?.error ?? "conflict"}).`);
+      if (!result?.ok) throw failed("link_update_failed", `“${said}” was not made: the links in ${companionOwner(at) ?? at} could not be written (${result?.error ?? "conflict"}).`);
     }
   };
   /**
@@ -1224,6 +1242,11 @@ export function browserHost(
   };
   const dateRules = async (files: Pick<NoteStore, "readBytes" | "list">): Promise<DateRules> => ({
     templates: await templateNotes(files), registry: await readTextFile(files, PROPERTY_TYPES_PATH),
+    // Settings nobody can read are none: they must not stop a save.
+    // Read through `files`: under the lock of a change, the store itself would wait for it forever.
+    rules: await rulesText(files).catch(() => null),
+    daily_notes: await readTextFile(files, DETECTION_CONFIGS[0]).catch(() => null),
+    periodic_notes: await readTextFile(files, DETECTION_CONFIGS[1]).catch(() => null),
   });
   const sessions = new EditSessions(core, () => dateRules(store));
   const text = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -1420,6 +1443,21 @@ export function browserHost(
       if (result.error === "conflict") throw { kind: "conflict", current_revision: result.current_revision };
       throw failed(result.error, messages[result.error]);
     },
+    async createCompanion(path: string, source: string) {
+      const companion = companionPath(path);
+      if (!companion || hidden(path)) throw failed("invalid_path", `${path} keeps no properties beside it.`);
+      if (await store.readBytes(path) === null) throw notFound(path);
+      const bytes = new TextEncoder().encode(source);
+      try {
+        await store.writeIf(companion, bytes, null);
+      } catch (error) {
+        if ((error as { code?: string })?.code === "read_only") throw error;
+        if (await store.readBytes(companion) !== null) throw failed("exists", "The properties were written meanwhile.");
+        throw failed("storage_failed", `The browser could not save the properties. ${describe(error)}`);
+      }
+      onWrite();
+      return snapshot(companion, bytes, core.revision(bytes));
+    },
     async putDraft(draft: NoteDraft) {
       const side = await drafts();
       if (!side) throw failed("draft_unavailable", "This session keeps no persistent drafts.");
@@ -1481,7 +1519,7 @@ export function browserHost(
         }
         await folders.moveFolder(plan);
         const done = await store.read(newPath);
-        return snapshot(newPath, done.bytes, done.revision);
+        return movedSnapshot(snapshot(newPath, done.bytes, done.revision), plan.unwritten);
       }
       const { notes, files } = await vaultForMove();
       // A store without folder writes renames the file alone.
@@ -1489,7 +1527,7 @@ export function browserHost(
         const current = await store.read(path);
         if (current.revision !== revision) throw { kind: "conflict", current_revision: current.revision };
         await refuseTaken(newPath, path);
-        await store.renameIf(path, newPath, revision);
+        await withCompanion(store, path, newPath, () => store.renameIf(path, newPath, revision));
         sessions.moved(path, newPath);
         onWrite();
         const done = await store.read(newPath);
@@ -1566,7 +1604,7 @@ export function browserHost(
       }
       onWrite();
       const done = await store.read(newPath);
-      return snapshot(newPath, done.bytes, done.revision);
+      return movedSnapshot(snapshot(newPath, done.bytes, done.revision), plan.unwritten);
     },
     async renameNote(request: RenameNoteRequest) {
       const slash = request.path.lastIndexOf("/");
@@ -1602,9 +1640,9 @@ export function browserHost(
       // file refuses the delete before the note is moved.
       const pinnedUpdate = await pinnedAfter(request.path, null);
       const taken = await store.list();
-      const trashPath = trashPathFor(request.path, taken);
+      const trashPath = trashPathFor(request.path, taken, companionPath);
       try {
-        await store.renameIf(request.path, trashPath, request.expectedRevision);
+        await withCompanion(store, request.path, trashPath, () => store.renameIf(request.path, trashPath, request.expectedRevision));
       } catch (error) {
         throw failed("delete_failed", `The note could not be deleted: ${describe(error)}`);
       }
@@ -1661,7 +1699,7 @@ export function browserHost(
       if (blocked) throw failed("restore_failed", `The file could not be restored: ${blocked.path} is in the place of its folder.`);
       const isTaken = target !== originalPath;
       try {
-        await store.renameIf(trashPath, target, await sha256(bytes));
+        await withCompanion(store, trashPath, target, async () => store.renameIf(trashPath, target, await sha256(bytes)));
       } catch (error) {
         throw failed("restore_failed", `The note could not be restored: ${describe(error)}`);
       }
@@ -1678,6 +1716,7 @@ export function browserHost(
       if (!bytes) throw failed("not_found", "That trashed file is gone.");
       try {
         await store.removeIf(trashPath, await sha256(bytes));
+        await removeCompanion(store, trashPath);
       } catch (error) {
         throw failed("delete_failed", `The note could not be deleted forever: ${describe(error)}`);
       }
@@ -2204,6 +2243,7 @@ export function browserHost(
       await keepLinks(path);
       const bytes = new TextEncoder().encode(text);
       try {
+        await clearLeftover(store, path);
         await store.writeIf(path, bytes, null);
       } catch (error) {
         throw failed("storage_failed", `The browser could not save the drawing. ${describe(error)}`);
@@ -2618,6 +2658,7 @@ export function browserHost(
         properties: (request.properties ?? []).map((property: any) => {
           const out: any = { key: String(property.key ?? ""), kind: String(property.kind ?? "text") };
           if (property.target) out.target = String(property.target);
+          if (property.many && out.kind === "link") out.many = true;
           if (property.preset !== undefined) out.default = property.preset;
           else if (property.default !== undefined) out.default = property.default;
           if (Array.isArray(property.choices)) out.choices = property.choices.map(String);
@@ -2693,6 +2734,7 @@ export function browserHost(
         properties: request.properties ? request.properties.map((property: any) => {
           const out: any = { key: String(property.key ?? ""), kind: String(property.kind ?? "text") };
           if (property.target) out.target = String(property.target);
+          if (property.many && out.kind === "link") out.many = true;
           if (property.preset !== undefined) out.default = property.preset;
           else if (property.default !== undefined) out.default = property.default;
           const known = before.properties.find(({ key }) => key === out.key);
@@ -3349,6 +3391,7 @@ export function browserHost(
         }
         await keepLinks(plan.path);
         try {
+          await clearLeftover(store, plan.path);
           if (objects && explicitFolder === "Attachments") {
             if (!store.withFolders) throw failed("object_unavailable", "This store cannot create a journaled File object.");
             const [wrapper, undated] = await core.notebook<[string, string]>({ op: "wrapper", path: plan.path });
@@ -3449,7 +3492,13 @@ export function browserHost(
       onWrite();
       return sha256(bytes);
     },
-    async importFolder(files) {
+    async importFolder(chosen) {
+      // The properties of a canvas, drawing or table are written after their
+      // file, beside wherever it went; without it they are a hidden file.
+      const given = new Set(chosen.map(([path]) => path));
+      const goesAlong = (path: string) => given.has(companionOwner(path) ?? "");
+      const files = chosen.filter(([path]) => !goesAlong(path));
+      const written = new Map<string, string>();
       const taken = await store.list();
       const plan = await core.planFolderImport(taken, files.map(([path]) => path));
       const skipped = [...plan.skipped];
@@ -3484,6 +3533,7 @@ export function browserHost(
           continue;
         }
         try {
+          await clearLeftover(store, target);
           await store.writeIf(target, bytes, null);
         } catch {
           // Taken between the listing and the write: retry once under the
@@ -3496,14 +3546,22 @@ export function browserHost(
           const retry = `${face}${uniqueImportName(target.slice(face.length), nowTaken)}`;
           try {
             await keepLinks(retry);
+            await clearLeftover(store, retry);
             await store.writeIf(retry, bytes, null);
             copied.push(retry);
+            written.set(source, retry);
           } catch {
             skipped.push([source, "storage_failed"]);
           }
           continue;
         }
         copied.push(target);
+        written.set(source, target);
+      }
+      for (const [source, bytes] of chosen.filter(([path]) => goesAlong(path))) {
+        const target = companionPath(written.get(companionOwner(source)!) ?? "");
+        if (!target) { skipped.push([source, "hidden"]); continue; }
+        try { await store.writeIf(target, bytes, null); } catch { skipped.push([source, "storage_failed"]); }
       }
       onWrite();
       return { copied, skipped };

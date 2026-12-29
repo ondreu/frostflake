@@ -52,6 +52,20 @@ pub struct LinkProblem {
 pub struct LinkPlan {
     pub edits: Vec<LinkEdit>,
     pub problems: Vec<LinkProblem>,
+    /// Links in properties that stay as they are, because YAML would read the
+    /// new name otherwise. They stop leading to the file; the move goes on,
+    /// and whoever asked for it hears of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unwritten: Vec<LinkProblem>,
+}
+
+impl LinkPlan {
+    /// A link in properties that led nowhere and now would lead somewhere
+    /// loses nothing: whoever moves a file need not hear of it.
+    fn keep_lost(&mut self) {
+        self.unwritten
+            .retain(|problem| problem.reason != "would_resolve_elsewhere");
+    }
 }
 
 /// One inbound link a delete would break: the note holding it, the link as
@@ -284,19 +298,27 @@ fn plan_link_updates_with_links_borrowed(
     from: &str,
     to: &str,
 ) -> LinkPlan {
-    let moved = |path: &str| -> String {
-        if path == from {
-            to.to_owned()
-        } else {
-            path.to_owned()
-        }
-    };
+    let moved = |path: &str| moved_file(path, from, to);
     let mut plan = plan_mapped_links(notes, files, moved, &[]);
     // A link to a note that did not exist yet leads to the one that now has
     // its name: nothing changes hands.
     plan.problems
         .retain(|problem| problem.reason != "would_resolve_elsewhere");
+    plan.keep_lost();
     plan
+}
+
+/// Where `path` is once the file `from` is `to`: the hidden note with its
+/// properties goes along.
+fn moved_file(path: &str, from: &str, to: &str) -> String {
+    use pkm_core::companion::companion_path;
+    if path == from {
+        return to.to_owned();
+    }
+    if path.ends_with(".properties.md") && companion_path(from).as_deref() == Some(path) {
+        return companion_path(to).unwrap_or_else(|| path.to_owned());
+    }
+    path.to_owned()
 }
 
 /// Plans the edits that keep every link leading to the file it leads to now
@@ -309,7 +331,7 @@ pub fn plan_new_file_links(
     files: &[String],
     to: &str,
 ) -> LinkPlan {
-    plan_links(
+    let mut plan = plan_links(
         &TreeMove {
             notes,
             canvases,
@@ -319,7 +341,11 @@ pub fn plan_new_file_links(
         },
         Some(("", to)),
     )
-    .plan
+    .plan;
+    // The new file can be made elsewhere, so a link it would take is a problem
+    // here, in properties too, and not one that is left.
+    plan.problems.append(&mut plan.unwritten);
+    plan
 }
 
 /// Whether a new file at `to` may change where a link leads: only then are
@@ -423,12 +449,15 @@ fn mapped_links(
             };
             let span = target_span(source, link);
             let mut properties = None;
+            let in_properties = block
+                .as_ref()
+                .is_some_and(|block| block.body.contains(&link.start_byte));
             if let Some(block) = block
                 .as_ref()
                 .filter(|block| block.body.contains(&link.start_byte))
             {
                 let Some(found) = Properties::around(source, block, link.start_byte) else {
-                    plan.problems.push(problem("unreadable_properties"));
+                    plan.unwritten.push(problem("unreadable_properties"));
                     continue;
                 };
                 // A comment or a key holds no link.
@@ -437,12 +466,17 @@ fn mapped_links(
                 }
                 properties = Some(found);
             }
+            let refused = if in_properties {
+                &mut plan.unwritten
+            } else {
+                &mut plan.problems
+            };
             let Some(expected) = expected else {
-                plan.problems.push(problem("would_resolve_elsewhere"));
+                refused.push(problem("would_resolve_elsewhere"));
                 continue;
             };
             let Some((start, end, angle)) = span else {
-                plan.problems.push(problem("unrepresentable"));
+                refused.push(problem("unrepresentable"));
                 continue;
             };
             let raw = &source[start..end];
@@ -469,7 +503,7 @@ fn mapped_links(
                     None => Some((name.clone(), name)),
                 });
             let Some((inserted, name)) = chosen else {
-                plan.problems.push(problem("unrepresentable"));
+                refused.push(problem("unrepresentable"));
                 continue;
             };
             let edit = LinkEdit {
@@ -514,7 +548,7 @@ fn settle_properties(
             .collect();
         // Where only single properties can be read, each was read alone.
         if whole.is_some_and(|whole| whole.is_all_of(block) && !whole.takes(&edits)) {
-            plan.problems
+            plan.unwritten
                 .extend(named.into_iter().map(|(edit, _)| LinkProblem {
                     path: edit.path,
                     start_byte: edit.start_byte,
@@ -675,7 +709,7 @@ pub fn plan_file_links(
             canvases,
             files,
             added: &[],
-            moved: &|path| if path == from { to } else { path }.to_owned(),
+            moved: &|path| moved_file(path, from, to),
         },
         Some((from, to)),
     )
@@ -773,6 +807,9 @@ fn plan_links(tree: &TreeMove<'_>, only: Option<(&str, &str)>) -> TreeLinks {
     // lead to what an import adds by itself are named.
     let wanted = if only.is_some() { tree.added } else { &[] };
     result.plan = mapped_links(&borrowed, &extensions, &find, &after, moved, wanted);
+    if only.is_some() {
+        result.plan.keep_lost();
+    }
 
     let mut push = |path: &str, start: usize, end: usize, removed: &str, inserted: String| {
         if removed != inserted {
@@ -907,6 +944,7 @@ pub fn plan_folder_links(
     }
     let moved = |path: &str| folder_destination(path, from, to);
     let mut plan = plan_moved_links(notes, paths, &moved, &[]);
+    plan.keep_lost();
     let moves = paths
         .iter()
         .map(|path| (path.clone(), moved(path)))
@@ -973,7 +1011,7 @@ pub fn plan_moved_links(
             .or_default()
             .push((edit.start_byte, edit.end_byte));
     }
-    for problem in &plan.problems {
+    for problem in plan.problems.iter().chain(&plan.unwritten) {
         occupied
             .entry(&problem.path)
             .or_default()
@@ -1122,11 +1160,13 @@ pub fn plan_merge_links(
     for edit in &mut own.edits {
         from.clone_into(&mut edit.path);
     }
-    for problem in &mut own.problems {
+    for problem in own.problems.iter_mut().chain(&mut own.unwritten) {
         from.clone_into(&mut problem.path);
     }
     plan.edits.append(&mut own.edits);
     plan.problems.append(&mut own.problems);
+    plan.unwritten.append(&mut own.unwritten);
+    plan.keep_lost();
     for card in plan_broken_links(&[], &[], canvases, paths, from) {
         plan.edits.push(LinkEdit {
             path: card.path,
@@ -1243,7 +1283,8 @@ fn mapped_attachment_updates(
 /// The inbound links that would stop resolving to `deleted` when it is
 /// removed: links in other notes, and canvas file cards that showed it,
 /// that resolve to `deleted` before the removal. Links inside the
-/// deleted file die with it and are not broken inbound links. `notes`
+/// deleted file, or in its properties, die with it and are not broken
+/// inbound links. `notes`
 /// are the vault's notes (path, source) before the deletion; `files` are
 /// the paths of its sheets, canvases, and bases, which links name with
 /// their extension; `canvases` are the vault's canvases (path, source),
@@ -1259,11 +1300,14 @@ pub fn plan_broken_links(
     let paths = || notes.iter().map(|(path, _)| path).chain(files);
     let before = LinkResolver::new(paths().cloned());
     let mut broken = Vec::new();
+    let own = pkm_core::companion::companion_path(deleted);
     for (path, source) in notes {
-        if path == deleted {
+        if path == deleted || own.as_ref() == Some(path) {
             continue;
         }
-        for link in metadata::links_to(source, MOVABLE_EXTENSIONS) {
+        let mut links = metadata::links_to(source, MOVABLE_EXTENSIONS);
+        links = note_links(source, &links);
+        for link in links {
             if before.resolve(path, &link).as_deref() == Some(deleted) {
                 broken.push(BrokenLink {
                     path: path.clone(),

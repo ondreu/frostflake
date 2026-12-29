@@ -366,11 +366,15 @@ try {
     patches: [{ startByte: end, endByte: end, replacement: sentence }],
   });
   assert.equal(added.error, undefined, JSON.stringify(added.error));
+  const last = Buffer.byteLength(added.ok.source, "utf8");
   const removed = await window.invoke("edit_note", {
     path: DAILY, revision: added.ok.revision,
-    patches: [{ startByte: end, endByte: end + sentence.length, replacement: "" }],
+    patches: [{ startByte: last - sentence.length, endByte: last, replacement: "" }],
   });
   assert.equal(removed.error, undefined, JSON.stringify(removed.error));
+  // The first edit wrote the day into the daily note, and that stays; from here on it is part of it.
+  fixture[DAILY] = fixture[DAILY].replace("\r\n---\r\n", "\r\ndate: 2026-12-05\r\n---\r\n");
+  original[DAILY] = sha256(encode(fixture[DAILY]));
   assert.deepEqual(await files(vault), original, "safety-net history writes leave the bytes intact");
   const localRows = await window.invoke("note_local_versions", { path: DAILY });
   assert.equal(localRows.error, undefined, JSON.stringify(localRows.error));
@@ -414,7 +418,7 @@ try {
       "Drawings/Drawing embeds.md", "Archive/Old survey.md", "Drawings/Pump.excalidraw.md"]);
   const { ok: saved } = await window.invoke("ask_base", { question: { base: null, source: null, thisPath: null, ask: { rows: 10 }, nowMs: Date.now(), utcOffsetMinutes: 0, changed: null, id: "check" } });
   assert.equal(saved.total, 7);
-  assert.deepEqual(saved.columns.map((column) => column.name), ["Name", "tags", "aliases", "excalidraw-plugin", "status", "updated"]);
+  assert.deepEqual(saved.columns.map((column) => column.name), ["Name", "tags", "aliases", "excalidraw-plugin", "date", "status", "updated"]);
   assert.deepEqual(await files(vault), original);
 
   // A CSV file opens as a grid (the core's sheet_grid command); a cell edit
@@ -2094,9 +2098,9 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
       .some((node) => node.textContent.includes('Streak: 2 days'))`);
   }
   assert.equal(await readFile(join(habitVault, "Daily", `${days.today}.md`), "utf8"),
-    `---\nread: true\n---\nHabit day ${days.today}\n`);
+    `---\nread: true\ndate: ${days.today}\n---\nHabit day ${days.today}\n`);
   assert.equal(await readFile(join(habitVault, "Daily", `${days.yesterday}.md`), "utf8"),
-    `---\nread: true\n---\nHabit day ${days.yesterday}\n`);
+    `---\nread: true\ndate: ${days.yesterday}\n---\nHabit day ${days.yesterday}\n`);
   assert.equal(await readFile(join(habitVault, "Attachments/habits.csv"), "utf8"),
     `date,read\n${days.today},true\n${days.yesterday},true\n`);
   const desktopPrompts = await habits.run("return [...(window.__vaultPrompts || []), ...[...document.querySelectorAll('.artifact-permission-dialog')].map((node) => node.textContent)]");

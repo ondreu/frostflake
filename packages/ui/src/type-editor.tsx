@@ -15,13 +15,13 @@ import { mediaPropertyFor, type MediaRole } from "./object-media.ts";
 import { DATE_KEYS, missingDates, undated, type Moves } from "./bulk-model.ts";
 import type { BulkChange, Json, NoteHost, ObjectProperty, ObjectType, SchemaChange, SchemaChangePlan } from "./host";
 import { t } from "./i18n";
-import { KindTiles } from "./kind-tiles";
+import { AllowSeveral, KindTiles } from "./kind-tiles";
 import { Icon, iconFor, TYPE_ICONS } from "./icons";
 import type { Box } from "./menu-anchor.ts";
 import { useIsMobile } from "./mobile";
 import { Toast, type Said } from "./said";
 import {
-  changedObjects, changeSentence, countOf, draftOf, LOOK_ICONS, LOOKS, lookLabel, lookOf, lostValues, objectName, templatesOf, pluralWord, presetValue, withPreset, propertyChanges, propertyChoice, propertyDetail,
+  changedObjects, changeSentence, countOf, draftOf, draftShape, LOOK_ICONS, LOOKS, lookLabel, lookOf, lostValues, objectName, templatesOf, pluralWord, presetValue, withMany, withPreset, propertyChanges, propertyChoice, propertyDetail,
   propertyKey, propertyLabel, typePlural, typeWord, type LostValue, type PropertyDraft, type PropertyLook,
 } from "./object-props.ts";
 import { DEFAULT_FILE_NAME, pluralOf } from "./objects-model";
@@ -125,16 +125,11 @@ export function PropertyForm({ host, types, type, property, usage, onSave, onRem
     changes.some((item) => item.action === "rename") ? t("objects.effectRename", "It gets the new name in {count}.", values) : "",
     ...renamed.map((option) => t("objects.effectOption", "“{from}” becomes “{to}” in {count}.", { from: option.from!, to: option.name.trim(), count: countOf(used(option.from), type) })),
     kept.length ? t("objects.effectKept", "{count} keep “{options}” until you change them.", { count: countOf(kept.reduce((sum, name) => sum + used(name), 0), type), options: kept.join("”, “") }) : "",
-    property && lookOf(property) !== draft.look && (usage?.filled.get(property.key) ?? 0) > 0
+    property && (lookOf(property) !== draft.look || (draft.look === "link" && draft.many !== !!property.many)) && (usage?.filled.get(property.key) ?? 0) > 0
       ? t("objects.effectKind", "What is written in {count} stays as it is.", { count: countOf(usage!.filled.get(property.key)!, type) }) : "",
   ].filter(Boolean);
   const index = property ? type.properties.findIndex((item) => item.key === property.key) : -1;
-  const shape: ObjectProperty = {
-    key: property?.key ?? "new", kind: draft.look === "choice" ? "text" : draft.look === "stars" ? "number" : draft.look,
-    ...(draft.look === "choice" ? { choices: draft.options.map((option) => option.name.trim()).filter(Boolean) } : {}),
-    ...(draft.look === "stars" ? { stars: draft.stars } : {}), ...(draft.look === "link" ? { target: draft.target } : {}),
-  };
-  const choice = { ...propertyChoice(shape, types), name: draft.label || t("objects.startsWith", "Starts with") };
+  const choice = { ...propertyChoice(draftShape(draft, property?.key ?? "new"), types), name: draft.label || t("objects.startsWith", "Starts with") };
 
   async function save() {
     const key = propertyKey(draft.label);
@@ -162,14 +157,12 @@ export function PropertyForm({ host, types, type, property, usage, onSave, onRem
     <label>{t("objects.propertyName", "Name")}
       <input autoFocus={!property} data-autofocus value={draft.label} disabled={busy} data-property-name placeholder={t("objects.propertyExample", "For example Genre")}
         onChange={(event) => change({ label: event.currentTarget.value })} /></label>
-    {!property ? <>
-      <KindTiles kinds={LOOKS.map(({ look }) => ({ id: look, icon: LOOK_ICONS[look], label: lookLabel(look) }))} value={draft.look} disabled={busy}
-        onPick={(look) => change({ look, ...(look === draft.look ? {} : { preset: null }) })} />
-      {draft.look === "link" && <div className="type-line"><span>{t("objects.linkGroup", "Link to")}</span>
+    <KindTiles kinds={LOOKS.map(({ look }) => ({ id: look, icon: LOOK_ICONS[look], label: lookLabel(look) }))} value={draft.look} disabled={busy}
+      onPick={(look) => change({ look, ...(look === draft.look ? {} : { preset: null }) })} />
+    {draft.look === "link" && <><div className="type-line"><span>{t("objects.linkGroup", "Link to")}</span>
         <select aria-label={t("objects.linkGroup", "Link to")} value={draft.target} disabled={busy} onChange={(event) => change({ target: event.currentTarget.value, preset: null })}>
-          {types.map((item) => <option key={item.name}>{item.name}</option>)}</select></div>}
-    </> : <div className="type-line"><span>{t("objects.kind", "Kind")}</span>
-      <LookSelect value={draft.look} target={draft.target} types={types} disabled={busy} onChange={(look, target) => change({ look, target, ...(look === draft.look ? {} : { preset: null }) })} /></div>}
+          {types.map((item) => <option key={item.name}>{item.name}</option>)}</select></div>
+      <AllowSeveral value={draft.many} disabled={busy} onChange={(many) => change(withMany(draft, many))} /></>}
     {draft.look === "stars" && <div className="type-line"><span>{t("objects.starCount", "Out of")}</span>
       <select aria-label={t("objects.starCount", "Out of")} value={draft.stars} onChange={(event) => change({ stars: Number(event.currentTarget.value) })}>
         {[3, 4, 5, 6, 7, 8, 9, 10].map((count) => <option key={count}>{count}</option>)}</select></div>}

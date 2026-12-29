@@ -59,6 +59,8 @@ export function ObjectProperties({ host, type, types, properties, shownAbove, pr
       : { id: `note.${row.key}`, name: propertyLabel(row.key), kind: (registered(propertyTypes[row.key]) ?? kindOfValue(row.value) ?? "text"), values: [] };
     return { ...row, choice, icon: choice.icon ? iconFor(choice.icon) : KIND_ICONS[choice.kind] };
   });
+  /** A day's page of a vault made before the type had a date: shown like the others, not part of the type. */
+  const ownKey = (key: string) => types.find((item) => item.name === type.name)?.properties.some((property) => property.key === key) ?? true;
   const extras = rows.filter((row) => !row.declared);
   const canShape = canWrite && !!onTypeChanged && !!host.previewSchemaChange && !!host.applySchemaChange;
   const label = t("objects.properties", "Properties");
@@ -107,7 +109,7 @@ export function ObjectProperties({ host, type, types, properties, shownAbove, pr
       <ValueEditor host={host} choice={row.choice} kind={editorKind(row.choice.kind, row.value)} value={row.value} flush={flush} variables={variables}
         onSave={(value, opened) => { close(); if (JSON.stringify(value) !== JSON.stringify(opened)) save(row.key, value); }} /></Popover>}
     {open?.kind === "menu" && row && <Popover label={row.choice.name} title={phone ? row.choice.name : undefined} anchor={open.at} sheet={phone} onClose={close}><div className="bv-menu">
-      {row.declared && canShape && <MenuItem icon="gear" label={t("objects.editProperty", "Edit the property…")} detail={t("objects.inAll", "In all {types}", { types: pluralWord(type) })} onClick={() => setOpen({ kind: "property", key: row.key, at: open.at })} />}
+      {row.declared && canShape && ownKey(row.key) && <MenuItem icon="gear" label={t("objects.editProperty", "Edit the property…")} detail={t("objects.inAll", "In all {types}", { types: pluralWord(type) })} onClick={() => setOpen({ kind: "property", key: row.key, at: open.at })} />}
       {editable(row.value) && <MenuItem icon="type" label={t("objects.changeValue", "Change what is here")} onClick={() => setOpen({ kind: "value", id: row.key, at: open.at })} />}
       {row.declared && !isBlank(row.value) && <MenuItem icon="x" label={t("common.clear", "Clear")} onClick={() => { close(); save(row.key, null); }} />}
       {!row.declared && <MenuItem icon="trash" danger label={t("objects.removeExtra", "Remove from this {type}", { type: typeWord(type) })} onClick={() => { close(); void onEdit({ remove: [row.key] }); }} />}

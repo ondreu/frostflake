@@ -287,6 +287,13 @@ adding `Templates/Person.md` with the tiny block makes one type appear.
 (`object_types` reads templates), `scripts/web_spike.mjs` and
 `scripts/desktop_welcome.mjs` (assert no `types.json` is written).
 
+## Properties of a canvas, drawing or table
+
+`A/Map.canvas` has its properties in the hidden note
+`A/.Map.canvas.properties.md`: only frontmatter, for `.canvas`, `.csv` and
+`.excalidraw` files. Move, rename and delete the two together. A
+`.excalidraw.md` drawing has its own frontmatter instead.
+
 ## CSV blocks, attachments and formulas
 
 **Rule S1 — a grid has two portable forms.** A `csv` or `tsv` fenced block in

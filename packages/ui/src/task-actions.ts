@@ -99,10 +99,17 @@ export type TaskChange = { status?: string; text?: string; tags?: string[]; fiel
   detail?: string };
 
 export const NOTICE_EVENT = "frostflake:task-notice";
-export type TaskNotice = { text: string; problem?: boolean; undo?: () => Promise<boolean> };
+export type TaskNotice = { text: string; problem?: boolean; /** Until it is closed: there is something left to do. */ stays?: boolean; undo?: () => Promise<boolean> };
 
 export function taskNotice(notice: TaskNotice): void {
   window.dispatchEvent(new CustomEvent(NOTICE_EVENT, { detail: notice }));
+}
+
+/** What the status line says after a move. A link that was left is too long for that line, and needs a hand: it gets the notice. */
+export function movedStatus(said: string, unlinked: readonly string[] = []): string {
+  if (!unlinked.length) return said;
+  taskNotice({ text: said, problem: true, stays: true });
+  return "";
 }
 
 /** What reopening a repeating task says when its next one was not taken back. */

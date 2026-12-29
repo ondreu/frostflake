@@ -24,6 +24,9 @@ pub enum SchemaChange {
         choices: Option<Vec<String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stars: Option<u8>,
+        /// A link that holds several.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        many: bool,
         /// The app keeps the value: `created` or `updated` (see `dates`).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         auto: bool,
@@ -46,6 +49,9 @@ pub enum SchemaChange {
         choices: Option<Vec<String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stars: Option<u8>,
+        /// A link that holds several.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        many: bool,
         /// The value new objects start with; an empty text clears it and an
         /// absent field leaves it as it is.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -127,6 +133,7 @@ impl SchemaChange {
                 target,
                 choices,
                 stars,
+                many,
                 ..
             }
             | Self::Define {
@@ -134,9 +141,12 @@ impl SchemaChange {
                 target,
                 choices,
                 stars,
+                many,
                 ..
             } => {
-                if (*kind == PropertyKind::Link) != target.is_some() {
+                if (*kind == PropertyKind::Link) != target.is_some()
+                    || *many && *kind != PropertyKind::Link
+                {
                     Err("missing_link_target")
                 } else if !crate::valid_hints(*kind, choices.as_deref(), *stars) {
                     Err("invalid_choices")
@@ -194,11 +204,16 @@ fn preset_value(key: &str, kind: PropertyKind, value: &Value) -> Result<Value, &
 
 fn add_line(change: &SchemaChange, eol: &str) -> Result<String, &'static str> {
     let SchemaChange::Add {
-        key, kind, preset, ..
+        key,
+        kind,
+        preset,
+        many,
+        ..
     } = change
     else {
         return Err("invalid_schema_change");
     };
+    let kind = &crate::value_kind(*kind, *many);
     let Some(value) = preset else {
         return Ok(empty_line(&yaml_key(key), *kind, eol));
     };
@@ -568,7 +583,7 @@ fn map_type(
         }
         let given = yaml_to_json(value);
         // A value that does not fit stays under its old name.
-        if let Ok(fitted) = property_value(to, property.kind, &given) {
+        if let Ok(fitted) = property_value(to, property.value_kind(), &given) {
             moves.insert(from, (to, (fitted != given).then_some(fitted)));
         }
     }
@@ -660,7 +675,7 @@ fn map_type(
         let key = yaml_key(&property.key);
         let line = match property.plain_default() {
             Some(value) => yaml_line(&key, value, eol),
-            None => empty_line(&key, property.kind, eol),
+            None => empty_line(&key, property.value_kind(), eol),
         };
         expected.extend(read_mapping(&line)?);
         next.push_str(&line);
@@ -686,7 +701,7 @@ fn map_type(
                 .find(|property| property.key == key)
                 .is_some_and(|property| {
                     is_empty_value(value)
-                        || property_value(key, property.kind, &yaml_to_json(value)).is_ok()
+                        || property_value(key, property.value_kind(), &yaml_to_json(value)).is_ok()
                 });
             (!fits).then(|| key.to_owned())
         })
@@ -761,7 +776,7 @@ pub fn plan_type_frontmatter(
                 replacement.push_str(eol);
             }
             (None, Some(value)) => replacement.push_str(&yaml_line(&key, value, eol)),
-            (None, None) => replacement.push_str(&empty_line(&key, property.kind, eol)),
+            (None, None) => replacement.push_str(&empty_line(&key, property.value_kind(), eol)),
         }
     }
     replacement.push_str("---");
@@ -1035,6 +1050,7 @@ pub fn plan_template_schema_edit(
         property.choices.clone_from(&known.choices);
         property.stars = known.stars;
         property.auto = known.auto;
+        property.many = known.many;
     }
     if let SchemaChange::Add { auto, .. } = action {
         property.auto = *auto;
@@ -1045,6 +1061,7 @@ pub fn plan_template_schema_edit(
             target,
             choices,
             stars,
+            many,
             ..
         }
         | SchemaChange::Define {
@@ -1052,8 +1069,10 @@ pub fn plan_template_schema_edit(
             target,
             choices,
             stars,
+            many,
             ..
         } => {
+            property.many = *many;
             property.kind = *kind;
             property.target.clone_from(target);
             property.choices.clone_from(choices);
@@ -1092,6 +1111,7 @@ pub fn plan_template_schema_edit(
     if let SchemaChange::Define {
         key,
         kind,
+        many,
         preset: Some(preset),
         ..
     } = action
@@ -1100,7 +1120,7 @@ pub fn plan_template_schema_edit(
         let value = if empty {
             Value::Null
         } else {
-            preset_value(key, *kind, preset)?
+            preset_value(key, crate::value_kind(*kind, *many), preset)?
         };
         let current = known
             .and_then(|known| known.preset.as_ref())
@@ -1142,6 +1162,7 @@ pub fn plan_template_schema_edit(
                 landed.target == property.target
                     && landed.choices == property.choices
                     && landed.stars == property.stars
+                    && landed.many == property.many
                     && landed.auto == (property.auto && property.kind == PropertyKind::Date)
             }) && (property.key == action.key()
                 || after.properties.iter().all(|p| p.key != action.key()))
@@ -1603,6 +1624,7 @@ mod tests {
             target: None,
             choices: None,
             stars: None,
+            many: false,
             auto: false,
         };
         let edit = plan_schema_edit(source, &add).unwrap().splice.unwrap();
