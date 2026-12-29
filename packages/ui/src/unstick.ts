@@ -1,14 +1,16 @@
 /** What a player that does not move is looked at for. */
-type Player = Pick<HTMLMediaElement, "paused" | "ended" | "seeking" | "currentTime" | "buffered" | "pause" | "play" | "addEventListener" | "removeEventListener">;
+type Player = Pick<HTMLMediaElement, "paused" | "ended" | "seeking" | "currentTime" | "pause" | "play" | "addEventListener" | "removeEventListener">;
 
 const LOOK = 500;
+/** So many looks without a move; a file on this device never needs that long. What `buffered` says is no help: for sound it is often wrong. */
+const STILL = 3;
 /** So often for each start: a player that WebKit holds for another reason is not fought with. */
 const NUDGES = 2;
 
 /**
  * WebKitGTK, with a file of a very high bit rate and with any server, sometimes
- * stands still when it plays on after a jump: it says that it plays and holds
- * the next seconds. Pause and play again gets it going. Returns what ends this.
+ * stands still when it plays on after a jump: it says that it plays.
+ * Pause and play again gets it going. Returns what ends this.
  */
 export function unstick(player: Player): () => void {
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -29,8 +31,7 @@ export function unstick(player: Player): () => void {
         [last, still] = [at, 0];
         return;
       }
-      const held = Array.from({ length: player.buffered.length }, (_, i) => i).some((i) => player.buffered.start(i) <= at && player.buffered.end(i) > at + 0.5);
-      if (!held || ++still < 2) return;
+      if (++still < STILL) return;
       if (!left--) { stop(); return; }
       still = 0;
       nudged = true;

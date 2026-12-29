@@ -285,7 +285,9 @@ async function sharp() {
       await page.keyboard.down("Control");
       await page.mouse.wheel(0, turn);
       await page.keyboard.up("Control");
+      // The glide and the rest after it are counted in frames, and a busy machine's are long.
       await page.waitForTimeout(300);
+      await page.waitForFunction(() => !document.querySelector(".canvas-frame").hasAttribute("data-moving"));
       const rest = await page.locator(".canvas-plane").evaluate((plane) => {
         const box = plane.getBoundingClientRect();
         return { x: box.left, y: box.top, layer: getComputedStyle(plane).willChange };

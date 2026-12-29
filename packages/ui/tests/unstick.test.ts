@@ -3,11 +3,10 @@ import assert from "node:assert/strict";
 import { unstick } from "../src/unstick.ts";
 
 /** A player that stands still although it plays, until it is started for the `wakes`th time. */
-function player(wakes: number, held = 30) {
+function player(wakes: number) {
   const target = new EventTarget();
   const it = Object.assign(target, {
     paused: true, ended: false, seeking: false, currentTime: 40, starts: 0,
-    buffered: { length: 1, start: () => 0, end: () => held },
     pause() { it.paused = true; },
     async play() { it.paused = false; it.starts += 1; it.dispatchEvent(new Event("play")); },
     pass(ms: number) { if (!it.paused && it.starts >= wakes) it.currentTime += ms / 1000; },
@@ -18,9 +17,9 @@ const run = (t: { mock: { timers: { enable: (o: object) => void; tick: (ms: numb
   for (let at = 0; at < ms; at += 100) { it.pass(100); t.mock.timers.tick(100); }
 };
 
-test("a player that stands still with the next seconds at hand is started again, once", (t) => {
+test("a player that stands still is started again, once", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const it = player(2, 60);
+  const it = player(2);
   unstick(it as never);
   void it.play();
   run(t, it, 5000);
@@ -28,17 +27,17 @@ test("a player that stands still with the next seconds at hand is started again,
   assert.ok(it.currentTime > 42, `at ${it.currentTime}`);
 });
 
-test("one that plays, waits for data or is held by the system is left alone", (t) => {
+test("one that plays is left alone, and one the system holds after two attempts", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const [plays, waits, held] = [player(1, 60), player(9, 40.2), player(99, 60)];
-  for (const it of [plays, waits, held]) { unstick(it as never); void it.play(); }
-  for (const it of [plays, waits, held]) run(t, it, 5000);
-  assert.deepEqual([plays.starts, waits.starts, held.starts], [1, 1, 3]);
+  const [plays, held] = [player(1), player(99)];
+  for (const it of [plays, held]) { unstick(it as never); void it.play(); }
+  for (const it of [plays, held]) run(t, it, 9000);
+  assert.deepEqual([plays.starts, held.starts], [1, 3]);
 });
 
 test("a pause of the reader's own stays one", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const it = player(9, 60);
+  const it = player(9);
   const end = unstick(it as never);
   void it.play();
   run(t, it, 600);
