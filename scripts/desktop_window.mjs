@@ -371,6 +371,9 @@ try {
     patches: [{ startByte: end, endByte: end + sentence.length, replacement: "" }],
   });
   assert.equal(removed.error, undefined, JSON.stringify(removed.error));
+  // The first edit wrote the day into the daily note, and that stays; from here on it is part of it.
+  fixture[DAILY] = fixture[DAILY].replace("\r\n---\r\n", "\r\ndate: 2026-12-05\r\n---\r\n");
+  original[DAILY] = sha256(encode(fixture[DAILY]));
   assert.deepEqual(await files(vault), original, "safety-net history writes leave the bytes intact");
   const localRows = await window.invoke("note_local_versions", { path: DAILY });
   assert.equal(localRows.error, undefined, JSON.stringify(localRows.error));

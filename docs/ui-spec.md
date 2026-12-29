@@ -822,6 +822,9 @@ In an object notebook (user, December 22):
   one without losing a value. A base shows and filters them and, grouped by
   them, has a note in the group of every object it names; the note is counted
   once.
+- **Every property is one line of the same height** (user, December 29): 28px,
+  44px on a phone, whatever it holds. A link is text in the accent colour, not a
+  padded pill. Only a value that does not fit makes its line taller.
 - **Edit the property** has the same window as a new one: name, a tile for each
   kind, and what the kind asks for.
 - **Cards and a gallery** draw the same face; they differ in the width of a card. On the phone a

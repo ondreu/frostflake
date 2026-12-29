@@ -1341,6 +1341,9 @@ async function scenario(kind, url, workspace) {
   const skinToneUnits = await replaceOneGrapheme(page, "👋🏽", "👋");
   assert.equal(skinToneUnits, 4);
   let daily = fixture[DAILY].replace("👋🏽", "👋");
+  // The first edit of a daily note writes its day into it, once.
+  const day = DAILY.match(/\d{4}-\d{2}-\d{2}/)[0];
+  daily = daily.replace("\r\n---\r\n", `\r\ndate: ${day}\r\n---\r\n`);
 
   // English input into a selected range of a BOM and CRLF note matches MCP byte for byte.
   await writeFile(join(vault, DAILY), encode(daily));

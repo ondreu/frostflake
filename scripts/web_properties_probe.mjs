@@ -25,6 +25,8 @@ const NOTES = {
   "face.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#48a"/></svg>',
   "Overview.base": "views:\n  - type: table\n    name: Table\n    filters:\n      and:\n        - file.folder == \"Plans\"\n    order:\n      - file.name\n      - status\n",
 };
+// Every kind of value, in a vault with objects and in one without.
+const ALL = "with: \"[[Ada|My Ada]]\"\npeople:\n  - \"[[Ada]]\"\n  - \"[[Grace]]\"\nsite: \"[Home](https://example.com)\"\nmixed: \"see [[Ada]] soon\"\nplace: Prague\ncount: 4\ndone: true\nlabels: [red, blue]\nupdated: 2026-12-01T10:00:00+01:00\n---\n# Trip\n\nText.\n";
 const server = await serve(), browser = await browserType().launch();
 const MARKDOWN = /\[\[|\]\]|\]\(/;
 try {
@@ -142,10 +144,24 @@ try {
     assert.deepEqual(await paths(), ["Plans/.Map.canvas.properties.md", "Plans/Map.canvas"]);
     assert.equal(await r.source("Plans/.Map.canvas.properties.md"), "---\nstatus: open\n---\n");
     assert.deepEqual(r.errors, []);
+
+    // One height for every property, whatever it holds.
+    for (const [kind, files] of [["objects", { ...NOTES, "Trip.md": `---\ntype: Meeting\n${ALL}` }], ["plain", { "Trip.md": `---\n${ALL}`, "Ada.md": "# Ada\n", "Grace.md": "# Grace\n" }]]) {
+      const other = await Rig.open(browser, server.url, files, { phone, theme });
+      await open("Trip", other.page);
+      if (kind === "plain") await other.page.locator("summary, button").filter({ hasText: /^Properties · / }).filter({ visible: true }).first().click();
+      await other.page.locator(".prop-row > dt .prop-key:visible, .obj-row > .obj-label:visible").nth(8).waitFor();
+      const middles = await other.page.locator(".prop-row > dt .prop-key:visible, .obj-row:not([data-key=type]) > .obj-label:visible").evaluateAll((all) => all.map((each) => { const box = each.getBoundingClientRect(); return box.top + box.height / 2; }));
+      const gaps = middles.slice(-8).slice(1).map((at, index) => Math.round(at - middles.slice(-8)[index]));
+      assert.ok(gaps.length === 7 && gaps.every((gap) => gap === (phone ? 44 : 28)), `${kind}: the lines stand evenly: ${gaps}`);
+      await other.page.screenshot({ path: join(evidence, `properties-lines-${kind}-${shell}.png`) });
+      await other.close();
+    }
     console.log(`PASS ${shell}`);
     await r.close();
 
-    async function open(name) {
+    async function open(name, on = page) {
+      const page = on;
       const field = page.getByPlaceholder("Search names, text, #tags, key:value");
       for (let tries = 0; tries < 10 && !await field.isVisible(); tries += 1) { await page.keyboard.press("Control+k"); await page.waitForTimeout(300); }
       await field.fill(name);
