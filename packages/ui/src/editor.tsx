@@ -1994,14 +1994,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       showInFolder: host.revealInFolder ? (path) => void host.revealInFolder!(path).catch((error) => setStatus(errorMessage(error))) : undefined,
       moveBeside: mobile ? undefined : (id) => void moveBeside(id),
       typeSettings: objectShell ? (name) => { setTypeShown({ name }); settingsBridge.current.open?.("objects"); } : undefined,
-      openBehind: mobile ? undefined : (target, link) => {
+      openBehind: mobile ? undefined : (target, link, from) => {
         if (!link) { openBehind(target); return; }
-        void host.resolveLink(note?.path ?? "", target).then((found) => {
+        void host.resolveLink(from ?? note?.path ?? "", target).then((found) => {
           if (found) openBehind(found.path);
           else setStatus(t("link.missing", "There is no note named {target}.", { target }));
         }).catch((error) => setStatus(errorMessage(error)));
       },
-      openLinkBeside: mobile ? undefined : (target) => void host.resolveLink(note?.path ?? "", target).then((found) => {
+      openLinkBeside: mobile ? undefined : (target, from) => void host.resolveLink(from ?? note?.path ?? "", target).then((found) => {
         if (found) return openBeside(found.path);
         setStatus(t("link.missing", "There is no note named {target}.", { target }));
       }).catch((error) => setStatus(errorMessage(error))),
@@ -2303,7 +2303,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       context={typePanelOn && !mobile ? <>{attention?.(context)}{typePanel()}</> : (
         <>
           {attention?.(context)}
-          {beside && <section className="beside-editor" aria-label={t("workspace.beside", "Open beside")}>
+          {beside && <section className="beside-editor" data-links-from={beside.path} aria-label={t("workspace.beside", "Open beside")}>
             <div className="beside-head">
               <h3 title={shownPath(beside.path)}>{noteName(beside.path)}</h3>
               {beside.note && <button type="button" className="icobtn"

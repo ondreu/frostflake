@@ -808,6 +808,13 @@ impl Vault {
         }
         store.save_record(&pending, &Option::<Transaction>::None)?;
         self.edit_sessions.moved(&tx.receipt.from, &tx.receipt.to);
+        // In the Trash a note keeps its pin, so Undo needs nothing.
+        if ![&tx.receipt.from, &tx.receipt.to]
+            .iter()
+            .any(|path| path.starts_with(".trash/"))
+        {
+            self.repin_folder(&tx.receipt.from, &tx.receipt.to);
+        }
         Ok(tx.receipt.clone())
     }
 
@@ -975,6 +982,53 @@ mod tests {
             path: path.into(),
             new_path: new_path.into(),
         }
+    }
+
+    #[test]
+    fn pins_follow_a_moved_folder_and_come_back_with_undo() {
+        let root = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        fixture(root.path());
+        fs::write(root.path().join("Older.md"), "").unwrap();
+        let vault = Vault::open_with_batch_state(root.path(), state.path()).unwrap();
+        let mut revision = None;
+        for path in ["Older.md", "Old/Sub/Branch.md", "Home.md"] {
+            revision = Some(
+                vault
+                    .pin_note(path, None, revision.as_deref(), None)
+                    .unwrap()
+                    .revision,
+            );
+        }
+        let pins = || -> Vec<_> {
+            let list = vault.list_pinned().unwrap().pinned;
+            list.into_iter()
+                .map(|pin| (pin.path, pin.missing))
+                .collect()
+        };
+        let named = |paths: [&str; 3], missing| {
+            paths.map(|path| (path.to_owned(), missing && path.contains('/')))
+        };
+        let plan = vault.plan_folder(movement("Old", "Dest/New")).unwrap();
+        let moved = vault.apply_folder(&plan).unwrap();
+        assert_eq!(
+            pins(),
+            named(["Older.md", "Dest/New/Sub/Branch.md", "Home.md"], false)
+        );
+        vault.undo_folder(&moved.id).unwrap();
+        let before = named(["Older.md", "Old/Sub/Branch.md", "Home.md"], false);
+        assert_eq!(pins(), before);
+
+        let delete = FolderAction::Delete { path: "Old".into() };
+        let deleted = vault
+            .apply_folder(&vault.plan_folder(delete).unwrap())
+            .unwrap();
+        assert_eq!(
+            pins(),
+            named(["Older.md", "Old/Sub/Branch.md", "Home.md"], true)
+        );
+        vault.undo_folder(&deleted.id).unwrap();
+        assert_eq!(pins(), before);
     }
 
     #[test]

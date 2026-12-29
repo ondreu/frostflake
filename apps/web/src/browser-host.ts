@@ -1264,7 +1264,27 @@ export function browserHost(
     if (result.ok && result.revision !== revision) sessions.saved(path, edit.time);
     return { result, at: edit.at };
   };
-  const folders = folderMethods(core, store, onWrite, (from, to) => sessions.moved(from, to));
+  /** The pins of notes in a folder that moved follow it, each in its place. The folder is there already, so a list that
+   *  cannot be written keeps them as missing. In the Trash a note keeps its pin, so Undo needs nothing. */
+  const repinFolder = async (from: string, to: string) => {
+    if (from.startsWith(".trash/") || to.startsWith(".trash/")) return;
+    for (let tries = 0; tries < 3; tries += 1) {
+      try {
+        const text = await pinnedText(store);
+        let next = text;
+        for (const path of pinnedPaths(text)) {
+          if (path !== from && !path.startsWith(`${from}/`)) continue;
+          const now = pinnedPaths(next), there = to + path.slice(from.length);
+          next = core.pinnedPlan(next, "unpin", path) ?? next;
+          if (!now.includes(there)) next = core.pinnedPlan(next, "pin", there, now.indexOf(path)) ?? next;
+        }
+        if (text === null || next === null || next === text) return;
+        await store.writeIf(PINNED_PATH, new TextEncoder().encode(next), core.revision(new TextEncoder().encode(text)));
+        return;
+      } catch { /* changed meanwhile, or no pin list at all */ }
+    }
+  };
+  const folders = folderMethods(core, store, onWrite, (from, to) => { sessions.moved(from, to); return repinFolder(from, to); });
   const host: NoteHost = {
     ...(readOnly ? {} : { ...folders, ...objectNotebookMethods(core, store, onWrite, () => sessions.clear()) }),
     notebookKind: () => notebookKind(core, store),

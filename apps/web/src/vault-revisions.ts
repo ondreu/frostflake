@@ -13,7 +13,7 @@ export function revisions(vault: Pick<NoteStore, "files" | "readBytes" | "readFi
   // a file modified in the last few milliseconds before the listing is not
   // cached, since a second write in the same millisecond could keep both.
   const known = new Map<string, { size: number; modified: number; revision: string }>();
-  /** One listing; null when a file went away while its time was checked. */
+  /** One listing; null when a listed file was not there to read. */
   const once = async (): Promise<[string, string][] | null> => {
     const listed = Date.now();
     const files = await vault.files();
@@ -49,9 +49,9 @@ export function revisions(vault: Pick<NoteStore, "files" | "readBytes" | "readFi
         if (again === null) return null;
         bytes = again;
       }
+      // Listed, and gone at the read: the same. A new listing says which.
+      if (bytes === null) return null;
       times.set(file.path, time);
-      // Deleted between the listing and the read: the next round sees it.
-      if (bytes === null) continue;
       // Still being written at the listing, and larger than it said.
       if (maxFileBytes !== null && bytes.length > maxFileBytes) {
         oversized.push(file.path);

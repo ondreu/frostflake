@@ -245,6 +245,28 @@ impl Vault {
         }
     }
 
+    /// The pins of notes in a folder that moved follow it, each in its place,
+    /// for a caller holding the save lock. The folder is there already, so a
+    /// list that cannot be written keeps them as missing.
+    pub(crate) fn repin_folder(&self, from: &str, to: &str) {
+        for _ in 0..3 {
+            let Ok(source) = self.pinned_source() else {
+                return;
+            };
+            let Ok(mut pinned) = Pinned::parse(source.as_deref()) else {
+                return;
+            };
+            let base = source.as_deref().map(|text| Revision::of(text.as_bytes()));
+            if !pinned.rename_folder(from, to)
+                || self
+                    .write_config_locked(PINNED_PATH, base, &pinned.to_json())
+                    .is_ok()
+            {
+                return;
+            }
+        }
+    }
+
     /// The pinned plan for a batch move or delete: the pin file's text after
     /// `from` becomes `to` (move) or is removed (delete), whenever the list
     /// mentions `from`. `None` when it does not, so callers write nothing.
