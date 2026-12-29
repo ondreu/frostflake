@@ -58,6 +58,7 @@ import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
 import { isDrawing } from "./excalidraw";
 import { createDrawing, isDrawingPath, setDrawingVault, withDrawingSaved } from "./drawing-model";
+import { saved } from "./note-saves";
 import { SideSection } from "./side-section";
 import { Icon, iconFor, type IconName } from "./icons";
 import { CaptureDialog, InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxView, type InboxStatus } from "./inbox-view";
@@ -65,7 +66,7 @@ import type { InboxNote } from "./inbox-model";
 import { MobileSearch, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel, type PhoneApp } from "./mobile";
 import { loadedAhead } from "./ahead";
 import { loadRichEditor, Preview, type Anchor } from "./preview";
-import { firstBlockIsTitleHeading, namedForTitle, firstTitleHeading, titleRenameTarget } from "./note-title";
+import { firstBlockIsTitleHeading, namedForTitle, firstTitleHeading, titleRenameTarget, addsToTitle, retitledFile } from "./note-title";
 import { NoteHistory } from "./note-history";
 import { Shell, type SettingsBridge } from "./shell";
 import { decideDraftAsync, unansweredDraftKey } from "./draft-store";
@@ -372,6 +373,14 @@ function LineWidthControl() {
   return <button type="button" className="secondary" aria-pressed={lineMode === "full"}
     onClick={() => setLineMode(lineMode === "full" ? "readable" : "full")}><Icon name={lineMode === "full" ? "check" : "square"} />{label}
     <span className="option-state" aria-hidden="true">{lineMode === "full" ? t("common.on", "On") : t("common.off", "Off")}</span></button>;
+}
+
+/** Runs when what it stands in is taken off the page: a phone that goes back to its lists takes the note away without a blur. */
+function OnGone({ run }: { run: () => void }) {
+  const last = useRef(run);
+  last.current = run;
+  useEffect(() => () => last.current(), []);
+  return null;
 }
 
 export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault, initialSettings, externalVault,
@@ -1035,6 +1044,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   useEffect(() => setDrawingVault(vaultKey), [vaultKey]);
 
+  /** The titles files had when they were opened, for those whose type adds something to it. The next note opens before the last is renamed. */
+  const patternTitles = useRef(new Map<string, string>());
   const renameTitleRef = useRef<(path: string, title: string) => Promise<void>>(async () => {});
   renameTitleRef.current = renameTitle;
   /**
@@ -1048,7 +1059,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setTitled(null);
     setTitleCommit(path);
     // The editor saves on blur (and its debounce may still be pending):
-    // wait for that save, then rename from the heading the vault now holds,
+    // wait for that save, however long it takes, then rename from the heading the vault now holds,
     // so a title typed back to the old name renames nothing.
     window.setTimeout(() => {
       // Back in the note already: keep tracking, rename on the next leave.
@@ -1061,8 +1072,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       // A note moved or deleted meanwhile (by a folder operation, say) has
       // nothing left to rename: stay quiet rather than overwrite that
       // operation's own status. Only the rename's own failure is reported.
-      void host.readNote(path).then((latest) => {
-        const title = titleRenameTarget(latest.source, latest.source, fileStem(path), true);
+      void saved(path).then(() => host.readNote(path)).then((latest) => {
+        const before = patternTitles.current.get(path);
+        patternTitles.current.delete(path);
+        const title = before === undefined ? titleRenameTarget(latest.source, latest.source, fileStem(path), true)
+          : retitledFile(fileStem(path), before, firstTitleHeading(latest.source) ?? "");
         return title ? renameTitleRef.current(path, title).catch((reason) => setStatus(errorMessage(reason))) : undefined;
       }, () => undefined)
         .finally(() => setTitleCommit((current) => current === path ? null : current));
@@ -1579,10 +1593,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // a page heading above it would be a second title.
   const richPage = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing;
   const titleInBody = richPage && firstTitleHeading(note.source) !== null;
+  const typePattern = note ? objects.types.find(({ name }) => name === typeNameOf(note.source))?.file_name : undefined;
   // The file is named otherwise, and no rename to the title is on its way. A file whose type names it
   // (a meeting is `{{date}} {{title}}`), or that only adds a day to the title, says nothing new.
   const ownFileName = titleInBody && !hasCaptureName(note.path) && titled !== note.path && titleCommit !== note.path
-    && !namedForTitle(note.source, fileStem(note.path), objects.types.find(({ name }) => name === typeNameOf(note.source))?.file_name);
+    && !namedForTitle(note.source, fileStem(note.path), typePattern);
   // A note shown with its title as the first H1 is tracked for renames.
   useEffect(() => {
     if (!note || !canWrite || !host.moveNote || view !== "preview" || !/\.md$/i.test(note.path)
@@ -1590,9 +1605,18 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (titledRef.current !== note.path && titleCommit !== note.path
       && firstBlockIsTitleHeading(note.source, fileStem(note.path))) {
       titledRef.current = note.path;
+      patternTitles.current.delete(note.path);
+      setTitled(note.path);
+      return;
+    }
+    // A type that adds a day to the title: the file follows the title in its name.
+    const heading = firstTitleHeading(note.source);
+    if (titledRef.current !== note.path && titleCommit !== note.path && heading && addsToTitle(typePattern) && retitledFile(fileStem(note.path), heading, `${heading} 2`)) {
+      titledRef.current = note.path;
+      patternTitles.current.set(note.path, heading);
       setTitled(note.path);
     }
-  }, [note, canWrite, host, view, titleCommit]);
+  }, [note, canWrite, host, view, titleCommit, typePattern]);
   // Canvases and drawings are never edited as raw text here.
   const canWriteSource = canWrite && !!note && !isCanvas(note.path) && !drawing;
 
@@ -2421,6 +2445,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 setCreating(null);
                 openDaily(day);
               } : undefined}
+              onCursor={(byte) => { pendingCursor.current = byte; }}
               onCreated={(receipt, message) => void objectCreated(receipt.path, message)} />
           )}
           {changingType && note && canWrite && objectShell && (
@@ -2625,6 +2650,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <section className={view === "preview" && isSheet(note.path) ? "sheet-page" : undefined} onBlur={(event) => {
           if (titledRef.current === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename(note.path);
         }}>
+          <OnGone run={() => { if (titledRef.current === note.path) commitTitleRename(note.path); }} />
           {!mobile && <div className="note-toolbar" ref={setToolbarTarget} />}
           <div ref={setMediaTarget} />
           {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} fileName={ownFileName && !isTemplate} source={note.source} tagsSlot={richPage ? setTagsTarget : undefined}

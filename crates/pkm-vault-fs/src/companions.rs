@@ -91,7 +91,7 @@ impl Vault {
     }
 
     /// Whether there is a file spelled exactly so.
-    fn is_spelled(&self, path: &str) -> Result<bool, VaultError> {
+    pub(crate) fn is_spelled(&self, path: &str) -> Result<bool, VaultError> {
         let (directory, name) = self.open_parent(path, false)?;
         for entry in directory.entries()? {
             if entry?.file_name() == name.as_str() {

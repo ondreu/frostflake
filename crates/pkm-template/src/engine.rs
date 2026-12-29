@@ -1,7 +1,7 @@
 //! Bridge from the shared `pkm-template` API to the Knap engine. The filters
 //! registered here are ours: no regex, no clock, no DOM, no upstream source.
 
-use super::{TemplateError, Vars, file_name_part, format_date, yaml_scalar};
+use super::{RenderedTemplate, TemplateError, Vars, file_name_part, format_date, yaml_scalar};
 use crate::date::{date_parts, format_parts};
 use pkm_knap as knap;
 use pkm_knap::{Diagnostic, Kind, Registry, Value};
@@ -121,12 +121,16 @@ pub(super) fn minimal_registry() -> Registry {
 
 pub(super) fn vars_value(vars: &Vars<'_>) -> Value {
     let mut entries = Vec::new();
-    for name in super::VARIABLES {
-        if let Some(value) = vars.get(name) {
+    let extra = vars.extra_pairs();
+    for name in super::VARIABLES.into_iter().chain(super::MORE_VARIABLES) {
+        // One that the caller or the type has of its own wins.
+        if !extra.iter().any(|(own, _)| *own == name)
+            && let Some(value) = vars.get(name)
+        {
             entries.push((name.to_owned(), Value::Str(value)));
         }
     }
-    for (name, value) in vars.extra_pairs() {
+    for (name, value) in extra {
         entries.push((name.to_owned(), Value::Str(value.to_owned())));
     }
     // `Vars` keeps extras in a BTreeMap, so order is deterministic.
@@ -145,22 +149,38 @@ pub(super) fn recognized_vars(vars: &Vars<'_>, recognized: &[&str]) -> Value {
     }
 }
 
+/// Writes a day or the time of `vars` in the format of `{{name:FORMAT}}`.
+pub(super) fn formatter<'a>(
+    vars: &'a Vars<'a>,
+) -> impl Fn(&str, &str, &str) -> Result<String, String> + 'a {
+    |name, value, format| vars.formatted(name, value, format)
+}
+
 pub(super) fn options<'a>(
     unknown: knap::UnknownPolicy,
     escape: Option<&'a dyn Fn(&str) -> String>,
-    legacy_note: bool,
+    formatter: &'a dyn Fn(&str, &str, &str) -> Result<String, String>,
 ) -> knap::Options<'a> {
-    fn format(date: &str, pattern: &str) -> Result<String, String> {
-        format_date(date, pattern).map_err(|error| error.to_string())
-    }
     knap::Options {
         unknown,
-        legacy_note,
-        keep_unclosed: legacy_note,
+        legacy_note: true,
+        keep_unclosed: true,
         escape,
-        date_formatter: if legacy_note { Some(&format) } else { None },
+        date_formatter: Some(formatter),
         limits: knap::Limits::default(),
     }
+}
+
+/// The text and the place of the caret.
+pub(super) fn with_cursor(
+    rendered: knap::RenderResult,
+    pattern: &str,
+) -> Result<RenderedTemplate, TemplateError> {
+    let cursor_byte = rendered.cursor_byte;
+    Ok(RenderedTemplate {
+        text: result(rendered, pattern)?,
+        cursor_byte,
+    })
 }
 
 /// Maps the first structured diagnostic to our stable host error codes.

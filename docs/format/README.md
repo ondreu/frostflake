@@ -227,8 +227,10 @@ template's plain frontmatter bytes except the lines it must set, removes the
 whole `frostflake:` block so definition keys never leak into object notes,
 adds `# <title>` when the body has no heading, and writes through
 `apply_batch`. A caller value wins at that line's own position; a wrong kind
-is refused before any write; collisions are `exists`, `equivalent_exists` or
-`equivalent_folder_exists`.
+is refused before any write; collisions are `exists`, `case_collision` or
+`equivalent_folder_exists`. Only the same folder collides: the same name in
+another folder is allowed, and links that led to the older note by its name
+get its folder in the same write.
 
 *Example*: the template above creates `People/Ada Lovelace.md` with
 `company: Schaltag` and no `frostflake:` key; `met: not-a-date` is refused

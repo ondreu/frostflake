@@ -6,3 +6,6 @@ test-results/
 
 # Local machine notes (never commit)
 *.local.md
+
+# Screenshots of scripts/web_new_object_direct.mjs
+/evidence/new-object-direct/

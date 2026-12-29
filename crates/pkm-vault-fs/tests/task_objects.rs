@@ -36,7 +36,7 @@ fn converting_moves_the_fields_and_leaves_only_a_link() {
         read("Plan.md"),
         NOTE.replace(
             "- [/] Sand the hull #boat #task [due:: 2026-12-30] [repeat:: every week] ^sand\r\n    - [ ] buy paper",
-            "- [[Tasks/Sand the hull|Sand the hull]] ^sand"
+            "- [[Sand the hull]] ^sand"
         )
     );
     let object = read("Tasks/Sand the hull.md");
@@ -187,4 +187,20 @@ fn the_detail_of_a_task_is_listed_and_edited() {
         dry_run: false,
     });
     assert!(refused.unwrap_err().to_string().contains("edit the note"));
+}
+
+#[test]
+fn converting_leaves_links_to_a_note_of_the_same_name_alone() {
+    let (root, _state, vault) = vault();
+    let read = |path: &str| fs::read_to_string(root.path().join(path)).unwrap();
+    fs::create_dir(root.path().join("Boats")).unwrap();
+    fs::write(root.path().join("Boats/Sand the hull.md"), "How to.\n").unwrap();
+    fs::write(root.path().join("Old.md"), "See [[Sand the hull]].\n").unwrap();
+    let receipt = vault
+        .convert_task("c1", "Plan.md", None, None, Some("^sand"), None)
+        .unwrap();
+    // `[[Sand the hull]]` still has one note it can mean.
+    assert_eq!(receipt.path, "Tasks/Sand the hull 2.md");
+    assert!(read("Plan.md").contains("- [[Sand the hull 2]] ^sand"));
+    assert_eq!(read("Old.md"), "See [[Sand the hull]].\n");
 }

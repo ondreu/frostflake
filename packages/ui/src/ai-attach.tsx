@@ -1,5 +1,5 @@
 // Picks what goes along with a message: notes, one folder, or an image of the vault.
-import { FileIcon } from "./file-icon";
+import { FileIcon, useApart } from "./file-icon";
 import { usePaths } from "./use-paths.ts";
 import { findPaths, newList } from "./vault-paths.ts";
 import { useEffect, useMemo, useState } from "react";
@@ -57,6 +57,7 @@ export default function AttachPicker({ host, kind, current, onAdd, onClose }: {
     else if (kind === "folder") add({ kind, path });
     else void vaultImage(host, path).then(add, (error) => setProblem((error as Error)?.message ?? String(error)));
   }
+  const apart = useApart(kind === "note" ? rows : null);
   return <AiDialog title={TITLES[kind]} onClose={onClose}>
     <label className="ai-find"><Icon name="search" /><input type="search" autoFocus value={query} aria-label={TITLES[kind]}
       placeholder={kind === "folder" ? t("ai.attach.findFolder", "Find a folder") : kind === "image" ? t("ai.attach.findImage", "Find an image") : t("hearth.findNote", "Find a note")}
@@ -67,7 +68,7 @@ export default function AttachPicker({ host, kind, current, onAdd, onClose }: {
         const parts = path.split("/").slice(0, -1), name = kind === "note" ? shownName(path) : path.split("/").pop();
         return <li key={path}><button type="button" aria-pressed={kind === "note" ? picked.includes(path) : undefined} onClick={() => choose(path)}>
           <FileIcon path={path} name={kind === "note" ? (picked.includes(path) ? "check" : "file") : kind} /><span>{name}</span>
-          <small>{kind === "folder" ? counts.has(path) && t("ai.attach.count", "{count} notes", { count: String(counts.get(path)) }) : parts.join("/")}</small></button></li>;
+          <small>{kind === "folder" ? counts.has(path) && t("ai.attach.count", "{count} notes", { count: String(counts.get(path)) }) : apart(path) ?? parts.join("/")}</small></button></li>;
       })}</ul>}
     {more > 0 && <p className="ai-quiet">{t("ai.attach.more", "Type to see the other {count}.", { count: String(more) })}</p>}
     {kind === "note" && <div className="ai-dialog-foot"><button type="button" className="primary" disabled={!picked.length}

@@ -2,8 +2,9 @@
 type: Person
 organization: Example Studio
 roles: [Gardener, Writer]
-met:
-active: true
+email:
+phone:
+birthday:
 created:
 updated:
 ---

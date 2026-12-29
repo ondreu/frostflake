@@ -3357,6 +3357,61 @@ Run in a session container without `scripts/run_heavy.sh`, which needs the build
 desktop, with the same limits on jobs and test threads. **Not run:** the Linux
 app by hand, a real phone.
 
+## Instant objects, template variables, same names, captures (December 29, 2026, `claude/eloquent-carson-ghzrgs`)
+
+- `web_instant_objects_probe.mjs`, Chromium, built app: desktop 1440×900 and
+  1280×720, phone 412×915 and 360×800, light and dark. It found and now guards
+  three bugs: on a phone the file never followed the title when the note was
+  left for the lists; a file named by a pattern lost its day when the next note
+  opened quickly; the phone's search did not tell two notes of one name apart.
+- Captures: 51 in the first set, 47 right on the first run. Two later sets of 20
+  and 16, written after the rules: 17 and 14 right on the first run, two of the
+  misses a wrong type. All 87 pass now. One author wrote rules and captures, so
+  this is no independent measure.
+- `apps/web/tests/real-core`: a type is the same in a new vault and from the
+  list; a new namesake leaves older links on their note.
+
+## Updates and the Flatpak (December 29, 2026)
+
+**AppImage** (`desktop_update.mjs`, two debug builds, a release server on the
+same computer): text typed just before the restart is saved, one new process
+runs with the same vault, and what changed is shown. A foreign signature, a
+changed file, a cut download, the app closed in a download, an older version, an
+older version under a new number, a read-only folder and a full disk each leave
+the installed file as it was, byte for byte. The full disk found that the notice
+lost its reason; `update-notice.test.ts` fails without the fix.
+
+**Flatpak** (`flatpak_checks.sh`, the published permissions): a new notebook in
+Documents, a folder from the system's dialog edited to the byte, a change from
+outside, a file saved through the dialog, a key in GNOME's keyring, a restart, a
+link. With `/tmp` allowed as well: video, web embeds and sync with a second device.
+
+**Windows** (NSIS on a CI runner) and **Android** (15, x86_64 emulator, the
+system's installer pressed as a person does), in `.github/workflows/updates.yml`:
+from one build to the next with the text typed just before saved, a foreign
+signature, a changed file, a cut download, an older version, and an older version
+under a new number. On Windows also: no restart while another process uses the app.
+
+**After the data-safety review** (five blockers, each with a check that fails on
+the code before):
+
+- An import, a backup or an AI app's import into a folder that only the Flatpak's
+  sandbox has is refused (`flatpak_checks.mjs`, `imports.rs`).
+- Unsaved text: a canvas card's last words were lost, and text in a comment or a
+  new task; the first is saved now, the others stop the restart, as does a source
+  that could not be written. Shortcuts do nothing while the app restarts
+  (`web_leave_probe.mjs`, `app-update.test.ts`).
+- No restart while a device is added or this one joins (`desktop_update.mjs`,
+  `pairing.rs`).
+- The test for write access emptied the file behind a link of the temporary
+  name (`updates.rs`, `desktop_update.mjs`).
+- A signature must name a package for this kind of computer (`updates.rs`,
+  `desktop_update.mjs`, `windows_update.mjs`, `android_update.mjs`).
+
+**Not run**: a real phone, a Windows PC by hand, an ARM phone's APK, the real
+signing key and a real GitHub release, a GNOME or KDE session of a user, the
+camera in the Flatpak.
+
 ## Browser sync like the desktop, pairing both ways, removing vaults (December 28, 2026)
 
 Branch `claude/vibrant-planck-qiqmzp`. Synthetic vaults only. The scripts paint
@@ -3400,47 +3455,6 @@ before anything is deleted, and a removal cut short is finished later.
 **Not run**: a real phone, a real camera, a Mac, a Windows PC by hand, the public
 relay, Firefox and Safari. A browser cannot tell whether the file with the
 recovery kit was really kept.
-
-## Updates and the Flatpak (December 29, 2026)
-
-**AppImage** (`desktop_update.mjs`, two debug builds, a release server on the
-same computer): text typed just before the restart is saved, one new process
-runs with the same vault, and what changed is shown. A foreign signature, a
-changed file, a cut download, the app closed in a download, an older version, an
-older version under a new number, a read-only folder and a full disk each leave
-the installed file as it was, byte for byte. The full disk found that the notice
-lost its reason; `update-notice.test.ts` fails without the fix.
-
-**Flatpak** (`flatpak_checks.sh`, the published permissions): a new notebook in
-Documents, a folder from the system's dialog edited to the byte, a change from
-outside, a file saved through the dialog, a key in GNOME's keyring, a restart, a
-link. With `/tmp` allowed as well: video, web embeds and sync with a second device.
-
-**Windows** (NSIS on a CI runner) and **Android** (15, x86_64 emulator, the
-system's installer pressed as a person does), in `.github/workflows/updates.yml`:
-from one build to the next with the text typed just before saved, a foreign
-signature, a changed file, a cut download, an older version, and an older version
-under a new number. On Windows also: no restart while another process uses the app.
-
-**After the data-safety review** (five blockers, each with a check that fails on
-the code before):
-
-- An import, a backup or an AI app's import into a folder that only the Flatpak's
-  sandbox has is refused (`flatpak_checks.mjs`, `imports.rs`).
-- Unsaved text: a canvas card's last words were lost, and text in a comment or a
-  new task; the first is saved now, the others stop the restart, as does a source
-  that could not be written. Shortcuts do nothing while the app restarts
-  (`web_leave_probe.mjs`, `app-update.test.ts`).
-- No restart while a device is added or this one joins (`desktop_update.mjs`,
-  `pairing.rs`).
-- The test for write access emptied the file behind a link of the temporary
-  name (`updates.rs`, `desktop_update.mjs`).
-- A signature must name a package for this kind of computer (`updates.rs`,
-  `desktop_update.mjs`, `windows_update.mjs`, `android_update.mjs`).
-
-**Not run**: a real phone, a Windows PC by hand, an ARM phone's APK, the real
-signing key and a real GitHub release, a GNOME or KDE session of a user, the
-camera in the Flatpak.
 
 ## The landscape of Welcome and About (December 29, 2026)
 

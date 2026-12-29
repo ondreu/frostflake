@@ -18,7 +18,7 @@ const dec = new TextDecoder("utf-8", { ignoreBOM: true });
 const core = { revision: (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex") };
 const NOTE = "\ufeff# Plán\r\n- [ ] Žluť #task\r\nkonec";
 const LINE = "- [ ] Žluť #task";
-const LINKED = NOTE.replace(LINE, "- [[Tasks/Žluť]]");
+const LINKED = NOTE.replace(LINE, "- [[Žluť]]");
 const OBJECT = "Tasks/Žluť.md";
 const start = enc.encode("\ufeff# Plán\r\n").length;
 const end = start + enc.encode(LINE).length;
@@ -51,7 +51,7 @@ const request = (id = "one"): Conversion => ({
   id, path: "Plán.md", revision: core.revision(enc.encode(NOTE)), start, end,
   plan: async (_source, vault) => {
     if ((await vault.list()).includes(OBJECT)) throw { kind: "failed", code: "exists" };
-    return { path: OBJECT, source: "---\ntype: Task\n---\n", patches: [{ startByte: start, endByte: end, replacement: "- [[Tasks/Žluť]]" }] };
+    return { path: OBJECT, source: "---\ntype: Task\n---\n", patches: [{ startByte: start, endByte: end, replacement: "- [[Žluť]]" }] };
   },
 });
 
@@ -60,7 +60,7 @@ test("both files are written, and the answer names the link's place", async () =
   const made = await convertLine(core, store, request());
   assert.equal(text("Plán.md"), LINKED);
   assert.equal(made.note_revision, core.revision(enc.encode(LINKED)));
-  assert.equal(dec.decode(enc.encode(LINKED).subarray(made.start_byte, made.end_byte)), "- [[Tasks/Žluť]]");
+  assert.equal(dec.decode(enc.encode(LINKED).subarray(made.start_byte, made.end_byte)), "- [[Žluť]]");
   assert.equal(saved.size, 0);
 });
 
@@ -75,7 +75,7 @@ test("a taken name or a changed note is refused before anything is written", asy
 });
 
 test("when the line cannot be written the new note goes, unless the line went too", async () => {
-  for (const [now, stays] of [[`${NOTE}!`, false], [`${NOTE}\r\n[[Tasks/Žluť]]`, true], ["gone", true]] as const) {
+  for (const [now, stays] of [[`${NOTE}!`, false], [`${NOTE}\r\n[[Žluť]]`, true], ["gone", true]] as const) {
     const at = folder({ beforeEdit: () => at.files.set("Plán.md", enc.encode(now)) });
     await assert.rejects(convertLine(core, at.store, request()), { kind: "conflict" });
     assert.equal(at.text("Plán.md"), now);
@@ -158,7 +158,7 @@ test("a task's text goes with its line, and an unfinished conversion is still ta
   const note = NOTE.replace(LINE, `${LINE}\r\n  one\r\n\r\n  two`);
   const whole = start + enc.encode(`${LINE}\r\n  one\r\n\r\n  two`).length;
   const ask: Conversion = { ...request(), revision: core.revision(enc.encode(note)), end: whole,
-    plan: async () => ({ path: OBJECT, source: "one\n\ntwo\n", patches: [{ startByte: start, endByte: whole, replacement: "- [[Tasks/Žluť]]" }] }) };
+    plan: async () => ({ path: OBJECT, source: "one\n\ntwo\n", patches: [{ startByte: start, endByte: whole, replacement: "- [[Žluť]]" }] }) };
   const at = folder({ beforeEdit: () => at.files.set("Plán.md", enc.encode(`${note}!`)) });
   at.files.set("Plán.md", enc.encode(note));
   await assert.rejects(convertLine(core, at.store, ask), { kind: "conflict" });
@@ -167,5 +167,5 @@ test("a task's text goes with its line, and an unfinished conversion is still ta
   fine.files.set("Plán.md", enc.encode(note));
   const made = await convertLine(core, fine.store, ask);
   assert.equal(fine.text("Plán.md"), LINKED);
-  assert.equal(dec.decode(enc.encode(LINKED).subarray(made.start_byte, made.end_byte)), "- [[Tasks/Žluť]]");
+  assert.equal(dec.decode(enc.encode(LINKED).subarray(made.start_byte, made.end_byte)), "- [[Žluť]]");
 });

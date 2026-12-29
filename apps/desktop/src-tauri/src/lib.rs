@@ -2197,6 +2197,7 @@ fn object_receipt(created: pkm_vault_fs::ObjectCreate) -> serde_json::Value {
         "path": created.path,
         "revision": created.revision,
         "base": base,
+        "cursor_byte": created.cursor_byte,
     })
 }
 
@@ -4638,12 +4639,7 @@ async fn create_drawing(
             session.wrote();
             Ok(snapshot)
         }
-        Err(reason)
-            if matches!(
-                reason.as_str(),
-                "exists" | "equivalent_exists" | "case_collision"
-            ) =>
-        {
+        Err(reason) if matches!(reason.as_str(), "exists" | "case_collision") => {
             Err(CommandError::Failed {
                 code: "exists",
                 message: "A file with this name already exists.".into(),

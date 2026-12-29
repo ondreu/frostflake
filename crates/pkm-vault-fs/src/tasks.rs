@@ -614,10 +614,17 @@ impl Vault {
             let task = crate::digest::find_task(&tasks, line, task_id)
                 .ok_or_else(|| refused("invalid_task"))?;
             let mut taken = Vec::new();
-            visit_notes(&self.root, "", &self.access, &mut |_, _, path| {
-                taken.push(path.to_owned());
-                Ok(())
-            })?;
+            // Every note, also those this client may not read: the name alone
+            // must lead to the new note.
+            visit_notes(
+                &self.root,
+                "",
+                &crate::access::Access::default(),
+                &mut |_, _, path| {
+                    taken.push(path.to_owned());
+                    Ok(())
+                },
+            )?;
             let plan = task_objects::plan_convert(
                 note.source(),
                 task.start_byte,

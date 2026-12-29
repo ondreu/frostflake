@@ -16,8 +16,10 @@ pub enum TokenKind {
         raw: String,
     },
     Comment,
-    /// Obsidian `{{date:FORMAT}}`, handled without parsing the format text.
+    /// Obsidian `{{date:FORMAT}}` (and [`DATED`]), handled without parsing
+    /// the format text.
     LegacyDate {
+        name: &'static str,
         format: String,
         raw: String,
     },
@@ -43,6 +45,16 @@ fn line_col(source: &str, offset: usize) -> (usize, usize) {
 #[cfg(target_arch = "wasm32")]
 fn line_col(_source: &str, _offset: usize) -> (usize, usize) {
     (0, 0)
+}
+
+/// The variables that take a format after a colon in a note template.
+const DATED: [&str; 5] = ["date", "yesterday", "tomorrow", "time", "datetime"];
+
+/// `date:DD. MM.` as its name and format.
+fn dated(inner: &str) -> Option<(&'static str, &str)> {
+    let (name, format) = inner.trim().split_once(':')?;
+    let name = DATED.into_iter().find(|known| *known == name)?;
+    (!format.contains('|')).then_some((name, format))
 }
 
 /// Splits a template into tokens. `legacy_note` recognises `date:FORMAT` as a
@@ -121,12 +133,11 @@ pub fn tokenize(
         let inner = source[content_start..content_end].to_owned();
         let raw = source[start..end].to_owned();
         let kind = match kind_index {
-            0 if legacy_note && inner.trim().starts_with("date:") && !inner.contains('|') => {
-                TokenKind::LegacyDate {
-                    format: inner.trim()["date:".len()..].to_owned(),
-                    raw,
-                }
-            }
+            0 if legacy_note && let Some((name, format)) = dated(&inner) => TokenKind::LegacyDate {
+                name,
+                format: format.to_owned(),
+                raw,
+            },
             0 => TokenKind::Interpolate { inner, raw },
             1 => TokenKind::Tag { inner, raw },
             _ => TokenKind::Comment,
@@ -235,6 +246,7 @@ pub enum Node {
         raw: String,
     },
     LegacyDate {
+        name: &'static str,
         format: String,
         raw: String,
     },
@@ -636,8 +648,9 @@ fn parse_until(
         match &token.kind {
             TokenKind::Text(text) => nodes.push(Node::Text(text.clone())),
             TokenKind::Comment => {}
-            TokenKind::LegacyDate { format, raw } => {
+            TokenKind::LegacyDate { name, format, raw } => {
                 nodes.push(Node::LegacyDate {
+                    name,
                     format: format.clone(),
                     raw: raw.clone(),
                 });

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { shortDate, weekday } from "./date-format.ts";
-import { FileIcon } from "./file-icon";
+import { FileIcon, useApart } from "./file-icon";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { placeCard } from "./menu-anchor";
@@ -9,6 +9,7 @@ import { keyboardHeight } from "./phone-insets.ts";
 import { SLASH_GROUPS, filterItems, filterLanguages, itemDay, mentionRows, type BaseChoice, type SlashItem } from "./slash-menu";
 import { shownName } from "./note-names.ts";
 import { PhoneSheet, SheetMenu, type SheetItem } from "./phone-sheet";
+import type { Sample } from "./template-variables.ts";
 import { Tap } from "./tap.ts";
 
 /** What the editor tells the card to draw. Positions are viewport pixels. */
@@ -24,6 +25,8 @@ export type SlashMenuState = {
   lineTop?: number;
   /** Opened from the phone's insert sheet: a sheet like that one, not a card. */
   sheet?: boolean;
+  /** The note is a template: its variables are offered, with these examples. */
+  variables?: Sample;
   /** Template choices for the templates picker (path + display name). */
   templates?: { path: string; name: string }[];
   /** Base choices when kind is "bases" ("New base" first). */
@@ -87,7 +90,7 @@ function BlockSheet({ state, onPick, onClose }: Omit<Props, "onHover">) {
   const row = (index: number, item: Omit<SheetItem, "onSelect">): SheetItem =>
     ({ ...item, onSelect: () => { picked.current = true; onPick(index); } });
   const close = () => { if (picked.current) picked.current = false; else onClose(); };
-  const items = filterItems("", !state.cardOnly);
+  const items = filterItems("", !state.cardOnly, state.variables);
   const [title, rows, none] = state.kind === "languages"
     ? [t("insert.language", "Code language"), filterLanguages("").map((language, index) => row(index, { id: language, label: language, icon: "code" })), ""] as const
     : state.kind === "templates"
@@ -95,7 +98,7 @@ function BlockSheet({ state, onPick, onClose }: Omit<Props, "onHover">) {
       : state.kind === "bases"
         ? [t("insert.base", "Embed base"), (state.bases ?? []).map(({ path, name }, index) => row(index, { id: path ?? "new-base", label: name, icon: path ? "table" : "plus" })), ""] as const
         : [t("insert.allBlocks", "All blocks"), SLASH_GROUPS.flatMap((group) => items.filter((item) => item.group === group)
-          .map((item) => row(items.indexOf(item), { id: item.id, label: item.label, icon: iconFor(item.icon), group, hint: dayHint(item.id) }))), ""] as const;
+          .map((item) => row(items.indexOf(item), { id: item.id, label: item.label, icon: iconFor(item.icon), group, hint: item.example ?? dayHint(item.id) }))), ""] as const;
   if (!rows.length) return <PhoneSheet title={title} onClose={onClose}><p className="instruction">{none}</p></PhoneSheet>;
   return <SheetMenu title={title} items={rows} onClose={close} />;
 }
@@ -108,9 +111,10 @@ export default function SlashMenuView({ state, onHover, onPick, onClose }: Props
 
 function SlashCard({ state, onHover, onPick }: Omit<Props, "onClose">) {
   const at = place(state.x, state.y, state.lineTop ?? state.y);
-  const items = state.kind === "items" ? filterItems(state.query, !state.cardOnly) : [];
+  const items = state.kind === "items" ? filterItems(state.query, !state.cardOnly, state.variables) : [];
   const languages = state.kind === "languages" ? filterLanguages(state.query) : [];
   const mentions = state.kind === "mentions" ? mentionRows(state.paths ?? [], state.query, !!state.canCreate) : [];
+  const apart = useApart(state.paths);
   const card = useRef<HTMLDivElement>(null);
   const pointer = useRef<string | null>(null);
   const tap = useRef(new Tap());
@@ -149,7 +153,7 @@ function SlashCard({ state, onHover, onPick }: Omit<Props, "onClose">) {
         if (!(event.nativeEvent as PointerEvent).pointerType) onPick(index);
       }}>
       <span className="slash-icon">{typeof icon === "string" ? <Icon name={iconFor(icon)} /> : icon}</span>
-      <span className="slash-text"><strong>{label}</strong></span>
+      <span className="slash-text"><strong className={id.startsWith("variable:") ? "var-chip" : undefined}>{label}</strong></span>
       {hint && <span className="slash-hint">{hint}</span>}
     </button>
   );
@@ -172,13 +176,13 @@ function SlashCard({ state, onHover, onPick }: Omit<Props, "onClose">) {
             ? row(index, "plus", each.name ? t("mention.newNamed", "New object “{name}”…", { name: each.name }) : t("mention.new", "New object…"),
               t("mention.newHint", "Choose a type and a name; the link is inserted here"), "new-object")
             : row(index, <FileIcon path={each.path} />, shownName(each.path),
-              each.path.includes("/") ? each.path.slice(0, each.path.lastIndexOf("/")) : "Vault", each.path))
+              apart(each.path) ?? (each.path.includes("/") ? each.path.slice(0, each.path.lastIndexOf("/")) : "Vault"), each.path, apart(each.path) ?? undefined))
         : SLASH_GROUPS.flatMap((group) => {
           const inGroup = items.filter((item: SlashItem) => item.group === group);
           if (inGroup.length === 0) return [];
           return [
             <div className="slash-group" key={`${group}-label`}>{group}</div>,
-            ...inGroup.map((item) => row(items.indexOf(item), item.icon, item.label, item.description, item.id, dayHint(item.id))),
+            ...inGroup.map((item) => row(items.indexOf(item), item.icon, item.label, item.description, item.id, item.example ?? dayHint(item.id))),
           ];
         })}
       {picker && languages.length === 0 && <p className="slash-empty">No matching language.</p>}

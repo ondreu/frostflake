@@ -88,7 +88,7 @@ UI. None of these is actionable: no retry, no "reload the latest
 version", no path to the offending setting.
 
 Fix: `errorMessage` now maps the stable codes a person can hit
-(`read_only`, `not_found`, `exists`, `equivalent_exists`,
+(`read_only`, `not_found`, `exists`, `case_collision`,
 `invalid_title`, `unsafe_path`, `already_pinned`, `not_pinned`,
 `invalid_cursor`, `storage_full`, `too_large`) to plain sentences with
 the concrete next step ("Open the latest version and try again", "Choose

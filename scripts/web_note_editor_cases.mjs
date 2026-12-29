@@ -408,18 +408,15 @@ const mentions = [
       await card.locator('[data-new-type="Person"]').waitFor();
       await r.shot(`new-object-type-${phone ? "phone" : "desktop"}`);
       await card.locator('[data-new-type="Person"]').click();
-      const name = card.getByRole("textbox", { name: "Name" });
-      assert.equal(await name.inputValue(), "Ada", "the typed name is kept");
-      await name.fill("Ada L");
-      await r.press("Enter");
-      await r.saved("With [[People/Ada L]]\n");
-      assert.match(await r.source("People/Ada L.md"), /type: Person/);
+      // The typed name is the object's name; nothing is asked again.
+      await r.saved("With [[Ada]]\n");
+      assert.match(await r.source("People/Ada.md"), /type: Person/);
       // The caret comes back once the card has closed; under load the note is saved sooner.
       await r.page.waitForFunction(() => document.activeElement?.closest(".ProseMirror"));
       await r.type(" @Bet");
       await menu(r).locator(".slash-item", { hasText: "Beta" }).first().waitFor();
       await r.press("Enter");
-      await r.saved("With [[People/Ada L]] [[Beta]]\n");
+      await r.saved("With [[Ada]] [[Beta]]\n");
     },
   })),
 ];
@@ -440,11 +437,11 @@ mentions.push(...[false, true].map((phone) => ({
     await r.shot(`mention-brackets-${phone ? "phone" : "desktop"}`);
     await r.press("Enter");
     await r.type(" soon");
-    await r.saved(`${"Line.\n\n".repeat(phone ? 9 : 12)}With [[Trips/Winter in Abisko]] soon\n`);
+    await r.saved(`${"Line.\n\n".repeat(phone ? 9 : 12)}With [[Winter in Abisko]] soon\n`);
     // A link typed to its end is left as it was typed.
     await r.type(" [[Winter coat]] too");
     assert.equal(await menu(r).count(), 0);
-    await r.saved(`${"Line.\n\n".repeat(phone ? 9 : 12)}With [[Trips/Winter in Abisko]] soon [[Winter coat]] too\n`);
+    await r.saved(`${"Line.\n\n".repeat(phone ? 9 : 12)}With [[Winter in Abisko]] soon [[Winter coat]] too\n`);
   },
 })), {
   name: "slash: a callout is written in a form and keeps the line under it",
