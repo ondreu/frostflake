@@ -652,10 +652,10 @@ export const tauriHost: NoteHost = {
   fileInfo: (path) => invoke<FileInfo>("file_info", { path }),
   videoSample: (path) => invoke<ArrayBuffer>("video_sample", { path }),
   async attachmentUrl(path, mime) {
-    if (mime.startsWith("video/")) {
-      const id = await invoke<string | null>("start_video", { path });
-      // WebKitGTK plays no address of the app's own, only a blob.
-      if (id) return { url: convertFileSrc(id, "vaultvideo"), release: () => { void invoke("stop_video", { id }); } };
+    if (/^(audio|video)\//.test(mime)) {
+      // Played piece by piece from an address that is good until the file is closed. Linux names a whole address (media_server.rs).
+      const { id, url } = await invoke<{ id: string; url: string | null }>("start_media", { path });
+      return { url: url ?? convertFileSrc(id, "vaultvideo"), release: () => { void invoke("stop_media", { id }); } };
     }
     const bytes = await invoke<ArrayBuffer>("read_attachment", { path });
     return blobUrl(bytes, mime);

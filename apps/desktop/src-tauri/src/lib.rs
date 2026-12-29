@@ -20,6 +20,8 @@ mod durable_file;
 #[cfg(target_os = "linux")]
 mod frame_rate;
 mod imports;
+#[cfg(target_os = "linux")]
+mod media_server;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod memory;
 mod outside;
@@ -5878,8 +5880,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         attachments::file_backlinks,
         attachments::read_attachment,
         video::video_sample,
-        video::start_video,
-        video::stop_video,
+        video::start_media,
+        video::stop_media,
         attachments::read_text,
         attachments::decode_image,
         attachments::open_external,

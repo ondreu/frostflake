@@ -1846,7 +1846,7 @@ export interface NoteHost {
   /** Size in bytes and, when the store keeps one, last modification in ms since the epoch. */
   videoSample?(path: string): Promise<ArrayBuffer>;
   fileInfo?(path: string): Promise<FileInfo>;
-  /** A URL the webview can load (blob: URL), and its release. Throws {kind:"failed", code} (`too_large`, `not_found`). */
+  /** A URL the webview can load, and its release: a blob of the file's bytes; for sound and video, where the host can, an address it is read from piece by piece, whatever its size. Throws {kind:"failed", code} (`too_large`, `not_found`). */
   attachmentUrl(path: string, mime: string): Promise<AttachmentUrl>;
   /** For an image the webview could not decode: a PNG converted natively, or null when the host cannot convert. */
   convertImage(path: string): Promise<AttachmentUrl | null>;

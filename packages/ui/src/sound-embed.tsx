@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { useAttachmentUrl, useVideoProblem } from "./attachments";
+import "./embeds.css";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { ExternalFile, useAttachmentUrl, useMediaProblem } from "./attachments";
 import { clock } from "./embed-edit";
 import { EmbedBar, FileRow, MediaFrame, useFileItems } from "./embed-frame";
-import { errorMessage, type NoteHost } from "./host";
+import { useFileOpening } from "./file-opening";
+import { Floating } from "./floating";
+import { errorMessage, type FileKind, type NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 
@@ -15,6 +18,7 @@ type Props = { host: NoteHost; path: string; mime: string; open: (path: string) 
 function SoundRow({ host, path, url, open, onFail }: Props & { url: string; onFail: () => void }) {
   const name = path.split("/").pop() ?? path;
   const audio = useRef<HTMLAudioElement>(null);
+  useRelease(audio);
   const [playing, setPlaying] = useState(false);
   const [at, setAt] = useState(0);
   const [length, setLength] = useState(NaN);
@@ -52,17 +56,56 @@ function SoundRow({ host, path, url, open, onFail }: Props & { url: string; onFa
   </span>;
 }
 
-export function MediaEmbed({ host, path, mime, open }: Props) {
+/** A player that is gone gives back its file and its memory at once; by itself WebKit keeps both until it next tidies up. */
+function useRelease(player: RefObject<HTMLMediaElement | null>) {
+  useEffect(() => {
+    const held = player.current;
+    return () => {
+      if (!held) return;
+      held.pause();
+      held.removeAttribute("src");
+      held.load();
+    };
+  }, [player]);
+}
+
+function Video(props: ComponentProps<"video">) {
+  const video = useRef<HTMLVideoElement>(null);
+  useRelease(video);
+  return <video ref={video} className="att-media" controls playsInline preload="metadata" onClick={(event) => event.stopPropagation()} {...props} />;
+}
+
+/**
+ * The one player for a file of the vault, wherever it is shown: a row for
+ * sound, the platform's own controls for a video. `problem` says why it does
+ * not play; whoever shows it then offers another app.
+ */
+function usePlayer({ host, path, mime, open }: Props): { player: ReactNode; problem: string | null; loading: boolean } {
   const { url, error } = useAttachmentUrl(host, path, mime);
-  const problem = useVideoProblem(host, path, url);
-  const [failed, setFailed] = useState(false);
+  const { message, onError, onLoaded } = useMediaProblem(host, path, mime, url);
   const { items } = useFileItems(host, path, open);
   const name = path.split("/").pop() ?? path;
-  if (error || failed || problem.message) return <FileRow host={host} path={path} open={open} note={error ?? problem.message ?? t("sound.cannotPlay", "This file cannot be played here")} />;
-  if (!url) return <span className="file-row att-pending" style={{ minHeight: 58 }}>{name}</span>;
-  if (!mime.startsWith("video/")) return <SoundRow host={host} path={path} mime={mime} url={url} open={open} onFail={() => setFailed(true)} />;
-  return <MediaFrame name={name} buttons={[]} items={items}>
-    <video className="att-media" controls playsInline preload="metadata" src={url} aria-label={name} onError={problem.onError}
-      onClick={(event) => event.stopPropagation()} />
-  </MediaFrame>;
+  const player = !url ? null : !mime.startsWith("video/") ? <SoundRow host={host} path={path} mime={mime} url={url} open={open} onFail={onError} />
+    : <Floating><MediaFrame name={name} buttons={[]} items={items}>
+      <Video src={url} aria-label={name} onError={onError} onLoadedMetadata={onLoaded} />
+    </MediaFrame></Floating>;
+  return { player, problem: error ?? message, loading: !url };
+}
+
+/** Sound or a video in a note and in a canvas card. What does not play is a file, to open with another app. */
+export function MediaEmbed(props: Props) {
+  const { host, path, open } = props;
+  const { player, problem, loading } = usePlayer(props);
+  if (problem) return <FileRow host={host} path={path} open={open} note={problem} />;
+  return loading ? <span className="file-row att-pending" style={{ minHeight: 58 }}>{path.split("/").pop() ?? path}</span> : player;
+}
+
+/** Sound or a video in its own tab, with the ways out of the app under it. */
+export function MediaPage({ host, path, kind }: { host: NoteHost; path: string; kind: Extract<FileKind, { kind: "media" }> }) {
+  const openFile = useFileOpening();
+  const { player, problem, loading } = usePlayer({ host, path, mime: kind.mime, open: (next) => openFile({ path: next }) });
+  return <div className="attachment-media">
+    {problem ? <p role="alert">{problem}</p> : loading ? <p role="status">{t("attachments.loading", "Loading file…")}</p> : player}
+    <ExternalFile host={host} path={path} kind={kind} compact />
+  </div>;
 }

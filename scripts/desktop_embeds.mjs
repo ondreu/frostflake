@@ -261,13 +261,14 @@ try {
   // 3. The canvas link card shows an inert frame of the linked page by itself; the app reads only
   // public addresses, so for a page of this device it does not know whether it may be framed.
   await window.open("Board.canvas");
-  const player = await window.until(`return document.querySelector('.canvas-node[data-id="y1"] iframe')?.getAttribute('src')`);
+  // On Linux the pages stand beside the board (canvas-floats.ts), not inside their cards.
+  const player = await window.until(`return document.querySelector('.canvas-floats iframe[src*="/youtube/"]')?.getAttribute('src')`);
   assert.match(player, /^http:\/\/127\.0\.0\.1:\d+\/youtube\/AAAAAAAAAAA\?start=5$/, "the player's own page");
   const held = await (await fetch(player)).text();
   assert.match(held, /src="https:\/\/www\.youtube-nocookie\.com\/embed\/AAAAAAAAAAA\?/, "it holds that one video");
   assert.equal((await fetch(new URL("/", player))).status, 404, "and nothing else is served");
   const card = await window.until(`
-    const frame = document.querySelector('.canvas-node[data-id="l1"] figure.canvas-web iframe.web-embed-frame');
+    const frame = document.querySelector('.canvas-floats iframe.web-embed-frame[src$="/page.html"]');
     return frame ? { src: frame.getAttribute('src'), className: frame.className } : null;
   `);
   assert.equal(card.src, `${origin}/page.html`, "canvas card src");

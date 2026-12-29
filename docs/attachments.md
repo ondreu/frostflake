@@ -70,7 +70,9 @@ default app", "Open with another app", "Download").
 - text → `TextView`: a read-only `<pre>` with the language hint.
 - sheet → the existing grid (`sheet.tsx`), now also for `.tsv`, which the
   core's delimiter detection reads.
-- pdf, media, other → `ExternalFile`: name, type, and the external action;
+- media → `MediaPage` (`sound-embed.tsx`): the player notes and canvases have,
+  and `ExternalFile` under it. See "Sound and video" below.
+- pdf, other → `ExternalFile`: name, type, and the external action;
   in the browser also Open in a new tab for PDF, audio, and video.
 
 **Embeds** (`preview.tsx`):
@@ -87,6 +89,31 @@ default app", "Open with another app", "Download").
   `..` may not leave the vault, no hidden folders) renders the same way.
 - Clicking an embedded image shows it large over the note; its bar opens the
   image view. How embeds look and work: `docs/design/note-embeds.md`.
+
+**Sound and video.** One player everywhere: a note, a canvas card and a file's
+own tab. A file of any size is played piece by piece and never held in memory:
+
+- Windows, macOS and Android: the app's own address (`vaultvideo`, `video.rs`),
+  which answers with at most 2 MB at a time.
+- Linux: WebKitGTK's player opens no address of an app's own, so the app serves
+  the open file to itself (`media_server.rs`): 127.0.0.1 only, a free port, and
+  for each opened file an address with 32 random bytes that ends when the file is
+  closed, the page is loaded again or another vault is opened. The address stands
+  for one file; no path is taken from a request, and the vault checks the path,
+  the read scope and links at every seek. A request that names another host, or
+  that says it comes from a page on the web, an artifact or a frame, gets the
+  same bare 404 as a wrong address. Nothing is logged. The rest of the device can
+  reach the port, as with every local server; the random address is what keeps
+  other programs out, and a program of the same user can read the vault anyway.
+  Windows and Android do not use it: their own scheme works, and Android allows
+  no plain http.
+- Web: an object URL of the `File` itself, which the browser reads from the disk
+  as it plays. A browser that keeps the vault in IndexedDB has no such file: 64 MiB
+  there, as for every attachment.
+- What does not play says which codec is missing (`video-codecs.ts`), also when
+  the player gives the sound without the picture, and is a file to open with
+  another app.
+- GStreamer reads only the first 2 GiB of a WAV file (3 h 6 min of 48 kHz stereo).
 
 **Images the webview cannot decode.** `AttachmentImage` first gives the
 webview the original bytes. On the `<img>` error event it asks the host once
@@ -154,8 +181,8 @@ decision 4).
    - Alternatives: Tauri's asset protocol, which needs a filesystem scope that
      follows the open vault and exposes absolute paths to the webview; a custom
      `attachment://` scheme handler, which avoids the copy but is a second
-     reading path to secure. Revisit for large media if inline playback on
-     desktop is wanted.
+     reading path to secure. Sound and video do not go this way since
+     December 29, 2026 (see "Sound and video").
 3. **Webview first, conversion on error.** No per-platform format list is
    kept, since distributions build WebKitGTK with different decoders.
    - Alternative: a static list per platform, which would be wrong on some
@@ -165,7 +192,7 @@ decision 4).
    Android included. Where the webview lacks them, the file opens in the
    default app with a message. Android WebView decodes AVIF natively.
    - Alternative: link dav1d and libheif behind a feature.
-5. **Limits:** 64 MiB for an attachment loaded into the webview, 2 MiB for a
+5. **Limits:** 64 MiB for an attachment loaded into the webview (sound and video are played from the disk and have none), 2 MiB for a
    text view, 4096 px and 100 megapixels for conversion. Larger files still
    open externally.
 6. **An unknown or missing extension lists as `other`**, and opening sniffs the
@@ -281,8 +308,7 @@ each entry).
   'none'`): the blob document inherits the policy, so Chromium's PDF viewer
   may be blocked. Not tested: headless Chromium has no viewer. Download always
   works.
-- EXIF orientation is not applied when converting. There is no inline
-  audio/video player.
+- EXIF orientation is not applied when converting.
 - **Lazy attachments in web server mode.** The session keeps attachment
   metadata and materializes the bytes when a view opens the file; notes,
   bases, and canvases remain eager. `objectUrl` refuses a file that would

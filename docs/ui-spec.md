@@ -725,6 +725,9 @@ know are kept.
 - **In a note.** `![[Name.canvas]]` shows the whole canvas, arrows included, as
   a picture on the note itself, with no background or border; a press opens it.
   Its menu makes it a link, a card or an embed, as for a drawing.
+- **Sound and video** have one player in a note, a card and their own tab, for a
+  file of any size. What this device cannot decode names the codec and offers
+  another app.
 - **While the view moves** only the plane moves; at rest it stands on whole
   pixels so that words and lines are sharp.
 

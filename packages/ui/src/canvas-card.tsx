@@ -16,6 +16,7 @@ import { ArtifactView } from "./artifact-view";
 import { CsvFileEmbed } from "./sheet";
 import { DrawingEmbed } from "./drawing-embed";
 import { isDrawingPath } from "./drawing-model";
+import { StillContext } from "./floating";
 import { MediaEmbed } from "./sound-embed";
 import { HearthCardContent } from "./hearth-card";
 import type { HearthCard } from "./hearth-types";
@@ -47,7 +48,7 @@ const CardState = createContext({ active: false, visible: true });
 /** Something in a card that can be used once the card is selected. */
 function Live({ children, className = "" }: { children: ReactNode; className?: string }) {
   const { active } = useContext(CardState);
-  return <div className={`canvas-live ${className}`} inert={!active || undefined}>{children}</div>;
+  return <div className={`canvas-live ${className}`} inert={!active || undefined}><StillContext.Provider value={!active}>{children}</StillContext.Provider></div>;
 }
 
 /** Parsed blocks per text, per host, so a redraw does not parse again. */

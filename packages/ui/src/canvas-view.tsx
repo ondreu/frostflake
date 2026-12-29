@@ -16,7 +16,10 @@ import { writeProperty } from "./base-write";
 import { useSettings } from "./settings";
 import { viewShowing, type GlideEdge, type View } from "./canvas-glide";
 import { CanvasGuides } from "./canvas-guides";
-import { useBoardView, useCanvasGlide, type BoardView } from "./use-canvas-glide";
+import { CanvasFloats } from "./canvas-floats";
+import { inCard } from "./float-rooms";
+import { FloatContext } from "./floating";
+import { LASTING_LAYER, useBoardView, useCanvasGlide, type BoardView } from "./use-canvas-glide";
 import type { CardContext } from "./canvas-card";
 import { BoardCard, BoardEdge, drawnCurve, type BoardCalls, type CardLook } from "./canvas-node";
 import { anchored, fitSize, groupFit } from "./canvas-fit";
@@ -113,6 +116,20 @@ function SelectionBar({ frame, around, board, children }: { frame: RefObject<HTM
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
   useBarPlace(bar, frame, around, board);
   return <div ref={setBar} className="canvas-selbar" role="toolbar" aria-label={t("canvas.selectionTools", "Selection")}>{children}</div>;
+}
+
+/** The rectangle of a selection being drawn, over everything on the board. */
+function Marquee({ board, rect }: { board: BoardView; rect: Rect }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const place = (view: View) => {
+      const at = onScreen(rect, view);
+      if (box.current) Object.assign(box.current.style, { left: `${at.x}px`, top: `${at.y}px`, width: `${at.width}px`, height: `${at.height}px` });
+    };
+    place(board.shown.current);
+    return board.follow(place);
+  }, [board, rect]);
+  return <div ref={box} className="canvas-marquee" />;
 }
 
 /** Keeps a bar beside a card, whatever moves. */
@@ -219,7 +236,8 @@ const NO_GUIDES: { lines: Guide[]; gaps: Gap[] } = { lines: [], gaps: [] };
 /** What scrolls in a card. In a lasting layer canvas.css hides its overflow, and the board scrolls it (see `data-layer` there). */
 const SCROLLERS = ".canvas-file-body, .canvas-card-editor, .pdf-stage, .bv-tablist, .bv-scroll, .bv-board, .bv-tl-scroll, .bv-list, .base-scroll, .tboard, .embed-table, .u-table, .u-raw, .u-code pre, .u-math-display, .mermaid-frame, .canvas-md :is(pre, table)";
 /** What scrolls under the pointer, in a card in use. */
-function scroller(target: Element): Element | null {
+function scroller(over: Element): Element | null {
+  const target = inCard(over);
   const layer = target.closest(".canvas-frame[data-layer]") !== null;
   const card = target.closest(".canvas-node.live");
   for (let at: Element | null = target; card && at && at !== card; at = at.parentElement) {
@@ -278,7 +296,9 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
   /** Touch points on the frame, for a two-finger pinch. */
   const touches = useRef(new Map<number, Point>());
   const pinch = useRef<{ distance: number; center: Point; view: View } | null>(null);
-  const board = useBoardView(frame);
+  /** The layer beside the board for pages and videos; only where the board stays one layer. */
+  const [floats] = useState(() => (LASTING_LAYER ? new CanvasFloats() : null));
+  const board = useBoardView(frame, floats);
   /** `view` is where the board came to rest; `viewRef` where it is at this moment. */
   const { view, shown: viewRef, jump, glide, settle } = board;
   /** Positions and sizes shown before the file has them. */
@@ -369,6 +389,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     () => (canvas?.nodes ?? []).map((node) => (drafts[node.id] ? { ...node, ...drafts[node.id] } : node)),
     [canvas, drafts]);
   const edges = useMemo(() => canvas?.edges ?? [], [canvas]);
+  const drawOrder = useMemo(() => nodes.map(({ id, type }) => ({ id, group: type === "group" })), [nodes]);
   const box = useMemo(() => bounds(nodes), [nodes]);
   const byId = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
   /** The nodes as the file has them, without drafts. */
@@ -1291,7 +1312,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     }
     // What is live in a card has its own keys; Escape comes back to the card.
     if (target.closest(".canvas-live")) {
-      if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); target.closest<HTMLElement>(".canvas-node")?.focus(); }
+      if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); inCard(target).closest<HTMLElement>(".canvas-node")?.focus(); }
       return;
     }
     const mod = event.ctrlKey || event.metaKey;
@@ -1381,7 +1402,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
       return a ? pendingEdgeCurve(a, fromSide, b && target ? anchor(b, target.side) : point, target?.side, b) : null;
     } });
   }
-  useCanvasGlide(frame, nodes.map((node) => [node.id, boxOf(node)]), gliding);
+  useCanvasGlide(frame, nodes.map((node) => [node.id, boxOf(node)]), gliding, floats, drawOrder);
   const editedId = editing?.id ?? noteEdit;
   const named = naming ? byId.get(naming) : undefined;
   useBarPlace(formatBar, frame, editedId ? byId.get(editedId) : undefined, board);
@@ -1644,12 +1665,12 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
         onPointerOver={(event) => board.reached(event.target)} onFocus={(event) => board.reached(event.target)}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove}
         onPointerUp={(event) => endGesture(event)} onPointerCancel={(event) => endGesture(event, true)}
-        onPointerLeave={() => { pointer.current = null; }} onContextMenu={onContextMenu}
+        onPointerLeave={() => { pointer.current = null; floats?.hover(null); }} onContextMenu={onContextMenu}
         onMouseDown={noMiddle} onMouseUp={noMiddle} onAuxClick={noMiddle}
         onCopy={onCopy} onCut={(event) => onCopy(event, canWrite)} onPaste={onPaste}
         onDragStart={onDragStart} onDoubleClick={onDoubleClick} onKeyDown={onKeyDown} onKeyUp={onKeyUp}>
         <div className="canvas-texture" aria-hidden="true" />
-        <div className="canvas-camera"><div className="canvas-plane">
+        <div className="canvas-camera"><div className="canvas-plane"><FloatContext.Provider value={floats}>
           {groupsInOrder(nodes).map(card)}
           {(box || pending) && (
             <svg className="canvas-edges" style={{ left: layer.x, top: layer.y }}
@@ -1683,8 +1704,9 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
               }))}
             </svg>
           )}
-          {marquee && <div className="canvas-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
-        </div></div>
+        </FloatContext.Provider></div></div>
+        {floats && <div ref={floats.attach} className="canvas-floats" />}
+        {marquee && <Marquee board={board} rect={marquee} />}
         <CanvasGuides board={board} lines={guides.lines} gaps={guides.gaps} />
 
         {problems.length > 0 && (

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { arrowPath, curvePoint, drawCurve, texturePlace, type Curve, type EdgeEnd, type Rect } from "./canvas";
 import { cameraView, CanvasGlide, onPixels, viewBetween, type GlideEdge, type View } from "./canvas-glide";
+import type { CanvasFloats } from "./canvas-floats";
 import { stillness } from "./motion";
 
 const planeOf = (frame: RefObject<HTMLElement | null>) => frame.current?.querySelector<HTMLElement>(":scope > .canvas-camera > .canvas-plane") ?? null;
@@ -34,8 +35,8 @@ class Drawn {
   }
 }
 
-/** Keeps the drawn cards and edges in `frame` gliding to where the last render put them. Only what moves is touched. */
-export function useCanvasGlide(frame: RefObject<HTMLElement | null>, cards: Iterable<[string, Rect]>, edges: GlideEdge[]) {
+/** Keeps the drawn cards and edges in `frame` gliding to where the last render put them. Only what moves is touched. `floats` follow their cards; `order` is how these are drawn. */
+export function useCanvasGlide(frame: RefObject<HTMLElement | null>, cards: Iterable<[string, Rect]>, edges: GlideEdge[], floats: CanvasFloats | null, order: { id: string; group: boolean }[]) {
   const glide = useRef<CanvasGlide>(null);
   glide.current ??= new CanvasGlide();
   const run = useRef(0);
@@ -64,12 +65,19 @@ export function useCanvasGlide(frame: RefObject<HTMLElement | null>, cards: Iter
       grip.setAttribute("transform", `translate(${x} ${y})`);
     }
   };
+  const float = () => {
+    const plane = floats && planeOf(frame);
+    if (plane) floats.update({ order, box: (id) => glide.current!.box(id), element: (id) => drawn.current!.card(plane, id) });
+  };
+  const floatRef = useRef(float);
+  floatRef.current = float;
   // After every render: React has just drawn the targets, and nobody has seen them yet.
   useLayoutEffect(() => {
     const state = glide.current!;
     state.aim(cards, edges);
     if (stillness()) state.step(Infinity);
     paint();
+    float();
     if (!state.behind) { cancelAnimationFrame(run.current); run.current = 0; return; }
     if (run.current) return;
     let last = performance.now();
@@ -77,6 +85,7 @@ export function useCanvasGlide(frame: RefObject<HTMLElement | null>, cards: Iter
       const moving = state.step(Math.min(64, Math.max(1, now - last)));
       last = now;
       paint();
+      floatRef.current();
       run.current = moving ? requestAnimationFrame(next) : 0;
     };
     run.current = requestAnimationFrame(next);
@@ -107,9 +116,9 @@ const FAR = 0.2;
  * the camera around the plane, and the plane in it stands at the zoom of the
  * last rest: at rest the camera enlarges nothing, and only a new zoom is painted.
  */
-const LASTING_LAYER = typeof navigator !== "undefined" && /^Apple/.test(navigator.vendor ?? "");
+export const LASTING_LAYER = typeof navigator !== "undefined" && /^Apple/.test(navigator.vendor ?? "");
 /** What on the plane keeps its size on the screen, and so has to know the zoom, next to the card under the pointer. The rest is not touched by a zoom at all. */
-const FIXED_SIZE = ["group", "selected", "link-target", "editing", "canvas-marquee", "canvas-grip"];
+const FIXED_SIZE = ["group", "selected", "link-target", "editing", "canvas-grip"];
 /**
  * Another size of one outline has Chromium paint the whole board again. So on
  * the way the size follows roughly, a quarter off at most, and at rest it is right.
@@ -155,7 +164,7 @@ export type BoardView = ReturnType<typeof useBoardView>;
  * `glide` goes there over a moment. A glide starts from the view the last one
  * was going to, so quick clicks on Zoom in all count.
  */
-export function useBoardView(frame: RefObject<HTMLElement | null>) {
+export function useBoardView(frame: RefObject<HTMLElement | null>, floats: CanvasFloats | null) {
   const [view, setView] = useState<View>({ scale: 1, x: 0, y: 0 });
   const shown = useRef(view);
   /** What stands beside the plane and follows it. */
@@ -189,6 +198,7 @@ export function useBoardView(frame: RefObject<HTMLElement | null>) {
       }
       const at = cameraView(shown.current, painted.current!);
       camera.style.transform = `translate(${at.x}px, ${at.y}px) scale(${at.scale})`;
+      floats?.draw(at, painted.current!);
     } else plane.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
     // The words go at once, and come back when the board is at rest: drawing those of every card takes longer than a frame.
     if (scale < FAR) { if (!board.hasAttribute("data-far")) board.setAttribute("data-far", ""); }
@@ -201,7 +211,7 @@ export function useBoardView(frame: RefObject<HTMLElement | null>) {
       texture.style.width = texture.style.height = `${dots.room * 100}%`;
     }
     for (const follow of followers.current) follow(shown.current);
-  }, [frame]);
+  }, [frame, floats]);
 
   /** Everything as it is at rest. */
   const settle = useCallback(() => {
@@ -270,10 +280,11 @@ export function useBoardView(frame: RefObject<HTMLElement | null>) {
   /** The pointer or the keys came to something on the board: a card then shows its dots or its focus. */
   const reached = useCallback((target: EventTarget) => {
     const card = (target as Element).closest?.<HTMLElement>(".canvas-plane > .canvas-node");
+    floats?.hover(card?.dataset.id ?? null);
     if (!card || near.current.has(card)) return;
     for (const other of near.current) if (!other.isConnected || !other.matches(":hover, :focus-within")) near.current.delete(other);
     near.current.add(card);
     sizePart(card, 1 / shown.current.scale);
-  }, []);
+  }, [floats]);
   return useMemo(() => ({ view, shown, jump, glide, settle, follow, reached }), [view, jump, glide, settle, follow, reached]);
 }

@@ -2,7 +2,7 @@
 # The native desktop window checks: builds the desktop app with its bundled
 # frontend, starts Xvfb (unless DISPLAY is set) and tauri-driver, and runs
 # scripts/desktop_window.mjs, desktop_tags_search.mjs, desktop_daily_open.mjs,
-# desktop_attachments.mjs, desktop_embeds.mjs, desktop_sync.mjs, desktop_welcome.mjs,
+# desktop_attachments.mjs, desktop_media.mjs, desktop_embeds.mjs, desktop_canvas_live.mjs, desktop_sync.mjs, desktop_welcome.mjs,
 # desktop_mesh.mjs, desktop_mesh_setup.mjs, desktop_mesh_two_apps.mjs,
 # desktop_live_typing.mjs, and desktop_server_setup.mjs on synthetic vaults.
 #
@@ -85,8 +85,12 @@ rest1_scripts() {
   node scripts/desktop_safety_backup.mjs "$desktop"
   step "desktop attachments"
   node scripts/desktop_attachments.mjs "$desktop"
+  step "desktop sound and video over 2 GB"
+  node scripts/desktop_media.mjs "$desktop"
   step "desktop embeds"
   node scripts/desktop_embeds.mjs "$desktop"
+  step "desktop canvas with web pages and videos: sharp, in place, no lag"
+  node scripts/desktop_canvas_live.mjs "$desktop"
   step "desktop csv conversion"
   node scripts/desktop_csv_convert.mjs "$desktop"
   step "desktop PDF and vault export"
