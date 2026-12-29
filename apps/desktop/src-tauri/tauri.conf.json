@@ -21,6 +21,15 @@
     }
   },
   "bundle": {
-    "active": false
+    "active": false,
+    "windows": { "allowDowngrades": false }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [],
+      "requireSignedVersion": true,
+      "windows": { "installMode": "passive" }
+    }
   }
 }

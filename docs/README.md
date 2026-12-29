@@ -39,7 +39,7 @@ if you are an agent, a script or a tool working on vault files, and with
 
 - [Security at rest](security/at-rest.md), [cryptography](crypto.md), [crypto and mesh review](security/2026-12-12-crypto-mesh-review.md), [self-hosting](self-hosting.md).
 - [Sync](sync.md), [auto-merge](sync-auto-merge.md), [pairing](sync-pairing.md), [device-to-device sync](p2p.md).
-- [Windows status](windows.md), [nightly builds](nightly.md).
+- [Windows status](windows.md), [nightly builds](nightly.md), [updates of installed apps](updates.md), [the Flatpak](flatpak.md).
 
 ## Apps and reference
 

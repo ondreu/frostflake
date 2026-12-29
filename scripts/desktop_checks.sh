@@ -14,7 +14,8 @@
 # --ci-part=build|window|rest1|rest2|rest3 (rest is all three rest parts in
 # sequence). Every stage still runs, exactly once; without --ci-part the whole
 # script runs in sequence (the local gate and the default invocation stay
-# unchanged).
+# unchanged). --ci-part=update is apart from them: it needs two AppImages, made
+# by scripts/update_test_builds.sh, in the folder PKM_UPDATE_BUILDS.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -183,6 +184,13 @@ devices() {
   devices_scripts "$desktop"
 }
 
+update() {
+  step "desktop update, one AppImage to the next"
+  [[ -f "${PKM_UPDATE_BUILDS:-}/Frostflake-902.AppImage" ]] || scripts/update_test_builds.sh "${PKM_UPDATE_BUILDS:?}" appimage
+  start_display
+  node scripts/desktop_update.mjs "$PKM_UPDATE_BUILDS" ${PKM_UPDATE_SHOTS:+"$PKM_UPDATE_SHOTS"}
+}
+
 case "$part" in
   all)    build; window "$@"; rest "$@" ;;
   build)  build ;;
@@ -192,6 +200,7 @@ case "$part" in
   rest2)  rest2 "$@" ;;
   rest3)  rest3 "$@" ;;
   devices) devices ;;
+  update) update ;;
   *) printf 'unknown --ci-part: %s\n' "$part" >&2; exit 2 ;;
 esac
 

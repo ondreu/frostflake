@@ -1,8 +1,7 @@
-import { useState } from "react";
-import { updateLook, type UpdateAnswer } from "./app-update.ts";
+import { useEffect, useState } from "react";
+import { CHANNELS, changeLines, looksItself, RELEASES, startText, startUpdate, troubleText, updateHost, updateText, type UpdateHost } from "./app-update.ts";
 import { t } from "./i18n";
-import { mayLeave } from "./open-files";
-import { Row, SetCard, useSettings } from "./settings";
+import { Choice, Row, SetCard, Toggle, useSettings } from "./settings";
 import { WelcomeScene, WelcomeSnow } from "./welcome-art";
 import mark from "../../../assets/brand/frostflake.svg?raw";
 
@@ -16,31 +15,46 @@ const issue = (title: string, body: string) =>
 const BUG = issue("Bug: ", "**What happened**\n\n\n**What I expected**\n\n\n**How to make it happen again**\n\n1. \n\n**Where** (web, Linux, Android)\n\n" + (VERSION ? `**Version** ${VERSION}\n` : ""));
 const FEATURE = issue("Idea: ", "**What I want to do**\n\n\n**What would help**\n\n");
 
-/** The web app fetches new versions by itself; here a person can ask for one and start it. */
-function Updates({ look }: { look: () => Promise<UpdateAnswer> }) {
-  const [state, setState] = useState<UpdateAnswer | "idle" | "looking">("idle");
-  const says = {
-    idle: t("settings.about.updateHint", "New versions come by themselves. You can also look for one now."),
-    looking: t("settings.about.updateLooking", "Looking for a new version…"),
-    current: t("settings.about.updateCurrent", "You have the newest version."),
-    new: t("settings.about.updateNew", "A new version is ready. Reload to start it."),
-    failed: t("settings.about.updateFailed", "Could not look for a new version. Check your connection and try again."),
-  }[state];
-  return <div aria-live="polite"><Row title={t("settings.about.updates", "Updates")} hint={says}>
-    {state === "new"
-      ? <button type="button" className="primary" onClick={() => void mayLeave().then((leave) => { if (leave) location.reload(); })}>{t("app.reload", "Reload")}</button>
-      : <button type="button" className="secondary" disabled={state === "looking"} onClick={() => {
-        setState("looking");
-        void look().then(setState, () => setState("failed"));
-      }}>{t("settings.about.updateCheck", "Check for updates")}</button>}
-  </Row></div>;
+/** The version this app has, how it gets the next one, and what is new. The same rows in every app; those it cannot offer are left out. */
+function Updates({ on }: { on: UpdateHost }) {
+  const [view, setView] = useState(on.view);
+  const [saving, setSaving] = useState(false);
+  const [waits, setWaits] = useState("");
+  useEffect(() => { setView(on.view()); return on.watch(() => setView(on.view())); }, [on]);
+  const { way, ready, phase } = view;
+  const itself = looksItself(way);
+  const start = () => {
+    setSaving(true);
+    setWaits("");
+    void startUpdate(on).catch(() => troubleText("failed")).then((reason) => { setSaving(false); setWaits(reason); });
+  };
+  const news = ready?.notes ? { title: t("update.changesNext", "What is new in version {version}", { version: ready.version }), lines: changeLines(ready.notes) }
+    : { title: t("update.changes", "What changed"), lines: changeLines(view.changes ?? "") };
+  const channel = t("update.channel", "Update channel"), automatic = t("update.automatic", "Automatic updates");
+  return <>
+    <div aria-live="polite"><Row title={t("settings.about.updates", "Updates")} hint={saving ? t("update.saving", "Saving everything…") : waits || updateText(view)}>
+      {!itself ? way !== "store" && way !== "own" && <a className="about-source-link" href={RELEASES} target="_blank" rel="noopener noreferrer">{t("update.releases", "Releases page")}</a>
+        : ready && phase === "idle" ? <button type="button" className="primary" disabled={saving} onClick={start}>{startText(way)}</button>
+          : <button type="button" className="secondary" disabled={phase !== "idle"} onClick={() => { setWaits(""); void on.look(); }}>{t("settings.about.updateCheck", "Check for updates")}</button>}
+    </Row></div>
+    {itself && on.choose && <Row title={automatic} hint={t("update.automaticHint", "Looks for a new version now and then, downloads it in the background and tells you.")}>
+      <Toggle label={automatic} on={view.automatic} onChange={(next) => void on.choose!({ automatic: next })} />
+    </Row>}
+    {itself && on.choose && <Row title={channel} hint={t("update.channelHint", "Nightly brings every change the next day. Beta and stable brings fewer, better tested versions.")}>
+      <Choice label={channel} value={view.channel} options={CHANNELS} onChange={(next) => void on.choose!({ channel: next })} />
+    </Row>}
+    <Row title={news.title} wide={news.lines.length > 0} hint={news.lines.length ? undefined : t("update.changesElsewhere", "The list of changes is on GitHub.")}>
+      {news.lines.length > 0 && <ul className="about-changes">{news.lines.map((line, i) => <li key={i}>{line}</li>)}</ul>}
+      <a className="about-source-link" href={`${REPOSITORY}/commits/main`} target="_blank" rel="noopener noreferrer">{t("update.changesAll", "All changes")}</a>
+    </Row>
+  </>;
 }
 
 /** Settings → About: who the app is, and the way to its source and its issues. */
 export function AboutPage() {
   const source = t("settings.about.source", "Source code"), bug = t("settings.about.bug", "Report a bug"), feature = t("settings.about.feature", "Suggest a feature");
   const { settings } = useSettings();
-  const look = updateLook();
+  const updates = updateHost();
   return <>
     <section className="about-hero" data-snow={settings.welcomeSnow} aria-label={t("app.name", "Frostflake")}>
       <WelcomeScene /><WelcomeSnow />
@@ -50,7 +64,7 @@ export function AboutPage() {
       <p className="about-motto">{t("app.motto", "Preserve your thoughts. Crystallize your knowledge.")}</p>
     </section>
     <SetCard>
-      {look && <Updates look={look} />}
+      {updates && <Updates on={updates} />}
       <Row title={source} hint={t("settings.about.sourceHint", "Everything Frostflake is made of, on GitHub.")}>
         <a className="about-source-link" href="https://github.com/ondreu/frostflake" target="_blank" rel="noopener noreferrer">{source}</a>
       </Row>

@@ -660,7 +660,7 @@ pub async fn server_setup(
     if server.is_empty() {
         return Err(failed("no_address", "Type the sync server address."));
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::busy::spawn_blocking(move || {
         let _busy = Busy::begin(&open, Way::Server)?;
         let files = open
             .sync_files
@@ -836,7 +836,7 @@ pub async fn run_blocking<T>(
 where
     T: Send + 'static,
 {
-    tauri::async_runtime::spawn_blocking(work)
+    crate::busy::spawn_blocking(work)
         .await
         .map_err(|error| worker_failed("sync_worker", &error))?
 }
@@ -909,7 +909,9 @@ pub async fn server_join(
 ) -> Result<(), CommandError> {
     let open = session.current()?;
     let name = checked_name(&name)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let going_on = crate::busy::begin_pairing();
+    crate::busy::spawn_blocking(move || {
+        let _going_on = going_on;
         let _busy = Busy::begin(&open, Way::Server)?;
         let files = refuse_setup(&open, Way::Server)?;
         let credentials = server_setup::join(&address, &code, &name)
@@ -1011,6 +1013,23 @@ pub fn server_pairing(session: tauri::State<'_, Session>) -> Option<MemberStatus
         .map(|host| host.status())
 }
 
+/// Whether a new device is being let in through the server.
+pub fn adding_to_server(session: &Session) -> bool {
+    session.get().is_some_and(|open| {
+        lock(&open.setup)
+            .server_pairing
+            .as_ref()
+            .is_some_and(|host| {
+                matches!(
+                    host.status(),
+                    MemberStatus::Waiting { .. }
+                        | MemberStatus::Approve { .. }
+                        | MemberStatus::Syncing { .. }
+                )
+            })
+    })
+}
+
 #[tauri::command]
 pub async fn server_pairing_answer(
     session: tauri::State<'_, Session>,
@@ -1032,7 +1051,7 @@ pub async fn server_pairing_cancel(session: tauri::State<'_, Session>) -> Result
     };
     let host = lock(&open.setup).server_pairing.take();
     if let Some(host) = host {
-        tauri::async_runtime::spawn_blocking(move || host.cancel())
+        crate::busy::spawn_blocking(move || host.cancel())
             .await
             .map_err(|error| worker_failed("server_cancel_pairing", &error))?;
     }
@@ -1595,7 +1614,7 @@ pub async fn mesh_create_group(
 ) -> Result<(), CommandError> {
     let open = session.current()?;
     let name = checked_name(&name)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::busy::spawn_blocking(move || {
         let _busy = Busy::begin(&open, Way::Mesh)?;
         let files = refuse_setup(&open, Way::Mesh)?;
         let mut setup = lock(&open.setup);
