@@ -11,6 +11,7 @@ import {
 } from "./canvas";
 import { errorMessage, type CanvasChange, type CanvasNewNode, type NoteHost, type Snapshot } from "./host";
 import { UndoStack } from "./history";
+import { savesOnLeave } from "./leave-safely";
 import { t } from "./i18n";
 import { writeProperty } from "./base-write";
 import { useSettings } from "./settings";
@@ -583,6 +584,15 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
   function pendingCardText(node: { id: string; text: string }) {
     return cardWrites.current.get(node.id)?.text ?? node.text;
   }
+  /** Every change waiting for a pause or for a key to be let go. */
+  const writeAll = useRef<() => Promise<void>>(async () => {});
+  writeAll.current = async () => {
+    saveNudge();
+    const written = await Promise.all([...cardWrites.current.keys()].map((id) => flushCard(id)));
+    await queue.current;
+    if (written.includes(false)) throw new Error("a card is not saved");
+  };
+  useEffect(() => savesOnLeave(() => writeAll.current()), []);
   // A canvas closed mid-edit still writes its cards' last words.
   useEffect(() => {
     mounted.current = true;
@@ -1349,13 +1359,16 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     event.preventDefault();
   };
   const onKeyUp = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!canWrite || !event.key.startsWith("Arrow") || !nudge.current) return;
+    if (event.key.startsWith("Arrow")) saveNudge();
+  };
+  function saveNudge() {
+    if (!canWrite || !nudge.current) return;
     const { dx, dy } = nudge.current;
     nudge.current = null;
     const ids = selection.nodes.filter((id) => saved.has(id));
     if (!ids.length || (dx === 0 && dy === 0)) return;
     save([{ op: "move", ids, dx, dy }], alongWith(ids).map((item) => item.id));
-  };
+  }
 
   /** The edges as they are drawn: one whose end is over a card is on that card already. */
   const shownEdges = edges.map((edge) => (rewire?.id === edge.id && rewire.target

@@ -12,6 +12,7 @@ import { SavePicture } from "./mermaid-save";
 import { MermaidPicture } from "./mermaid-picture";
 import { canMove, dropPart, dragsToConnect, setFields } from "./mermaid-place";
 import { FieldInput, word } from "./mermaid-fields";
+import { savesOnLeave } from "./leave-safely";
 
 // The diagram editor. The picture is the one the note shows. Everything in it
 // is a part with a small form; adding, connecting and picking also work on
@@ -101,6 +102,10 @@ export function MermaidBuilder({ api, onClose, leave, start }: {
     return work;
   }, []);
 
+  useEffect(() => savesOnLeave(async () => {
+    await queue.current;
+    if (latest.current.canWrite && !await flush()) throw new Error("the diagram is not saved");
+  }), [flush]);
   // The view can go away without its Close (another note opens): what is typed is saved, not dropped.
   useEffect(() => () => {
     clearTimeout(timer.current);

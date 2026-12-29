@@ -65,6 +65,7 @@ if [ "$BUILD" = 1 ]; then
   scripts/android_capture.sh
   scripts/android_open_intent.sh
   scripts/android_secret_store.sh
+  scripts/android_updates.sh
   (
     cd apps/desktop
     npx tauri android build --debug --target x86_64

@@ -1007,6 +1007,12 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   The system's locale is the default (`date-format.ts`). They change only what
   is shown, never a file name or a property.
 - **Objects** uses the whole page.
+- **About** also has the updates, the same in every app: the version that runs,
+  "Check for updates" with what came of it, the channel, the switch for
+  automatic updates and what changed. A package that does not update itself says
+  where its versions come from. When a version waits, one small notice says
+  "Update ready" with Restart (Install on Android) and Later; it also says why
+  when a restart did not happen (docs/updates.md).
 - **About**: logo, motto, source code, "Built with love in the EU",
   report a bug, suggest a feature. Links open in the system's browser.
 - **Search** above the pages finds a setting by its name or a related word,

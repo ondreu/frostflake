@@ -123,9 +123,9 @@ try {
         const registration = await navigator.serviceWorker.getRegistration();
         (registration.active ?? registration.installing)?.postMessage({ type: "FF_CHECK_UPDATE" });
       });
-      const reloadButton = page.getByRole("button", { name: "Reload", exact: true });
+      const reloadButton = page.getByRole("button", { name: "Restart", exact: true });
       await reloadButton.waitFor({ timeout: 20000 });
-      await page.getByText(/New version available/).waitFor();
+      await page.getByText(/Update ready/).waitFor();
       // No silent reload while a note is open.
       await new Promise((r) => setTimeout(r, 1000));
       assert.equal(await page.evaluate(() => window.__offlineProbe), 42, "the app reloaded itself while a note was open");
@@ -175,7 +175,7 @@ try {
       await page.waitForFunction(() => window.__offlineProbe === undefined && window.pkmSpike, null, { timeout: 20000 });
       assert.equal(await page.locator("[data-update-notice]").count(), 0);
       await release();
-      await page.getByText(/New version available/).waitFor({ timeout: 20000 });
+      await page.getByText(/Update ready/).waitFor({ timeout: 20000 });
       assert.equal(await page.evaluate(() => window.__offlineProbe), 43, "a second build in one session waits for the user");
       // Settings → About looks on request, says what it found, and starts the new build.
       await page.reload();
@@ -193,7 +193,7 @@ try {
       await writeFile(manifestPath, JSON.stringify({ ...manifest, version: `probe-${Date.now()}` }));
       await page.evaluate(() => { window.__offlineProbe = 44; });
       await look.click();
-      await updates.getByRole("button", { name: "Reload" }).click({ timeout: 20000 });
+      await updates.getByRole("button", { name: "Restart" }).click({ timeout: 20000 });
       await page.waitForFunction(() => window.__offlineProbe === undefined && window.pkmSpike, null, { timeout: 20000 });
       assert.deepEqual(page.errors, []);
       console.log(`web offline ${store}: offline reload + edit, update by itself and by notice, cache audit passed`);

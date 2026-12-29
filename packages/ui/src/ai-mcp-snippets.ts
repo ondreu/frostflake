@@ -9,13 +9,13 @@ const word = (text: string) => /^[\w@%+=:,./~-]+$/.test(text) ? text : `'${text.
 export type McpSetupOf = {
   folder: string;
   write: boolean;
-  /** The Frostflake app on this computer, which has the server inside. Without it the separate program pkm-mcp is named. */
+  /** The Frostflake app on this computer, which has the server inside. "flatpak" when only that can start it. Without it the separate program pkm-mcp is named. */
   app?: string | null;
 };
 
 /** The program and its arguments. pkm-mcp by itself needs a folder for the records behind Undo; the app has its own. */
 function start({ folder, write, app }: McpSetupOf) {
-  const args = [...app ? ["mcp"] : [], folder, ...write ? [] : ["--read-only"]];
+  const args = [...app === "flatpak" ? ["run", "cz.frostflake.desktop"] : [], ...app ? ["mcp"] : [], folder, ...write ? [] : ["--read-only"]];
   return { command: app || "pkm-mcp", args, env: write && !app ? { PKM_BATCH_STATE: "/path/to/private/folder" } : undefined };
 }
 

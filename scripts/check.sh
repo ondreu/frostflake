@@ -79,6 +79,8 @@ prep() {
   scripts/android_capture_test.sh
   scripts/android_kotlin_test.sh
   scripts/android_secret_store_test.sh
+  scripts/android_updates_test.sh
+  node --test scripts/tests/updates.test.mjs
   scripts/tests/run_heavy_floor.sh
   scripts/tests/run_heavy_placement.sh
 }

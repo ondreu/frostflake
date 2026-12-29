@@ -2,7 +2,9 @@ name: nightly
 
 # A nightly pre-release is replaced only when main has a green check.yml run
 # and its head differs from the commit the release tag points to. Builds only;
-# the full checks stay in check.yml.
+# the full checks stay in check.yml. Installed apps update themselves from the
+# `nightly` and the `stable` release (docs/updates.md); `stable` is made by hand
+# with the `channel` input and is replaced in the same way.
 on:
   schedule:
     - cron: '17 2 * * *'
@@ -12,10 +14,15 @@ on:
         description: Skip the green-main and changed-since-tag gates (test runs only)
         type: boolean
         default: false
-      release_tag:
-        description: Tag/release to replace (use nightly-test for a test run)
-        type: string
+      channel:
+        description: What installed apps follow these builds as
+        type: choice
+        options: [nightly, stable]
         default: nightly
+      release_tag:
+        description: Tag/release to replace; empty for the channel's own (use nightly-test for a test run)
+        type: string
+        default: ''
       draft:
         description: Publish the release as a draft (test runs only)
         type: boolean
@@ -25,7 +32,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: nightly-${{ inputs.release_tag || 'nightly' }}
+  group: nightly-${{ inputs.release_tag || inputs.channel || 'nightly' }}
   cancel-in-progress: false
 
 jobs:
@@ -40,13 +47,19 @@ jobs:
       draft: ${{ steps.gate.outputs.draft }}
       date: ${{ steps.gate.outputs.date }}
       reason: ${{ steps.gate.outputs.reason }}
+      channel: ${{ steps.gate.outputs.channel }}
+      last: ${{ steps.gate.outputs.last }}
+      name: ${{ steps.version.outputs.name }}
+      version: ${{ steps.version.outputs.version }}
+      config: ${{ steps.version.outputs.config }}
     steps:
       - name: Decide whether to build
         id: gate
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           FORCE: ${{ inputs.force }}
-          TAG: ${{ inputs.release_tag || 'nightly' }}
+          TAG: ${{ inputs.release_tag || inputs.channel || 'nightly' }}
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
           DRAFT: ${{ inputs.draft }}
         run: |
           set -euo pipefail
@@ -60,6 +73,7 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "short=$short" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           echo "draft=$DRAFT" >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
 
@@ -80,6 +94,7 @@ jobs:
               last=$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${last}" --jq '.object.sha')
             fi
             if [ "$last" != "$sha" ]; then changed=yes; fi
+            echo "last=$last" >> "$GITHUB_OUTPUT"
           else
             changed=yes
           fi
@@ -96,12 +111,41 @@ jobs:
           echo "should_build=$should" >> "$GITHUB_OUTPUT"
           echo "reason=$reason" >> "$GITHUB_OUTPUT"
           echo "Decision: $reason (green=$green, changed=$changed, sha=$short)"
+      # The version counts the commits, so it needs the whole history, without
+      # the files of every commit.
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.should_build == 'true'
+        with:
+          ref: ${{ steps.gate.outputs.sha }}
+          fetch-depth: 0
+          filter: tree:0
+      - name: Give the build its version
+        id: version
+        if: steps.gate.outputs.should_build == 'true'
+        env:
+          CHANNEL: ${{ steps.gate.outputs.channel }}
+          SHORT: ${{ steps.gate.outputs.short }}
+        run: |
+          set -euo pipefail
+          node scripts/build_version.mjs "$CHANNEL" > version.env
+          cat version.env
+          . <(grep '^FROSTFLAKE_VERSION=' version.env)
+          {
+            echo "version=$FROSTFLAKE_VERSION"
+            echo "config=$(sed -n 's/^FROSTFLAKE_CONFIG=//p' version.env)"
+            echo "name=frostflake-$CHANNEL-$SHORT"
+          } >> "$GITHUB_OUTPUT"
 
   linux:
     needs: decide
     if: needs.decide.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      FROSTFLAKE_VERSION: ${{ needs.decide.outputs.version }}
+      FROSTFLAKE_CHANNEL: ${{ needs.decide.outputs.channel }}
+      FROSTFLAKE_CONFIG: ${{ needs.decide.outputs.config }}
+      NAME: ${{ needs.decide.outputs.name }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -119,22 +163,24 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev xdg-utils file \
-            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav \
+            flatpak appstream appstream-compose desktop-file-utils
       - name: Build AppImage and deb
         working-directory: apps/desktop
         run: |
           npm ci --no-audit --no-fund
-          npx tauri build -b appimage -b deb --config '{"bundle":{"active":true,"targets":["appimage","deb"],"icon":["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.png","icons/icon.ico"],"linux":{"appimage":{"bundleMediaFramework":true}}}}'
+          npx tauri build -b appimage -b deb --config '{"bundle":{"active":true,"targets":["appimage","deb"],"icon":["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.png","icons/icon.ico"],"linux":{"appimage":{"bundleMediaFramework":true}}}}' --config "$FROSTFLAKE_CONFIG"
+      # Frostflake's own Flatpak, from the same program. Not for Flathub.
+      - name: Pack the Flatpak
+        run: packaging/flatpak/build.sh apps/desktop/src-tauri/target/release/pkm-desktop "$FROSTFLAKE_VERSION" "dist-nightly/${NAME}-x86_64.flatpak"
       - name: Stage Linux assets
-        env:
-          SHA: ${{ needs.decide.outputs.short }}
         run: |
           set -euo pipefail
           mkdir -p dist-nightly
           find apps/desktop/src-tauri/target/release/bundle -type f -name '*.AppImage' \
-            -exec cp {} "dist-nightly/frostflake-nightly-${SHA}-x86_64.AppImage" \;
+            -exec cp {} "dist-nightly/${NAME}-x86_64.AppImage" \;
           find apps/desktop/src-tauri/target/release/bundle -type f -name '*.deb' \
-            -exec cp {} "dist-nightly/frostflake-nightly-${SHA}-x86_64.deb" \;
+            -exec cp {} "dist-nightly/${NAME}-x86_64.deb" \;
           ls -l dist-nightly
       - uses: actions/upload-artifact@v4
         with:
@@ -147,6 +193,11 @@ jobs:
     if: needs.decide.outputs.should_build == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      FROSTFLAKE_VERSION: ${{ needs.decide.outputs.version }}
+      FROSTFLAKE_CHANNEL: ${{ needs.decide.outputs.channel }}
+      FROSTFLAKE_CONFIG: ${{ needs.decide.outputs.config }}
+      NAME: ${{ needs.decide.outputs.name }}
     defaults:
       run:
         shell: bash
@@ -168,15 +219,13 @@ jobs:
         working-directory: apps/desktop
         run: |
           npm ci --no-audit --no-fund
-          npx tauri build -b nsis --config '{"bundle":{"active":true,"targets":["nsis"]}}'
+          npx tauri build -b nsis --config '{"bundle":{"active":true,"targets":["nsis"]}}' --config "$FROSTFLAKE_CONFIG"
       - name: Stage Windows asset
-        env:
-          SHA: ${{ needs.decide.outputs.short }}
         run: |
           set -euo pipefail
           mkdir -p dist-nightly
           find apps/desktop/src-tauri/target/release/bundle/nsis -type f -name '*setup*.exe' \
-            -exec cp {} "dist-nightly/frostflake-nightly-${SHA}-x86_64-setup.exe" \;
+            -exec cp {} "dist-nightly/${NAME}-x86_64-setup.exe" \;
           ls -l dist-nightly
       - uses: actions/upload-artifact@v4
         with:
@@ -189,6 +238,11 @@ jobs:
     if: needs.decide.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      FROSTFLAKE_VERSION: ${{ needs.decide.outputs.version }}
+      FROSTFLAKE_CHANNEL: ${{ needs.decide.outputs.channel }}
+      FROSTFLAKE_CONFIG: ${{ needs.decide.outputs.config }}
+      NAME: ${{ needs.decide.outputs.name }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -228,6 +282,8 @@ jobs:
           scripts/android_capture.sh
           scripts/android_open_intent.sh
           scripts/android_secret_store.sh
+          # Never in a build for Google Play, which updates the app itself.
+          scripts/android_updates.sh
       # Gradle's dependencies come from Maven Central, which answered
       # "429 Too Many Requests" to two nightly runs on December 13. Keep them
       # between runs; the key follows the generated Gradle files.
@@ -258,8 +314,6 @@ jobs:
           chmod 600 apps/desktop/src-tauri/gen/android/keystore.properties
           bash scripts/android_nightly_sign.sh
       - name: Build and stage the signed aarch64 and x86_64 APKs
-        env:
-          SHA: ${{ needs.decide.outputs.short }}
         run: |
           set -euo pipefail
           outputs=apps/desktop/src-tauri/gen/android/app/build/outputs/apk
@@ -267,7 +321,7 @@ jobs:
           for target in aarch64 x86_64; do
             built=0
             for attempt in 1 2 3 4; do
-              if (cd apps/desktop && npx tauri android build --target "$target" --apk); then
+              if (cd apps/desktop && npx tauri android build --target "$target" --apk --config "$FROSTFLAKE_CONFIG"); then
                 built=1
                 break
               fi
@@ -296,7 +350,7 @@ jobs:
             esac
             echo "Verifying $target $apk"
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk"
-            cp "$apk" "dist-nightly/frostflake-nightly-${SHA}-${target}.apk"
+            cp "$apk" "dist-nightly/${NAME}-${target}.apk"
             rm -f "$apk"
           done
           ls -l dist-nightly
@@ -317,6 +371,11 @@ jobs:
     if: needs.decide.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      FROSTFLAKE_VERSION: ${{ needs.decide.outputs.version }}
+      FROSTFLAKE_CHANNEL: ${{ needs.decide.outputs.channel }}
+      FROSTFLAKE_CONFIG: ${{ needs.decide.outputs.config }}
+      NAME: ${{ needs.decide.outputs.name }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -334,12 +393,10 @@ jobs:
       - name: Build the static web app
         run: npm --prefix apps/web ci --no-audit --no-fund && npm --prefix apps/web run build
       - name: Stage the web zip
-        env:
-          SHA: ${{ needs.decide.outputs.short }}
         run: |
           set -euo pipefail
           mkdir -p dist-nightly
-          (cd apps/web/dist && zip -qr "$GITHUB_WORKSPACE/dist-nightly/frostflake-nightly-${SHA}-web.zip" .)
+          (cd apps/web/dist && zip -qr "$GITHUB_WORKSPACE/dist-nightly/${NAME}-web.zip" .)
           ls -l dist-nightly
       - uses: actions/upload-artifact@v4
         with:
@@ -355,41 +412,95 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v4
         with:
           path: nightly-assets
-      - name: Write release notes
+          merge-multiple: true
+      - name: Write what changed and the release notes
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ needs.decide.outputs.sha }}
           SHORT: ${{ needs.decide.outputs.short }}
           DATE: ${{ needs.decide.outputs.date }}
-          TAG: ${{ needs.decide.outputs.tag }}
+          LAST: ${{ needs.decide.outputs.last }}
+          VERSION: ${{ needs.decide.outputs.version }}
         run: |
+          set -euo pipefail
+          # The first line of each change since the release that is replaced.
+          subjects='.commit.message | split("\n")[0] | "- " + .'
+          { [ -n "$LAST" ] && gh api "repos/${GITHUB_REPOSITORY}/compare/${LAST}...${SHA}" --jq "[.commits[] | $subjects] | reverse | .[]" > changes.md 2>/dev/null; } || : > changes.md
+          [ -s changes.md ] || gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}" --jq "$subjects" > changes.md
           cat > notes.md <<EOF
-          Nightly build for \`${SHORT}\` (${SHA}), ${DATE}.
+          Version ${VERSION}, built from \`${SHORT}\` (${SHA}), ${DATE}.
 
-          This pre-release is replaced on each nightly run. The desktop and web
-          builds are unsigned; the Android APK is signed with a dedicated test
-          key, not a release key. These builds are not for real notes yet.
-          Asset names carry the seven-character commit.
+          This pre-release is replaced by each new one. The Android APK is
+          signed with a dedicated test key, and the Windows installer has no
+          publisher's certificate. These builds are not for real notes yet.
+          How each app gets its updates is in docs/updates.md.
+
+          What changed:
+
           EOF
-          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          cat changes.md >> notes.md
           cat notes.md
+      - name: Install the signing tool
+        run: npm --prefix apps/desktop ci --ignore-scripts --no-audit --no-fund
+      # The only step that sees the key. Without it, or without its public half
+      # in the apps, the builds are published and update nobody.
+      - name: Sign the packages that apps install by themselves
+        id: sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VERSION: ${{ needs.decide.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ] || [ -z "$(tr -d '[:space:]' < apps/desktop/src-tauri/updates.pub)" ]; then
+            echo "::warning::No signing key or no public key: this release updates no installed app (docs/updates.md)."
+            exit 0
+          fi
+          for file in nightly-assets/*.AppImage nightly-assets/*-setup.exe nightly-assets/*.apk; do
+            (cd apps/desktop && npx --no-install tauri signer sign --app-version "$VERSION" "$GITHUB_WORKSPACE/$file" >/dev/null)
+          done
+          echo "signed=yes" >> "$GITHUB_OUTPUT"
+      - name: Announce the version to installed apps
+        if: steps.sign.outputs.signed == 'yes'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.decide.outputs.tag }}
+          VERSION: ${{ needs.decide.outputs.version }}
+        run: |
+          set -euo pipefail
+          previous=()
+          if gh release download "$TAG" -p latest.json -O previous.json 2>/dev/null; then previous=(--previous previous.json); fi
+          node scripts/updates_manifest.mjs --assets nightly-assets --version "$VERSION" \
+            --url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}" \
+            --key apps/desktop/src-tauri/updates.pub --notes changes.md --out nightly-assets/latest.json "${previous[@]}"
+          rm nightly-assets/*.sig
       - name: Replace the ${{ needs.decide.outputs.tag }} release and tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # No checkout in this job: gh needs the repository named.
-          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.decide.outputs.tag }}
+          CHANNEL: ${{ needs.decide.outputs.channel }}
+          VERSION: ${{ needs.decide.outputs.version }}
           DRAFT: ${{ needs.decide.outputs.draft }}
           SHA: ${{ needs.decide.outputs.sha }}
           SHORT: ${{ needs.decide.outputs.short }}
           DATE: ${{ needs.decide.outputs.date }}
         run: |
           set -euo pipefail
+          title="Nightly ${VERSION}, ${SHORT} (${DATE})"
+          if [ "$CHANNEL" = stable ]; then title="Beta ${VERSION} (${DATE})"; fi
           gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
           gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" >/dev/null 2>&1 || true
           # The tag goes on the commit that was built, not on main's head now.
-          args=(--target "$SHA" --title "Nightly ${SHORT} (${DATE})" --notes-file notes.md --prerelease)
+          args=(--target "$SHA" --title "$title" --notes-file notes.md --prerelease)
           if [ "$DRAFT" = true ]; then args+=(--draft); fi
           mapfile -t assets < <(find nightly-assets -type f | sort)
           gh release create "$TAG" "${args[@]}" "${assets[@]}"

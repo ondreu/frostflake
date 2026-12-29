@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- For the project's own Flatpak (docs/flatpak.md). build.sh fills in the release. -->
+<component type="desktop-application">
+  <id>cz.frostflake.desktop</id>
+  <name>Frostflake</name>
+  <summary>Notes, tasks and tables in plain files</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+  <developer id="cz.frostflake">
+    <name>Frostflake</name>
+  </developer>
+  <description>
+    <p>
+      Notes, tasks, tables, drawings and a daily journal in one app. Your notes
+      are plain Markdown files in a folder of your own. There is no account and
+      no subscription.
+    </p>
+    <ul>
+      <li>Write on the finished page while the file stays readable Markdown</li>
+      <li>Keep notes in folders, or give them types and see them as a table, a board or a calendar</li>
+      <li>Work with spreadsheets, canvases, drawings and marked-up PDF files</li>
+      <li>Sync directly between your devices, encrypted from end to end</li>
+      <li>Get earlier versions and deleted notes back</li>
+    </ul>
+    <p>
+      This is alpha software. Keep a backup of any folder you open with it.
+    </p>
+  </description>
+  <launchable type="desktop-id">cz.frostflake.desktop.desktop</launchable>
+  <icon type="stock">cz.frostflake.desktop</icon>
+  <categories>
+    <category>Office</category>
+  </categories>
+  <branding>
+    <color type="primary" scheme_preference="light">#C9E6F0</color>
+    <color type="primary" scheme_preference="dark">#1F242C</color>
+  </branding>
+  <url type="homepage">https://github.com/ondreu/frostflake</url>
+  <url type="bugtracker">https://github.com/ondreu/frostflake/issues</url>
+  <url type="vcs-browser">https://github.com/ondreu/frostflake</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/ondreu/frostflake/main/docs/images/note.webp</image>
+      <caption>A trip with its properties, its tasks and the notes that link to it</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/ondreu/frostflake/main/docs/images/books.webp</image>
+      <caption>Notes of one type as a table</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/ondreu/frostflake/main/docs/images/hearth.webp</image>
+      <caption>The home page with the day's notes and tasks</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/ondreu/frostflake/main/docs/images/graph.webp</image>
+      <caption>How notes link to each other</caption>
+    </screenshot>
+  </screenshots>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">550</display_length>
+  </requires>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="@VERSION@" date="@DATE@" type="development" />
+  </releases>
+</component>
