@@ -769,7 +769,10 @@ fn plan_links(tree: &TreeMove<'_>, only: Option<(&str, &str)>) -> TreeLinks {
         .iter()
         .map(|(path, source, links)| (*path, *source, links.as_slice()))
         .collect();
-    result.plan = mapped_links(&borrowed, &extensions, &find, &after, moved, tree.added);
+    // Links may start to lead to a new file somebody makes. Those that start to
+    // lead to what an import adds by itself are named.
+    let wanted = if only.is_some() { tree.added } else { &[] };
+    result.plan = mapped_links(&borrowed, &extensions, &find, &after, moved, wanted);
 
     let mut push = |path: &str, start: usize, end: usize, removed: &str, inserted: String| {
         if removed != inserted {
