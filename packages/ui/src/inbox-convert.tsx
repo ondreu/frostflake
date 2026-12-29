@@ -20,7 +20,7 @@ import { TemplatePicker, useTemplates } from "./templates";
 import { withDrawingSaved } from "./drawing-model";
 import { shownName } from "./note-names.ts";
 import { usePaths } from "./use-paths.ts";
-import { foldersOfVault, NOTES, pathsOf } from "./vault-paths.ts";
+import { foldersOfVault, noteLink, NOTES, pathsOf } from "./vault-paths.ts";
 
 // The windows over the Inbox: make a note (or, in an object notebook, an
 // object) of a capture, and add one to a note. Loaded when first needed.
@@ -219,6 +219,7 @@ function PropertyField({ property: { key, kind, choices, stars, default: usual }
   used?: readonly string[];
 }) {
   const id = useId();
+  const picked = useRef("");
   const links = usePaths(host, kind === "link" ? { endings: [".md"], outside: "Templates", folder: target?.folder } : null, value.replace(/^\[\[|\]\]$/g, "")).paths ?? [];
   if (kind === "checkbox") return <div className="task-form-field"><span>{propertyLabel(key)}</span>
     <div className="inbox-toggle"><Toggle label={key} on={value === "true"} onChange={(on) => onChange(String(on))} /></div></div>;
@@ -226,7 +227,9 @@ function PropertyField({ property: { key, kind, choices, stars, default: usual }
     {choices?.length && kind === "text" ? <select value={value} disabled={busy} onChange={(event) => onChange(event.currentTarget.value)}>
       <option value="">{typeof usual === "string" && usual && !hasVariables(usual) ? t("inbox.usual", "{value} (usual)", { value: usual }) : t("inbox.empty", "Empty")}</option>{choices.map((choice) => <option key={choice}>{choice}</option>)}</select>
     : kind === "link" ? <><input list={id} disabled={busy} key={value === "" || document.activeElement?.id !== `${id}-link` ? value : "typing"} id={`${id}-link`} defaultValue={value.replace(/^\[\[|\]\]$/g, "")} placeholder={t("inbox.pickNote", "Pick a note")}
-      onChange={(event) => { const typed = event.currentTarget.value.trim(); onChange(!typed || typed.startsWith("[[") ? typed : wikilink(typed)); }} />
+      onChange={(event) => { const typed = event.currentTarget.value.trim(); picked.current = typed; onChange(!typed || typed.startsWith("[[") ? typed : wikilink(typed));
+        // One of the notes offered: written by its name, with the folder only when another has that name.
+        if (links.includes(`${typed}.md`)) void noteLink(host, `${typed}.md`).then((link) => { if (picked.current === typed) onChange(link); }); }} />
       <datalist id={id}>{links.map((path) => <option key={path} value={path.replace(/\.md$/i, "")} />)}</datalist></>
     : kind === "text" || kind === "list" ? <><input list={id} type="text" disabled={busy} value={value}
       placeholder={kind === "list" ? t("inbox.listHint", "One, two, three") : t("inbox.empty", "Empty")} onChange={(event) => onChange(event.currentTarget.value)} />

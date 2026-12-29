@@ -245,9 +245,11 @@ for its own notes until the person fixes one side.
 5. For a template definition the path is `<plural>/{{title}}.md`: `parse`
    derives the folder from the type's plural and the file name from the default
    `{{title}}` template. Both are rendered and made safe for every platform.
-   A collision is an error: `exists` for the same path,
-   `equivalent_exists` for a name that differs only by case or Unicode form,
-   `equivalent_folder_exists` for a folder.
+   A collision is an error: `exists` for the same path, `case_collision` for
+   a name in the same folder that differs only by case or Unicode form,
+   `equivalent_folder_exists` for a folder. The same name in another folder
+   is allowed (user, December 28, 2026): links by name that would now lead
+   to the new note get the folder of the note they led to, in the same batch.
 6. The note is created through `apply_batch` as a `create` item, so it gets
    the batch journal, idempotency, per-item audit, folder creation, and
    collision rules every other write uses. `Vault::create_object` is a
@@ -337,7 +339,7 @@ The codes are stable for MCP, desktop, and web:
 | `invalid_template` | the rendered frontmatter is not YAML, or a variable is unknown |
 | `invalid_title` | the title has no character a file name can use |
 | `unsafe_path` | the folder or name would leave the vault or hide the note |
-| `exists` / `equivalent_exists` | the note path is taken |
+| `exists` / `case_collision` | the note path is taken in this folder |
 | `equivalent_folder_exists` | a folder differs only by case or Unicode form |
 | `property_kind_conflict` | another type declares the property with another kind (kinds are vault-wide) |
 | `type_in_use` | another type links to the type being removed |

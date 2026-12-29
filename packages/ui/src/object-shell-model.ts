@@ -302,7 +302,7 @@ export function operationProblem(error: unknown, t: Translate = plain): string {
   if (code === "invalid_receipt") return t("objects.opUndoGone", "This change can no longer be undone here. Nothing was changed.");
   if (code === "property_kind_mismatch") return t("objects.opKind", "A value does not fit the property it would move to. Nothing was changed.");
   if (code === "duplicate_destination_property") return t("objects.opDuplicate", "Two properties would go to the same place. Choose one of them. Nothing was changed.");
-  if (code === "exists" || code === "case_collision") return t("objects.opExists", "This name is already taken in this folder. Nothing was changed.");
+  if (code === "exists" || code === "case_collision") return t("objects.opExists", "This name is already taken. Nothing was changed.");
   if (code === "read_only") return t("objects.readOnly", "This vault is open read-only.");
   if (code === "property_exists" || code === "duplicate_property") return t("objects.opPropertyExists", "This type already has that property. Nothing was changed.");
   if (code === "property_kind_conflict") return t("objects.opKindConflict", "Another type has a property of this name and another kind. Choose another name. Nothing was changed.");

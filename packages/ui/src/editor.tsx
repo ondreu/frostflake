@@ -366,6 +366,14 @@ function LineWidthControl() {
     <span className="option-state" aria-hidden="true">{lineMode === "full" ? t("common.on", "On") : t("common.off", "Off")}</span></button>;
 }
 
+/** Runs when what it stands in is taken off the page: a phone that goes back to its lists takes the note away without a blur. */
+function OnGone({ run }: { run: () => void }) {
+  const last = useRef(run);
+  last.current = run;
+  useEffect(() => () => last.current(), []);
+  return null;
+}
+
 export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault, initialSettings, externalVault,
   sidebar, panels, attention, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onCaptures, onTasksWidget, onFileDrop, syncChanges }: EditorProps) {
   useAiVault(vaultKey ?? vaultLocation, nativeDesktop ? vaultLocation : null, host.mcpProgram, host);
@@ -2589,6 +2597,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <section className={view === "preview" && isSheet(note.path) ? "sheet-page" : undefined} onBlur={(event) => {
           if (titledRef.current === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename(note.path);
         }}>
+          <OnGone run={() => { if (titledRef.current === note.path) commitTitleRename(note.path); }} />
           {!mobile && <div className="note-toolbar" ref={setToolbarTarget} />}
           <div ref={setMediaTarget} />
           {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} fileName={ownFileName && !isTemplate} source={note.source} tagsSlot={richPage ? setTagsTarget : undefined}

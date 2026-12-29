@@ -262,7 +262,7 @@ event itself (the canvas, tasks).
 - **@ menu** (user request, December 10). `@` or `[[` opens link suggestions and
   inserts a wikilink: first "New object…" (also `@+`), then today's daily note,
   a date picker (that day's daily note) and existing notes matching the typed
-  text (shared search). "New object…" asks for the type and the name, creates an object of a chosen type (the core's
+  text (shared search). "New object…" asks for the type, takes the typed words or "Untitled <type>" as the name, creates an object of a chosen type (the core's
   `create_object`) and inserts its link. A daily or object note that does not
   exist yet is created through the core first; the link is inserted as one
   patch.
@@ -862,9 +862,26 @@ In an object notebook (user, December 22):
   Each window says in plain words how many objects change and names them, asks
   about every value that differs, and has one Undo. Open notes follow objects
   that move.
-- **A template** has one title, which says "The name of the new <type> goes
-  here"; the template's own name is in the chip above it ("Book template ·
+- **A template** has one title, the chip *Title*; the template's own name is in the chip above it ("Book template ·
   Novel"). The text keeps `{{title}}`; only its look changes.
+- **Variables** (user, December 28, 2026) are chips with a plain name in
+  `--color-variable`, a colour nothing else uses; `{{…}}` is seen only in
+  Source. They come from *Insert a variable* above a template, from the slash
+  menu, and from *Variable* in the name of a new object and in a property's
+  default. Every entry shows what it gives now. A click on a chip changes how
+  it is written, or removes it.
+- **A new object is made at once** (user, December 28, 2026): it opens as
+  "Untitled recipe", then "Untitled recipe 2", with the title chosen. The
+  file follows the title once the note is left; a type that names its files
+  `{{date}} {{title}}` keeps the day in front.
+- **Same names** (user, December 28, 2026): allowed in different folders. A
+  link holds the name alone, and the folder only when the name is shared. The
+  text never shows the folder; the @ menu, quick open, search and link pickers
+  then say type and folder ("Person · People"). In one folder the name is
+  refused with a sentence.
+- **Converting a capture** picks the type and fills in only what the text
+  says, by rules in English and Czech (`inbox-recognise.ts`); what is not said
+  stays empty. The first line stays in the text when the name leaves words out.
 - **New** scrolls when types are many; **New type** stays in view at its end.
 
 The core design — where definitions live, the schema, creation, base

@@ -189,6 +189,8 @@ rest3() {
   node scripts/web_canvas_conflict_probe.mjs --browser chromium "$@"
   node scripts/web_inbox_look_probe.mjs
   node scripts/web_inbox_suggest_probe.mjs
+  # Objects made at once, template variables as chips, same names, captures read.
+  node scripts/web_instant_objects_probe.mjs
   # A capture is a file named by its time, and people see its title.
   node scripts/web_capture_names_probe.mjs
   # The Inbox, tasks and daily notes by the vault's own rules.

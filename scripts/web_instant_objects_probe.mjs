@@ -58,7 +58,7 @@ async function walk(browser, server, { name: label, phone = false, ...device }) 
   const header = (path) => page.locator(`.note-header[data-path="${path}"]`).waitFor({ state: "attached" });
   const nav = page.getByRole("navigation", { name: "Objects" });
   const make = async (type) => {
-    if (phone) { await openScreen(page, "Objects"); await (await openCreate(page)).locator(`[data-new-entry="${type}"]`).first().click(); return; }
+    if (phone) { await openScreen(page, "Objects"); await (await openCreate(page)).getByRole("menuitem", { name: new RegExp(`^${type}\\b`) }).first().click(); return; }
     await page.locator(".new-object-row .new-obj").first().click();
     await page.locator(`.new-object-menu [data-new-entry="${type}"]`).first().click();
   };
@@ -66,10 +66,10 @@ async function walk(browser, server, { name: label, phone = false, ...device }) 
     if (phone) await openScreen(page, "Objects");
     await page.evaluate((at) => window.pkmSpike.open ? window.pkmSpike.open(at) : null, path);
     if (!(await page.locator(`.note-header[data-path="${path}"]`).count())) {
-      if (phone) await page.locator("nav.phone-dock").getByRole("button", { name: "Search" }).click(); else await page.keyboard.press("ControlOrMeta+k");
-      const field = page.getByRole("combobox").last();
+      if (phone) await page.locator(".phone-shell").getByRole("button", { name: /^(?:Search|Find|Quick open)/ }).first().click(); else await page.keyboard.press("ControlOrMeta+k");
+      const field = phone ? page.locator(".phone-find-field input") : page.getByRole("combobox").last();
       await field.fill(path.slice(path.lastIndexOf("/") + 1, -3));
-      await page.locator(`[role=option][title="${path}"]`).first().click();
+      await page.locator(`:is([role=option], .mobile-search-hit)[title="${phone ? path.replace(/\.md$/, "") : path}"], .mobile-search-hit[title="${path}"]`).first().click();
     }
     await header(path);
   };
@@ -182,13 +182,12 @@ async function walk(browser, server, { name: label, phone = false, ...device }) 
     await page.keyboard.press("Escape");
     assert.doesNotMatch(await ui(".preview"), /(?:People|Projects)\//, `${label}: nor in the new link`);
     await shot("links-by-name");
-    if (!phone) {
-      await page.keyboard.press("ControlOrMeta+k");
-      await page.getByRole("combobox").last().fill("Vega");
-      await page.locator("[role=option]").getByText("Person · People").waitFor();
-      await shot("quick-open");
-      await page.keyboard.press("Escape");
-    }
+    if (phone) { await openScreen(page, "Objects"); await page.locator(".phone-shell").getByRole("button", { name: "Search", exact: true }).first().click(); } else await page.keyboard.press("ControlOrMeta+k");
+    await (phone ? page.locator(".phone-find-field input") : page.getByRole("combobox").last()).fill("Vega");
+    await page.locator(":is([role=option], .mobile-search-hit)").getByText("Person · People").waitFor();
+    await page.locator(":is([role=option], .mobile-search-hit)").getByText("Project · Projects").waitFor();
+    await shot("quick-open");
+    if (!phone) await page.keyboard.press("Escape");
 
     // 5. The Inbox reads a capture, and says nothing it does not know.
     const convert = async (title) => {

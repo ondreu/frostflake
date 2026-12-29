@@ -264,7 +264,7 @@ async function walk(browser, view) {
     assert.equal(await page.locator(".note-header h1").count(), 0, `${label}: a template has one title`);
     const blank = page.locator(".var-in-text");
     await blank.first().waitFor();
-    assert.equal(await blank.first().evaluate((node) => getComputedStyle(node, "::before").content), '"The name of the new book goes here"');
+    assert.equal(await blank.first().evaluate((node) => getComputedStyle(node, "::before").content), '"Title"');
     assert.match(await text("Templates/Novel.md"), /\n# \{\{title\}\}\n/, `${label}: only the look of the title changed`);
     await shot("template");
     await overview("Book");

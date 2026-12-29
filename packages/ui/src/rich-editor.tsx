@@ -1508,7 +1508,8 @@ class NoteController {
       const { state, view } = this.editor;
       view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(at))));
     }
-    this.insertFormatted(`![[${path.replace(/\.md$/i, "")}]]`, true);
+    if (!/\.md$/i.test(path)) { this.insertFormatted(`![[${path}]]`, true); return; }
+    void linkTargetOf(this.env.host, path).then((target) => this.insertFormatted(`![[${target}]]`, true));
   }
 
   private drop(view: EditorView, event: DragEvent): boolean {
@@ -6254,7 +6255,7 @@ export default function RichEditor(props: PreviewProps) {
       unitKind: entry.unit.kind, entryKind: entry.kind, info, callout: nodeKind === "callout",
       hasUp: index > controller.bodyStart(), hasDown: index + 1 < controller.entries.length,
       marked: pm?.type.name === "textUnit" && isMarked(pm),
-      linkTarget: heading ? `${noteTitle(note.path)}#${heading}` : null,
+      linkTarget: heading || null,
       task: nodeKind === "task", canBeTask: !!store && !entry.unit.vaultTask && !!entry.unit.task && !host.cardOnly,
     };
     let current: string | undefined;
@@ -6356,8 +6357,8 @@ export default function RichEditor(props: PreviewProps) {
     clearMarks: (unit) => controller.clearBlockMarks(unit),
     makeTask: (unit) => controller.makeTask(unit),
     addLine: (unit) => controller.addEmptyLine(unit),
-    copyLink: (target) => {
-      void navigator.clipboard?.writeText(`[[${target}]]`)
+    copyLink: (heading) => {
+      void linkTargetOf(host, note.path).then((target) => navigator.clipboard.writeText(`[[${target}#${heading}]]`))
         .then(() => onStatus(t("block.linkCopied", "Link copied.")), () => onStatus(t("block.linkNotCopied", "The link could not be copied.")));
     },
     height: (unit, info, height) => {

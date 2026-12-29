@@ -11,9 +11,8 @@ const noteOf = (plan: ReturnType<typeof copy.planNewFolder>): string =>
   "note" in plan ? plan.note : assert.fail(JSON.stringify(plan));
 
 test("R11 finding 1: a new folder's placeholder note avoids a same-named note anywhere in the vault", () => {
-  // The core refuses a second note with the same name anywhere in the vault,
-  // so a folder created next to an existing `New note.md` must plan a
-  // different placeholder title instead of reusing "New note".
+  // Two placeholders of one name would be allowed in different folders, but
+  // nobody could tell them apart, so the second one is numbered.
   const plan = copy.planNewFolder("", "Class B", ["New note.md", "Class A/New note.md"]);
   assert.equal(noteOf(plan), "Class B/New note 2.md");
   assert.equal(copy.placeholderTitle(noteOf(plan)), "New note 2");

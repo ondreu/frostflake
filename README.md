@@ -53,7 +53,8 @@ audio and PDFs appear in the note. Other files get links. On a phone,
 - **Links.** Backlinks, a graph, and similar notes found for you.
 - **Objects.** Types with their own properties and template, shown as a table,
   list, cards, board, gallery, calendar or timeline. Many ready-made ones are
-  added in one click. A note can have a cover and a picture.
+  added in one click. A new object opens at once, and a template can fill in the
+  date, the title and more by itself. A note can have a cover and a picture.
 - **Tasks.** Write them in any note, with dates, priorities and repeats, and see
   them all as a list, a board or a matrix.
 - **Daily notes and Inbox.** A page for every day, and one place for quick
