@@ -456,8 +456,8 @@ export type RulePreview = { count: number; finished: number; undated: number; pa
 /** One capture of the Inbox listing, as `listInbox` returns it. */
 export type InboxEntry = { path: string; source: string; created: string; preview: string; /** Its `title` property, else its file name. */ title?: string };
 
-/** Edits a move of a note needs in the notes that link to it. */
-export type LinkEdits = { edits: { path: string; start_byte: number; end_byte: number; inserted: string }[] };
+/** Edits a move of a note needs in the notes that link to it, and the links that cannot follow (`path` is empty where this app may not look). */
+export type LinkEdits = { edits: { path: string; start_byte: number; end_byte: number; inserted: string }[]; problems?: { path: string }[] };
 
 /** The captures grouped by source, newest first, as `listInbox` returns them. */
 export type InboxGroup = { source: string; notes: InboxEntry[] };

@@ -822,11 +822,16 @@ function propertyMismatches(notes: { path: string; source: string }[], core: Cor
 }
 
 /** One sentence a person can act on: which file is in the way. */
-const nameTaken = (path: string) => failed("exists", `“${path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "")}” is already in this folder. Use another name or another folder.`);
+const nameTaken = (path: string) => failed("exists", `“${fileLabel(path)}” is already in this folder. Use another name or another folder.`);
 
 /** The caret of a new object in bytes; the dates written since are before it. */
 const cursorByte = (plan: PlannedObject, source: string): number | undefined =>
   plan.cursor_from_end == null ? undefined : new TextEncoder().encode(source).length - plan.cursor_from_end;
+
+const fileLabel = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+
+/** The name a link gives a file, whatever its case and Unicode form. */
+const linkName = (path: string) => fileLabel(sameNameKey(path));
 
 /** A path key that treats case and Unicode form as one name, as case-insensitive disks do. */
 function sameNameKey(path: string): string {
@@ -866,7 +871,7 @@ function stripDefinitionBlock(source: string): string {
  * Writes the type's base when it is missing. A base that differs is the
  * user's file: reported as base_modified, never overwritten.
  */
-async function writeBase(store: NoteStore, core: Core, path: string, source: string): Promise<ObjectBase> {
+async function writeBase(store: NoteStore, core: Core, path: string, source: string, keepLinks: (path: string) => Promise<void>): Promise<ObjectBase> {
   const bytes = new TextEncoder().encode(source);
   const current = await store.readBytes(path);
   if (current !== null) {
@@ -874,6 +879,7 @@ async function writeBase(store: NoteStore, core: Core, path: string, source: str
     return same ? { status: "unchanged", path } : { status: "base_modified", path };
   }
   try {
+    await keepLinks(path);
     await store.writeIf(path, bytes, null);
   } catch (error) {
     return { status: "failed", path, message: describe(error) };
@@ -1075,7 +1081,7 @@ export function browserHost(
   const vaultForMove = async () => {
     const notes: { path: string; source: string; revision: string }[] = [];
     const files: string[] = [];
-    const canvases: { path: string; source: string }[] = [];
+    const canvases: { path: string; source: string; revision: string }[] = [];
     const allPaths: string[] = [];
     const visible = (await store.list()).filter((path) => !path.split("/").some((part) => part.startsWith(".")));
     const texts = visible.filter((path) => /\.md$/i.test(path));
@@ -1101,7 +1107,7 @@ export function browserHost(
         try {
           const stored = await store.read(path);
           const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.bytes);
-          canvases.push({ path, source });
+          canvases.push({ path, source, revision: stored.revision });
         } catch {
           // Gone or not UTF-8 since listed: it has no file cards to report.
         }
@@ -1112,33 +1118,55 @@ export function browserHost(
     return { notes, files, canvases, allPaths };
   };
   /**
-   * Before a note is made at `path`: links by name that would then lead to it
-   * get the folder of the note they lead to now. Written first, so whatever
-   * stops this in between, no link has changed where it leads. Most notes have
-   * a name of their own, and then nothing is read.
+   * The planned edits of one file, if the text they were planned in has the
+   * expected link at each of these places; null otherwise.
+   */
+  const linkPatches = (source: string, edits: { start_byte: number; end_byte: number; removed: string; inserted: string }[]) => {
+    const bytes = notebookEncoder.encode(source);
+    return edits.every((edit) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(edit.start_byte, edit.end_byte)) === edit.removed)
+      ? edits.map((edit) => ({ startByte: edit.start_byte, endByte: edit.end_byte, replacement: edit.inserted })) : null;
+  };
+  /**
+   * Before a file of any kind is made at `path`: links by name that would then
+   * lead to it get the folder of the file they lead to now. Written first, so
+   * whatever stops this in between, no link has changed where it leads. Most
+   * files have a name of their own, and then nothing is read.
    */
   const keepLinks = async (path: string) => {
-    const name = (of: string) => of.slice(of.lastIndexOf("/") + 1).toLowerCase().replace(/\.md$/, "");
-    if (!(await store.list()).some((other) => other !== path && !hidden(other) && name(other) === name(path))) return;
-    const { notes, files } = await vaultForMove();
-    const plan = core.planMoveLinks(notes.map(({ path: at, source }) => ({ path: at, source })), files, "", path);
+    const name = linkName(path);
+    if (hidden(path) || !(await store.list()).some((other) => other !== path && !hidden(other) && linkName(other) === name)) return;
+    const { notes, canvases, allPaths } = await vaultForMove();
+    const pair = ({ path: at, source }: { path: string; source: string }) => ({ path: at, source });
+    const plan = core.planMoveLinks(notes.map(pair), allPaths.filter((at) => !/\.(md|canvas)$/i.test(at)), "", path, canvases.map(pair));
+    const said = fileLabel(path);
     if (plan.problems.length > 0) {
-      throw failed("link_problems", `The note was not made: a link in ${plan.problems[0].path} could not keep the note it leads to.`);
+      throw failed("link_problems", `“${said}” was not made: a link in ${plan.problems[0].path} could not keep the file it leads to.`);
     }
+    const texts = new Map([...notes, ...canvases].map((text) => [text.path, text]));
     for (const at of new Set(plan.edits.map((edit) => edit.path))) {
-      const result = await store.edit({
-        path: at, expectedRevision: notes.find((note) => note.path === at)!.revision,
-        patches: plan.edits.filter((edit) => edit.path === at)
-          .map((edit) => ({ startByte: edit.start_byte, endByte: edit.end_byte, replacement: edit.inserted })),
-      });
-      if (!result.ok) throw failed("link_update_failed", `The note was not made: the links in ${at} could not be written (${result.error}).`);
+      const { source, revision } = texts.get(at)!;
+      const patches = linkPatches(source, plan.edits.filter((edit) => edit.path === at));
+      const result = patches && await store.edit({ path: at, expectedRevision: revision, patches });
+      if (!result?.ok) throw failed("link_update_failed", `“${said}” was not made: the links in ${at} could not be written (${result?.error ?? "conflict"}).`);
     }
   };
-  /** Refuses a name the folder already has, in any spelling. */
-  const refuseTaken = async (path: string) => {
+  /**
+   * Refuses a name the folder already has, in any case or Unicode form, and a
+   * folder that is there in another one, as the vault on a disk does. `moved`
+   * is the file that leaves its own name for this one.
+   */
+  const refuseTaken = async (path: string, moved?: string) => {
+    const paths = await store.list();
     const wanted = sameNameKey(path);
-    const clash = (await store.list()).find((other) => sameNameKey(other) === wanted);
+    const clash = paths.find((other) => other !== moved && sameNameKey(other) === wanted);
     if (clash !== undefined) throw nameTaken(clash);
+    for (let end = path.indexOf("/"); end >= 0; end = path.indexOf("/", end + 1)) {
+      const folder = path.slice(0, end + 1);
+      const key = sameNameKey(folder);
+      const other = paths.map((at) => at.split("/").slice(0, folder.split("/").length - 1).join("/") + "/")
+        .find((at) => at !== folder && sameNameKey(at) === key);
+      if (other !== undefined) throw failed("equivalent_folder_exists", `The folder “${other.slice(0, -1)}” is already here, written differently. Use that one.`);
+    }
   };
   /** Reads a trash sidecar's text (hidden paths read through the store). */
   const trashMetaFor = async (trashPath: string): Promise<TrashMeta | null> => {
@@ -1440,6 +1468,7 @@ export function browserHost(
       if (!/\.md$/i.test(path) && folders.planFolder && folders.moveFolder) {
         // The answer is a text; a picture is refused before anything moves, not after.
         await store.read(path);
+        await refuseTaken(newPath, path);
         const plan = await folders.planFolder({ kind: "move", path, new_path: newPath });
         const [{ revision: current }] = plan.entries;
         if (current !== revision) throw { kind: "conflict", current_revision: current };
@@ -1457,7 +1486,7 @@ export function browserHost(
       if (!notes.some((note) => note.path === path) && files.includes(path)) {
         const current = await store.read(path);
         if (current.revision !== revision) throw { kind: "conflict", current_revision: current.revision };
-        if ((await store.readBytes(newPath)) !== null) throw nameTaken(newPath);
+        await refuseTaken(newPath, path);
         await store.renameIf(path, newPath, revision);
         sessions.moved(path, newPath);
         onWrite();
@@ -1466,6 +1495,7 @@ export function browserHost(
       }
       const moved = notes.find((note) => note.path === path);
       if (!moved) throw failed("not_found", `The note could not be moved: ${path} is not in this vault.`);
+      if (newPath !== path) await refuseTaken(newPath, path);
       let plan;
       try {
         plan = core.planMoveLinks(notes.map(({ path: p, source }) => ({ path: p, source })), files, path, newPath);
@@ -1501,6 +1531,12 @@ export function browserHost(
         }
         if (current !== expected) throw { kind: "conflict", current_revision: current };
       }
+      const updates = [...new Set(plan.edits.map((edit) => edit.path))].map((at) => {
+        const text = notes.find((note) => note.path === (at === newPath ? path : at))!;
+        const patches = linkPatches(text.source, plan.edits.filter((edit) => edit.path === at));
+        if (!patches) throw failed("move_failed", `The note could not be moved: the links in ${at} are not where they were planned.`);
+        return { path: at, expectedRevision: text.revision, patches };
+      });
       try {
         await store.renameIf(path, newPath, revision);
         sessions.moved(path, newPath);
@@ -1510,16 +1546,10 @@ export function browserHost(
       // The rename is done; apply each note's edits atomically. A note
       // changed in between surfaces as a typed conflict naming it — the
       // move itself is not undone, exactly like the desktop move.
-      const byPath = new Map<string, { startByte: number; endByte: number; replacement: string }[]>();
-      for (const edit of plan.edits) {
-        const list = byPath.get(edit.path) ?? [];
-        list.push({ startByte: edit.start_byte, endByte: edit.end_byte, replacement: edit.inserted });
-        byPath.set(edit.path, list);
-      }
-      for (const [at, patches] of byPath) {
-        const result = await store.edit({ path: at, expectedRevision: planned.get(at === newPath ? path : at) ?? "", patches });
+      for (const update of updates) {
+        const result = await store.edit(update);
         if (!result.ok) {
-          throw afterMove(failed("link_update_failed", `The note was moved to ${newPath}, but the links in ${at} could not be updated (${result.error}). Fix them by hand.`), newPath);
+          throw afterMove(failed("link_update_failed", `The note was moved to ${newPath}, but the links in ${update.path} could not be updated (${result.error}). Fix them by hand.`), newPath);
         }
       }
       // The pin entry, when the moved note was pinned: revision-checked
@@ -2382,6 +2412,7 @@ export function browserHost(
       } catch (error) {
         throw shape(error);
       }
+      await refuseTaken(plan.path);
       await keepLinks(plan.path);
       try {
         // The store's create: the file must not exist, as the sync import writes.
@@ -2621,6 +2652,7 @@ export function browserHost(
       const bytes = new TextEncoder().encode(text);
       const existing = await store.readBytes(kind.template);
       if (existing === null) {
+        await keepLinks(kind.template);
         await store.writeIf(kind.template, bytes, null).catch(() => undefined);
       } else {
         receipt.template = "kept";
@@ -2629,7 +2661,7 @@ export function browserHost(
       // writeBase takes the base *text*; pre-encoding it would store the
       // comma-joined byte values as the file's contents.
       const baseText = await core.plannedBase(coreType(kind));
-      const base = await writeBase(store, core, kind.base, baseText as any);
+      const base = await writeBase(store, core, kind.base, baseText as any, keepLinks);
       if (base.status === "base_modified") receipt.warnings.push(`the base ${kind.base} was edited by hand, so it was left as it is`);
       else if (base.status === "failed") receipt.warnings.push(`the base could not be written: ${base.message ?? "unknown error"}`);
       onWrite();
@@ -2705,7 +2737,7 @@ export function browserHost(
         const planned = await core.replannedBase(new TextDecoder().decode(currentBase), coreType(beforeKind), coreType(plannedKind));
         if (planned !== null) await store.put(next.base, new TextEncoder().encode(planned));
       } else {
-        await writeBase(store, core, next.base, await core.plannedBase(coreType(plannedKind)) as any);
+        await writeBase(store, core, next.base, await core.plannedBase(coreType(plannedKind)) as any, keepLinks);
       }
       onWrite();
       return receipt;
@@ -2760,6 +2792,7 @@ export function browserHost(
           const target = `${folder}/${path.slice(slash + 1)}`;
           try {
             const snapshot = await store.read(path);
+            await refuseTaken(target, path);
             await store.renameIf(path, target, snapshot.revision);
           } catch (error) {
             skipped.push(`${path}: not moved (${describe(error)})`);
@@ -2769,6 +2802,7 @@ export function browserHost(
       const synced = await core.syncTemplate(file.source, before as any, { ...next, view: (before as any).view });
       if (next.template !== before.template) {
         if ((await store.readBytes(next.template)) === null) {
+          await keepLinks(next.template);
           await store.writeIf(next.template, new TextEncoder().encode(synced), null).catch(() => undefined);
         }
       } else {
@@ -2793,13 +2827,14 @@ export function browserHost(
         if (currentBase.includes(needle)) {
           const patched = currentBase.replace(needle, `type == "${to}"`);
           if (basePath !== before.base) {
+            await keepLinks(basePath);
             await store.writeIf(basePath, new TextEncoder().encode(patched), null).catch(() => undefined);
           } else {
             await store.put(before.base, new TextEncoder().encode(patched));
           }
         }
       } else {
-        await writeBase(store, core, basePath, await core.plannedBase(coreType(next)) as any);
+        await writeBase(store, core, basePath, await core.plannedBase(coreType(next)) as any, keepLinks);
       }
       onWrite();
       return {
@@ -3014,6 +3049,7 @@ export function browserHost(
       if ((await store.list()).some((stored) => sameNameKey(stored) === sameNameKey(path))) {
         throw failed("exists", "A template with this name exists.");
       }
+      await keepLinks(path);
       await store.writeIf(path, notebookEncoder.encode(made.source), null);
       onWrite();
       return path;
@@ -3025,7 +3061,7 @@ export function browserHost(
         throw failed("unknown_type", `This vault has no object type called ${typeName}.`);
       }
       const planned = await core.plannedBase(coreType(type));
-      const base = await writeBase(store, core, type.base, planned as any);
+      const base = await writeBase(store, core, type.base, planned as any, keepLinks);
       onWrite();
       return base;
     },
@@ -3067,7 +3103,7 @@ export function browserHost(
       } catch (error) {
         throw failed("storage_failed", `The browser could not save the object. ${describe(error)}`);
       }
-      const base = await writeBase(store, core, plan.base.path, plan.base.source);
+      const base = await writeBase(store, core, plan.base.path, plan.base.source, keepLinks);
       onWrite();
       return { path: plan.path, revision: core.revision(bytes), base, cursor_byte: cursorByte(plan, made) };
     },
@@ -3309,11 +3345,13 @@ export function browserHost(
           lastError = error;
           continue;
         }
+        await keepLinks(plan.path);
         try {
           if (objects && explicitFolder === "Attachments") {
             if (!store.withFolders) throw failed("object_unavailable", "This store cannot create a journaled File object.");
             const [wrapper, undated] = await core.notebook<[string, string]>({ op: "wrapper", path: plan.path });
             const text = await sessions.fill(undated);
+            await keepLinks(wrapper);
             await store.withFolders(async (session) => {
               const files = await session.inventory();
               if (files.some(({ path }) => [plan.path, wrapper].some((target) => sameNameKey(target) === sameNameKey(path)))) {
@@ -3414,6 +3452,17 @@ export function browserHost(
       const plan = await core.planFolderImport(taken, files.map(([path]) => path));
       const skipped = [...plan.skipped];
       const copied: string[] = [];
+      // Looked at once: a folder may have thousands of files.
+      const names = new Set(taken.filter((path) => !hidden(path)).map(linkName));
+      /** Whether no link changes where it leads when `target` is made. */
+      const placed = async (target: string) => {
+        const name = linkName(target);
+        if (names.has(name)) {
+          try { await keepLinks(target); } catch { return false; }
+        }
+        names.add(name);
+        return true;
+      };
       let next = 0;
       for (const [source, bytes] of files) {
         const skippedEntry = skipped.find(([path]) => path === source);
@@ -3428,6 +3477,10 @@ export function browserHost(
           skipped.push([source, "too_large"]);
           continue;
         }
+        if (!await placed(target)) {
+          skipped.push([source, "link_problems"]);
+          continue;
+        }
         try {
           await store.writeIf(target, bytes, null);
         } catch {
@@ -3440,6 +3493,7 @@ export function browserHost(
             .map((path) => path.slice(face.length));
           const retry = `${face}${uniqueImportName(target.slice(face.length), nowTaken)}`;
           try {
+            await keepLinks(retry);
             await store.writeIf(retry, bytes, null);
             copied.push(retry);
           } catch {
@@ -3495,7 +3549,7 @@ export function browserHost(
           throw failed("invalid_base", (error as { message?: string }).message ?? describe(error));
         }
       }
-      const outcome = await writeBase(store, core, path, text);
+      const outcome = await writeBase(store, core, path, text, keepLinks);
       if (outcome.status === "failed") {
         throw failed("storage_failed", outcome.message ?? "The browser could not save the base file.");
       }

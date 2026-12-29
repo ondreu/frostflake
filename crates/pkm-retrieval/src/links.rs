@@ -6,13 +6,23 @@ use std::hash::{BuildHasher, RandomState};
 
 use crate::metadata::{self, Link};
 
-/// Lowercased file name without `.md`.
+/// A path or name without its case and Unicode form, as disks compare them:
+/// an accent of its own and one that is part of its letter are the same.
+fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        text.to_ascii_lowercase()
+    } else {
+        pkm_core::paths::path_key(text)
+    }
+}
+
+/// The folded file name without `.md`.
 pub(crate) fn stem(path: &str) -> String {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let lower = name.to_lowercase();
-    lower
-        .strip_suffix(".md")
-        .map_or(lower.clone(), str::to_owned)
+    let mut name = fold(path.rsplit('/').next().unwrap_or(path));
+    if name.ends_with(".md") {
+        name.truncate(name.len() - 3);
+    }
+    name
 }
 
 pub fn folder(path: &str) -> &str {
@@ -49,7 +59,7 @@ pub fn join(base: &str, target: &str) -> Option<String> {
 pub struct LinkResolver {
     paths: Vec<String>,
     hasher: RandomState,
-    /// The last path with this one's lowercase form.
+    /// The last path with this one's folded form.
     by_path: HashMap<u64, u32>,
     /// Where the paths with a file name begin and end in `named`.
     by_stem: HashMap<u64, (u32, u32)>,
@@ -81,9 +91,9 @@ impl LinkResolver {
         let mut by_path: HashMap<u64, u32> = HashMap::with_capacity(paths.len());
         let mut hashed: Vec<(u64, u32)> = Vec::with_capacity(paths.len());
         for (at, path) in paths.iter().enumerate() {
-            let lower = path.to_lowercase();
+            let lower = fold(path);
             if let Some(before) = by_path.insert(hasher.hash_one(&lower), at as u32)
-                && paths[before as usize].to_lowercase() != lower
+                && fold(&paths[before as usize]) != lower
             {
                 return None;
             }
@@ -190,14 +200,9 @@ impl LinkResolver {
         // `photo.png` is that very file before it is the note `photo.png.md`
         // (a File object is named after its attachment).
         if link.target.contains('.') {
-            let name = link.target.to_lowercase();
+            let name = fold(&link.target);
             let exact = pick(&|candidate: &str| {
-                candidate
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(candidate)
-                    .to_lowercase()
-                    == name
+                fold(candidate.rsplit('/').next().unwrap_or(candidate)) == name
             });
             if exact.is_some() {
                 return exact;
@@ -206,14 +211,14 @@ impl LinkResolver {
         pick(&|_| true)
     }
 
-    /// The file at a path: as written before one that differs in case.
+    /// The file at a path: as written before one that differs in case or form.
     fn at(&self, path: &str) -> Option<u32> {
-        let lower = path.to_lowercase();
+        let lower = fold(path);
         let last = self
             .by_path
             .get(&self.hasher.hash_one(&lower))
             .copied()
-            .filter(|&at| self.path(at).to_lowercase() == lower)?;
+            .filter(|&at| fold(self.path(at)) == lower)?;
         if self.path(last) == path {
             return Some(last);
         }
@@ -230,14 +235,14 @@ impl LinkResolver {
         if let Some(path) = self.at(target) {
             return Some(path);
         }
-        let lower = target.to_lowercase();
+        let lower = fold(target);
         // A path that ends in the target has its file name, and the notes of
         // one name are already in the order wanted.
         let suffix = format!("/{lower}");
         self.of_stem(&stem(&lower))
             .iter()
             .copied()
-            .find(|&candidate| self.path(candidate).to_lowercase().ends_with(&suffix))
+            .find(|&candidate| fold(self.path(candidate)).ends_with(&suffix))
     }
 }
 

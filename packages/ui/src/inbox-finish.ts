@@ -11,8 +11,8 @@ import { appendText } from "./object-shell-model.ts";
 import { restorePatch } from "./text-patch.ts";
 
 export type Undo = () => Promise<void>;
-/** Something made of a capture: where it is, and how to take it back. A `note` made of it is what links to the capture mean from then on. */
-export type Made = { path: string; undo: Undo; note?: boolean };
+/** Something made of a capture: where it is, and how to take it back. A `note` made of it is what links to the capture mean from then on; it is at `revision`. `back` is where a file from the Trash is again after its Undo. */
+export type Made = { path: string; undo: Undo; note?: boolean; revision?: string; back?: string };
 
 const failed = (code: string, message: string) => ({ kind: "failed", code, message });
 
@@ -47,11 +47,14 @@ async function exactly(host: NoteHost, path: string, earlier: string): Promise<v
 
 type Edits = Map<string, { startByte: number; endByte: number; replacement: string }[]>;
 
-/** The edits that lead the links to `from` to `to`, by the note they are in; not those in the two themselves. */
+/** The edits that lead the links to `from` to `to`, by the file they are in; not those in the two themselves. */
 async function planLinks(host: NoteHost, from: string, to: string): Promise<Edits> {
   const edits: Edits = new Map();
-  for (const { path, start_byte, end_byte, inserted } of (await host.planLinks?.(from, to))?.edits ?? []) {
-    if (!/\.md$/i.test(path) || path === from || path === to) continue;
+  const plan = await host.planLinks?.(from, to);
+  const problem = plan?.problems?.find(({ path }) => path !== from && path !== to);
+  if (problem) throw failed("link_problems", `A link in ${problem.path || "a note"} could not follow. Change that link first.`);
+  for (const { path, start_byte, end_byte, inserted } of plan?.edits ?? []) {
+    if (path === from || path === to) continue;
     edits.set(path, [...edits.get(path) ?? [], { startByte: start_byte, endByte: end_byte, replacement: inserted }]);
   }
   return edits;
@@ -86,27 +89,28 @@ async function move(host: NoteHost, note: Snapshot, target: string, folder: stri
   } };
 }
 
+type Written = { before: Snapshot; after: Snapshot };
+
 /**
- * Leads the links to `from` to the note at `to` that was made of it. The way
- * back is planned while that note is still there, and taken once it is gone.
+ * Leads the links to `from` to the note at `to`; both are there. A file still
+ * as an earlier turn (`own`) left it gets back the bytes it had before.
  */
-async function relink(host: NoteHost, from: string, to: string): Promise<() => Promise<Undo>> {
-  const written: { before: Snapshot; after: Snapshot }[] = [];
-  for (const [path, patches] of await planLinks(host, from, to)) {
-    const before = await host.readNote(path);
-    written.push({ before, after: await host.editNote({ path, revision: before.revision, patches }) });
-  }
-  return async () => {
-    const back = await planLinks(host, to, from);
-    const now = await Promise.all([...back.keys()].map((path) => host.readNote(path)));
-    return async () => {
-      for (const { path, revision } of now) {
-        const own = written.find(({ after }) => after.path === path && after.revision === revision);
-        if (own) await exactly(host, path, own.before.source);
-        else await host.editNote({ path, revision, patches: back.get(path)! });
+async function relink(host: NoteHost, from: string, to: string, own: readonly Written[] = []): Promise<Written[]> {
+  const written: Written[] = [];
+  // Twice more at most: somebody may write in one of the files meanwhile.
+  for (let turn = 0; ; turn += 1) {
+    try {
+      for (const [path, patches] of await planLinks(host, from, to)) {
+        const before = await host.readNote(path);
+        const mine = own.find(({ after }) => after.path === path && after.revision === before.revision);
+        if (mine) await exactly(host, path, mine.before.source);
+        else written.push({ before, after: await host.editNote({ path, revision: before.revision, patches }) });
       }
-    };
-  };
+      return written;
+    } catch (error) {
+      if (turn === 2 || (error as { kind?: string } | null)?.kind !== "conflict") throw error;
+    }
+  }
 }
 
 /** `folder/Name.md`, or `folder/Name 2.md` when that is taken. */
@@ -132,11 +136,13 @@ export async function finishCapture(host: NoteHost, path: string, done: InboxDon
     if (done.to === "trash") {
       if (!host.deleteNote || !host.restoreFromTrash) throw failed("no_trash", "This app cannot move notes to the Trash.");
       const { trashPath } = await host.deleteNote({ path, expectedRevision: written.revision });
-      return { path, undo: async () => {
+      const gone: Made = { path, undo: async () => {
         if (!trashPath) throw failed("not_found", "The capture is no longer in the Trash.");
         const back = await host.restoreFromTrash!(trashPath);
         await restore(host, { ...written, path: back.path }, before.source);
+        gone.back = back.path;
       } };
+      return gone;
     }
     const folder = done.to === "folder" ? done.folder ?? "" : null;
     const named = hasCaptureName(path);
@@ -169,35 +175,50 @@ export async function convertCapture(host: NoteHost, path: string, seen: string,
   const read = await host.readNote(path);
   if (read.source !== seen) throw failed("capture_changed", "This capture was changed in the meantime. Close this window and open it again.");
   const made = await make();
-  let relinked: (() => Promise<Undo>) | undefined;
+  let relinked: Written[] = [];
   let gone: Made;
   try {
     if (made.note) relinked = await relink(host, path, made.path);
     gone = await finishCapture(host, path, { to: "trash" }, read);
   } catch (error) {
-    await relinked?.().then((back) => back()).catch(() => undefined);
+    if (made.note) await relink(host, made.path, path, relinked).catch(() => undefined);
     await made.undo().catch(() => undefined);
     throw error;
   }
-  // First what was made: when somebody changed it since, nothing is taken back.
   return { path: made.path, undo: async () => {
-    const back = await relinked?.();
-    await made.undo();
+    if (!made.note) {
+      // First what was made: when somebody changed it since, nothing is taken back.
+      await made.undo();
+      await gone.undo();
+      return;
+    }
+    // The same is asked first here. The note goes last: until every link leads
+    // back to the capture, it is there, so none is left leading to the Trash.
+    const { revision } = await host.readNote(made.path);
+    if (made.revision && revision !== made.revision) throw { kind: "conflict", current_revision: revision };
+    await planLinks(host, made.path, path);
     await gone.undo();
-    await back?.();
+    await relink(host, made.path, gone.back ?? path, relinked);
+    await made.undo();
   } };
+}
+
+const flat = (text: string) => text.replace(/^#+\s*/, "").split(/\s+/).filter(Boolean).join(" ");
+
+/** The capture's lines from the first to the last with words, and whether the first is its title. */
+function captureLines(source: string, title: string): { lines: string[]; titled: boolean } {
+  const lines = captureBody(source).split(/\r\n|\n/);
+  while (lines.length && !lines[0].trim()) lines.shift();
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  return { lines, titled: lines.length > 0 && flat(lines[0]) === flat(title) };
 }
 
 /** The capture's text without a first line that only repeats its title. */
 export function captureRest(source: string, title: string): string {
-  const lines = captureBody(source).split(/\r\n|\n/);
-  const first = lines.findIndex((line) => line.trim());
-  if (first < 0) return "";
-  const same = lines[first].replace(/^#+\s*/, "").split(/\s+/).filter(Boolean).join(" ") === title.split(/\s+/).filter(Boolean).join(" ");
-  const rest = lines.slice(same ? first + 1 : first);
-  while (rest.length && !rest[0].trim()) rest.shift();
-  while (rest.length && !rest[rest.length - 1].trim()) rest.pop();
-  return rest.join("\n");
+  const { lines, titled } = captureLines(source, title);
+  if (titled) lines.shift();
+  while (lines.length && !lines[0].trim()) lines.shift();
+  return lines.join("\n");
 }
 
 /**
@@ -206,11 +227,11 @@ export function captureRest(source: string, title: string): string {
  * unsaid stays in the text.
  */
 export function captureText(source: string, title: string, chosen: string): string {
-  const flat = (text: string) => text.replace(/^#+\s*/, "").split(/\s+/).filter(Boolean).join(" ");
   const rest = captureRest(source, title);
   if (flat(chosen) === flat(title) || !flat(title)) return rest;
-  // A long first line gives a title that is only its start.
-  if (flat(rest).startsWith(flat(title).replace(/(?:…|\.\.\.)$/, "").trimEnd())) return rest;
+  // A long first line gives a title that is only its start: the text says it already.
+  const { titled } = captureLines(source, title);
+  if (!titled && flat(rest).startsWith(flat(title).replace(/(?:…|\.\.\.)$/, "").trimEnd())) return rest;
   return rest ? `${title}\n\n${rest}` : title;
 }
 
@@ -292,7 +313,7 @@ export async function fillNote(host: NoteHost, path: string, { body, set, tags }
     await removed(host, path, revision)().catch(() => undefined);
     throw error;
   }
-  return { path, undo: removed(host, path, note.revision), note: true };
+  return { path, undo: removed(host, path, note.revision), note: true, revision: note.revision };
 }
 
 /** Adds the text of a capture (its whole `source`) at the end of a note; an object notebook puts it under the day. */

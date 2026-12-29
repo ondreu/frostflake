@@ -97,7 +97,10 @@ const TABLES_BROTLI_CAP = 325_000;
 // and keep their note when another gets its name, in the shared link code.
 // Measured at 1,614,961 raw / 426,080 Brotli bytes in CI; the rest is the
 // spread of about 3,500 seen above.
-const TASKS_BROTLI_CAP = 430_000;
+// Raised from 430,000 on December 29, 2026: a link in a property is written as
+// its YAML value is quoted and read again, and names compare in any Unicode
+// form. Measured in a session container: 431,110 Brotli bytes, plus that spread.
+const TASKS_BROTLI_CAP = 435_000;
 // The workflows module is lazily loaded like Mermaid (fetched only when a
 // Bases view, daily note, object type, tag tree, graph, conflict, or table
 // recalculation is used). Measured after the split from pkm_web

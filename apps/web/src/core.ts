@@ -272,7 +272,7 @@ export type Core = {
    * notes before the move) and `files` (its sheets, canvases, and bases).
    * Throws `{message}`.
    */
-  planMoveLinks(notes: { path: string; source: string }[], files: string[], from: string, to: string): LinkPlan;
+  planMoveLinks(notes: { path: string; source: string }[], files: string[], from: string, to: string, canvases?: { path: string; source: string }[]): LinkPlan;
   /** `from` is a folder, or a file that is no note; canvases bring the cards that show what moves. */
   planFolderLinks(notes: { path: string; source: string }[], paths: string[], from: string, to: string, canvases?: { path: string; source: string }[]): LinkPlan;
   validFolderPath(path: string): boolean;
@@ -1148,8 +1148,8 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
       if (status !== 0) throw { message: "The link could not be followed." };
       return output as LinkTarget | null;
     },
-    planMoveLinks(notes, files, from, to) {
-      const request = new TextEncoder().encode(JSON.stringify({ notes, files, from, to }));
+    planMoveLinks(notes, files, from, to, canvases = []) {
+      const request = new TextEncoder().encode(JSON.stringify({ notes, files, canvases, from, to }));
       const status = withInputs([request], ([ptr, len]) => wasm.pkm_plan_move_links(ptr, len));
       const output = JSON.parse(new TextDecoder().decode(result()));
       if (status !== 0) throw { message: "The move links could not be planned." };

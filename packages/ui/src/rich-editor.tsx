@@ -23,6 +23,7 @@ import { PropertiesCard, PropertiesFold, conflictLines } from "./properties";
 import { NoteTagRow } from "./note-tag-row";
 import { tagProperty } from "./note-tags.ts";
 import { createDrawing, drawingNameFor } from "./drawing-model";
+import { saving } from "./note-saves";
 import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForOpen, isMarkerOnlyLostText, nextDraftStamp, putCloseDraft, readCloseDraft, unansweredDraftKey } from "./draft-store";
 import { footnoteReads, hasFootnoteText, jumpToFootnote, nextFootnote, planFootnote } from "./footnotes";
 import { dateLink, displayMarkers, findUnit, footnoteDefinitions, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
@@ -3155,7 +3156,7 @@ class NoteController {
       return this.save(options).finally(() => this.settleTasks());
     });
     this.waiting = run;
-    return run;
+    return this.base ? saving(this.base.path, run) : run;
   }
 
   /** Saves this long after the first change not saved yet: going on typing does not put it off, so the text gets to the other devices as it is written. */

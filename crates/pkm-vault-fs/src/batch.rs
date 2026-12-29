@@ -2,7 +2,7 @@
 #![allow(clippy::result_large_err)]
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::OsStr,
     fs::{self, File},
     io::{self, Read, Write},
@@ -679,6 +679,19 @@ fn alone_rule(items: &[BatchItem]) -> bool {
 }
 
 impl BatchItem {
+    pub(crate) fn link_problems(&self, problems: Vec<crate::LinkProblem>) -> BatchOutcome {
+        let mut outcome = self.rejected("link_problems", None, None);
+        if let BatchOutcome::Rejected { link_problems, .. } = &mut outcome {
+            *link_problems = problems;
+        }
+        outcome
+    }
+
+    /// A note changed while its links were planned.
+    pub(crate) fn stale(&self, actual: &str) -> BatchOutcome {
+        self.rejected("conflict", Some(actual.to_owned()), None)
+    }
+
     /// The path a successful item leaves its result at.
     fn written_path(&self) -> &str {
         match &self.operation {
@@ -861,12 +874,11 @@ impl Vault {
                     None => self.read_note(path),
                 }
             };
-            let exists = |path: &str| planned.borrow().contains_key(path);
             let before = read(Path::new(&item.path)).ok();
             let prepared = if alone_rule(&request.items) {
                 Err(item.rejected("move_not_alone", None, None))
             } else {
-                self.prepare_with(item, &read, &exists)
+                self.prepare_with(item, &read, &planned.borrow())
             };
             let outcome = match prepared {
                 Ok(Prepared::Move(planned)) => PreviewOutcome::WouldApply {
@@ -1500,7 +1512,7 @@ impl Vault {
                         let relinked = match &prepared {
                             Prepared::Create(_, _, updates) => self.apply_create_links(
                                 updates,
-                                (&request.batch_id, &item.item_id),
+                                Some((&request.batch_id, &item.item_id)),
                                 reason,
                             ),
                             _ => Ok(()),
@@ -1647,16 +1659,16 @@ impl Vault {
     }
 
     pub(crate) fn prepare(&self, item: &BatchItem) -> Result<Prepared, BatchOutcome> {
-        self.prepare_with(item, &|path: &Path| self.read_note(path), &|_| false)
+        self.prepare_with(item, &|path: &Path| self.read_note(path), &HashMap::new())
     }
 
     /// Validates and plans one item. `read` returns the note an item sees,
-    /// and `planned_exists` reports notes created earlier in a previewed batch.
+    /// and `planned` holds the texts written earlier in a previewed batch.
     fn prepare_with(
         &self,
         item: &BatchItem,
         read: &dyn Fn(&Path) -> Result<Note, VaultError>,
-        planned_exists: &dyn Fn(&str) -> bool,
+        planned: &HashMap<String, Note>,
     ) -> Result<Prepared, BatchOutcome> {
         // A tag rename reads every note this client may read; its path is
         // empty.
@@ -1785,13 +1797,13 @@ impl Vault {
                 source,
                 create_folders,
             } => {
-                if planned_exists(&item.path)
+                if planned.contains_key(&item.path)
                     || self.is_taken(path).map_err(|error| item.failure(error))?
                 {
                     let visible = self.access.can_read(&item.path).then(|| item.path.clone());
                     return Err(item.rejected("exists", None, visible));
                 }
-                let updates = self.plan_create_links(item, read)?;
+                let updates = self.plan_create_links(item, planned)?;
                 return Ok(Prepared::Create(
                     Note::from_source(source.clone()),
                     *create_folders,

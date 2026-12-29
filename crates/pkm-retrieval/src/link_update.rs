@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::links::{LinkResolver, folder, join};
 use crate::metadata::{self, Link, LinkKind};
+use crate::property_links::{Properties, property_links};
 
 /// The kinds of file a move may move, by extension: notes, sheets,
 /// canvases, bases, and plain Excalidraw drawings. Links to each are kept
@@ -39,7 +40,9 @@ pub struct LinkProblem {
     pub end_byte: usize,
     /// `would_resolve_elsewhere`: a link or canvas file card that resolved
     /// nowhere would start resolving to the moved file; `unrepresentable`:
-    /// no target text found; `outside_write_scope`: the note or canvas
+    /// no target text found, or a property that would not stay what it is but
+    /// for the link; `unreadable_properties`: the properties holding the link
+    /// are no YAML, so nothing is written in them; `outside_write_scope`: the note or canvas
     /// holding the link may not be changed by this client. The path is
     /// empty when the client may not read it.
     pub reason: String,
@@ -288,24 +291,35 @@ fn plan_link_updates_with_links_borrowed(
             path.to_owned()
         }
     };
-    let added: &[&str] = if from.is_empty() { &[to] } else { &[] };
-    let mut plan = plan_mapped_links_with(notes, files, moved, added, true);
+    let mut plan = plan_mapped_links(notes, files, moved, &[]);
     // A link to a note that did not exist yet leads to the one that now has
-    // its name, whether that note is made or renamed: nothing changes hands.
+    // its name: nothing changes hands.
     plan.problems
         .retain(|problem| problem.reason != "would_resolve_elsewhere");
     plan
 }
 
-/// Plans the edits that keep every link leading to the note it leads to now
-/// when a new file is made at `to`: a bare name that would lead to the new
-/// note gets the folder of the old one.
+/// Plans the edits that keep every link leading to the file it leads to now
+/// when a new file of any kind is made at `to`: a bare name that would lead
+/// to the new one gets the folder of the old one. `files` are the paths of all
+/// files that are neither a note nor a canvas.
 pub fn plan_new_file_links(
-    notes: &[(&str, &str, &[Link])],
+    notes: &[(&str, &str)],
+    canvases: &[(&str, &str)],
     files: &[String],
     to: &str,
 ) -> LinkPlan {
-    plan_link_updates_with_links_borrowed(notes, files, "", to)
+    plan_links(
+        &TreeMove {
+            notes,
+            canvases,
+            files,
+            added: &[to.to_owned()],
+            moved: &str::to_owned,
+        },
+        Some(("", to)),
+    )
+    .plan
 }
 
 /// Whether a new file at `to` may change where a link leads: only then are
@@ -317,72 +331,41 @@ pub fn has_namesake<'a>(paths: impl IntoIterator<Item = &'a str>, to: &str) -> b
         .any(|path| path != to && crate::links::stem(path) == wanted)
 }
 
-/// The links in the values of a note's frontmatter (`author: "[[Ada]]"`).
-fn frontmatter_links(source: &str) -> Vec<Link> {
-    let Some(block) = metadata::frontmatter(source) else {
-        return Vec::new();
-    };
-    let mut links = raw_wikilinks(&source[block.start_byte..block.end_byte], block.start_byte);
-    for link in &mut links {
-        if link.target.contains("''") && in_single_quotes(source, link.start_byte) {
-            link.target = link.target.replace("''", "'");
-        }
-    }
+/// Every link of a note once: those of its properties, then those of its
+/// text. All plans start from this.
+fn note_links(source: &str, text: &[Link]) -> Vec<Link> {
+    let mut links = property_links(source);
+    let end = pkm_syntax::front::block(source).map_or(0, |block| block.body.end);
+    links.extend(text.iter().filter(|link| link.start_byte >= end).cloned());
     links
 }
 
-/// Whether the YAML value around `at` is written in single quotes.
-fn in_single_quotes(source: &str, at: usize) -> bool {
-    let line = &source[source[..at].rfind('\n').map_or(0, |end| end + 1)..at];
-    let mut open = false;
-    let mut before = ' ';
-    for character in line.chars() {
-        // An apostrophe within a plain word opens nothing.
-        if character == '\'' && (open || before.is_whitespace() || "[,{".contains(before)) {
-            open = !open;
-        }
-        before = character;
-    }
-    open
-}
-
+/// `notes` with the links of their text.
 fn plan_mapped_links(
     notes: &[(&str, &str, &[Link])],
     files: &[String],
     moved: impl Fn(&str) -> String,
+    added: &[String],
 ) -> LinkPlan {
-    plan_mapped_links_with(notes, files, moved, &[], false)
+    let links: Vec<Vec<Link>> = notes
+        .iter()
+        .map(|(_, source, links)| note_links(source, links))
+        .collect();
+    let notes: Vec<(&str, &str, &[Link])> = notes
+        .iter()
+        .zip(&links)
+        .map(|((path, source, _), links)| (*path, *source, links.as_slice()))
+        .collect();
+    plan_given_links(&notes, files, moved, added)
 }
 
-fn plan_mapped_links_with(
+/// The same for exactly the links given.
+fn plan_given_links(
     notes: &[(&str, &str, &[Link])],
     files: &[String],
     moved: impl Fn(&str) -> String,
-    added: &[&str],
-    properties: bool,
+    added: &[String],
 ) -> LinkPlan {
-    // Properties lead to notes as the text does, so they follow them too; the
-    // bulk planner has its own, which also joins and renames them.
-    let with_properties: Vec<(&str, &str, std::borrow::Cow<'_, [Link]>)> = notes
-        .iter()
-        .map(|&(path, source, links)| {
-            let mut all = if properties {
-                frontmatter_links(source)
-            } else {
-                Vec::new()
-            };
-            if all.is_empty() {
-                return (path, source, std::borrow::Cow::Borrowed(links));
-            }
-            all.extend_from_slice(links);
-            (path, source, std::borrow::Cow::Owned(all))
-        })
-        .collect();
-    let notes: Vec<(&str, &str, &[Link])> = with_properties
-        .iter()
-        .map(|(path, source, links)| (*path, *source, links.as_ref()))
-        .collect();
-    let notes = notes.as_slice();
     let paths = || {
         notes
             .iter()
@@ -394,7 +377,7 @@ fn plan_mapped_links_with(
     let after = LinkResolver::new(
         paths()
             .map(&moved)
-            .chain(added.iter().map(|path| (*path).to_owned()))
+            .chain(added.iter().cloned())
             .collect::<std::collections::BTreeSet<_>>(),
     );
     mapped_links(
@@ -403,88 +386,145 @@ fn plan_mapped_links_with(
         &|path, link| before.resolve(path, link),
         &after,
         &moved,
+        added,
     )
 }
 
+/// Everything that changes where links lead goes through here. A link that led
+/// nowhere may lead to a file that is `added`.
 fn mapped_links(
     notes: &[(&str, &str, &[Link])],
     extensions: &[&str],
     before: &dyn Fn(&str, &Link) -> Option<String>,
     after: &LinkResolver,
     moved: &dyn Fn(&str) -> String,
+    added: &[String],
 ) -> LinkPlan {
     let mut plan = LinkPlan::default();
     for &(path, source, links) in notes {
         let new_path = moved(path);
+        let block = pkm_syntax::front::block(source);
+        // What is written in the properties, and the names that means.
+        let mut named: Vec<(LinkEdit, String)> = Vec::new();
         for link in links {
             let old_target = before(path, link);
             let expected = old_target.as_deref().map(moved);
             let actual = after.resolve(&new_path, link);
-            if actual == expected {
+            if actual == expected
+                || expected.is_none() && actual.as_ref().is_some_and(|to| added.contains(to))
+            {
                 continue;
             }
+            let problem = |reason: &str| LinkProblem {
+                path: new_path.clone(),
+                start_byte: link.start_byte,
+                end_byte: link.end_byte,
+                reason: reason.to_owned(),
+            };
+            let span = target_span(source, link);
+            let mut properties = None;
+            if let Some(block) = block
+                .as_ref()
+                .filter(|block| block.body.contains(&link.start_byte))
+            {
+                let Some(found) = Properties::around(source, block, link.start_byte) else {
+                    plan.problems.push(problem("unreadable_properties"));
+                    continue;
+                };
+                // A comment or a key holds no link.
+                if span.is_some_and(|(start, end, _)| found.holds(&(start..end)) == Some(false)) {
+                    continue;
+                }
+                properties = Some(found);
+            }
             let Some(expected) = expected else {
-                plan.problems.push(LinkProblem {
-                    path: new_path.clone(),
-                    start_byte: link.start_byte,
-                    end_byte: link.end_byte,
-                    reason: "would_resolve_elsewhere".into(),
-                });
+                plan.problems.push(problem("would_resolve_elsewhere"));
                 continue;
             };
-            let Some((start, end, angle)) = target_span(source, link) else {
-                plan.problems.push(LinkProblem {
-                    path: new_path.clone(),
-                    start_byte: link.start_byte,
-                    end_byte: link.end_byte,
-                    reason: "unrepresentable".into(),
-                });
+            let Some((start, end, angle)) = span else {
+                plan.problems.push(problem("unrepresentable"));
                 continue;
             };
             let raw = &source[start..end];
             let chosen = candidates(link, raw, angle, &new_path, &expected)
                 .into_iter()
-                .find(|candidate| {
-                    let text = format!(
-                        "{}{candidate}{}",
-                        &source[link.start_byte..start],
-                        &source[end..link.end_byte]
-                    );
+                .filter(|candidate| {
+                    let tail = &source[end..link.end_byte];
+                    let text = format!("{}{candidate}{tail}", &source[link.start_byte..start]);
+                    // YAML reads the end of a line as a space.
+                    let text = if properties.is_some() {
+                        text.replace(['\r', '\n'], " ")
+                    } else {
+                        text
+                    };
                     metadata::links_to(&text, extensions)
                         .first()
                         .is_some_and(|parsed| {
                             parsed.end_byte == text.len()
                                 && after.resolve(&new_path, parsed).as_deref() == Some(&expected)
                         })
+                })
+                .find_map(|name| match &properties {
+                    Some(properties) => Some((properties.written(&(start..end), &name)?, name)),
+                    None => Some((name.clone(), name)),
                 });
-            match chosen {
-                Some(inserted) => {
-                    let quoted = inserted.contains('\'')
-                        && metadata::frontmatter(source)
-                            .is_some_and(|block| start < block.end_byte)
-                        && in_single_quotes(source, start);
-                    plan.edits.push(LinkEdit {
-                        path: new_path.clone(),
-                        start_byte: start,
-                        end_byte: end,
-                        removed: raw.to_owned(),
-                        inserted: if quoted {
-                            inserted.replace('\'', "''")
-                        } else {
-                            inserted
-                        },
-                    });
-                }
-                None => plan.problems.push(LinkProblem {
-                    path: new_path.clone(),
-                    start_byte: link.start_byte,
-                    end_byte: link.end_byte,
-                    reason: "unrepresentable".into(),
-                }),
+            let Some((inserted, name)) = chosen else {
+                plan.problems.push(problem("unrepresentable"));
+                continue;
+            };
+            let edit = LinkEdit {
+                path: new_path.clone(),
+                start_byte: start,
+                end_byte: end,
+                removed: raw.to_owned(),
+                inserted,
+            };
+            if properties.is_some() {
+                named.push((edit, name));
+            } else {
+                plan.edits.push(edit);
             }
+        }
+        if let Some(block) = &block {
+            settle_properties(source, block, named, &mut plan);
         }
     }
     plan
+}
+
+/// Several links of one note's properties are written together, so they are
+/// read together before they are planned.
+fn settle_properties(
+    source: &str,
+    block: &pkm_syntax::front::Block,
+    named: Vec<(LinkEdit, String)>,
+    plan: &mut LinkPlan,
+) {
+    if named.len() > 1 {
+        let whole = Properties::around(source, block, block.body.start);
+        let edits: Vec<_> = named
+            .iter()
+            .map(|(edit, name)| {
+                (
+                    edit.start_byte..edit.end_byte,
+                    edit.inserted.as_str(),
+                    name.as_str(),
+                )
+            })
+            .collect();
+        // Where only single properties can be read, each was read alone.
+        if whole.is_some_and(|whole| whole.is_all_of(block) && !whole.takes(&edits)) {
+            plan.problems
+                .extend(named.into_iter().map(|(edit, _)| LinkProblem {
+                    path: edit.path,
+                    start_byte: edit.start_byte,
+                    end_byte: edit.end_byte,
+                    reason: "unrepresentable".into(),
+                }));
+            return;
+        }
+    }
+    plan.edits.extend(named.into_iter().map(|(edit, _)| edit));
 }
 
 /// A whole tree being rearranged at once, as an import does.
@@ -697,11 +737,9 @@ fn plan_links(tree: &TreeMove<'_>, only: Option<(&str, &str)>) -> TreeLinks {
     let mut found: Vec<(&str, &str, Vec<Link>)> = Vec::new();
     for &(path, source) in tree.notes {
         let links = if path.to_ascii_lowercase().ends_with(".excalidraw.md") {
-            raw_wikilinks(source, 0)
+            note_links(source, &raw_wikilinks(source, 0))
         } else {
-            let mut links = frontmatter_links(source);
-            links.extend(metadata::links_to(source, &extensions));
-            links
+            note_links(source, &metadata::links_to(source, &extensions))
         };
         found.push((path, source, links));
     }
@@ -731,7 +769,7 @@ fn plan_links(tree: &TreeMove<'_>, only: Option<(&str, &str)>) -> TreeLinks {
         .iter()
         .map(|(path, source, links)| (*path, *source, links.as_slice()))
         .collect();
-    result.plan = mapped_links(&borrowed, &extensions, &find, &after, moved);
+    result.plan = mapped_links(&borrowed, &extensions, &find, &after, moved, tree.added);
 
     let mut push = |path: &str, start: usize, end: usize, removed: &str, inserted: String| {
         if removed != inserted {
@@ -776,7 +814,10 @@ fn plan_links(tree: &TreeMove<'_>, only: Option<(&str, &str)>) -> TreeLinks {
             if let Some((from, to)) = only
                 && old != Some(from)
             {
-                if old.is_none() && card.file.to_lowercase() == to.to_lowercase() {
+                if old.is_none()
+                    && tree.added.is_empty()
+                    && card.file.to_lowercase() == to.to_lowercase()
+                {
                     arriving.push(LinkProblem {
                         path: path.to_owned(),
                         start_byte: card.start,
@@ -862,7 +903,7 @@ pub fn plan_folder_links(
         return plan_file_links(&notes, &canvases, &files, from, to);
     }
     let moved = |path: &str| folder_destination(path, from, to);
-    let mut plan = moved_links(notes, paths, &moved, true);
+    let mut plan = plan_moved_links(notes, paths, &moved, &[]);
     let moves = paths
         .iter()
         .map(|path| (path.clone(), moved(path)))
@@ -883,20 +924,13 @@ pub fn plan_folder_links(
 }
 
 /// The same for any set of files that move at once: `moved` gives each path
-/// after the move. Edits carry the path after it.
+/// after the move. Edits carry the path after it. `added` are files that are
+/// made at the same time.
 pub fn plan_moved_links(
     notes: &[(String, String)],
     paths: &[String],
     moved: &dyn Fn(&str) -> String,
-) -> LinkPlan {
-    moved_links(notes, paths, moved, false)
-}
-
-fn moved_links(
-    notes: &[(String, String)],
-    paths: &[String],
-    moved: &dyn Fn(&str) -> String,
-    properties: bool,
+    added: &[String],
 ) -> LinkPlan {
     let links: Vec<_> = notes
         .iter()
@@ -927,7 +961,7 @@ fn moved_links(
         })
         .cloned()
         .collect();
-    let mut plan = plan_mapped_links_with(&borrowed, &files, moved, &[], properties);
+    let mut plan = plan_mapped_links(&borrowed, &files, moved, added);
     let present: std::collections::HashSet<&str> = paths.iter().map(String::as_str).collect();
     let mut occupied = std::collections::HashMap::<&str, Vec<(usize, usize)>>::new();
     for edit in &plan.edits {
@@ -1034,7 +1068,7 @@ pub fn plan_merge_links(
 ) -> LinkPlan {
     let links: Vec<Vec<Link>> = notes
         .iter()
-        .map(|(_, source)| metadata::links_to(source, MOVABLE_EXTENSIONS))
+        .map(|(_, source)| note_links(source, &metadata::links_to(source, MOVABLE_EXTENSIONS)))
         .collect();
     let files: Vec<String> = paths
         .iter()
@@ -1061,7 +1095,7 @@ pub fn plan_merge_links(
                 (path.as_str(), source.as_str(), links)
             })
             .collect();
-        plan_mapped_links(&shown, &files, moved)
+        plan_given_links(&shown, &files, moved, &[])
     };
     let mut plan = side(false);
     let mut own = side(true);

@@ -741,7 +741,7 @@ impl Vault {
             self.apply_link_updates(
                 link_path,
                 &updates,
-                (&batch.0, &batch.1),
+                Some((&batch.0, &batch.1)),
                 reason,
                 "link_update",
             )?;
@@ -1146,6 +1146,7 @@ impl Vault {
     }
 
     pub(crate) fn create_file_bytes(&self, path: &str, bytes: &[u8]) -> Result<(), VaultError> {
+        self.keep_links(path)?;
         let (directory, name) = ensure_parent_dir(self, path)?;
         let revision = Note::from_source(String::from_utf8_lossy(bytes).into_owned()).revision();
         let write = || -> Result<(), VaultError> {
@@ -1550,6 +1551,15 @@ impl Vault {
     pub(crate) fn create_base(&self, path: &str, bytes: &[u8]) -> BaseOutcome {
         let text = String::from_utf8_lossy(bytes).into_owned();
         let revision = Note::from_source(text.clone()).revision().to_string();
+        // A base that is there already is not made, so it takes no links.
+        if matches!(self.read_base_file(path), Ok(None))
+            && let Err(error) = self.keep_links(path)
+        {
+            return BaseOutcome::Failed {
+                path: path.into(),
+                message: error.to_string(),
+            };
+        }
         let write = || -> Result<(), VaultError> {
             let (directory, name) = self.movable_location(Path::new(path))?;
             crate::staging::StagedFile::commit_created(&directory, name, bytes)?;

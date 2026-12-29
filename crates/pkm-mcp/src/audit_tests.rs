@@ -664,6 +664,26 @@ async fn move_note_renames_and_rewrites_links_only() {
 }
 
 #[tokio::test]
+async fn a_new_base_or_canvas_takes_no_link_from_an_older_one() {
+    let fixture = Fixture::new(&[
+        ("Jobs/Board.base", "views: []\n"),
+        ("Jobs/Board.canvas", "{}\n"),
+        ("Links.md", "[[Board.base]] ![[Board.canvas]]\n"),
+    ]);
+    let mut client = fixture.client(true).await;
+    client
+        .ok("create_base", json!({"path": "Board.base"}))
+        .await;
+    client
+        .ok("create_canvas", json!({"path": "Board.canvas"}))
+        .await;
+    assert_eq!(
+        fixture.read("Links.md"),
+        "[[Jobs/Board.base]] ![[Jobs/Board.canvas]]\n"
+    );
+}
+
+#[tokio::test]
 async fn create_base_and_edit_base_keep_every_other_byte() {
     let fixture = Fixture::new(&[
         ("Notes/A.md", "---\nstatus: open\n---\n"),

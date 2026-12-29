@@ -5,11 +5,19 @@
 //! the disk walk, the folder-scope rules, canvas file cards, and the
 //! attachment repairs of the moved note itself.
 
-use std::path::Path;
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::Arc,
+};
 
-use pkm_core::canvas;
+use pkm_core::{Note, canvas};
+use pkm_retrieval::{
+    links::LinkResolver,
+    metadata::{Link, LinkKind},
+};
 
-use crate::{Vault, VaultError, search::visit_files};
+use crate::{Vault, VaultError, moves::LinkUpdate, search::visit_files};
 
 pub use pkm_retrieval::link_update::{
     BrokenLink, LinkEdit, LinkPlan, LinkProblem, MOVABLE_EXTENSIONS, plan_attachment_updates,
@@ -113,7 +121,120 @@ impl CardResolver {
     }
 }
 
+/// A text as one read gave it: its edits and its revision belong together.
+struct LinkedText {
+    path: String,
+    source: Arc<str>,
+    links: Arc<[Link]>,
+    revision: String,
+}
+
+/// What a link plan reads of the vault.
+#[derive(Default)]
+struct Linked {
+    notes: Vec<LinkedText>,
+    canvases: Vec<LinkedText>,
+    /// Sheets, canvases, and bases, which links name with their extension.
+    files: Vec<String>,
+    /// Every file, for which file a canvas card shows.
+    paths: Vec<String>,
+}
+
+impl Linked {
+    /// The planned edits as the updates of a batch, at the revision of the
+    /// very text they were planned in. `before` gives the path a text was read
+    /// at. `None` when an edit does not replace the link it was planned for.
+    fn updates(&self, plan: &LinkPlan, before: impl Fn(&str) -> String) -> Option<Vec<LinkUpdate>> {
+        let texts: HashMap<&str, &LinkedText> = self
+            .notes
+            .iter()
+            .chain(&self.canvases)
+            .map(|text| (text.path.as_str(), text))
+            .collect();
+        let mut updates = plan
+            .edits
+            .iter()
+            .map(|edit| {
+                let text = texts.get(before(&edit.path).as_str())?;
+                let there = text.source.get(edit.start_byte..edit.end_byte)?;
+                (there == edit.removed).then(|| LinkUpdate {
+                    path: edit.path.clone(),
+                    expected_revision: text.revision.clone(),
+                    start_byte: edit.start_byte,
+                    end_byte: edit.end_byte,
+                    replacement: edit.inserted.clone(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        updates.sort();
+        Some(updates)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once the texts of a plan are read, as a change by someone else.
+    pub(crate) static AFTER_READ: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+}
+
 impl Vault {
+    /// Reads every note and canvas and lists every other file, whatever this
+    /// client may see: a link in a place it may not see still has to keep its
+    /// note. What it may not see is withheld from the plan
+    /// ([`Vault::within_scope`]).
+    ///
+    /// Notes and canvases come through the stamp-keyed parse cache, which on a
+    /// miss fills only the links: an unchanged file serves its cached source,
+    /// a changed one has a new stamp and is read again, and a file changed
+    /// while being read is never served stale (option A of
+    /// `docs/perf/2026-12-12-rename-apply.md`).
+    fn linked(&self) -> Result<Linked, VaultError> {
+        let mut linked = Linked::default();
+        let mut visited: Vec<String> = Vec::new();
+        visit_files(
+            &self.root,
+            "",
+            &crate::access::Access::default(),
+            false,
+            &mut |directory, name, path| {
+                linked.paths.push(path.to_owned());
+                let extension = Path::new(name)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .map(str::to_ascii_lowercase);
+                let texts = match extension.as_deref() {
+                    Some("md") => &mut linked.notes,
+                    Some("canvas") => {
+                        linked.files.push(path.to_owned());
+                        &mut linked.canvases
+                    }
+                    Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
+                        linked.files.push(path.to_owned());
+                        return Ok(());
+                    }
+                    _ => return Ok(()),
+                };
+                if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
+                    texts.push(LinkedText {
+                        path: path.to_owned(),
+                        source: parsed.source().clone(),
+                        links: parsed.movable_links.clone(),
+                        revision: parsed.revision.to_string(),
+                    });
+                    visited.push(path.to_owned());
+                }
+                Ok(())
+            },
+        )?;
+        self.evict_note_cache(&visited)?;
+        #[cfg(test)]
+        if let Some(change) = AFTER_READ.take() {
+            change();
+        }
+        Ok(linked)
+    }
+
     /// Plans the link edits a move of `from` (a note, sheet, canvas, or
     /// base) to `to` needs, without writing: links in notes, and file cards
     /// on canvases. Every note and canvas in the vault is read, because one
@@ -129,94 +250,50 @@ impl Vault {
     /// A note already at `to` (one made from the note at `from`) is what the
     /// links should lead to: it is planned as if `from` became it.
     pub fn plan_move_links(&self, from: &str, to: &str) -> Result<LinkPlan, VaultError> {
-        // Notes and canvases read through the stamp-keyed parse cache
-        // (`cached_note`), which on a cache miss fills only the link
-        // fields the planner reads (the tags/properties/tasks/headings
-        // derivations stay lazy for a later scan), exactly like
-        // backlinks/tasks/Bases read through the same cache: an
-        // unchanged file serves its cached source, an externally edited
-        // file has a new stamp and is re-read, and a file changed while
-        // being read is stored under `Stamp::NEVER` and never served
-        // stale. The planner below still sees every note's current
-        // source and the full file list, and the `links_changed`
-        // re-plan equality check in apply is untouched, so a note
-        // edited between preview and apply is still detected. No
-        // fsync, journal, or write-ordering change: durability is
-        // exactly as before (option A of
-        // `docs/perf/2026-12-12-rename-apply.md`).
-        let mut notes: Vec<(
-            String,
-            std::sync::Arc<str>,
-            std::sync::Arc<[pkm_retrieval::metadata::Link]>,
-        )> = Vec::new();
-        let mut canvases: Vec<(String, std::sync::Arc<str>)> = Vec::new();
-        // Sheets, canvases, and bases, which links name with their extension.
-        let mut files = Vec::new();
-        // Every file, for which file a canvas card shows.
-        let mut paths = Vec::new();
-        let mut visited: Vec<String> = Vec::new();
-        visit_files(
-            &self.root,
-            "",
-            &crate::access::Access::default(),
-            false,
-            &mut |directory, name, path| {
-                paths.push(path.to_owned());
-                let extension = Path::new(name)
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .map(str::to_ascii_lowercase);
-                match extension.as_deref() {
-                    Some("md") => {
-                        if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
-                            notes.push((
-                                path.to_owned(),
-                                parsed.source().clone(),
-                                parsed.movable_links.clone(),
-                            ));
-                            visited.push(path.to_owned());
-                        }
-                    }
-                    Some("canvas") => {
-                        files.push(path.to_owned());
-                        if let Some(parsed) = self.cached_note(directory, name.as_ref(), path)? {
-                            canvases.push((path.to_owned(), parsed.source().clone()));
-                            visited.push(path.to_owned());
-                        }
-                    }
-                    Some(kind) if crate::MOVABLE_EXTENSIONS.contains(&kind) => {
-                        files.push(path.to_owned());
-                    }
-                    _ => {}
-                }
-                Ok(())
-            },
-        )?;
-        self.evict_note_cache(&visited)?;
+        Ok(self.read_move_links(from, to)?.0)
+    }
+
+    /// [`Vault::plan_move_links`] with its edits as the updates of a batch;
+    /// a change between the two is a conflict.
+    pub(crate) fn plan_move_updates(
+        &self,
+        from: &str,
+        to: &str,
+    ) -> Result<(Vec<LinkProblem>, Vec<LinkUpdate>), VaultError> {
+        let (plan, linked) = self.read_move_links(from, to)?;
+        let before = |path: &str| if path == to { from } else { path }.to_owned();
+        let updates = linked.updates(&plan, before).ok_or_else(changed)?;
+        Ok((plan.problems, updates))
+    }
+
+    fn read_move_links(&self, from: &str, to: &str) -> Result<(LinkPlan, Linked), VaultError> {
+        let mut linked = self.linked()?;
         if from != to {
-            notes.retain(|(path, _, _)| path != to);
-            canvases.retain(|(path, _)| path != to);
-            files.retain(|path| path != to);
-            paths.retain(|path| path != to);
+            linked.notes.retain(|text| text.path != to);
+            linked.canvases.retain(|text| text.path != to);
+            linked.files.retain(|path| path != to);
+            linked.paths.retain(|path| path != to);
         }
-        // The planner borrows the cached sources and link slices directly:
-        // cloning every note's source and links into owned copies here
-        // cost ~300 ms of the cold preview on the 10,000-note vault on top
-        // of the read itself. Same plan, byte for byte, as the owned form.
-        let borrowed: Vec<(&str, &str, &[pkm_retrieval::metadata::Link])> = notes
+        // Borrowed: copies of every source and link cost ~300 ms of a cold
+        // preview of 10,000 notes.
+        let notes: Vec<(&str, &str, &[Link])> = linked
+            .notes
             .iter()
-            .map(|(path, source, links)| (path.as_str(), source.as_ref(), links.as_ref()))
+            .map(|text| {
+                (
+                    text.path.as_str(),
+                    text.source.as_ref(),
+                    text.links.as_ref(),
+                )
+            })
             .collect();
-        let canvases_borrowed: Vec<(&str, &str)> = canvases
-            .iter()
-            .map(|(path, source)| (path.as_str(), source.as_ref()))
-            .collect();
+        let canvases = borrowed(&linked.canvases);
         let mut plan =
-            pkm_retrieval::link_update::plan_link_updates_borrowed(&borrowed, &files, from, to);
-        let cards = plan_canvas_updates(&canvases_borrowed, &paths, from, to);
+            pkm_retrieval::link_update::plan_link_updates_borrowed(&notes, &linked.files, from, to);
+        let cards = plan_canvas_updates(&canvases, &linked.paths, from, to);
         plan.edits.extend(cards.edits);
         plan.problems.extend(cards.problems);
-        if let Some((_, source, _)) = notes.iter().find(|(path, _, _)| path == from) {
+        if let Some((_, source, _)) = notes.iter().find(|(path, _, _)| *path == from) {
             let exists = |path: &str| {
                 self.access.can_read(path)
                     && self
@@ -245,18 +322,156 @@ impl Vault {
                     .any(|(start, end)| edit.start_byte < *end && *start < edit.end_byte)
             }));
         }
+        let plan = self.within_scope(plan, &linked.paths, |path| {
+            if path == from { to } else { path }.to_owned()
+        });
+        Ok((plan, linked))
+    }
+
+    /// The link updates a new file of any kind at `to` needs, so that every
+    /// link leads where it leads now, or the links that cannot be kept. Most
+    /// new files have a name of their own, and then nothing is read.
+    /// `planned` are texts that are to be written before it.
+    pub(crate) fn plan_new_links(
+        &self,
+        to: &str,
+        planned: &HashMap<String, Note>,
+    ) -> Result<(Vec<LinkProblem>, Vec<LinkUpdate>), VaultError> {
+        use pkm_retrieval::link_update::has_namesake;
+        let mut namesake = has_namesake(planned.keys().map(String::as_str), to);
+        // Also one this client may not see: a link to it must not change hands.
+        let everything = crate::access::Access::default();
+        visit_files(&self.root, "", &everything, false, &mut |_, _, path| {
+            namesake |= has_namesake([path], to);
+            Ok(())
+        })?;
+        if !namesake {
+            return Ok(Default::default());
+        }
+        let mut linked = self.linked()?;
+        for (path, note) in planned {
+            let extension = path.rsplit('.').next().unwrap_or_default();
+            let texts = match extension.to_ascii_lowercase().as_str() {
+                "md" => Some(&mut linked.notes),
+                "canvas" => Some(&mut linked.canvases),
+                _ => None,
+            };
+            if let Some(texts) = texts {
+                texts.retain(|text| text.path != *path);
+                texts.push(LinkedText {
+                    path: path.clone(),
+                    source: note.source().into(),
+                    links: Arc::default(),
+                    revision: note.revision().to_string(),
+                });
+            }
+            if !linked.paths.contains(path) {
+                linked.paths.push(path.clone());
+            }
+        }
+        let texts: HashSet<&str> = linked
+            .notes
+            .iter()
+            .chain(&linked.canvases)
+            .map(|text| text.path.as_str())
+            .collect();
+        let files: Vec<String> = linked
+            .paths
+            .iter()
+            .filter(|path| !texts.contains(path.as_str()))
+            .cloned()
+            .collect();
+        let plan = pkm_retrieval::link_update::plan_new_file_links(
+            &borrowed(&linked.notes),
+            &borrowed(&linked.canvases),
+            &files,
+            to,
+        );
+        let plan = self.within_scope(plan, &linked.paths, str::to_owned);
+        let updates = linked.updates(&plan, str::to_owned).ok_or_else(changed)?;
+        Ok((plan.problems, updates))
+    }
+
+    /// Before a new file is made at `path` outside a batch: links by name that
+    /// would then lead to it get the folder of the file they lead to now.
+    /// Written first, so whatever stops this in between, no link has changed
+    /// where it leads. The caller holds the save lock.
+    pub(crate) fn keep_links_locked(&self, path: &str) -> Result<(), VaultError> {
+        if path.split('/').any(|part| part.starts_with('.')) {
+            return Ok(());
+        }
+        let (problems, updates) = self.plan_new_links(path, &HashMap::new())?;
+        if let Some(problem) = problems.first() {
+            let place = match problem.path.as_str() {
+                "" => "a link in a place this client may not change",
+                path => &format!("a link in {path}"),
+            };
+            return Err(VaultError::Attachment {
+                code: "link_problems",
+                message: format!(
+                    "{path} was not made: {place} could not keep the file it leads to"
+                ),
+            });
+        }
+        self.apply_create_links(&updates, None, Some("links keep their file"))
+    }
+
+    pub(crate) fn keep_links(&self, path: &str) -> Result<(), VaultError> {
+        let _guard = crate::SAVE_LOCK
+            .lock()
+            .map_err(|_| std::io::Error::other("vault save lock is poisoned"))?;
+        let _journal = self
+            .batch_store
+            .as_ref()
+            .map(crate::batch::BatchStore::lock)
+            .transpose()?;
+        self.keep_links_locked(path)
+    }
+
+    /// The plan as this client may know and apply it. An edit in a note it may
+    /// not change, or one that would write the folder of a file it may not see
+    /// into a note it does see, is a problem; and a problem names no note it
+    /// may not see.
+    fn within_scope(
+        &self,
+        mut plan: LinkPlan,
+        paths: &[String],
+        moved: impl Fn(&str) -> String,
+    ) -> LinkPlan {
+        let hidden = |edit: &LinkEdit| {
+            let link = Link {
+                kind: LinkKind::Wikilink,
+                target: edit.inserted.clone(),
+                heading: None,
+                block: None,
+                alias: None,
+                start_byte: 0,
+                end_byte: 0,
+            };
+            // The folder of another file only ever comes with a namesake.
+            edit.inserted.contains('/')
+                && LinkResolver::new(paths.iter().map(|path| moved(path)))
+                    .resolve(&edit.path, &link)
+                    .is_some_and(|target| !self.access.can_read(&target))
+        };
         let mut outside = Vec::new();
         plan.edits.retain(|edit| {
             let writable = self.access.can_write(&edit.path);
-            if !writable {
+            let tells = writable && self.access.read.is_some() && hidden(edit);
+            if !writable || tells {
                 outside.push(LinkProblem {
-                    path: edit.path.clone(),
-                    start_byte: edit.start_byte,
-                    end_byte: edit.end_byte,
+                    // Nor which of its links leads to a file it may not see.
+                    path: if tells {
+                        String::new()
+                    } else {
+                        edit.path.clone()
+                    },
+                    start_byte: if tells { 0 } else { edit.start_byte },
+                    end_byte: if tells { 0 } else { edit.end_byte },
                     reason: "outside_write_scope".into(),
                 });
             }
-            writable
+            writable && !tells
         });
         plan.problems.extend(outside);
         // Notes are visited in directory order; report in path order.
@@ -271,6 +486,103 @@ impl Vault {
                 problem.end_byte = 0;
             }
         }
-        Ok(plan)
+        plan
+    }
+}
+
+fn borrowed(texts: &[LinkedText]) -> Vec<(&str, &str)> {
+    texts
+        .iter()
+        .map(|text| (text.path.as_str(), text.source.as_ref()))
+        .collect()
+}
+
+/// A note is not what the plan was made for.
+fn changed() -> VaultError {
+    std::io::Error::other("a note changed while its links were planned").into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::batch::{BatchItem, BatchOperation, BatchOutcome};
+
+    fn vault(files: &[(&str, &str)]) -> (tempfile::TempDir, Vault) {
+        let directory = tempfile::tempdir().unwrap();
+        for (path, text) in files {
+            let file = directory.path().join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+        let vault = Vault::open(directory.path()).unwrap();
+        (directory, vault)
+    }
+
+    /// Someone else changes `path` as soon as the plan has read it.
+    fn change_after_read(directory: &tempfile::TempDir, path: &str, text: &'static str) {
+        let file = directory.path().join(path);
+        AFTER_READ.set(Some(Box::new(move || fs::write(file, text).unwrap())));
+    }
+
+    const LINKED: &str = "See [[Dune]].\n";
+    const CHANGED: &str = "Words before, then [[Dune]].\n";
+
+    #[test]
+    fn a_note_changed_while_a_new_one_is_planned_is_not_written_at_the_old_place() {
+        let (directory, vault) = vault(&[("Shelf/Dune.md", ""), ("Links.md", LINKED)]);
+        change_after_read(&directory, "Links.md", CHANGED);
+        let (problems, updates) = vault.plan_new_links("Dune.md", &HashMap::new()).unwrap();
+        assert!(problems.is_empty());
+        assert_eq!(updates.len(), 1);
+        // The place and the revision are of the text that was read.
+        assert_eq!(
+            updates[0].expected_revision,
+            pkm_core::Revision::of(LINKED.as_bytes()).to_string()
+        );
+        let error = vault.apply_create_links(&updates, None, None).unwrap_err();
+        assert_eq!(error.code(), "conflict");
+        let text = fs::read_to_string(directory.path().join("Links.md")).unwrap();
+        assert_eq!(text, CHANGED);
+    }
+
+    #[test]
+    fn a_note_changed_while_a_move_is_planned_is_a_conflict() {
+        let (directory, vault) = vault(&[("Dune.md", ""), ("Links.md", LINKED)]);
+        let revision = pkm_core::Revision::of(b"").to_string();
+        let item = BatchItem {
+            item_id: "move".into(),
+            path: "Dune.md".into(),
+            operation: BatchOperation::Move {
+                expected_revision: revision.clone(),
+                new_path: "Sand.md".into(),
+                link_updates: Vec::new(),
+            },
+        };
+        change_after_read(&directory, "Links.md", CHANGED);
+        let read = |path: &Path| vault.read_note(path);
+        let Err(outcome) = vault.plan_move(&item, &revision, "Sand.md", &read) else {
+            panic!("planned over a change");
+        };
+        assert!(matches!(&outcome, BatchOutcome::Rejected { reason, .. } if reason == "conflict"));
+    }
+
+    #[test]
+    fn only_the_link_a_plan_saw_is_replaced() {
+        let (_directory, vault) = vault(&[("Links.md", LINKED)]);
+        let linked = vault.linked().unwrap();
+        let edit = |start: usize| LinkPlan {
+            edits: vec![LinkEdit {
+                path: "Links.md".into(),
+                start_byte: start,
+                end_byte: start + 4,
+                removed: "Dune".into(),
+                inserted: "Shelf/Dune".into(),
+            }],
+            problems: Vec::new(),
+        };
+        assert!(linked.updates(&edit(6), str::to_owned).is_some());
+        assert!(linked.updates(&edit(5), str::to_owned).is_none());
     }
 }

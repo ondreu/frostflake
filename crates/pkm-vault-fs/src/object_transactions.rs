@@ -999,6 +999,9 @@ impl Vault {
                 return Err(error(code, "The File object path is already taken."));
             }
         }
+        for path in [attachment, &wrapper] {
+            self.keep_links_locked(path)?;
+        }
         let (parent, _) = attachment
             .rsplit_once('/')
             .ok_or(VaultError::InvalidNotePath)?;

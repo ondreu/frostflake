@@ -22,7 +22,7 @@ use pkm_objects::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{link_update, links::LinkResolver, metadata};
+use crate::{link_update, metadata};
 
 /// The vault-wide registry of property kinds.
 const PROPERTY_TYPES_PATH: &str = ".obsidian/types.json";
@@ -511,8 +511,14 @@ impl<'a> Planner<'a> {
 
     /// Objects live in the folder of their type, so those that change type
     /// move there, and every link to them follows. Sets the moves and the
-    /// texts with their links as they are afterwards.
-    fn move_to(&mut self, objects: &[&str], plural: &str) -> Result<(), BulkError> {
+    /// texts with their links as they are afterwards, when the files `added`
+    /// are there too.
+    fn move_to(
+        &mut self,
+        objects: &[&str],
+        plural: &str,
+        added: &[String],
+    ) -> Result<(), BulkError> {
         let key = pkm_core::paths::path_key;
         let mut taken: HashSet<String> = self.vault.paths.iter().map(|path| key(path)).collect();
         for path in objects {
@@ -532,13 +538,13 @@ impl<'a> Planner<'a> {
             taken.insert(key(&to));
             self.moves.insert((*path).to_owned(), to);
         }
-        if self.moves.is_empty() {
+        if self.moves.is_empty() && added.is_empty() {
             return Ok(());
         }
         let vault = self.vault;
         let moves = &self.moves;
         let moved = |path: &str| moves.get(path).map_or(path, String::as_str).to_owned();
-        let links = link_update::plan_moved_links(&vault.notes, &vault.paths, &moved);
+        let links = link_update::plan_moved_links(&vault.notes, &vault.paths, &moved, added);
         let cards = link_update::plan_moved_cards(&vault.canvases, &vault.paths, moves);
         if let Some(problem) = links.problems.iter().chain(&cards.problems).next() {
             return Err(at("link_problems", &problem.path));
@@ -547,17 +553,10 @@ impl<'a> Planner<'a> {
         for edit in links.edits.iter().chain(&cards.edits) {
             edits.entry(&edit.path).or_default().push(edit);
         }
-        let redirect = Redirect::new(&vault.paths, moves, None);
         let mut relinked = HashMap::new();
         for (path, source) in vault.notes.iter().chain(&vault.canvases) {
-            let mut text = match edits.get(moved(path).as_str()) {
-                Some(edits) => link_update::apply_link_edits(source, edits),
-                None => source.clone(),
-            };
-            if path.ends_with(".md") {
-                text = redirect.apply(path, &text, &[])?.0;
-            }
-            if text != *source {
+            if let Some(edits) = edits.get(moved(path).as_str()) {
+                let text = link_update::apply_link_edits(source, edits);
                 relinked.insert(path.as_str(), text);
             }
         }
@@ -1187,7 +1186,14 @@ impl<'a> Planner<'a> {
         if taken.is_empty() {
             return Err("nothing_selected".into());
         }
-        self.move_to(&taken, plural)?;
+        let file = pkm_objects::template_file_name(name).ok_or("invalid_type")?;
+        let path = if self.vault.templates.is_empty() {
+            file
+        } else {
+            format!("{}/{file}", self.vault.templates)
+        };
+        let base_path = NotebookKind::Objects.file_path(&format!("{plural}.base"), None);
+        self.move_to(&taken, plural, &[path.clone(), base_path.clone()])?;
         for path in taken {
             let text = self.text(path);
             let edit = plan_schema_edit(&text, &rename).map_err(|code| at(code, path))?;
@@ -1203,12 +1209,6 @@ impl<'a> Planner<'a> {
             // Changed or removed since it was ticked.
             return Err(at("not_this_type", gone));
         }
-        let file = pkm_objects::template_file_name(name).ok_or("invalid_type")?;
-        let path = if self.vault.templates.is_empty() {
-            file
-        } else {
-            format!("{}/{file}", self.vault.templates)
-        };
         // The new type's overview starts as the old one's, with its views.
         let old =
             NotebookKind::Objects.file_path(&format!("{}.base", plural_of(&definition)), None);
@@ -1224,7 +1224,7 @@ impl<'a> Planner<'a> {
                 || pkm_objects::plan_type_base(&kind),
                 |(_, source)| plan_base_schema_edit(source, from, &rename),
             );
-        self.create(NotebookKind::Objects.type_base(&kind), base)?;
+        self.create(base_path, base)?;
         self.create(path, made)?;
         for (_, other) in self.types.clone() {
             for property in &other.properties {
@@ -1267,7 +1267,7 @@ impl<'a> Planner<'a> {
             })
             .map(|(path, _, _)| *path)
             .collect();
-        self.move_to(&moving, &plural_of(&target))?;
+        self.move_to(&moving, &plural_of(&target), &[])?;
         let mut into_text = self.text(template);
         for key in add {
             let property = of_old(key).ok_or_else(|| at("unknown_property", key))?;
@@ -1468,9 +1468,10 @@ impl<'a> Planner<'a> {
             Some(edits) => link_update::apply_link_edits(source, edits),
             None => source.to_owned(),
         };
-        let moves = BTreeMap::from([(other.to_owned(), keep.to_owned())]);
-        let names = Some((title_of(other).to_lowercase(), title_of(keep).to_owned()));
-        let redirect = Redirect::new(&self.vault.paths, &moves, names);
+        let renamed_title = BareTitle {
+            from: title_of(other).to_lowercase(),
+            to: title_of(keep).to_owned(),
+        };
         // Another note of the name may be the one a bare title means.
         let title = title_of(other).to_lowercase();
         let named = |path: &str| title_of(path).to_lowercase() == title;
@@ -1478,8 +1479,9 @@ impl<'a> Planner<'a> {
         let alone = notes.iter().filter(|(path, _)| named(path)).count() == 1;
         let title = alone.then_some(title.as_str());
         let titles = |source: &str| self.title_keys(source, kind.as_deref(), title);
-        let (mine, own) = redirect.apply(keep, &linked(keep, first), &titles(first))?;
-        let (mut theirs, _) = redirect.apply(other, &linked(other, second), &titles(second))?;
+        let (mine, own) = renamed_title.apply(keep, &linked(keep, first), &titles(first))?;
+        let (mut theirs, _) =
+            renamed_title.apply(other, &linked(other, second), &titles(second))?;
         self.plan.links += own;
 
         let bodies = |text: &str| text[join::body_start(text)..].to_owned();
@@ -1547,7 +1549,7 @@ impl<'a> Planner<'a> {
                 let mut text = linked(path, source);
                 if path.ends_with(".md") {
                     let titles = self.title_keys(source, kind.as_deref(), title);
-                    let (next, found) = redirect.apply(path, &text, &titles)?;
+                    let (next, found) = renamed_title.apply(path, &text, &titles)?;
                     text = next;
                     self.plan.links += found;
                 }
@@ -1615,167 +1617,52 @@ impl<'a> Planner<'a> {
     }
 }
 
-/// Redirects the links in properties, which the notes' own link index does
-/// not hold: `[[…]]` anywhere in a value, and bare titles under `titles`.
-struct Redirect<'a> {
-    before: LinkResolver,
-    after: LinkResolver,
-    moves: &'a BTreeMap<String, String>,
-    /// The title that goes, in lower case, and the one that stays for it.
-    titles: Option<(String, String)>,
+/// Replaces the bare title of an object that goes, where a link property names
+/// its object without brackets. That is no link, so the link planner leaves it.
+struct BareTitle {
+    /// In lower case.
+    from: String,
+    to: String,
 }
 
-impl<'a> Redirect<'a> {
-    fn new(
-        paths: &[String],
-        moves: &'a BTreeMap<String, String>,
-        titles: Option<(String, String)>,
-    ) -> Self {
-        let after: BTreeSet<String> = paths
-            .iter()
-            .map(|path| moves.get(path).unwrap_or(path).clone())
-            .collect();
-        Self {
-            before: LinkResolver::new(paths.iter().cloned()),
-            after: LinkResolver::new(after),
-            moves,
-            titles,
-        }
-    }
-
-    fn moved<'p>(&'p self, path: &'p str) -> &'p str {
-        self.moves.get(path).map_or(path, String::as_str)
-    }
-
-    /// `text` with its links to moved objects redirected, and how many.
-    /// `None` when a link cannot be written so that it means the same, or
-    /// leads nowhere now and would lead to an object after the change.
-    fn links(&self, path: &str, text: &str) -> Option<(String, usize)> {
-        let mut out = String::with_capacity(text.len());
-        let mut count = 0;
-        let mut rest = text;
-        while let Some(start) = rest.find("[[") {
-            let Some(end) = rest[start..].find("]]").map(|end| start + end + 2) else {
-                break;
-            };
-            let raw = &rest[start..end];
-            let inner = &raw[2..raw.len() - 2];
-            let split = inner.find(['#', '|']).unwrap_or(inner.len());
-            let parse = |text: &str| metadata::links_to(text, link_update::MOVABLE_EXTENSIONS);
-            let leads = |text: &str| {
-                let links = parse(text);
-                links
-                    .first()
-                    .and_then(|link| self.after.resolve(self.moved(path), link))
-            };
-            let meant = parse(raw)
-                .first()
-                .and_then(|link| self.before.resolve(path, link));
-            out.push_str(&rest[..start]);
-            match meant.as_deref().map(|target| self.moved(target)) {
-                None if leads(raw).is_some() => return None,
-                Some(target) if leads(raw).as_deref() != Some(target) => {
-                    let full = target.strip_suffix(".md").unwrap_or(target);
-                    let next = [title_of(target), full]
-                        .into_iter()
-                        .map(|target| format!("[[{target}{}]]", &inner[split..]))
-                        .find(|next| leads(next).as_deref() == Some(target))?;
-                    out.push_str(&next);
-                    count += 1;
-                }
-                _ => out.push_str(raw),
+impl BareTitle {
+    fn value(&self, value: &Value, count: &mut usize) -> Value {
+        match value {
+            Value::String(text) if text.trim().to_lowercase() == self.from => {
+                *count += 1;
+                Value::String(self.to.clone())
             }
-            rest = &rest[end..];
-        }
-        out.push_str(rest);
-        Some((out, count))
-    }
-
-    fn value(&self, path: &str, value: &Value, title: bool, count: &mut usize) -> Option<Value> {
-        let named = match (value, &self.titles) {
-            (Value::String(text), Some((from, to)))
-                if title && text.trim().to_lowercase() == *from =>
-            {
-                Some(to)
-            }
-            _ => None,
-        };
-        if let Some(to) = named {
-            *count += 1;
-            return Some(Value::String(to.clone()));
-        }
-        Some(match value {
-            Value::String(text) => {
-                let (text, found) = self.links(path, text)?;
-                *count += found;
-                Value::String(text)
-            }
-            // An unquoted `[[Name]]` is a list in a list to YAML.
-            Value::Array(items)
-                if matches!(&items[..], [Value::Array(inner)]
-                    if matches!(&inner[..], [Value::String(_)])) =>
-            {
-                let name = items[0][0].as_str().unwrap_or_default();
-                let (text, found) = self.links(path, &format!("[[{name}]]"))?;
-                *count += found;
-                serde_json::json!([[text[2..text.len() - 2]]])
-            }
-            Value::Array(items) => items
-                .iter()
-                .map(|item| self.value(path, item, title, count))
-                .collect::<Option<_>>()?,
-            Value::Object(map) => map
-                .iter()
-                .map(|(key, value)| Some((key.clone(), self.value(path, value, false, count)?)))
-                .collect::<Option<_>>()?,
+            Value::Array(items) => items.iter().map(|item| self.value(item, count)).collect(),
             other => other.clone(),
-        })
+        }
     }
 
-    /// Redirects the properties of one note and says how many changed.
+    /// Renames the title under `keys` in one note and says how many it had.
     fn apply(
         &self,
         path: &str,
         source: &str,
-        titles: &[String],
+        keys: &[String],
     ) -> Result<(String, usize), BulkError> {
-        let end = join::body_start(source);
-        if titles.is_empty() && !source[..end].contains("[[") {
+        // Unreadable properties hold no values.
+        let Some(before) = (!keys.is_empty())
+            .then(|| join::values(source).ok())
+            .flatten()
+        else {
             return Ok((source.to_owned(), 0));
-        }
-        let Ok(before) = join::values(source) else {
-            // Unreadable properties hold no values; only a visible link to
-            // the object that goes is in the way.
-            return match self.links(path, &source[..end]) {
-                Some((_, 0)) => Ok((source.to_owned(), 0)),
-                _ => Err(at("unreadable_note", path)),
-            };
         };
         let mut count = 0;
-        let wanted = before
-            .iter()
-            .map(|(key, value)| {
-                let value = self.value(path, value, titles.contains(key), &mut count)?;
-                Some((key.clone(), value))
-            })
-            .collect::<Option<serde_json::Map<String, Value>>>()
-            .ok_or_else(|| at("link_problems", path))?;
-        if count == 0 {
-            return Ok((source.to_owned(), 0));
-        }
-        // Only the names change where the quoting allows it.
-        let (head, _) = self
-            .links(path, &source[..end])
-            .ok_or_else(|| at("link_problems", path))?;
-        let mut text = format!("{head}{}", &source[end..]);
-        if join::values(&text).is_err() {
-            source.clone_into(&mut text);
-        }
-        let now = join::values(&text).map_err(|code| at(code, path))?;
-        for (key, value) in &wanted {
-            if now.get(key) != Some(value) {
-                let splice = join::set_value(&text, key, value).map_err(|code| at(code, path))?;
+        let mut wanted = before.clone();
+        let mut text = source.to_owned();
+        for key in keys {
+            let Some(value) = before.get(key) else {
+                continue;
+            };
+            let next = self.value(value, &mut count);
+            if next != *value {
+                let splice = join::set_value(&text, key, &next).map_err(|code| at(code, path))?;
                 text = apply(&text, &splice);
+                wanted.insert(key.clone(), next);
             }
         }
         if join::values(&text).ok().as_ref() != Some(&wanted) {

@@ -56,6 +56,7 @@ import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
 import { isDrawing } from "./excalidraw";
 import { createDrawing, isDrawingPath, setDrawingVault, withDrawingSaved } from "./drawing-model";
+import { saved } from "./note-saves";
 import { SideSection } from "./side-section";
 import { Icon, iconFor, type IconName } from "./icons";
 import { CaptureDialog, InboxDetails, InboxNav, InboxProbe, InboxSummary, InboxView, type InboxStatus } from "./inbox-view";
@@ -1050,7 +1051,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setTitled(null);
     setTitleCommit(path);
     // The editor saves on blur (and its debounce may still be pending):
-    // wait for that save, then rename from the heading the vault now holds,
+    // wait for that save, however long it takes, then rename from the heading the vault now holds,
     // so a title typed back to the old name renames nothing.
     window.setTimeout(() => {
       // Back in the note already: keep tracking, rename on the next leave.
@@ -1063,7 +1064,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       // A note moved or deleted meanwhile (by a folder operation, say) has
       // nothing left to rename: stay quiet rather than overwrite that
       // operation's own status. Only the rename's own failure is reported.
-      void host.readNote(path).then((latest) => {
+      void saved(path).then(() => host.readNote(path)).then((latest) => {
         const before = patternTitles.current.get(path);
         patternTitles.current.delete(path);
         const title = before === undefined ? titleRenameTarget(latest.source, latest.source, fileStem(path), true)

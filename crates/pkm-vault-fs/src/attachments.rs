@@ -370,6 +370,7 @@ impl Vault {
             .as_ref()
             .map(crate::batch::BatchStore::lock)
             .transpose()?;
+        self.keep_links_locked(path)?;
         let result = self.audited(
             crate::audit::PlannedWrite {
                 kind: "create",
@@ -648,8 +649,17 @@ impl Vault {
                 continue;
             }
             self.check_write(Path::new(target))?;
-            self.write_attachment_file(target, bytes)?;
-            report.copied.push(target.clone());
+            match self.write_attachment_file(target, bytes) {
+                Err(error) if error.code() == "link_problems" => {
+                    report
+                        .skipped
+                        .push((source.clone(), "link_problems".to_owned()));
+                }
+                written => {
+                    written?;
+                    report.copied.push(target.clone());
+                }
+            }
         }
         Ok(report)
     }

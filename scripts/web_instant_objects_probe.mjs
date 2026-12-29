@@ -221,7 +221,8 @@ async function walk(browser, server, { name: label, phone = false, ...device }) 
     await shot("inbox-made");
     await page.getByRole("button", { name: /^Undo/ }).first().click();
     await until("the capture back", async () => (await text("Inbox/202612280901.md")) === FILES["Inbox/202612280901.md"]);
-    assert.equal(await text("Books/Duna.md"), null);
+    // The note goes last, once every link leads back to the capture.
+    await until("the book gone", async () => (await text("Books/Duna.md")) === null);
 
     assert.deepEqual(errors, [], label);
     console.log(`PASS ${label}`);

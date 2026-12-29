@@ -302,6 +302,40 @@ test("links to a capture lead to the note made of it, and come back with it", as
   assert.equal(files.get("Log.md"), LINKS["Log.md"]);
 });
 
+test("taking a conversion back leaves no link to the note in the Trash", async () => {
+  const convert = async () => {
+    const vault = linked({ [AT]: NOTE, ...LINKS });
+    const made = await convertCapture(vault.host, AT, NOTE, async () => {
+      vault.files.set("Garden.md", "");
+      return fillNote(vault.host, "Garden.md", { body: "More", tags: [] });
+    });
+    return { ...vault, undo: made.undo };
+  };
+  // Somebody writes in the note with the links just as the capture comes back.
+  const late = await convert();
+  const back = late.host.restoreFromTrash!;
+  late.host.restoreFromTrash = async (at) => {
+    late.files.set("Log.md", `Words before. ${late.files.get("Log.md")}`);
+    return back(at);
+  };
+  const edit = late.host.editNote;
+  let once = true;
+  late.host.editNote = async (request) => {
+    if (once && request.path === "Log.md") { once = false; late.files.set("Log.md", `${late.files.get("Log.md")} And after.`); }
+    return edit(request);
+  };
+  await late.undo();
+  assert.equal(late.files.get("Log.md"), `Words before. ${LINKS["Log.md"]} And after.`);
+  assert.ok(late.files.has(AT) && !late.files.has("Garden.md"));
+  // A link that cannot be led back: nothing is taken back.
+  const stuck = await convert();
+  const before = new Map(stuck.files);
+  const plan = stuck.host.planLinks!;
+  stuck.host.planLinks = async (from, to) => ({ ...await plan(from, to), problems: [{ path: "Log.md" }] });
+  await assert.rejects(stuck.undo(), { code: "link_problems" });
+  assert.deepEqual(stuck.files, before);
+});
+
 test("another name for a capture leaves nothing of its text out", async () => {
   const { captureText } = await import("../src/inbox-finish.ts");
   const at = (body: string) => `---\ninbox: capture\ntitle: x\n---\n${body}`;
@@ -309,6 +343,8 @@ test("another name for a capture leaves nothing of its text out", async () => {
   assert.equal(captureText(at(`# ${line}\n\nMore\n`), line, line), "More");
   assert.equal(captureText(at(`# ${line}\n\nMore\n`), line, "Duna"), `${line}\n\nMore`, "who wrote it would be lost");
   assert.equal(captureText(at(`${line}\n`), line, "Duna"), line);
+  assert.equal(captureText(at("# Trip plan\nTrip plan for May\n"), "Trip plan", "Holiday"), "Trip plan\n\nTrip plan for May", "the next line begins the same");
+  assert.equal(captureText(at("Trip plan for May\n"), "Trip plan", "Holiday"), "Trip plan for May");
   assert.equal(captureText(at("Only the text\n"), line, "Duna"), `${line}\n\nOnly the text`);
   assert.equal(captureText(at("A long first line that goes on and on\n"), "A long first line…", "Long"), "A long first line that goes on and on");
 });

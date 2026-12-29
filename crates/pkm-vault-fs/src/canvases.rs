@@ -91,6 +91,7 @@ impl Vault {
             source.replace_range(patch.start..patch.end, &patch.replacement);
         }
         let path = self.place_new_file(path)?;
+        self.keep_links(&path)?;
         let revision = pkm_core::Note::from_source(source.clone()).revision();
         let bytes = source.as_bytes();
         let write = || -> Result<(), VaultError> {
@@ -138,14 +139,7 @@ impl Vault {
         let path = self.notebook_kind()?.file_path(requested, None);
         let target = Path::new(&path);
         self.check_write(target)?;
-        if let Some((related, reason)) = self.case_collision(target, None)? {
-            return Err(VaultError::Attachment {
-                code: reason,
-                message: format!(
-                    "{path} differs only in upper and lower case (or Unicode form) from {related}"
-                ),
-            });
-        }
+        self.refuse_case_collision(&path)?;
         match self.movable_location(target) {
             Ok((directory, name)) => {
                 if directory.symlink_metadata(name).is_ok() {
@@ -165,6 +159,19 @@ impl Vault {
             Err(error) => return Err(error),
         }
         Ok(path)
+    }
+
+    /// Refuses a new file whose name or folder is there in other letters.
+    pub(crate) fn refuse_case_collision(&self, path: &str) -> Result<(), VaultError> {
+        let Some((related, reason)) = self.case_collision(Path::new(path), None)? else {
+            return Ok(());
+        };
+        Err(VaultError::Attachment {
+            code: reason,
+            message: format!(
+                "{path} differs only in upper and lower case (or Unicode form) from {related}"
+            ),
+        })
     }
 
     /// Plans one patch on the canvas at `path`, at `expected_revision`, and

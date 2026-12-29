@@ -118,6 +118,32 @@ fn existing_types_get_dates_without_a_guess() {
 }
 
 #[test]
+fn the_files_of_a_new_type_take_no_link_over() {
+    let vault = vault(&[
+        ("Reading/Shelf/Novel.md", "# A novel\n"),
+        ("C.md", "---\ntype: Book\n---\n"),
+        (
+            "N.md",
+            "---\nof: '[[Novel]]'\n---\n[[Novel]] [[Novels.base]]\n",
+        ),
+    ]);
+    let change = BulkChange::SplitType {
+        from: "Book".into(),
+        name: "Novel".into(),
+        plural: "Novels".into(),
+        select: Selection::Paths {
+            paths: vec!["C.md".into()],
+        },
+    };
+    let after = apply(&vault, &plan(&vault, &change).unwrap());
+    assert!(after.contains_key("Templates/Novel.md"));
+    assert_eq!(
+        after["N.md"],
+        "---\nof: '[[Shelf/Novel]]'\n---\n[[Shelf/Novel]] [[Novels.base]]\n"
+    );
+}
+
+#[test]
 fn a_type_is_split_by_each_selection() {
     let vault = vault(&[
         (
@@ -326,7 +352,7 @@ fn two_objects_become_one_and_links_follow() {
     );
     assert_eq!(
         after["R.md"],
-        "---\ntype: Review\nof: Dune # it\nsee:\n  - '[[Dune#Two|x]]' # y\n  - [[Dune]]\n---\n"
+        "---\ntype: Review\nof: Dune # it\nsee:\n  - '[[Shelf/Dune#Two|x]]' # y\n  - [[Dune]]\n---\n"
     );
     assert!(after["Map.canvas"].contains("\"file\":\"Shelf/Dune.md\""));
     assert!(after[".frostflake/pinned.json"].contains("Shelf/Dune.md"));
@@ -388,7 +414,7 @@ fn objects_move_to_the_folder_of_their_type_with_every_link() {
     assert_eq!(after["Books/Same.md"], "---\ntype: Book\n---\nThe book\n");
     assert_eq!(
         after["Books/Same 2.md"],
-        "---\ntype: Book\nauthor: \"[[P]]\"\nstatus:\n---\n[[P]] and ![x](../Papers/pic.png)\n"
+        "---\ntype: Book\nauthor: \"[[Books/P]]\"\nstatus:\n---\n[[P]] and ![x](../Papers/pic.png)\n"
     );
     assert_eq!(
         after["Books/P.md"],
@@ -396,7 +422,7 @@ fn objects_move_to_the_folder_of_their_type_with_every_link() {
     );
     assert_eq!(
         after["Notes/N.md"],
-        "---\nabout: \"[[Same 2|it]]\"\n---\n[[Books/Same 2#Top]] [[Books/Same]] [p](../Books/P.md) [[P]]\r\n"
+        "---\nabout: \"[[Books/Same 2|it]]\"\n---\n[[Books/Same 2#Top]] [[Books/Same]] [p](../Books/P.md) [[P]]\r\n"
     );
     assert!(!after.keys().any(|path| path.starts_with("Papers/")));
     // The further template of the merged type is a definition, not an object.

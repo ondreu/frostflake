@@ -6,7 +6,11 @@
 //! not seen.
 #![allow(clippy::result_large_err)]
 
-use std::{collections::BTreeMap, io, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    io,
+    path::Path,
+};
 
 use pkm_core::{EditError, Note, Revision};
 use schemars::JsonSchema;
@@ -16,7 +20,6 @@ use crate::{
     Vault, VaultError,
     audit::PlannedWrite,
     batch::{BatchItem, BatchOutcome},
-    link_update::LinkEdit,
     load_note,
     rename::rename_no_replace,
 };
@@ -173,53 +176,37 @@ impl Vault {
             Err(error) if is_not_found(&error) => {}
             Err(error) => return Err(item.failure(error)),
         }
-        let plan = self
-            .plan_move_links(&item.path, to)
+        let (problems, updates) = self
+            .plan_move_updates(&item.path, to)
             .map_err(|error| item.failure(error))?;
-        if !plan.problems.is_empty() {
-            let mut outcome = item.rejected("link_problems", None, None);
-            if let BatchOutcome::Rejected { link_problems, .. } = &mut outcome {
-                *link_problems = plan.problems;
-            }
-            return Err(outcome);
+        if !problems.is_empty() {
+            return Err(item.link_problems(problems));
         }
-        let mut updates = Vec::with_capacity(plan.edits.len());
-        let mut own: Vec<&LinkEdit> = Vec::new();
-        let mut sources: BTreeMap<&str, (Note, Vec<Edit<'_>>)> = BTreeMap::new();
-        for edit in &plan.edits {
-            let revision = if edit.path == to {
-                own.push(edit);
-                base
-            } else {
-                if !sources.contains_key(edit.path.as_str()) {
-                    let note = read(Path::new(&edit.path)).map_err(|error| item.failure(error))?;
-                    sources.insert(&edit.path, (note, Vec::new()));
+        let mut own = Vec::new();
+        let mut link_revisions: Vec<(String, String)> = Vec::new();
+        for of_note in updates.chunk_by(|a, b| a.path == b.path) {
+            let edits: Vec<Edit<'_>> = of_note
+                .iter()
+                .map(|edit| (edit.start_byte, edit.end_byte, edit.replacement.as_str()))
+                .collect();
+            let (path, expected) = (&of_note[0].path, &of_note[0].expected_revision);
+            if path == to {
+                own = edits;
+                if *expected != base.to_string() {
+                    return Err(item.stale(expected));
                 }
-                let (note, edits) = sources.get_mut(edit.path.as_str()).expect("inserted above");
-                edits.push((edit.start_byte, edit.end_byte, edit.inserted.as_str()));
-                note.revision()
-            };
-            updates.push(LinkUpdate {
-                path: edit.path.clone(),
-                expected_revision: revision.to_string(),
-                start_byte: edit.start_byte,
-                end_byte: edit.end_byte,
-                replacement: edit.inserted.clone(),
-            });
+                continue;
+            }
+            // Read again for the revision it gets, so it has to be the text
+            // the plan was made for.
+            let text = read(Path::new(path)).map_err(|error| item.failure(error))?;
+            if text.revision().to_string() != *expected {
+                return Err(item.stale(&text.revision().to_string()));
+            }
+            let edited = Note::from_source(apply_edits(text.source(), &edits));
+            link_revisions.push((path.clone(), edited.revision().to_string()));
         }
-        updates.sort();
-        let own: Vec<(usize, usize, &str)> = own
-            .iter()
-            .map(|edit| (edit.start_byte, edit.end_byte, edit.inserted.as_str()))
-            .collect();
         let note = Note::from_source(apply_edits(current.source(), &own));
-        let mut link_revisions: Vec<(String, String)> = sources
-            .iter()
-            .map(|(path, (source, edits))| {
-                let edited = Note::from_source(apply_edits(source.source(), edits));
-                ((*path).to_owned(), edited.revision().to_string())
-            })
-            .collect();
         if !own.is_empty() {
             link_revisions.push((to.to_owned(), note.revision().to_string()));
         }
@@ -249,66 +236,29 @@ impl Vault {
         })
     }
 
-    /// The link updates a new note at `item.path` needs: a link by name that
-    /// would lead to it gets the folder of the note it leads to now. Most new
-    /// notes have a name of their own, and then no note is read.
+    /// The link updates a new file at `item.path` needs: a link by name that
+    /// would lead to it gets the folder of the one it leads to now.
     pub(crate) fn plan_create_links(
         &self,
         item: &BatchItem,
-        read: &dyn Fn(&Path) -> Result<Note, VaultError>,
+        planned: &HashMap<String, Note>,
     ) -> Result<Vec<LinkUpdate>, BatchOutcome> {
-        let failed = |error: VaultError| item.failure(error);
-        let mut namesake = false;
-        crate::search::visit_files(
-            &self.root,
-            "",
-            &crate::access::Access::default(),
-            false,
-            &mut |_, _, path| {
-                namesake |= pkm_retrieval::link_update::has_namesake([path], &item.path);
-                Ok(())
-            },
-        )
-        .map_err(failed)?;
-        if !namesake {
-            return Ok(Vec::new());
+        let (problems, updates) = self
+            .plan_new_links(&item.path, planned)
+            .map_err(|error| item.failure(error))?;
+        if problems.is_empty() {
+            Ok(updates)
+        } else {
+            Err(item.link_problems(problems))
         }
-        let plan = self.plan_move_links("", &item.path).map_err(failed)?;
-        if !plan.problems.is_empty() {
-            let mut outcome = item.rejected("link_problems", None, None);
-            if let BatchOutcome::Rejected { link_problems, .. } = &mut outcome {
-                *link_problems = plan.problems;
-            }
-            return Err(outcome);
-        }
-        let mut revisions: BTreeMap<String, String> = BTreeMap::new();
-        for edit in &plan.edits {
-            if !revisions.contains_key(&edit.path) {
-                let note = read(Path::new(&edit.path)).map_err(failed)?;
-                revisions.insert(edit.path.clone(), note.revision().to_string());
-            }
-        }
-        let mut updates: Vec<LinkUpdate> = plan
-            .edits
-            .into_iter()
-            .map(|edit| LinkUpdate {
-                expected_revision: revisions[&edit.path].clone(),
-                path: edit.path,
-                start_byte: edit.start_byte,
-                end_byte: edit.end_byte,
-                replacement: edit.inserted,
-            })
-            .collect();
-        updates.sort();
-        Ok(updates)
     }
 
-    /// Writes the updates of [`Vault::plan_create_links`]. A link with the
+    /// Writes the updates of [`Vault::plan_new_links`]. A link with the
     /// folder leads where it led without it, so stopping halfway is harmless.
     pub(crate) fn apply_create_links(
         &self,
         updates: &[LinkUpdate],
-        batch: (&str, &str),
+        batch: Option<(&str, &str)>,
         reason: Option<&str>,
     ) -> Result<(), VaultError> {
         for note in updates.chunk_by(|a, b| a.path == b.path) {
@@ -370,7 +320,7 @@ impl Vault {
         }
         let mut conflicts = Vec::new();
         for (path, updates) in grouped {
-            match self.apply_link_updates(path, &updates, batch, reason, "link_update") {
+            match self.apply_link_updates(path, &updates, Some(batch), reason, "link_update") {
                 Ok(()) => {}
                 Err(error) if error.is_sync_failed() => return Err(error),
                 Err(_) => conflicts.push(path.to_owned()),
@@ -490,7 +440,7 @@ impl Vault {
                 Ok(revision) if planned == Some(&revision) => {}
                 Ok(revision) if revision == updates[0].expected_revision => {
                     if self
-                        .apply_link_updates(path, &updates, batch, reason, kind)
+                        .apply_link_updates(path, &updates, Some(batch), reason, kind)
                         .is_err()
                     {
                         conflicts.push(path.to_owned());
@@ -508,7 +458,7 @@ impl Vault {
         &self,
         path: &str,
         updates: &[&LinkUpdate],
-        batch: (&str, &str),
+        batch: Option<(&str, &str)>,
         reason: Option<&str>,
         kind: &'static str,
     ) -> Result<(), VaultError> {
@@ -553,7 +503,7 @@ impl Vault {
         self.audited(
             PlannedWrite {
                 kind,
-                batch: Some(batch),
+                batch,
                 path,
                 new_path: None,
                 base: Some(base),
