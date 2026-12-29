@@ -12,13 +12,13 @@ No routine app name or prominent logo in the editor/shell; vault name and conten
 
 ## Snowy page welcome — approved direction (December 25, 2026)
 
-Two flat surfaces: a page of snow with the notebooks, and a winter morning (ice-blue sky, a moon, mountains, a few trees) with the Hexafold, the name and the other ways in. Notebooks have a cover, a spine and a bookmark, after a notebook on a shelf. A dark theme has the same view before dawn. Calm and tidy: no gradients, no glow, no technical words, nothing in front of the text. My own way is offered smaller than a notebook of objects. This replaces the Quiet Crystal composition of three equal choices.
+Two flat surfaces: a page of snow with the notebooks, and a winter morning (ice-blue sky, a moon, mountains, a few trees) with the Hexafold, the name and the other ways in. Notebooks have a cover, a spine and a bookmark, after a notebook on a shelf. A dark theme has the same view before dawn. Calm and tidy: no technical words, nothing in front of the text. The mountains are faceted (December 29, 2026): one high peak with rock under its snow, two paler ranges, mist between them and a quiet glow around the moon at night; the sky may fade towards the horizon, nothing else has a gradient for its own sake. My own way is offered smaller than a notebook of objects. This replaces the Quiet Crystal composition of three equal choices.
 
 Every step (new notebook, join, import) takes the place of the notebooks; the morning beside it stays as it is, so nothing jumps.
 
 Facet formation (C): the final master is stationary; individual facets fade into place, no scale or rotation. Fade 350ms, stagger 85ms per sixfold blade and 100ms per facet, total ~975ms. Play once on welcome/long initial startup, not every note. Reduced motion shows final logo immediately. Controls available at once.
 
-Ambient snowfall: very slow, subtle drifting dots and line-art snowflakes; reference ~25% more particles than the initial 42 (about 52 at the reference desktop size; scale gently with area, cap for performance). Low opacity ~.045–.14, 16–38s traversal at reference height, varied size and negative delays to avoid all starting together. No foreground obstruction or pointer interception. Reduced motion turns animated snow off; optionally retain sparse static decoration. Expose a way to turn ambient motion off, honor system preference; no delays, canvas-heavy effects or network assets.
+Ambient snowfall: small soft flakes in three depths, 42 on a desktop and 24 on a phone, 25–55s from edge to ground at reference height, a little drift, negative delays to avoid all starting together. On the Linux app a clock moves them 20 times a second, since its engine draws the whole window for each step. No foreground obstruction or pointer interception. Reduced motion turns animated snow off; optionally retain sparse static decoration. Expose a way to turn ambient motion off, honor system preference; no delays, canvas-heavy effects or network assets.
 
 ## Voice and wordplay
 
