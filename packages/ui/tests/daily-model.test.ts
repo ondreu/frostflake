@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DEFAULT_DAILY_APP_SETTINGS, addDays, dailyDayState, dailyErrorMessage, dailySettings, dailySettingsKey,
-  dayKicker, dayLabel, isDay, mergeDailyPage, todayString, wordCount, shouldOpenDailyNote, adoptedDailySettings,
+  dayKicker, dayLabel, dayNear, firstBelow, isDay, listDays, mergeDailyPage, reaches, readingLine, shiftMonth, timelineDays, todayString, wordCount, shouldOpenDailyNote, adoptedDailySettings,
 } from "../src/daily-model.ts";
 
 test("today is the local calendar day, not the UTC day", () => {
@@ -49,20 +49,18 @@ test("the kicker names yesterday, today, and tomorrow", () => {
 });
 
 test("browsing a day without a note does not create one; today does", () => {
-  const settings = { folder: "Daily", format: "YYYY-MM-DD", template: null, carryOver: false };
   const listed = [{ date: "2026-12-09", path: "Daily/2026-12-09.md" }];
   // Yesterday exists: shown from the listing, nothing to create.
-  assert.equal(dailyDayState("2026-12-09", "2026-12-10", listed, settings).kind, "exists");
+  assert.equal(dailyDayState("2026-12-09", "2026-12-10", listed).kind, "exists");
   // Tomorrow has no note: the view offers to create it, it does not mint it.
-  const tomorrow = dailyDayState("2026-12-11", "2026-12-10", listed, settings);
+  const tomorrow = dailyDayState("2026-12-11", "2026-12-10", listed);
   assert.equal(tomorrow.kind, "missing");
   assert.equal(tomorrow.createLabel, "Create Friday, December 11's note");
   // Today with no note yet is still created on open (the daily routine).
-  assert.equal(dailyDayState("2026-12-10", "2026-12-10", listed, settings).kind, "create-today");
+  assert.equal(dailyDayState("2026-12-10", "2026-12-10", listed).kind, "create-today");
   // A day whose note exists under the vault's own convention is found there.
   const foreign = dailyDayState("2026-12-09", "2026-12-10",
-    [{ date: "2026-12-09", path: "Journal/2026-12-09.md" }],
-    { folder: "Journal", format: "YYYY-MM-DD", template: null, carryOver: false });
+    [{ date: "2026-12-09", path: "Journal/2026-12-09.md" }]);
   assert.equal(foreign.kind, "exists");
   assert.equal(foreign.path, "Journal/2026-12-09.md");
 });
@@ -153,4 +151,52 @@ test("a template chosen on this device is not used in an object vault, which doe
   const chosen = { ...DEFAULT_DAILY_APP_SETTINGS, dailyTemplate: "Templates/Day.md" };
   assert.equal(dailySettings(chosen).template, "Templates/Day.md");
   assert.equal(dailySettings(chosen, true).template, null);
+});
+
+test("only a near day is named beside its date", () => {
+  assert.deepEqual(["2026-12-10", "2026-12-09", "2026-12-11", "2026-12-01"].map((day) => dayNear(day, "2026-12-10")), ["Today", "Yesterday", "Tomorrow", ""]);
+});
+
+const entry = (date: string, folder = "Daily") => ({ date, path: `${folder}/${date}.md` });
+
+test("every daily note is listed, page after page, also beyond the first hundred", async () => {
+  const all = Array.from({ length: 250 }, (_, index) => entry(addDays("2026-12-10", -index)!));
+  const asked: (string | undefined)[] = [], seen: [number, boolean][] = [];
+  const list = async (cursor?: string) => {
+    asked.push(cursor);
+    const from = cursor === undefined ? 0 : +cursor, notes = all.slice(from, from + 100);
+    return from + 100 < all.length ? { notes, next: String(from + 100) } : { notes };
+  };
+  assert.deepEqual(await listDays(list, undefined, (notes, more) => seen.push([notes.length, more])), all);
+  assert.deepEqual(asked, [undefined, "100", "200"]);
+  assert.deepEqual(seen, [[100, true], [200, true], [250, false]]);
+  // It stops where it has seen enough.
+  asked.length = 0;
+  await listDays(list, (notes) => reaches(notes, all[50].date));
+  assert.equal(asked.length, 1);
+  assert.equal(reaches(all.slice(0, 100), all[99].date), false, "another note of that day may be on the next page");
+});
+
+test("a day that was asked for stands in its place in the Timeline until it has a note", () => {
+  const notes = [entry("2026-12-10"), entry("2026-12-08")];
+  assert.deepEqual(timelineDays(notes, ["2026-12-09", "2026-12-08", "2026-12-09", "not-a-day"]).map(({ date, path }) => [date, path !== null]),
+    [["2026-12-10", true], ["2026-12-09", false], ["2026-12-08", true]]);
+  assert.deepEqual(timelineDays([], ["2026-12-09"]), [{ date: "2026-12-09", path: null }]);
+});
+
+test("the last days have their turn at being in view, too", () => {
+  assert.equal(readingLine(0, 800, 5000), 0);
+  assert.equal(readingLine(2000, 800, 5000), 0);
+  assert.equal(readingLine(4200, 800, 5000), 800);
+  assert.ok(readingLine(3800, 800, 5000) > 0 && readingLine(3800, 800, 5000) < 800);
+  assert.equal(readingLine(0, 800, 500), 0, "nothing to scroll");
+  const ends = [100, 200, 300, 400];
+  assert.deepEqual([0, 100, 250, 999].map((line) => firstBelow(4, (index) => ends[index], line)), [0, 1, 2, 3]);
+});
+
+test("a month on is the same day, or the last one there is", () => {
+  assert.equal(shiftMonth("2026-12-29", 1), "2027-01-29");
+  assert.equal(shiftMonth("2026-01-31", 1), "2026-02-28");
+  assert.equal(shiftMonth("2024-03-31", -1), "2024-02-29");
+  assert.equal(shiftMonth("2024-02-29", -12), "2023-02-28");
 });

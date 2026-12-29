@@ -30,6 +30,13 @@ export type PreviewProps = {
   objects?: { types: ObjectType[]; onTypeChanged?: (said: Said) => void };
   /** The day this note is about, where the view already knows it. */
   day?: string;
+  /**
+   * A page of the Daily view, which says the day itself. `details` shows every
+   * property and offers a cover and a picture; without it only what a person
+   * gave the day is there, or with `own: false` nothing but the text and a cover.
+   * `onDrawn` is told once the note's text stands on the page.
+   */
+  dayPage?: { details: boolean; own?: boolean; startIn?: "never" | "always"; onDrawn?: () => void };
   /** On the phone: the type chip under the title opens "Change type". */
   onChangeType?: () => void;
   /** Side panel destination on wide workspaces, or undefined for the inline phone layout. */

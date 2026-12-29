@@ -48,10 +48,9 @@ test("R5-8 (superseded by the conventional-UI slice): one New menu, inline names
     "New folder stays reachable from the row and empty-area menus");
 });
 
-test("R5-9: the phone Daily note has one big title and one quiet date", () => {
-  const css = source("workspace.css");
-  assert.match(css, /\.phone-shell \.daily-editor \.preview h1\.u-heading \{[^}]*font-size: var\(--type-ui\)/,
-    "the raw ISO H1 must be quiet on the phone");
+test("R5-9 (superseded): a daily note has one title; its own is hidden where it is only the date", () => {
+  assert.doesNotMatch(source("workspace.css"), /\.daily-editor \.preview h1\.u-heading/, "a title the person wrote is not made small");
+  assert.match(source("ui.css"), /\.day-title-said \{ display: none; \}/);
 });
 
 test("R5-10: the phone formatting bar fits or clearly affords more", () => {

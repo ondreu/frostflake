@@ -1,5 +1,6 @@
 import type { DailySettings, Json, ObjectType, Properties } from "./host";
 import { isDay } from "./daily-model.ts";
+import { dateNames } from "./date-format.ts";
 
 // What a daily note says about itself where its file does not say it yet: the
 // day from its name, and the dates the app keeps. Shown only; the core writes
@@ -72,4 +73,43 @@ export function withDay(properties: Properties, day: string | null, type: Object
 export function dayType(type: ObjectType, day: string | null): ObjectType {
   if (!day || type.properties.some((property) => property.key === "date")) return type;
   return { ...type, properties: [{ key: "date", kind: "date" } as ObjectType["properties"][number], ...type.properties] };
+}
+
+/**
+ * Whether a title is only the day's date, however it is written ("2026-12-29",
+ * "29. 12. 2026", "Tuesday, December 29"): a view that says the day already
+ * need not say it again. Any other word, or another day, is a title of its own.
+ */
+export function saysOnlyDay(title: string, day: string): boolean {
+  if (!isDay(day)) return false;
+  const [year, month, date] = day.split("-");
+  const words = title.normalize("NFC").replace(/[*_`~=[\]#]/g, "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (words.length === 1 && words[0] === year + month + date) return true;
+  const names = dateNames(day);
+  const said = { year: false, month: false, date: false };
+  for (const word of words) {
+    const number = /^(\d+)(?:st|nd|rd|th)?$/.exec(word)?.[1];
+    if (number === undefined) {
+      if (names.month.has(word)) said.month = true;
+      else if (!names.weekday.has(word)) return false;
+    } else if (number === year && !said.year) said.year = true;
+    else if (number.length > 2) return false;
+    else if (+number === +date && !said.date) said.date = true;
+    else if (+number === +month && !said.month) said.month = true;
+    else return false;
+  }
+  return said.date && said.month;
+}
+
+/** The properties the app keeps by itself, whatever the type of the note. */
+const KEPT = new Set(["frostflake", "created", "updated"]);
+
+/**
+ * Whether a daily note's property says nothing of its own: it repeats the day,
+ * or the app keeps it. A `date` that names another day is worth seeing, and so
+ * is every property a person gave the note.
+ */
+export function plainOfDay(key: string, value: Json | undefined, day: string, auto = false): boolean {
+  if (auto || KEPT.has(key.toLowerCase()) || (key === "type" && value === "Daily")) return true;
+  return typeof value === "string" ? value === day : key === "date" && blank(value);
 }

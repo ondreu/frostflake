@@ -1417,11 +1417,6 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 .phone-shell .preview .phone-properties .prop-input { width: 100%; min-width: 0; }
 .phone-shell .preview .phone-properties .prop-remove { opacity: 1; }
 
-/* R5-9: on the phone the friendly date is the title; the note's raw ISO H1 is quiet. */
-.phone-shell .daily-editor .preview h1.u-heading {
-  font-size: var(--type-ui); font-weight: 550;
-  color: var(--color-text-secondary); margin: 0 0 var(--space-2);
-}
 .document-navigation { display: flex; gap: var(--space-1); }
 .document-navigation .back-icon { transform: rotate(180deg); }
 

@@ -2947,7 +2947,7 @@ async function daily(kind, url) {
     const nav = page.getByRole("group", { name: "Dates" });
     await page.locator(`.date-strip button[data-date="${yesterday.iso}"]`).click();
     await page.getByText(/no note for/, { exact: false }).waitFor();
-    assert.ok((await page.locator(".daily-problem").textContent()).includes(yesterday.label), "the offer names the day");
+    assert.ok((await page.locator(".daily-missing", { has: page.locator(".daily-problem") }).textContent()).includes(yesterday.label), "the offer names the day");
     assert.equal(await page.getByRole("button", { name: "Today", exact: true }).getAttribute("aria-pressed"), "false");
     assert.deepEqual(dailyFiles(await exportStore(page)), [DAILY, `Daily/${today.iso}.md`].sort(),
       "browsing yesterday created nothing");
@@ -2972,7 +2972,7 @@ async function daily(kind, url) {
     const seeded = days.slice(2, 26).map((day) => day.iso).filter((iso) => iso !== "2026-12-05");
     for (const iso of seeded) await putExternal(page, `Daily/${iso}.md`, encode(`Notes of ${iso}\r\n`));
     const expected = [...new Set([today.iso, yesterday.iso, "2026-12-05", ...seeded])].sort().reverse();
-    // A short window: the end of the first page is below the fold, so nothing more loads until scrolling.
+    // A short window: most of the days are below the fold.
     await page.setViewportSize({ width: 1280, height: 480 });
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     const settings = page.getByRole("region", { name: "Settings" });
@@ -2987,29 +2987,15 @@ async function daily(kind, url) {
     await settings.waitFor({ state: "detached" });
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("pkm-settings")).dailyOutliner), true);
     const sections = page.locator(".daily-outliner .daily-day");
-    await page.waitForFunction(() => document.querySelectorAll(".daily-outliner .daily-day").length >= 10);
-    await page.waitForTimeout(400);
-    assert.equal(await sections.count(), 10, "the first page is ten days; the rest waits for scrolling");
+    await page.waitForFunction((count) => document.querySelectorAll(".daily-outliner .daily-day").length >= count, expected.length);
     const dates = () => sections.evaluateAll((nodes) => nodes.map((node) => node.dataset.date));
-    assert.deepEqual(await dates(), expected.slice(0, 10), "newest first, today on top");
-    assert.equal(await page.locator(".daily-top .dsub").textContent(), "Newest first");
-    assert.equal(await page.getByRole("group", { name: "Dates" }).count(), 0, "the outliner has no date strip");
-    // Each day shows its own note, read when its section is drawn.
-    await sections.nth(3).locator(".preview .unit", { hasText: `Notes of ${expected[3]}` }).waitFor();
-
-    // Scrolling the end into view loads the next page (the Load more button does the same).
-    await page.locator(".daily-sentinel").scrollIntoViewIfNeeded();
-    await page.waitForFunction(() => document.querySelectorAll(".daily-outliner .daily-day").length > 10);
-    for (let guard = 0; guard < 6 && (await page.locator(".daily-end").count()) === 0; guard += 1) {
-      const count = await sections.count();
-      if (guard % 2 === 0) await page.locator(".daily-more").click();
-      else await page.locator(".daily-sentinel").scrollIntoViewIfNeeded();
-      await page.waitForFunction((count) => document.querySelectorAll(".daily-outliner .daily-day").length > count
-        || document.querySelector(".daily-end"), count);
-    }
-    await page.locator(".daily-end").waitFor();
     assert.deepEqual(await dates(), expected, "every daily note, once each, newest first");
-    assert.equal(await page.locator(".daily-more").count(), 0);
+    assert.equal(await nav.count(), 1, "the days are reached from here, too");
+    // Each day shows its own note, read when it comes near the screen.
+    await sections.nth(3).locator(".preview .unit", { hasText: `Notes of ${expected[3]}` }).waitFor();
+    assert.equal(await sections.last().locator(".ProseMirror").count(), 0, "a day far below waits for the scrolling");
+    await sections.last().scrollIntoViewIfNeeded();
+    await sections.last().locator(".ProseMirror .unit").first().waitFor();
 
     // Editing in place: a day of the column saves like the editor does.
     const todaySection = page.locator(`.daily-day[data-date="${today.iso}"]`);

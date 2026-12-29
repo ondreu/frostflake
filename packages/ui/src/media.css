@@ -17,8 +17,9 @@
 /* ---------- above a note's title ---------- */
 .note-media { display: grid; margin-block: var(--space-3) calc(-1 * var(--space-2)); font-family: var(--font-ui); }
 .note-cover { position: relative; height: 288px; border-radius: var(--radius-card); overflow: hidden; background: var(--color-surface-2); isolation: isolate; }
-.note-cover-face { display: block; width: 100%; height: 100%; object-fit: cover; }
-.note-cover-face[data-fit="contain"] { position: relative; object-fit: contain; }
+/* The note's own rule for pictures leaves their height free; a cover fills its frame. */
+.note-cover .note-cover-face { display: block; width: 100%; height: 100%; object-fit: cover; }
+.note-cover .note-cover-face[data-fit="contain"] { position: relative; object-fit: contain; }
 .note-cover .media-backdrop { position: absolute; inset: -24px; width: calc(100% + 48px); height: calc(100% + 48px); object-fit: cover; filter: blur(18px) saturate(1.1); opacity: .55; }
 .note-cover-change { position: absolute; inset-block-start: var(--space-3); inset-inline-end: var(--space-3); z-index: 1; opacity: 0; box-shadow: var(--elevation-panel); }
 .note-cover:hover .note-cover-change, .note-cover-change:focus-visible, .note-cover-change[aria-expanded="true"] { opacity: 1; }

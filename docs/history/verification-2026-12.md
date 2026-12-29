@@ -3526,6 +3526,17 @@ Where a graphics card composes, the share is lower; that was not measured.
 
 **Not run**: the packaged Linux app, a real phone, Firefox and Safari.
 
+## Daily note and Timeline (December 29, 2026)
+
+Branch `claude/fervent-turing-7ypqh4`, Chromium, synthetic vaults of 40 and 1,000 days (`scripts/daily_days.mjs`: full, empty, tasks, tables, pictures, callouts, days without a note). `node scripts/web_daily_probe.mjs` runs everything; `DAILY_PART=basics|editor|timeline|phone|many` runs a part.
+
+- Run against `main` at `8250359`, the new checks of the editor, the Timeline, the phone and the 1,000 days fail, with these exceptions: writing into the empty line of a day, and smooth scrolling with few editors, were fine before too.
+- Three faults could only arise in the new code, so each was put back on purpose: without the correction of the place the column jumps, without the caret following its line it stays 90px too high, and without telling the page of the caret the first letters after a click beside a table are lost. The matching check failed each time.
+- 1,000 days: nine frames of ten within 41 ms in a container without a graphics card, 16–26 editors on the page. The Timeline part ran 11 times without a failure, up to four at once.
+- Playwright's `waitForFunction` with an `async` function passes at once, since a promise is true. The daily probe no longer uses it so; `web_clear_site_data`, `web_hearth`, `web_dana2_recheck`, `web_hearth_arrange_probe`, `web_spike`, `web_fix_hearth_1214` and `web_long_note_probe` still do in places.
+
+**Not run**: a real phone, Firefox and Safari; the packaged Linux app only through CI.
+
 ## December 29, 2026: review of properties
 
 The data-safety review of the properties work (branch `claude/hopeful-einstein-9jweu0`) found two blockers and five smaller faults. The new tests were run on the code before the fixes and failed there, except two: the browser's test of the links a delete names passes there too, and the test of the notice's words was not run there.

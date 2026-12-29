@@ -175,6 +175,11 @@ export const SHORTCUTS: readonly { name: string; keys: readonly { label: string;
     { label: t("settings.keys.back", "Back"), combo: "Alt ←" },
     { label: t("settings.keys.forward", "Forward"), combo: "Alt →" },
   ] },
+  { name: t("settings.keys.daily", "Daily"), keys: [
+    { label: t("daily.previousDay", "Previous day"), combo: "Alt PageUp" },
+    { label: t("daily.nextDay", "Next day"), combo: "Alt PageDown" },
+    { label: t("daily.today", "Today"), combo: "Alt Home" },
+  ] },
   { name: t("settings.keys.writing", "Writing"), keys: [
     { label: t("find.title", "Find in note"), combo: "Mod F" },
     { label: t("settings.keys.bold", "Bold"), combo: "Mod B" },
@@ -200,5 +205,5 @@ export const SHORTCUTS: readonly { name: string; keys: readonly { label: string;
 ];
 
 export function comboKeys(combo: string, mac: boolean): string[] {
-  return combo.split(" ").map((key) => key === "Mod" ? (mac ? "⌘" : "Ctrl") : key === "Alt" && mac ? "⌥" : key);
+  return combo.split(" ").map((key) => key === "Mod" ? (mac ? "⌘" : "Ctrl") : key === "Alt" && mac ? "⌥" : key.replace(/^Page/, "Page "));
 }

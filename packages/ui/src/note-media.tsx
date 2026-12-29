@@ -19,11 +19,13 @@ const MediaPicker = lazy(() => import("./media-picker").then((module) => ({ defa
 /** The words for what a property holds: "cover", "photo", "logo". */
 const word = (item: MediaProperty) => propertyLabel(item.key).toLocaleLowerCase();
 
-export function NoteMedia({ host, path, properties, type, addsTarget, canWrite, loadRemote, busy, onEdit, onOpen, onImported }: {
+export function NoteMedia({ host, path, properties, type, addsTarget, offers = true, canWrite, loadRemote, busy, onEdit, onOpen, onImported }: {
   host: NoteHost; path: string; properties: [string, Json][]; type?: ObjectType;
   canWrite: boolean; loadRemote: boolean;
   /** The line of the object's type, where a missing cover or picture is offered. */
   addsTarget?: HTMLElement | null;
+  /** Whether a missing cover or picture is offered here at all. */
+  offers?: boolean;
   /** Another note is opening: this one is looked at, not used. */
   busy?: boolean;
   onEdit: (edit: PropertyEdit) => Promise<unknown>;
@@ -37,7 +39,7 @@ export function NoteMedia({ host, path, properties, type, addsTarget, canWrite, 
   const shows = (item?: MediaProperty) => !!item?.media;
   // An object is always offered both. Nothing is written before one is chosen. A File is its own picture.
   const offered = (role: MediaRole) => found[role] ?? (type && type.name !== "File" ? mediaPropertyFor(role, properties, type.properties) ?? undefined : undefined);
-  const adds = canWrite ? (["cover", "picture"] as const).flatMap((role) => { const item = offered(role); return item && !item.media ? [[role, item] as const] : []; }) : [];
+  const adds = canWrite && offers ? (["cover", "picture"] as const).flatMap((role) => { const item = offered(role); return item && !item.media ? [[role, item] as const] : []; }) : [];
   if (!shows(cover) && !shows(picture) && !adds.length) return null;
 
   const save = (item: MediaProperty, value: string | null) => {
