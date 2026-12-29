@@ -34,6 +34,7 @@ use crate::{
     discovery,
     internet::{Internet, InternetConn, OpenInternet, RelayState},
     mailbox::{self, Address, Courier, MailboxError, MailboxSide, MailboxStatus, Posting, Run},
+    members::Members,
     noise::NoiseConn,
     running,
     state::{DeviceStatus, DeviceView, MeshState},
@@ -118,7 +119,8 @@ pub enum RemoveError {
     NotAMember,
     /// The list includes this device.
     ThisDevice,
-    /// Another device is being added right now.
+    /// Another device is being added right now, or the user's server does
+    /// not answer to a list of members that is on its way.
     Busy,
     /// The devices are removed in memory, but that could not be written to
     /// this device's state folder. Every round tries again.
@@ -135,7 +137,8 @@ impl From<NotRemoved> for RemoveError {
     }
 }
 
-/// How long a removal waits for a session or a pairing to let go.
+/// How long a removal waits for a session, a pairing or the user's server to
+/// let go.
 const REMOVE_WAIT: Duration = Duration::from_secs(10);
 
 /// Every how many rounds the neighbours are told one by one that this device
@@ -266,6 +269,7 @@ pub struct MeshService {
     internet: Mutex<Option<Arc<dyn Internet>>>,
     dials: Mutex<BTreeMap<MemberKey, Dial>>,
     state: Mutex<MeshState>,
+    members: Arc<Members>,
     vault: Vault,
     settings: LanSettings,
     log: Box<dyn Fn(&str) + Send + Sync>,
@@ -356,11 +360,13 @@ impl MeshService {
             removal_unsaved: false,
             pending_conflicts: Vec::new(),
         };
+        state.members.set(&state.device.roster);
         let service = Arc::new(Self {
             vault_id: state.device.roster.create_op().id().hex(),
             key: Arc::clone(&state.device.key),
             internet: Mutex::new(None),
             dials: Mutex::new(BTreeMap::new()),
+            members: Arc::clone(&state.members),
             state: Mutex::new(state),
             vault,
             settings,
@@ -459,7 +465,7 @@ impl MeshService {
     }
 
     fn is_member(&self, key: &MemberKey) -> bool {
-        lock(&self.state).device.roster.is_member(key)
+        self.members.is_member(key)
     }
 
     /// Exchanges what only the user's own devices know. A failure costs
@@ -872,13 +878,11 @@ impl MeshService {
             let state = lock(&self.state);
             (state.device.session_snapshot(), state.dir().to_owned())
         };
-        let post = Posting {
-            courier,
-            ended: &|| self.stopped(),
-        };
+        let ended = || self.stopped();
+        let post = Posting::new(courier, &ended, &self.members);
         let before = run.as_ref().map(|run| &run.mailbox);
         let mailbox = at_once(pkm_mesh::mailbox::Mailbox::connect(
-            before, address, code, &device, &post,
+            before, address, code, &device, &post, &post,
         ))
         .map_err(SetMailbox::Server)?;
         let mut next = Run::new(mailbox);
@@ -926,10 +930,8 @@ impl MeshService {
         *lock(&self.mailbox.status) = None;
         let courier = lock(&self.mailbox.courier).clone();
         if let (Some(mut left), Some(courier)) = (left, courier) {
-            let post = Posting {
-                courier,
-                ended: &|| self.stopped(),
-            };
+            let ended = || self.stopped();
+            let post = Posting::new(courier, &ended, &self.members);
             if let Err(error) = at_once(left.mailbox.leave(&device, &post)) {
                 self.log(&format!("the server was not told: {error}"));
             }
@@ -1017,10 +1019,7 @@ impl MeshService {
             return Ok(());
         };
         let ended = || self.stopped() || self.mailbox.cancelled();
-        let post = Posting {
-            courier,
-            ended: &ended,
-        };
+        let post = Posting::new(courier, &ended, &self.members);
         for (peer, (at, frontier)) in std::mem::take(&mut *lock(&self.mailbox.met)) {
             run.mailbox.met(peer, frontier, at);
         }
@@ -1063,11 +1062,22 @@ impl MeshService {
         };
         let mut snapshot = lock(&self.state).device.session_snapshot();
         let before = snapshot.replica.frontier();
+        let known = snapshot.roster.ids();
         let fetched = at_once(run.mailbox.fetch(&mut snapshot, contacts::now(), post));
+        // Also a removal that came from there waits for a list that is on its
+        // way: one of a server that was left just now.
+        let turn = if snapshot.roster.ids() == known {
+            None
+        } else {
+            let turn = self.members.turn(&|| !(post.ended)());
+            Some(turn.ok_or(MailboxError::MembersChanged)?)
+        };
         let snapshot = {
             let mut state = lock(&self.state);
             let news = fetched != Ok(Default::default()) || snapshot.replica.frontier() != before;
-            state.device.take_over(&snapshot).map_err(own)?;
+            let taken = state.device.take_over(&snapshot);
+            self.members.set(&state.device.roster);
+            taken.map_err(own)?;
             // On disk before the others hear that it is here.
             state.flush().map_err(|error| own(error.to_string()))?;
             if news || reconcile {
@@ -1079,16 +1089,9 @@ impl MeshService {
             self.refresh(&state);
             state.device.session_snapshot()
         };
+        drop(turn);
         fetched?;
-        let still = |members: &BTreeSet<MemberKey>| {
-            let same = |state: &MeshState| state.device.roster.members().keys().eq(members);
-            match self.state.try_lock() {
-                Ok(state) => same(&state),
-                Err(TryLockError::Poisoned(poisoned)) => same(&poisoned.into_inner()),
-                Err(TryLockError::WouldBlock) => true,
-            }
-        };
-        let sent = run.mailbox.send(&snapshot, contacts::now(), post, &still);
+        let sent = run.mailbox.send(&snapshot, contacts::now(), post, post);
         at_once(sent).map(|_| ())
     }
 
@@ -1186,8 +1189,18 @@ impl MeshService {
     /// is saved before this returns; the others learn of it in the round
     /// that starts now, or whenever they next meet a device that knows.
     pub fn remove_devices(&self, fingerprints: &[String]) -> Result<(), RemoveError> {
-        let mut state = self.lock_within(REMOVE_WAIT).ok_or(RemoveError::Busy)?;
-        let count = pkm_mesh::map::remove(&mut state.device, fingerprints)?;
+        let until = Instant::now() + REMOVE_WAIT;
+        // Held until the removal is saved: no list with the device on it goes
+        // to the server meanwhile, or is on its way.
+        let _turn = self
+            .members
+            .turn(&|| Instant::now() < until)
+            .ok_or(RemoveError::Busy)?;
+        let left = until.saturating_duration_since(Instant::now());
+        let mut state = self.lock_within(left).ok_or(RemoveError::Busy)?;
+        let removed = pkm_mesh::map::remove(&mut state.device, fingerprints);
+        self.members.set(&state.device.roster);
+        let count = removed?;
         let saved = state.flush();
         self.log(&format!("removed {} device(s)", count));
         lock(&self.snapshot).removal_unsaved |= saved.is_err();
@@ -1445,6 +1458,7 @@ impl MeshService {
     /// lock) is free for another process or a new service.
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
+        self.members.close();
         self.wake.1.notify_all();
         drop(lock(&self.snapshot));
         self.written.notify_all();
@@ -1552,6 +1566,7 @@ impl MeshService {
             .device
             .approve(key, name)
             .map_err(|_| PairError::NotAMember)?;
+        self.members.set(&state.device.roster);
         state.flush()?;
         self.log(&format!("approved {}", key.hex()));
         self.refresh(&state);

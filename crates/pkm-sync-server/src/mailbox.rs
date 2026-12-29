@@ -27,6 +27,10 @@ const MOST_AHEAD: u64 = 1 << 32;
 pub const MOST_DEVICES: usize = 256;
 /// The visits of a device are written down this exactly.
 const SEEN_SECONDS: u64 = 60;
+/// A part of a box's contents ends with the row that reaches this many bytes
+/// of notes and labels, so that every answer stays well below the 8 MiB the
+/// apps read.
+const PART: usize = 2 << 20;
 
 #[derive(Debug)]
 pub enum MailboxError {
@@ -83,6 +87,8 @@ pub struct Contents {
     pub change: u64,
     /// Nothing when the box is as the caller knows it.
     pub all: Option<All>,
+    /// The row the next part starts from.
+    pub next: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -296,12 +302,14 @@ impl Mailboxes {
     }
 
     /// What the box holds, or only that nothing changed since `known` (its
-    /// instance and change). Notes the visit of `key`.
+    /// instance and change). The rows are the devices and then the parcels; a
+    /// part starts from the row `from`. Notes the visit of `key`.
     pub fn contents(
         &self,
         at: &str,
         key: &str,
         known: Option<(&str, u64)>,
+        from: u64,
         now: u64,
     ) -> Result<Contents> {
         let mut database = self.database();
@@ -327,48 +335,84 @@ impl Mailboxes {
                 instance,
                 change,
                 all: None,
+                next: None,
             });
         }
-        let devices = transaction
-            .prepare(
-                "SELECT key, added, seen, left_at IS NOT NULL, note FROM devices
-                 WHERE box = ?1 ORDER BY key",
-            )?
-            .query_map([at], |row| {
-                let (added, seen): (i64, Option<i64>) = (row.get(1)?, row.get(2)?);
-                Ok(Device {
-                    key: row.get(0)?,
-                    age: now.saturating_sub(seen.unwrap_or(added) as u64),
-                    seen: seen.is_some(),
-                    left: row.get(3)?,
-                    note: row.get(4)?,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        let parcels = transaction
-            .prepare(
-                "SELECT id, pieces, size, label FROM parcels
-                 WHERE box = ?1 AND finished IS NOT NULL ORDER BY finished, parcel",
-            )?
-            .query_map([at], |row| {
+        let (mut size, mut row_at, mut next) = (0, from, None);
+        let mut devices = Vec::new();
+        let count: i64 =
+            transaction.query_row("SELECT COUNT(*) FROM devices WHERE box = ?1", [at], |row| {
+                row.get(0)
+            })?;
+        let count = count as u64;
+        let mut read = transaction.prepare(
+            "SELECT key, added, seen, left_at IS NOT NULL, note FROM devices
+                 WHERE box = ?1 ORDER BY key LIMIT -1 OFFSET ?2",
+        )?;
+        let rows = read.query_map(params![at, from.min(count) as i64], |row| {
+            let (added, seen): (i64, Option<i64>) = (row.get(1)?, row.get(2)?);
+            Ok(Device {
+                key: row.get(0)?,
+                age: now.saturating_sub(seen.unwrap_or(added) as u64),
+                seen: seen.is_some(),
+                left: row.get(3)?,
+                note: row.get(4)?,
+            })
+        })?;
+        for device in rows {
+            if size >= PART {
+                next = Some(row_at);
+                break;
+            }
+            let device = device?;
+            size += device.note.as_ref().map_or(0, Vec::len);
+            devices.push(device);
+            row_at += 1;
+        }
+        drop(read);
+        let mut parcels = Vec::new();
+        let mut read = transaction.prepare(
+            "SELECT id, pieces, size, label FROM parcels
+                 WHERE box = ?1 AND finished IS NOT NULL ORDER BY finished, parcel
+                 LIMIT -1 OFFSET ?2",
+        )?;
+        let rows = read.query_map(
+            params![at, row_at.saturating_sub(count).min(i64::MAX as u64) as i64],
+            |row| {
                 Ok(Parcel {
                     id: row.get(0)?,
                     pieces: row.get(1)?,
                     size: row.get::<_, i64>(2)? as u64,
                     label: row.get(3)?,
                 })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
+            },
+        )?;
+        for parcel in rows {
+            if next.is_some() {
+                break;
+            }
+            if size >= PART {
+                next = Some(row_at);
+                break;
+            }
+            let parcel = parcel?;
+            // The rest of a row is short, and there may be many.
+            size += parcel.label.len() + 200;
+            parcels.push(parcel);
+            row_at += 1;
+        }
+        drop(read);
         transaction.commit()?;
         Ok(Contents {
             instance,
             change,
             all: Some(All {
                 number: number as u64,
-                keys,
+                keys: keys.filter(|_| from == 0),
                 devices,
                 parcels,
             }),
+            next,
         })
     }
 
@@ -533,28 +577,33 @@ impl Mailboxes {
         label: &[u8],
     ) -> Result<()> {
         self.write(at, key, number, |transaction| {
-            let (parcel, whole): (i64, bool) = transaction
+            let (parcel, whole, finished): (i64, bool, bool) = transaction
                 .query_row(
                     "SELECT parcel, (SELECT COUNT(*) = ?3 AND MAX(piece) = ?3 - 1 FROM pieces
-                                     WHERE pieces.parcel = parcels.parcel)
+                                     WHERE pieces.parcel = parcels.parcel),
+                            finished IS NOT NULL
                      FROM parcels WHERE box = ?1 AND id = ?2",
                     params![at, id, pieces],
-                    |row| Ok((row.get(0)?, row.get::<_, Option<bool>>(1)? == Some(true))),
+                    |row| {
+                        let whole = row.get::<_, Option<bool>>(1)? == Some(true);
+                        Ok((row.get(0)?, whole, row.get(2)?))
+                    },
                 )
                 .optional()?
                 .ok_or(MailboxError::NotFound)?;
             if !whole {
                 return Err(MailboxError::NotFound);
             }
-            let set = transaction.execute(
-                "UPDATE parcels SET pieces = ?2, label = ?3, size = size + ?4,
-                        finished = (SELECT change FROM boxes WHERE box = ?5)
-                 WHERE parcel = ?1 AND finished IS NULL",
-                params![parcel, pieces, label, label.len() as i64, at],
-            )?;
-            if set == 0 {
+            if finished {
                 return Ok(());
             }
+            self.make_room(transaction, at, label.len() as u64)?;
+            transaction.execute(
+                "UPDATE parcels SET pieces = ?2, label = ?3, size = size + ?4,
+                        finished = (SELECT change FROM boxes WHERE box = ?5)
+                 WHERE parcel = ?1",
+                params![parcel, pieces, label, label.len() as i64, at],
+            )?;
             changed(transaction, at)
         })
     }

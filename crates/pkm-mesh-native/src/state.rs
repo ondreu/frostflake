@@ -30,6 +30,7 @@ use pkm_vault_fs::{Vault, VaultError};
 use crate::{
     VaultDisk,
     contacts::{self, Via},
+    members::Members,
 };
 
 use pkm_mesh::map::views;
@@ -91,6 +92,8 @@ pub struct MeshState {
     log: Log,
     pub device: Device,
     pub applied: Applied,
+    /// Who is a member now, for those who do not hold the device.
+    pub members: Arc<Members>,
 }
 
 /// `mesh.log`, and how much of the device's bytes it holds.
@@ -311,6 +314,7 @@ impl MeshState {
                 outdated: false,
                 compacted_at: 0,
             },
+            members: Arc::new(Members::new(&device.roster)),
             device,
             applied: Applied::default(),
         };
@@ -351,6 +355,7 @@ impl MeshState {
                 outdated: false,
                 compacted_at: 0,
             },
+            members: Arc::new(Members::new(&device.roster)),
             device,
             applied,
         })

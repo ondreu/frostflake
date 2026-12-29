@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    MailboxError,
+    Gate, MailboxError,
     client::{Address, BoxDevice, Client, Contents, Post, hex},
     seal::{self, Epoch, KeyList, Kind, PIECE},
 };
@@ -216,6 +216,33 @@ impl Label {
     }
 }
 
+/// How a parcel's label compares with what is in the parcel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Word {
+    True,
+    /// It names something else than what is there.
+    False,
+    /// It names what is there, and that differs from this device's logs.
+    Disagrees,
+}
+
+fn compare(label: &Label, entries: &[Entry], device: &Device) -> Word {
+    let answers = || {
+        let ids = entries.iter().map(|entry| entry.version.id());
+        ids.eq(label.answers.iter().copied())
+            && entries
+                .iter()
+                .all(|entry| entry.version.content_bytes().is_some())
+    };
+    if Runs::of(entries) != label.runs || (!label.answers.is_empty() && !answers()) {
+        Word::False
+    } else if !device.replica.agrees_with(entries) {
+        Word::Disagrees
+    } else {
+        Word::True
+    }
+}
+
 /// What this device knows another one has, from meeting it directly.
 #[derive(Clone, Debug)]
 struct Met {
@@ -305,6 +332,9 @@ pub struct Mailbox {
     said: Option<[u8; 32]>,
     /// Parcels whose entries did not fit.
     unfit: BTreeMap<[u8; 32], Unfit>,
+    /// Parcels whose label was compared with what is in them. Nothing is left
+    /// out or deleted on the word of another label.
+    checked: BTreeSet<[u8; 32]>,
     /// Another device's history does not agree with what is held here.
     trouble: bool,
     /// Another member runs an app that merges differently.
@@ -369,6 +399,15 @@ fn portions(entries: Vec<Entry>, most: usize) -> Vec<Vec<Entry>> {
     portions
 }
 
+/// One entry with its bytes for each of these versions, as far as `device` has
+/// them: two that carry a version have the same bytes.
+fn one_each(device: &Device, versions: &[VersionId]) -> Vec<Entry> {
+    let mut once = BTreeSet::new();
+    let mut entries = device.replica.entries_for_versions(versions);
+    entries.retain(|entry| once.insert(entry.version.id()));
+    entries
+}
+
 impl Mailbox {
     pub fn new(address: Address) -> Self {
         Self {
@@ -382,6 +421,7 @@ impl Mailbox {
             opened: None,
             said: None,
             unfit: BTreeMap::new(),
+            checked: BTreeSet::new(),
             trouble: false,
             other_version: false,
             read_at: 0,
@@ -498,6 +538,7 @@ impl Mailbox {
         code: &str,
         device: &Device,
         post: &impl Post,
+        gate: &impl Gate,
     ) -> Result<Self, MailboxError> {
         let me = device.member_key();
         if !device.roster.is_member(&me) {
@@ -512,8 +553,14 @@ impl Mailbox {
         client.about().await?;
         match client.login().await {
             Err(MailboxError::Refused | MailboxError::Gone) if !code.trim().is_empty() => {
-                let members: Vec<_> = device.roster.members().into_keys().collect();
-                client.open_with(code.trim(), &members).await?;
+                let members: BTreeSet<_> = device.roster.members().into_keys().collect();
+                let held = gate.hold().await.ok_or(MailboxError::MembersChanged)?;
+                if !gate.still(&members) {
+                    return Err(MailboxError::MembersChanged);
+                }
+                let listed: Vec<_> = members.into_iter().collect();
+                client.open_with(code.trim(), &listed).await?;
+                drop(held);
                 client.login().await?;
             }
             other => other?,
@@ -577,6 +624,9 @@ impl Mailbox {
                 self.spoil(&parcel.id);
                 continue;
             };
+            if !self.believe(&parcel.id, compare(label, &entries, device), &frontier) {
+                continue;
+            }
             waiting.push((parcel.id, entries));
             loop {
                 let before = waiting.len();
@@ -593,10 +643,10 @@ impl Mailbox {
                         Err(SyncError::Gap { .. } | SyncError::UnknownParent { .. }) => {
                             left.push((id, entries));
                         }
-                        Err(SyncError::Fork { .. } | SyncError::BadSignature { .. }) => {
-                            let at = device.replica.frontier();
-                            let disagrees = true;
-                            self.unfit.insert(id, Unfit { at, disagrees });
+                        // Nobody can take these: as if it did not open.
+                        Err(SyncError::BadSignature { .. }) => self.spoil(&id),
+                        Err(SyncError::Fork { .. }) => {
+                            self.believe(&id, Word::Disagrees, &device.replica.frontier());
                         }
                     }
                 }
@@ -622,6 +672,10 @@ impl Mailbox {
                 Self::take(&self.address, &mut self.token, device, post, &epoch, parcel).await?;
             match taken {
                 Some(entries) => {
+                    let word = compare(label, &entries, device);
+                    if !self.believe(&parcel.id, word, &device.replica.frontier()) {
+                        continue;
+                    }
                     // Only fills what is held already; a position that is not
                     // comes with the history.
                     let _ = device.replica.receive_snapshot(&entries);
@@ -638,7 +692,73 @@ impl Mailbox {
         Ok(fetched)
     }
 
+    /// Notes how a parcel's label compared; returns whether it holds.
+    fn believe(&mut self, id: &[u8; 32], word: Word, frontier: &Frontier) -> bool {
+        self.checked.remove(id);
+        match word {
+            Word::True => {
+                self.checked.insert(*id);
+            }
+            Word::False => self.spoil(id),
+            Word::Disagrees => {
+                let at = frontier.clone();
+                let disagrees = true;
+                self.unfit.insert(*id, Unfit { at, disagrees });
+            }
+        }
+        word == Word::True
+    }
+
+    /// Compares the labels that were not yet compared with what is in the
+    /// parcels. A member that others know was removed can still sign a label
+    /// here: it must not hide what somebody lacks. What this device holds
+    /// itself it need not fetch, because a parcel's name says what is in it.
+    async fn check_labels(
+        &mut self,
+        device: &Device,
+        epoch: &Epoch,
+        post: &impl Post,
+    ) -> Result<(), MailboxError> {
+        let Some(opened) = &self.opened else {
+            return Ok(());
+        };
+        let open: Vec<_> = opened
+            .contents
+            .parcels
+            .iter()
+            .filter(|parcel| !self.checked.contains(&parcel.id))
+            .filter(|parcel| {
+                let unfit = self.unfit.get(&parcel.id);
+                !unfit.is_some_and(|unfit| unfit.disagrees)
+            })
+            .filter_map(|parcel| {
+                let label = opened.labels.get(&parcel.id)?.clone()?;
+                (label.merge == MERGE_ALGORITHM).then(|| (parcel.clone(), label))
+            })
+            .collect();
+        let frontier = device.replica.frontier();
+        for (parcel, label) in open {
+            let own = if label.answers.is_empty() {
+                device.replica.whole_entries(label.runs.each())
+            } else {
+                Some(one_each(device, &label.answers))
+            };
+            let same =
+                |entries: &Vec<Entry>| epoch.name_of(&seal::encode_entries(entries)) == parcel.id;
+            let entries = match own.filter(same) {
+                Some(entries) => Some(entries),
+                None => {
+                    Self::take(&self.address, &mut self.token, device, post, epoch, &parcel).await?
+                }
+            };
+            let word = entries.map_or(Word::False, |entries| compare(&label, &entries, device));
+            self.believe(&parcel.id, word, &frontier);
+        }
+        Ok(())
+    }
+
     fn spoil(&mut self, id: &[u8; 32]) {
+        self.checked.remove(id);
         if let Some(opened) = &mut self.opened {
             opened.labels.insert(*id, None);
         }
@@ -720,8 +840,9 @@ impl Mailbox {
                 self.remember(member, note, &contents, now);
             }
         }
-        self.unfit
-            .retain(|id, _| contents.parcels.iter().any(|parcel| parcel.id == *id));
+        let there: BTreeSet<_> = contents.parcels.iter().map(|parcel| parcel.id).collect();
+        self.unfit.retain(|id, _| there.contains(id));
+        self.checked.retain(|id| there.contains(id));
         self.opened = Some(Opened {
             contents,
             list,
@@ -769,14 +890,14 @@ impl Mailbox {
     }
 
     /// Says how far `device` has come, and leaves what the others lack. All
-    /// that `device` holds must be saved. `still` is asked before anything
+    /// that `device` holds must be saved. `gate` is asked before anything
     /// leaves whether these are the members at this moment.
     pub async fn send(
         &mut self,
         device: &Device,
         now: u64,
         post: &impl Post,
-        still: &dyn Fn(&BTreeSet<MemberKey>) -> bool,
+        host: &impl Gate,
     ) -> Result<Sent, MailboxError> {
         let me = device.member_key();
         let members: BTreeSet<MemberKey> = device.roster.members().into_keys().collect();
@@ -784,7 +905,7 @@ impl Mailbox {
             return Err(MailboxError::NotAMember);
         }
         let gate = || {
-            still(&members)
+            host.still(&members)
                 .then_some(())
                 .ok_or(MailboxError::MembersChanged)
         };
@@ -797,7 +918,7 @@ impl Mailbox {
             .as_ref()
             .is_some_and(|list| self.is_current(list, device));
         if !current {
-            self.make_list(device, &members, now, post).await?;
+            self.make_list(device, &members, now, post, host).await?;
         }
         let Some(opened) = &self.opened else {
             return Ok(Sent::default());
@@ -875,7 +996,10 @@ impl Mailbox {
             lacks: wants.difference(&helps).copied().take(MOST_WANTS).collect(),
         };
         if opened.notes.get(&me) != Some(&note) {
-            let sealed = epoch.sign(&device.key, Kind::Note, &me.0, &note.encode());
+            let sealed = epoch
+                .sign(&device.key, Kind::Note, &me.0, &note.encode())
+                .ok_or(MailboxError::TooLong)?;
+            gate()?;
             // Until the answer is here nobody knows which one is there.
             self.said = None;
             Self::client(&self.address, &mut self.token, device, post)
@@ -886,12 +1010,15 @@ impl Mailbox {
                 opened.notes.insert(me, note);
             }
         }
+        self.check_labels(device, &epoch, post).await?;
         let opened = self.opened.as_ref().expect("read above");
 
         let mut held = Runs::default();
         let mut answered: BTreeSet<VersionId> = BTreeSet::new();
-        for label in opened.labels.values().flatten() {
-            if label.merge == MERGE_ALGORITHM {
+        for (id, label) in &opened.labels {
+            if let Some(label) = label
+                && self.checked.contains(id)
+            {
                 if label.answers.is_empty() {
                     held.add_all(&label.runs);
                 }
@@ -915,15 +1042,7 @@ impl Mailbox {
             up.push((label, portion));
         }
         let asked: Vec<VersionId> = helps.difference(&answered).copied().collect();
-        // One entry for each version: two that carry it have the same bytes.
-        let mut once = BTreeSet::new();
-        let answers: Vec<Entry> = device
-            .replica
-            .entries_for_versions(&asked)
-            .into_iter()
-            .filter(|entry| once.insert(entry.version.id()))
-            .collect();
-        for portion in portions(answers, MOST_ANSWERS) {
+        for portion in portions(one_each(device, &asked), MOST_ANSWERS) {
             let label = Label {
                 merge: MERGE_ALGORITHM,
                 runs: Runs::of(&portion),
@@ -952,7 +1071,7 @@ impl Mailbox {
                 })
             {
                 done.push(parcel.id);
-            } else if label.merge == MERGE_ALGORITHM {
+            } else if self.checked.contains(&parcel.id) {
                 kept.push((parcel.size, index, parcel.id, label));
             }
         }
@@ -961,7 +1080,8 @@ impl Mailbox {
         let mut covered = Runs::default();
         let mut small: Vec<([u8; 32], &Label)> = Vec::new();
         for (size, _, id, label) in &kept {
-            if label.runs.within(&covered) {
+            // Only what this device holds itself.
+            if label.runs.within(&covered) && label.runs.reached_by(&frontier) {
                 done.push(*id);
                 continue;
             }
@@ -979,9 +1099,7 @@ impl Mailbox {
             // The bytes of an old version may be given up here and still be
             // in the parcel: then the parcels stay as they are.
             if runs.reached_by(&frontier)
-                && let Some(entries) = device
-                    .replica
-                    .whole_entries(&|author, seq| runs.holds(author, seq, seq + 1))
+                && let Some(entries) = device.replica.whole_entries(runs.each())
             {
                 for portion in portions(entries, usize::MAX) {
                     let label = Label {
@@ -1020,10 +1138,15 @@ impl Mailbox {
                     continue;
                 }
                 gate()?;
-                let sealed = epoch.seal_piece(&name, index, pieces, piece);
+                let sealed = epoch
+                    .seal_piece(&name, index, pieces, piece)
+                    .ok_or(MailboxError::TooLong)?;
                 client.put_piece(number, &name, index, &sealed).await?;
             }
-            let label = epoch.sign(&device.key, Kind::Label, &name, &label.encode());
+            let label = epoch
+                .sign(&device.key, Kind::Label, &name, &label.encode())
+                .ok_or(MailboxError::TooLong)?;
+            gate()?;
             client.finish_parcel(number, &name, pieces, &label).await?;
             sent.left += 1;
         }
@@ -1044,6 +1167,7 @@ impl Mailbox {
         members: &BTreeSet<MemberKey>,
         now: u64,
         post: &impl Post,
+        gate: &impl Gate,
     ) -> Result<(), MailboxError> {
         let Some(opened) = &mut self.opened else {
             return Ok(());
@@ -1062,12 +1186,17 @@ impl Mailbox {
         let before = opened.contents.number;
         let number = before.max(self.number).saturating_add(1);
         let ops = device.roster_ordered_ops();
-        // A member whose key does not work could not sign either.
-        let keys = seal::key_list(&device.key, &epoch, number, &recipients, &ops)
-            .ok_or(MailboxError::NotAMember)?;
+        let keys = seal::key_list(&device.key, &epoch, number, &recipients, &ops)?;
+        // A list with a device on it that is removed at this moment would let
+        // it in again, and the others would seal for it.
+        let held = gate.hold().await.ok_or(MailboxError::MembersChanged)?;
+        if !gate.still(members) {
+            return Err(MailboxError::MembersChanged);
+        }
         Self::client(&self.address, &mut self.token, device, post)
             .put_keys(before, number, &recipients, empty, &keys)
             .await?;
+        drop(held);
         self.number = number;
         self.said = None;
         if empty {
@@ -1118,8 +1247,63 @@ impl Mailbox {
         }
     }
 
+    /// A label for the parcel `id` that says what a changed app of a member
+    /// could say: these log positions, and whose bytes it answers with.
+    #[doc(hidden)]
+    pub fn label_for_tests(
+        &self,
+        device: &Device,
+        id: &[u8; 32],
+        runs: &[(Author, u64, u64)],
+        answers: &[VersionId],
+    ) -> Option<Vec<u8>> {
+        let mut label = Label {
+            merge: MERGE_ALGORITHM,
+            runs: Runs::default(),
+            answers: answers.to_vec(),
+        };
+        for (author, from, to) in runs {
+            label.runs.add(author, *from, *to);
+        }
+        let epoch = &self.opened.as_ref()?.list.as_ref()?.epoch;
+        epoch.sign(&device.key, Kind::Label, id, &label.encode())
+    }
+
     /// The name of the box, for tests and tools that look at the server.
     pub fn box_name(device: &Device) -> String {
         hex(&seal::box_id(device.roster.create_op()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RecoveryKit;
+
+    #[test]
+    fn a_label_counts_only_for_what_is_there() {
+        let mut device = Device::first(&RecoveryKit::generate().root_key(""), "Laptop");
+        device.replica.write("A.md", Some(b"one".to_vec()));
+        device.replica.write("A.md", None);
+        let entries = device.replica.missing_for(&Frontier::new());
+        let mut label = Label {
+            merge: MERGE_ALGORITHM,
+            runs: Runs::of(&entries),
+            answers: Vec::new(),
+        };
+        assert_eq!(compare(&label, &entries, &device), Word::True);
+        assert_eq!(compare(&label, &entries[..1], &device), Word::False);
+        // Bytes that were asked for: a version without any answers nothing.
+        let ids: Vec<_> = entries.iter().map(|entry| entry.version.id()).collect();
+        label.answers.clone_from(&ids);
+        assert_eq!(compare(&label, &entries, &device), Word::False);
+        label.answers.truncate(1);
+        label.runs = Runs::of(&entries[..1]);
+        assert_eq!(compare(&label, &entries[..1], &device), Word::True);
+        // The right positions with somebody else's text.
+        let mut other = entries[..1].to_vec();
+        other[0].version.path = "B.md".into();
+        label.answers.clear();
+        assert_eq!(compare(&label, &other, &device), Word::Disagrees);
     }
 }

@@ -53,6 +53,12 @@ impl Address {
                 .parse::<std::net::Ipv4Addr>()
                 .is_ok_and(|address| address.is_loopback());
         (scheme == "https" || (scheme == "http" && here)).then_some(())?;
+        // As a request carries it: without the port that goes without saying.
+        let usual = if scheme == "https" { "443" } else { "80" };
+        let host = match port {
+            Some(port) if port.trim_start_matches('0') == usual => name,
+            _ => &host,
+        };
         let path = if path.is_empty() {
             String::new()
         } else {
@@ -65,10 +71,10 @@ impl Address {
         &self.0
     }
 
-    /// The server's name as a request carries it, without the port.
+    /// The server's name and port, as the `Host` of a request says it.
     pub fn host(&self) -> &str {
         let rest = self.0.split_once("://").map_or("", |(_, rest)| rest);
-        without_port(rest.split('/').next().unwrap_or(rest))
+        rest.split('/').next().unwrap_or(rest)
     }
 
     /// The name and port, for the settings screen.
@@ -110,6 +116,9 @@ struct ListedParcel {
 struct Listed {
     instance: String,
     change: u64,
+    /// The row the next part starts from, when this one is not the last.
+    #[serde(default)]
+    next: Option<u64>,
     #[serde(default)]
     unchanged: bool,
     #[serde(default)]
@@ -152,6 +161,36 @@ pub(super) struct Contents {
     pub parcels: Vec<BoxParcel>,
 }
 
+impl Listed {
+    fn opened(self) -> Contents {
+        let devices = self.devices.into_iter().filter_map(|device| {
+            let row = BoxDevice {
+                age: device.age,
+                seen: device.seen,
+                left: device.left,
+                note: bytes(device.note),
+            };
+            Some((MemberKey::from_hex(&device.key)?, row))
+        });
+        let parcels = self.parcels.into_iter().filter_map(|parcel| {
+            Some(BoxParcel {
+                id: to_id(&parcel.id)?,
+                pieces: parcel.pieces,
+                size: parcel.size,
+                label: STANDARD.decode(parcel.label).ok()?,
+            })
+        });
+        Contents {
+            instance: self.instance,
+            change: self.change,
+            number: self.number,
+            keys: bytes(self.keys),
+            devices: devices.collect(),
+            parcels: parcels.collect(),
+        }
+    }
+}
+
 pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -170,6 +209,10 @@ pub(super) struct Client<'a, P> {
     pub token: &'a mut Option<String>,
 }
 
+/// How often the box is read from the beginning when it changes meanwhile.
+const READ_TRIES: usize = 5;
+/// More devices and parcels than a server keeps in one box.
+const MOST_ROWS: u64 = 10_000;
 const JSON: &str = "application/json";
 const BYTES: &str = "application/octet-stream";
 
@@ -299,48 +342,60 @@ impl<P: Post> Client<'_, P> {
         }
     }
 
-    /// What the box holds; `None` when nothing changed since `known`.
+    /// What the box holds; `None` when nothing changed since `known`. The
+    /// server gives it in parts, all from the same moment: when the box
+    /// changes in between, from the beginning.
     pub async fn contents(
         &mut self,
         known: Option<(&str, u64)>,
     ) -> Result<Option<Contents>, MailboxError> {
+        'anew: for _ in 0..READ_TRIES {
+            let Some((mut all, mut next)) = self.part(known).await? else {
+                return Ok(None);
+            };
+            let mut last = 0;
+            while let Some(from) = next {
+                if from <= last || from > MOST_ROWS {
+                    return Err(MailboxError::Unexpected(200));
+                }
+                last = from;
+                let more = self.listed(&format!("?from={from}")).await?;
+                if (&more.instance, more.change) != (&all.instance, all.change) {
+                    continue 'anew;
+                }
+                next = more.next;
+                let more = more.opened();
+                all.devices.extend(more.devices);
+                all.parcels.extend(more.parcels);
+            }
+            return Ok(Some(all));
+        }
+        // The others are busy there.
+        Err(MailboxError::Overtaken)
+    }
+
+    async fn listed(&mut self, query: &str) -> Result<Listed, MailboxError> {
+        let body = self.ask("GET", query, None, &[]).await?;
+        serde_json::from_slice(&body).map_err(|_| MailboxError::Unexpected(200))
+    }
+
+    /// The first part, and where the next one starts.
+    async fn part(
+        &mut self,
+        known: Option<(&str, u64)>,
+    ) -> Result<Option<(Contents, Option<u64>)>, MailboxError> {
         let since = known.map_or(String::new(), |(instance, change)| {
             format!("?instance={instance}&since={change}")
         });
-        let body = self.ask("GET", &since, None, &[]).await?;
-        let odd = || MailboxError::Unexpected(200);
-        let listed: Listed = serde_json::from_slice(&body).map_err(|_| odd())?;
+        let listed = self.listed(&since).await?;
         if listed.unchanged {
             return match known {
                 Some(known) if known == (&*listed.instance, listed.change) => Ok(None),
-                _ => Err(odd()),
+                _ => Err(MailboxError::Unexpected(200)),
             };
         }
-        let devices = listed.devices.into_iter().filter_map(|device| {
-            let row = BoxDevice {
-                age: device.age,
-                seen: device.seen,
-                left: device.left,
-                note: bytes(device.note),
-            };
-            Some((MemberKey::from_hex(&device.key)?, row))
-        });
-        let parcels = listed.parcels.into_iter().filter_map(|parcel| {
-            Some(BoxParcel {
-                id: to_id(&parcel.id)?,
-                pieces: parcel.pieces,
-                size: parcel.size,
-                label: STANDARD.decode(parcel.label).ok()?,
-            })
-        });
-        Ok(Some(Contents {
-            instance: listed.instance,
-            change: listed.change,
-            number: listed.number,
-            keys: bytes(listed.keys),
-            devices: devices.collect(),
-            parcels: parcels.collect(),
-        }))
+        let next = listed.next;
+        Ok(Some((listed.opened(), next)))
     }
 
     /// Puts the key list `number` in the place of `before`.
@@ -476,6 +531,11 @@ mod tests {
             (
                 "sync.example.home:8443",
                 "https://sync.example.home:8443",
+                "sync.example.home:8443",
+            ),
+            (
+                "https://sync.example.home:443/",
+                "https://sync.example.home",
                 "sync.example.home",
             ),
             (
@@ -486,9 +546,10 @@ mod tests {
             (
                 "http://127.0.0.1:8080",
                 "http://127.0.0.1:8080",
-                "127.0.0.1",
+                "127.0.0.1:8080",
             ),
-            ("http://[::1]:8080", "http://[::1]:8080", "[::1]"),
+            ("http://localhost:80", "http://localhost", "localhost"),
+            ("http://[::1]:8080", "http://[::1]:8080", "[::1]:8080"),
         ] {
             let read = Address::parse(typed).unwrap_or_else(|| panic!("{typed}"));
             assert_eq!((read.as_str(), read.host()), (address, host));

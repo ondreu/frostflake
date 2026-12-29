@@ -19,8 +19,8 @@ use axum::{
     extract::connect_info::MockConnectInfo,
 };
 use pkm_mesh::{
-    Device, RecoveryKit, connect,
-    mailbox::{Address, Mailbox, MailboxError, Post, Request, Sent},
+    Device, MemberKey, RecoveryKit, connect,
+    mailbox::{Address, Gate, Mailbox, MailboxError, Post, Request, Sent},
 };
 use pkm_sync_server::{api::Server, store::Store};
 use tower::ServiceExt;
@@ -37,6 +37,73 @@ struct Host {
     /// reached the server.
     budget: Cell<Option<(usize, bool)>>,
     requests: RefCell<Vec<String>>,
+    /// The name the server is reached by, when it is not that of the request:
+    /// somebody in between passes the device's words on.
+    reached_as: Cell<Option<&'static str>>,
+    /// The box changes just before the next part of it is read.
+    change_between: Cell<bool>,
+}
+
+/// The apps read no longer answers (`pkm_sync::api::MAX_RESPONSE_BYTES`).
+const LONGEST_ANSWER: usize = 8 << 20;
+
+/// The members never change.
+struct Quiet;
+
+impl Gate for Quiet {
+    type Held = ();
+    fn still(&self, _: &BTreeSet<MemberKey>) -> bool {
+        true
+    }
+    async fn hold(&self) -> Option<()> {
+        Some(())
+    }
+}
+
+/// A removal that comes when it is this device's turn to send a list.
+#[derive(Default)]
+struct Removal {
+    /// Whether it comes then, and whether it came.
+    comes: bool,
+    came: Cell<bool>,
+    held: std::rc::Rc<Cell<bool>>,
+}
+
+struct Holding(std::rc::Rc<Cell<bool>>);
+
+impl Drop for Holding {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
+impl Gate for Removal {
+    type Held = Holding;
+    fn still(&self, _: &BTreeSet<MemberKey>) -> bool {
+        !self.came.get()
+    }
+    async fn hold(&self) -> Option<Holding> {
+        self.came.set(self.comes);
+        self.held.set(true);
+        Some(Holding(std::rc::Rc::clone(&self.held)))
+    }
+}
+
+/// Notes which requests went out while the turn was held.
+struct Watched<'a> {
+    host: &'a Host,
+    held: std::rc::Rc<Cell<bool>>,
+    during: RefCell<Vec<String>>,
+}
+
+impl Post for Watched<'_> {
+    async fn send(&self, request: Request<'_>) -> Result<(u16, Vec<u8>), String> {
+        if self.held.get() {
+            let last = request.url.rsplit('/').next().unwrap().to_owned();
+            self.during.borrow_mut().push(last);
+        }
+        self.host.send(request).await
+    }
 }
 
 fn serve(folder: &Path, now: &Arc<AtomicU64>) -> (Arc<Server>, Router) {
@@ -61,6 +128,8 @@ impl Host {
             now,
             budget: Cell::new(None),
             requests: RefCell::default(),
+            reached_as: Cell::new(None),
+            change_between: Cell::new(false),
         }
     }
 
@@ -139,14 +208,20 @@ impl Post for Host {
             }
             None => true,
         };
-        let path = request.url.strip_prefix("https://sync.example").unwrap();
+        let url = request.url.strip_prefix("https://").unwrap();
+        let (name, path) = url.split_at(url.find('/').unwrap());
+        if path.contains("from=") && self.change_between.take() {
+            self.database()
+                .execute("UPDATE boxes SET change = change + 1", [])
+                .unwrap();
+        }
         self.requests
             .borrow_mut()
             .push(format!("{} {path}", request.method));
         let mut built = axum::http::Request::builder()
             .method(request.method)
             .uri(path)
-            .header("host", "sync.example");
+            .header("host", self.reached_as.get().unwrap_or(name));
         if let Some(token) = request.token {
             built = built.header("authorization", format!("Bearer {token}"));
         }
@@ -163,7 +238,8 @@ impl Post for Host {
             return Err("cut".into());
         }
         let status = answer.status().as_u16();
-        let body = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+        let body = to_bytes(answer.into_body(), LONGEST_ANSWER).await;
+        let body = body.map_err(|_| "the answer is too long")?;
         Ok((status, body.to_vec()))
     }
 }
@@ -178,7 +254,7 @@ impl Member {
     async fn connect(&mut self, host: &Host, code: &str) -> Result<(), MailboxError> {
         let address = Address::parse("sync.example").unwrap();
         let before = self.mailbox.as_ref();
-        let mailbox = Mailbox::connect(before, address, code, &self.device, host).await?;
+        let mailbox = Mailbox::connect(before, address, code, &self.device, host, &Quiet).await?;
         self.mailbox = Some(mailbox);
         Ok(())
     }
@@ -192,7 +268,7 @@ impl Member {
         self.device.sync();
         fetched?;
         let snapshot = self.device.session_snapshot();
-        mailbox.send(&snapshot, host.now(), host, &|_| true).await
+        mailbox.send(&snapshot, host.now(), host, &Quiet).await
     }
 
     /// The app is closed and opened again.
@@ -553,11 +629,255 @@ async fn an_upload_stops_when_a_device_is_removed_meanwhile() {
         .fetch(&mut snapshot, host.now(), &host)
         .await
         .unwrap();
-    let asked = Cell::new(0);
-    let still = |_: &BTreeSet<_>| asked.replace(asked.get() + 1) == 0;
-    let sent = mailbox.send(&snapshot, host.now(), &host, &still).await;
+    // The removal may come before anything that leaves.
+    struct After(Cell<usize>);
+    impl Gate for After {
+        type Held = ();
+        fn still(&self, _: &BTreeSet<MemberKey>) -> bool {
+            self.0.replace(self.0.get().saturating_sub(1)) > 0
+        }
+        async fn hold(&self) -> Option<()> {
+            Some(())
+        }
+    }
+    for asked in 0..4 {
+        let gate = After(Cell::new(asked));
+        let sent = mailbox.send(&snapshot, host.now(), &host, &gate).await;
+        assert_eq!(sent, Err(MailboxError::MembersChanged), "{asked}");
+        assert!(!phone_would_see(&host), "{asked}");
+    }
+}
+
+/// Whether a whole parcel lies there.
+fn phone_would_see(host: &Host) -> bool {
+    let sql = "SELECT EXISTS (SELECT 1 FROM parcels WHERE finished IS NOT NULL)";
+    host.database()
+        .query_row(sql, [], |row| row.get(0))
+        .unwrap()
+}
+
+/// The list of members is sealed and signed, and a device is removed just
+/// before it goes out: it stays here. From the server the others would take
+/// it for the group, and leave the removed device what it can open.
+#[tokio::test]
+async fn a_list_that_a_removal_overtook_is_not_sent() {
+    let host = Host::new();
+    let mut all = group(&["Laptop", "Phone", "Lost"]);
+    let code = host.code();
+    let address = || Address::parse("sync.example").unwrap();
+    let removal = Removal {
+        comes: true,
+        ..Removal::default()
+    };
+    // The first list of all goes with the code.
+    let opened = Mailbox::connect(None, address(), &code, &all[0].device, &host, &removal).await;
+    assert_eq!(opened.err(), Some(MailboxError::MembersChanged));
+    assert!(!host.requests.take().iter().any(|r| r.ends_with("/open")));
+
+    all[0].connect(&host, &code).await.unwrap();
+    let member = &mut all[0];
+    let mailbox = member.mailbox.as_mut().unwrap();
+    let mut snapshot = member.device.session_snapshot();
+    let now = host.now();
+    mailbox.fetch(&mut snapshot, now, &host).await.unwrap();
+    let removal = Removal {
+        comes: true,
+        ..Removal::default()
+    };
+    let sent = mailbox.send(&snapshot, now, &host, &removal).await;
     assert_eq!(sent, Err(MailboxError::MembersChanged));
-    assert_eq!(host.parcels(&member.device), 0);
+    assert!(!host.requests.take().iter().any(|r| r.ends_with("/keys")));
+}
+
+/// While a list is on its way, the host holds removals back.
+#[tokio::test]
+async fn a_list_goes_out_in_its_turn() {
+    let host = Host::new();
+    let mut all = group(&["Laptop", "Phone"]);
+    let turn = Removal::default();
+    let post = Watched {
+        host: &host,
+        held: std::rc::Rc::clone(&turn.held),
+        during: RefCell::default(),
+    };
+    let address = Address::parse("sync.example").unwrap();
+    let device = &mut all[0].device;
+    let mut mailbox = Mailbox::connect(None, address, &host.code(), device, &post, &turn)
+        .await
+        .unwrap();
+    mailbox.fetch(device, host.now(), &post).await.unwrap();
+    mailbox
+        .send(device, host.now(), &post, &turn)
+        .await
+        .unwrap();
+    assert_eq!(*post.during.borrow(), ["open", "keys"]);
+    assert!(!turn.held.get());
+}
+
+fn id_of(hex: &str) -> [u8; 32] {
+    std::array::from_fn(|at| u8::from_str_radix(&hex[at * 2..at * 2 + 2], 16).unwrap())
+}
+
+/// A removed device that is not locked out yet signs labels that name what
+/// is not there. What they would hide still reaches the others.
+#[tokio::test]
+async fn a_false_label_hides_nothing() {
+    // Before the genuine parcel is left there, and after it.
+    for before in [true, false] {
+        let host = Host::new();
+        let mut all = group(&["Laptop", "Phone", "Lost"]);
+        all_connect(&host, &mut all).await;
+        settle(&host, &mut all).await;
+        all[1].write("Trip.md", "to Brno");
+        if !before {
+            all[1].round(&host).await.unwrap();
+        }
+        // It knows the phone's log, and so what comes next there.
+        let had = all[2].device.replica.frontier();
+        let has = all[1].device.replica.frontier();
+        let runs: Vec<_> = has
+            .iter()
+            .map(|(author, (to, _))| (author.clone(), had.get(author).map_or(0, |log| log.0), *to))
+            .filter(|(_, from, to)| from < to)
+            .collect();
+        assert!(!runs.is_empty());
+        let genuine: Vec<String> = ids(&host);
+        // Larger than the genuine one, so that it is the one to keep.
+        all[2].write("Junk.md", &"junk ".repeat(4000));
+        all[2].round(&host).await.unwrap();
+        let junk: Vec<String> = ids(&host)
+            .into_iter()
+            .filter(|id| !genuine.contains(id))
+            .collect();
+        let [junk] = &junk[..] else {
+            panic!("{junk:?}")
+        };
+        let lost = &all[2];
+        let label =
+            lost.mailbox
+                .as_ref()
+                .unwrap()
+                .label_for_tests(&lost.device, &id_of(junk), &runs, &[]);
+        let database = host.database();
+        database
+            .execute(
+                "UPDATE parcels SET label = ?2 WHERE id = ?1",
+                rusqlite::params![junk, label.unwrap()],
+            )
+            .unwrap();
+        database
+            .execute("UPDATE boxes SET change = change + 1", [])
+            .unwrap();
+        all[1].round(&host).await.unwrap();
+        // The phone is off again, and the laptop comes.
+        all[0].round(&host).await.unwrap();
+        assert_eq!(
+            all[0].read("Trip.md").as_deref(),
+            Some("to Brno"),
+            "{before}"
+        );
+        settle(&host, &mut all).await;
+        assert_same(&all);
+        assert_eq!(host.parcels(&all[0].device), 0);
+    }
+}
+
+fn ids(host: &Host) -> Vec<String> {
+    let database = host.database();
+    let mut read = database.prepare("SELECT id FROM parcels").unwrap();
+    let ids = read.query_map([], |row| row.get(0)).unwrap();
+    ids.map(Result::unwrap).collect()
+}
+
+/// More rows than one answer may hold, and a change while they are read.
+#[tokio::test]
+async fn a_box_with_much_in_it_is_read_in_parts() {
+    let host = Host::new();
+    let mut all = group(&["Laptop", "Phone"]);
+    all_connect(&host, &mut all).await;
+    settle(&host, &mut all).await;
+    let database = host.database();
+    for number in 0..40 {
+        database
+            .execute(
+                "INSERT INTO parcels (box, id, started, finished, pieces, label)
+                 VALUES (?1, ?2, 0, 0, 1, zeroblob(500000))",
+                rusqlite::params![Mailbox::box_name(&all[0].device), format!("{number:064x}")],
+            )
+            .unwrap();
+    }
+    all[0].write("Trip.md", "to Brno");
+    // It leaves its own first and is cut before it cleans up the others.
+    let member = &mut all[0];
+    let mailbox = member.mailbox.as_mut().unwrap();
+    let snapshot = member.device.session_snapshot();
+    let sent = mailbox.send(&snapshot, host.now(), &host, &Quiet).await;
+    assert_eq!(sent.map(|sent| sent.left), Ok(1));
+    host.change_between.set(true);
+    all[1].round(&host).await.unwrap();
+    assert!(!host.change_between.get(), "there were parts");
+    assert_eq!(all[1].read("Trip.md").as_deref(), Some("to Brno"));
+    settle(&host, &mut all).await;
+    assert_eq!(host.parcels(&all[0].device), 0);
+}
+
+/// Two servers under one name: what a device signs for the one does not open
+/// the other.
+#[tokio::test]
+async fn a_login_is_for_one_port() {
+    let host = Host::new();
+    let mut all = group(&["Laptop"]);
+    let device = &all[0].device;
+    let address = || Address::parse("sync.example:8443").unwrap();
+    let code = host.code();
+    let connect = async |code: &str| {
+        Mailbox::connect(None, address(), code, device, &host, &Quiet)
+            .await
+            .map(|_| ())
+    };
+    connect(&code).await.unwrap();
+    for other in ["sync.example", "sync.example:9443"] {
+        host.reached_as.set(Some(other));
+        assert_eq!(connect("").await, Err(MailboxError::Refused), "{other}");
+    }
+    host.reached_as.set(Some("SYNC.example:8443"));
+    connect("").await.unwrap();
+    all.clear();
+}
+
+/// A label takes room like everything else.
+#[tokio::test]
+async fn a_label_is_not_taken_over_the_limit() {
+    let host = Host::new();
+    let mut all = group(&["Laptop"]);
+    all_connect(&host, &mut all).await;
+    let server = host.server.borrow();
+    let store = server.store().mailbox();
+    let at = Mailbox::box_name(&all[0].device);
+    let key = all[0].device.member_key().hex();
+    let number = store
+        .contents(&at, &key, None, 0, 1)
+        .unwrap()
+        .all
+        .unwrap()
+        .number;
+    let used = store.size(&at).unwrap().0;
+    let id = "a".repeat(64);
+    store.set_limit(used + 1000);
+    store
+        .put_piece(&at, &key, number, &id, 0, &[1; 900], 1)
+        .unwrap();
+    let finish = |label: &[u8]| store.finish_parcel(&at, &key, number, &id, 1, label);
+    let full = finish(&[2; 200]);
+    assert!(
+        matches!(full, Err(pkm_sync_server::mailbox::MailboxError::Full)),
+        "{full:?}"
+    );
+    assert_eq!(store.size(&at).unwrap().0, used + 900);
+    finish(&[2; 100]).unwrap();
+    // Said twice, because the answer was lost.
+    finish(&[2; 100]).unwrap();
+    assert_eq!(store.size(&at).unwrap().0, used + 1000);
 }
 
 #[tokio::test]

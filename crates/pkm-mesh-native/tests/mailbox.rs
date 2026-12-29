@@ -5,11 +5,14 @@ use std::{
     fs,
     net::SocketAddr,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
-use pkm_mesh::{RecoveryKit, connect};
+use pkm_mesh::{RecoveryKit, connect, mailbox::Mailbox};
 use pkm_mesh_native::{
     mailbox::{Courier, MailboxError},
     service::{LanSettings, MeshService, SetMailbox},
@@ -271,4 +274,141 @@ fn a_server_that_hangs_does_not_hold_the_app() {
     let started = Instant::now();
     service.stop();
     assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+/// Three devices, the last one lost: the laptop, the lost one's key and the
+/// name of the box.
+fn with_a_lost_one() -> (Place, String, String) {
+    let (a, b) = two();
+    let mut first = MeshState::open(a.state.path()).unwrap();
+    let create = first.device.roster.create_op().clone();
+    let lost = MeshState::create_joining(tempfile::tempdir().unwrap().path(), create).unwrap();
+    let key = lost.device.member_key();
+    first.device.approve(key, "Lost").unwrap();
+    first.flush().unwrap();
+    drop(b);
+    let at = Mailbox::box_name(&first.device);
+    (a, key.hex(), at)
+}
+
+/// A courier that stops before a request whose address ends so, once, until
+/// it is let go. Counts the lists that went out with `key` on them.
+struct Stop {
+    at: &'static str,
+    reached: Arc<AtomicBool>,
+    go: Arc<AtomicBool>,
+    lists: Arc<Mutex<Vec<bool>>>,
+}
+
+impl Stop {
+    fn new(at: &'static str) -> Self {
+        Self {
+            at,
+            reached: Arc::default(),
+            go: Arc::default(),
+            lists: Arc::default(),
+        }
+    }
+
+    fn courier(&self, key: &str) -> Courier {
+        let (real, at, key) = (courier(), self.at, key.to_owned());
+        let (reached, go) = (Arc::clone(&self.reached), Arc::clone(&self.go));
+        let lists = Arc::clone(&self.lists);
+        Arc::new(move |request| {
+            if request.url.ends_with(at) && !reached.swap(true, Ordering::SeqCst) {
+                while !go.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            let list = request.url.ends_with("/keys").then(|| {
+                let body = String::from_utf8(request.body.clone()).unwrap();
+                body.contains(&key)
+            });
+            let answer = real(request);
+            lists.lock().unwrap().extend(list);
+            answer
+        })
+    }
+
+    fn wait(&self) {
+        until("the request goes out", || {
+            self.reached.load(Ordering::SeqCst)
+        });
+    }
+
+    fn go(&self) {
+        self.go.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Runs the removal beside, and returns whether it is over.
+fn remove(service: &Arc<MeshService>, key: &str) -> Arc<AtomicBool> {
+    let over = Arc::new(AtomicBool::new(false));
+    let (service, done, key) = (Arc::clone(service), Arc::clone(&over), key[..16].to_owned());
+    std::thread::spawn(move || {
+        service.remove_devices(&[key]).unwrap();
+        done.store(true, Ordering::SeqCst);
+    });
+    over
+}
+
+/// Whether the server lets the device with `key` in.
+fn listed(host: &Host, at: &str, key: &str) -> bool {
+    let store = host.server.store();
+    store.mailbox().may_enter(at, key).is_ok()
+}
+
+/// A device is removed while a visit runs, before its list goes out: no list
+/// with that device leaves any more.
+#[test]
+fn a_removal_during_a_visit_stops_the_list() {
+    let host = Host::new();
+    let (laptop, lost, at) = with_a_lost_one();
+    let stop = Stop::new("/login");
+    let service = laptop.open(courier());
+    service.set_mailbox(&host.address, &host.code()).unwrap();
+    service.use_mailbox(stop.courier(&lost));
+    service.spawn();
+    stop.wait();
+    let over = remove(&service, &lost);
+    until("the removal is over", || over.load(Ordering::SeqCst));
+    // A pass holds the device just when the visit goes on.
+    let held = service.quiet();
+    stop.go();
+    std::thread::sleep(Duration::from_millis(300));
+    drop(held);
+    until("the server knows", || !listed(&host, &at, &lost));
+    let lists = stop.lists.lock().unwrap().clone();
+    assert!(!lists.is_empty() && !lists.contains(&true), "{lists:?}");
+    service.stop();
+}
+
+/// The list is on its way: the removal waits for it, also when the visit was
+/// given up meanwhile, and the next list is without the device.
+#[test]
+fn a_removal_waits_for_a_list_on_its_way() {
+    for given_up in [false, true] {
+        let host = Host::new();
+        let (laptop, lost, at) = with_a_lost_one();
+        let stop = Stop::new("/keys");
+        let service = laptop.open(stop.courier(&lost));
+        service.set_mailbox(&host.address, &host.code()).unwrap();
+        service.spawn();
+        stop.wait();
+        if given_up {
+            service.leave_mailbox().unwrap();
+        }
+        let over = remove(&service, &lost);
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!over.load(Ordering::SeqCst), "it waits ({given_up})");
+        stop.go();
+        until("the removal is over", || over.load(Ordering::SeqCst));
+        if !given_up {
+            until("the server knows", || !listed(&host, &at, &lost));
+            let lists = stop.lists.lock().unwrap().clone();
+            assert_eq!(lists.first(), Some(&true));
+            assert!(!lists[1..].contains(&true), "{lists:?}");
+        }
+        service.stop();
+    }
 }

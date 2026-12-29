@@ -626,8 +626,9 @@ operation (4.6). Texts in quotes end in a zero byte.
    compute it; it opens nothing.
 2. **Login.** The server gives a random 32-byte challenge, good once and for one
    minute. The device signs `"frostflake mailbox login 1" || box || challenge ||
-   host` with its device key. `host` is the server's name as the device dials it,
-   so a server cannot pass the challenge of another one on. The answer is a
+   host` with its device key. `host` is the server's name and port as the device
+   dials it (the port left out where it is the usual one), so a server cannot pass
+   the challenge of another one on, also not one on another port of that machine. The answer is a
    random token, in memory on both sides, for ten minutes. Every request checks
    again that the device is on the box's list.
 3. **Key list.** A random 32-byte `K` and 16-byte epoch id. For each member the
@@ -644,6 +645,11 @@ operation (4.6). Texts in quotes end in a zero byte.
    its own, and the number is not below the highest it has seen. Else it makes
    the next list: with a new `K` if someone left, with the same one if someone
    came. The server takes it only as the successor of the number it holds.
+   A list goes out only while the members are still those it names, asked directly
+   before it is sent, and a removal waits until a list that is on its way has ended
+   (at most 10 seconds, then it says that sync is busy and removes nothing). So no
+   list from this device can let a device in again that it has removed. Sealed
+   operations over 1 MiB are an error: the box is then not used.
 4. **Sealed objects.** `nonce(24) || XChaCha20-Poly1305(H("frostflake mailbox seal
    1" || K), nonce, padded, AAD)`. AAD: `"frostflake mailbox object 1" || box ||
    epoch || kind || name || piece || pieces`. Padding is that of 4.2.
@@ -654,8 +660,11 @@ operation (4.6). Texts in quotes end in a zero byte.
    Its name is `H("frostflake mailbox name 1" || K || H(content))`, so
    an upload that was cut goes on where it stopped, and nobody without `K` can
    test a guess of the content. The reader checks the name against what it opened.
-   The label says which log positions are in it. Entries are then checked as a
-   peer's are (4.6).
+   The label says which log positions are in it. It counts only after a device
+   compared it with the entries, those it holds itself included: a removed member
+   that a device has not heard of yet could name what is not there, and so hide what
+   somebody lacks. A parcel with a false label is deleted. Entries are then checked
+   as a peer's are (4.6).
 
 **One key for two uses.** The device key signs (Ed25519) and, in its Montgomery
 form, opens wraps (X25519). That is what libsodium's conversion does and is

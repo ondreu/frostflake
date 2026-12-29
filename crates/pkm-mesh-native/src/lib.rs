@@ -9,6 +9,7 @@ pub mod internet;
 pub mod mailbox;
 pub mod map;
 mod meet;
+mod members;
 pub mod noise;
 pub mod pair;
 pub mod relay;

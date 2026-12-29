@@ -9,6 +9,10 @@
 //! detail: `send` tells the others how far this device has come, and they
 //! delete by it.
 
+use std::collections::BTreeSet;
+
+use crate::MemberKey;
+
 mod client;
 mod round;
 mod seal;
@@ -16,6 +20,21 @@ mod seal;
 pub use client::{Address, Post, Request};
 pub use round::{Fetched, Mailbox, Sent};
 pub use seal::{BoxId, MAX_SEALED, PIECE, box_id, login_message};
+
+/// Who is a member at this moment, whatever the copy of the device that is
+/// being sent from says.
+pub trait Gate {
+    /// While it lives, no member is removed.
+    type Held;
+    /// Whether exactly these are the members now. A host that cannot tell
+    /// says no.
+    fn still(&self, members: &BTreeSet<MemberKey>) -> bool;
+    /// Waits for a removal that is being made, and holds the next one back
+    /// until the result is dropped *and* the requests sent meanwhile have
+    /// ended. `None` when this device stops.
+    #[allow(async_fn_in_trait)]
+    async fn hold(&self) -> Option<Self::Held>;
+}
 
 /// Why a round with the mailbox stopped. What it did before is kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +60,9 @@ pub enum MailboxError {
     NotAMember,
     /// The membership changed while a round ran: the next one starts from it.
     MembersChanged,
+    /// The group's membership, or this device's word, is longer than the box
+    /// takes.
+    TooLong,
     /// This device could not save what it took.
     Local,
     /// The server answered something else.
@@ -69,6 +91,7 @@ impl MailboxError {
             Self::Full => "full",
             Self::NotAMember => "not_a_member",
             Self::Overtaken | Self::MembersChanged => "busy",
+            Self::TooLong => "too_long",
             Self::Local => "save",
             Self::Unexpected(_) => "server_error",
         }

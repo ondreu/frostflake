@@ -858,13 +858,18 @@ removed device is refused by the server, and could read nothing if it were not.
 As on every path, a device that has not heard of the removal still writes for the
 old group; it hears of it from the box before anything else. Until one member
 that knows has reached the server, the removed device can still log in there.
+Within one device a removal and the sending of a key list never overlap: the list
+is checked against the live members directly before it goes, and a removal waits for
+one that is on its way, also when the visit was given up meanwhile.
 
 **Bounds.** A parcel stays until every member has it. A member that has not come
 to the mailbox for 60 days is not waited for (until then, one that never came
 counts as having nothing, unless this device met it directly). Small parcels are
 put together. A box holds 10 GiB unless the server says otherwise; a full one
 refuses uploads and Settings says so. Nothing is deleted that the deleting device
-does not hold itself.
+does not hold itself, and nothing is left out or deleted on a label that was not
+compared with its parcel. The list of what lies there is read in parts of about
+2 MiB, all from one state of the box.
 
 **Setup.** Each device takes the step itself: address and a one-time code from
 the server (`mailbox-code`). A device that the box already lists as a member needs

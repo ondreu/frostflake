@@ -20,7 +20,7 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{JSON_LIMIT, SMALL_JSON_LIMIT, Server, error, failure, strip_port};
+use super::{JSON_LIMIT, SMALL_JSON_LIMIT, Server, error, failure};
 use crate::{
     mailbox::{MailboxError, Mailboxes, NewKeys},
     store::random_hex,
@@ -28,6 +28,8 @@ use crate::{
 
 /// A sealed piece of 1 MiB with its padding (`pkm_mesh::mailbox::MAX_SEALED`).
 const MAX_PIECE: usize = (1 << 20) + 4096;
+/// A key list: up to 1 MiB of sealed operations and the wraps, in base64.
+const KEYS_LIMIT: usize = 2 << 20;
 const CHALLENGE_LASTS: Duration = Duration::from_secs(60);
 const LOGIN_LASTS: Duration = Duration::from_secs(600);
 /// Challenges and logins that are kept at once.
@@ -54,7 +56,7 @@ pub(super) fn routes() -> Router<Arc<Server>> {
         .route("/{box}/challenge", post(challenge))
         .route("/{box}/login", post(login).layer(large(SMALL_JSON_LIMIT)))
         .route("/{box}/open", post(open).layer(large(SMALL_JSON_LIMIT)))
-        .route("/{box}/keys", put(put_keys).layer(large(JSON_LIMIT)))
+        .route("/{box}/keys", put(put_keys).layer(large(KEYS_LIMIT)))
         .route("/{box}/note", put(put_note).layer(large(JSON_LIMIT)))
         .route("/{box}/self", delete(leave))
         .route(
@@ -148,7 +150,7 @@ fn from_hex(text: &str) -> Option<[u8; 32]> {
 }
 
 /// Whether `login` answers a challenge of this server for this box. The host
-/// is the name the device used, so that an answer meant for another server
+/// is the name and port the device used, so that an answer meant for another server
 /// does not open this one.
 fn proves(server: &Server, at: &str, host: &str, login: &Login) -> Option<()> {
     let challenge = STANDARD.decode(&login.challenge).ok()?;
@@ -176,7 +178,7 @@ async fn login(
     let host = headers
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())
-        .map(|host| strip_port(host).to_ascii_lowercase())
+        .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     if proves(&server, &at, &host, &request).is_none() {
         return error(StatusCode::FORBIDDEN, "refused");
@@ -245,6 +247,8 @@ async fn open(
 struct Known {
     instance: Option<String>,
     since: Option<u64>,
+    /// The row to go on from, for the parts after the first.
+    from: Option<u64>,
 }
 
 async fn contents(
@@ -256,8 +260,9 @@ async fn contents(
     let result = async {
         let key = enter(&server, &at, &headers).await?;
         blocking(&server, move |store, now| {
+            let from = known.from.unwrap_or(0);
             let known = known.instance.as_deref().zip(known.since);
-            store.contents(&at, &key, known, now)
+            store.contents(&at, &key, known, from, now)
         })
         .await
     };
@@ -306,6 +311,7 @@ async fn contents(
         "keys": all.keys.map(text),
         "devices": devices,
         "parcels": parcels,
+        "next": found.next,
     }))
     .into_response()
 }

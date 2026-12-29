@@ -1745,7 +1745,7 @@ pub async fn mesh_remove_devices(
                 ),
                 RemoveError::Busy => failed(
                     "sync_busy",
-                    "Another device is being added right now. Finish that, then try again.",
+                    "Sync is busy right now, so nothing was removed. If you are adding a device, finish that first. Otherwise try again in a moment.",
                 ),
                 RemoveError::Save(error) => {
                     log_line!("pkm-desktop: mesh: removal not saved: {error}");
@@ -1940,6 +1940,7 @@ pub async fn mesh_set_mailbox(
                 "too_many" => "mailbox_too_many",
                 "full" => "mailbox_full",
                 "not_a_member" => "mailbox_not_a_member",
+                "busy" => "mailbox_busy",
                 "save" => "mailbox_save",
                 _ => "mailbox_server_error",
             },

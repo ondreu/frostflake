@@ -1131,6 +1131,36 @@ const parts = {
     assert.equal(await read(one, "Refilled.md"), "after it was emptied\n");
     say(part, "turned off");
     await secretsOf(one, a);
+
+    // The list of members is on its way when the lost desk is removed: the
+    // removal waits for it. The next list is without the desk, and without the
+    // other browser, which the desk had added.
+    await one.close();
+    other = await open(b, otherAt);
+    const lists = [];
+    let letGo;
+    const wait = new Promise((done) => { letGo = done; });
+    await b.context.route("**/v1/mailbox/*/keys", async (route) => {
+      if (route.request().method() !== "PUT") return route.continue();
+      lists.push(route.request().postDataJSON().devices.length);
+      if (lists.length === 1) await wait;
+      await route.continue();
+    });
+    await settings(other);
+    await other.getByRole("button", { name: "Turn off", exact: true }).click();
+    form = await use(other, `http://${address}`, newCode());
+    await form.waitFor({ state: "detached", timeout: 60_000 });
+    await until("the first list to go out", () => lists.length === 1, 60_000);
+    await other.getByRole("button", { name: "Remove Desk" }).click();
+    await other.getByRole("button", { name: "Remove device" }).click();
+    const deskIsIn = async () => await other.locator(".device-list li[data-status=removed]").count() === 0;
+    await sleep(2000);
+    assert.equal(await deskIsIn(), true, "a removal waits for a list on its way");
+    letGo();
+    await until("the removal", async () => !await deskIsIn());
+    await until("a list without the desk", () => lists.at(-1) === 1, 60_000);
+    assert.deepEqual(lists, [3, 1]);
+    say(part, "a removal and a list of members never cross");
   },
 
   /** No space for what arrives: nothing is emptied, here or there. */

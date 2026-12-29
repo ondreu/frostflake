@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, Zeroizing};
 
+use super::MailboxError;
 use crate::{
     DeviceKey, Entry, MemberKey, Op, Signer, VersionId,
     store::{Reader, put_bytes, put_entry, put_op},
@@ -78,14 +79,17 @@ fn padded_len(content: usize) -> usize {
     }
 }
 
-fn lock(key: &[u8; 32], aad: &[u8], content: &[u8]) -> Vec<u8> {
-    assert!(content.len() <= PIECE, "a piece is cut to size before");
+/// `None` when the content is longer than one object holds.
+fn lock(key: &[u8; 32], aad: &[u8], content: &[u8]) -> Option<Vec<u8>> {
+    if content.len() > PIECE {
+        return None;
+    }
     let total = padded_len(content.len());
     let mut padded = Zeroizing::new(Vec::with_capacity(total - NONCE - 16));
     padded.extend((content.len() as u64).to_be_bytes());
     padded.extend(content);
     padded.resize(total - NONCE - 16, 0);
-    seal_raw(key, aad, &padded)
+    Some(seal_raw(key, aad, &padded))
 }
 
 fn seal_raw(key: &[u8; 32], aad: &[u8], message: &[u8]) -> Vec<u8> {
@@ -175,7 +179,14 @@ impl Epoch {
         hash(&[b"frostflake mailbox name 1\0", &*self.key, &digest])
     }
 
-    pub fn seal_piece(&self, name: &[u8; 32], piece: u32, pieces: u32, content: &[u8]) -> Vec<u8> {
+    /// `None` when the content is longer than [`PIECE`].
+    pub fn seal_piece(
+        &self,
+        name: &[u8; 32],
+        piece: u32,
+        pieces: u32,
+        content: &[u8],
+    ) -> Option<Vec<u8>> {
         let aad = self.bound(Kind::Piece, name, piece, pieces);
         lock(&self.seal_key(), &aad, content)
     }
@@ -191,14 +202,14 @@ impl Epoch {
         unlock(&self.seal_key(), &aad, sealed)
     }
 
-    /// Seals `content` signed by `key`.
+    /// Seals `content` signed by `key`; `None` when it is too long.
     pub(super) fn sign(
         &self,
         key: &DeviceKey,
         kind: Kind,
         name: &[u8; 32],
         content: &[u8],
-    ) -> Vec<u8> {
+    ) -> Option<Vec<u8>> {
         let aad = self.bound(kind, name, 0, 1);
         let mut message = aad.clone();
         message.extend(content);
@@ -310,15 +321,15 @@ pub struct KeyList {
 
 const KEYS: &[u8] = b"frostflake mailbox keys 1\0";
 
-/// Makes the key list `number` of `epoch` for `recipients`; `None` when one
-/// of them has no usable key.
+/// Makes the key list `number` of `epoch` for `recipients`. Fails when one of
+/// them has no usable key, or when the operations are too long.
 pub fn key_list(
     key: &DeviceKey,
     epoch: &Epoch,
     number: u64,
     recipients: &[MemberKey],
     ops: &[Op],
-) -> Option<Vec<u8>> {
+) -> Result<Vec<u8>, MailboxError> {
     let mut body = epoch.at.to_vec();
     body.extend(number.to_be_bytes());
     body.extend(epoch.id);
@@ -326,17 +337,20 @@ pub fn key_list(
     body.extend((recipients.len() as u64).to_be_bytes());
     for recipient in recipients {
         body.extend(recipient.0);
-        put_bytes(&mut body, &wrap_for(epoch, recipient)?);
+        // A member whose key does not work could not sign either.
+        let wrap = wrap_for(epoch, recipient).ok_or(MailboxError::NotAMember)?;
+        put_bytes(&mut body, &wrap);
     }
     let mut members = (ops.len() as u64).to_be_bytes().to_vec();
     for op in ops {
         put_op(&mut members, op);
     }
     let aad = epoch.bound(Kind::Members, &[0; 32], 0, 1);
-    put_bytes(&mut body, &lock(&epoch.seal_key(), &aad, &members));
+    let members = lock(&epoch.seal_key(), &aad, &members).ok_or(MailboxError::TooLong)?;
+    put_bytes(&mut body, &members);
     let signature = key.sign(&[KEYS, &body].concat());
     body.extend(signature);
-    Some(body)
+    Ok(body)
 }
 
 /// Opens a key list of the box `at`; `None` when it is not one, was changed,
@@ -440,11 +454,27 @@ mod tests {
         }
     }
 
+    /// Devices that came and went for years: an error, and not the end of the
+    /// app.
+    #[test]
+    fn a_membership_that_is_too_long_is_an_error() {
+        let (a, b, roster) = group();
+        let epoch = Epoch::new(box_id(roster.create_op()));
+        let one = roster.missing_for(&Default::default());
+        let members = [a.member_key(), b.member_key()];
+        let ops: Vec<Op> = one.iter().cycle().take(20_000).cloned().collect();
+        let made = key_list(&a, &epoch, 3, &members, &ops);
+        assert_eq!(made, Err(MailboxError::TooLong));
+        let long = vec![0; PIECE + 1];
+        assert!(epoch.seal_piece(&[1; 32], 0, 1, &long).is_none());
+        assert!(epoch.sign(&a, Kind::Note, &[1; 32], &long).is_none());
+    }
+
     #[test]
     fn a_sealed_object_opens_only_where_it_belongs() {
         let epoch = Epoch::new([7; 32]);
         let name = epoch.name_of(b"text");
-        let sealed = epoch.seal_piece(&name, 1, 2, b"text");
+        let sealed = epoch.seal_piece(&name, 1, 2, b"text").unwrap();
         assert_eq!(sealed.len(), 4096);
         assert_eq!(epoch.open_piece(&name, 1, 2, &sealed).unwrap(), b"text");
         assert!(epoch.open_piece(&name, 0, 2, &sealed).is_none());
@@ -464,7 +494,7 @@ mod tests {
     fn a_signed_object_names_who_made_it() {
         let (a, _, _) = group();
         let epoch = Epoch::new([7; 32]);
-        let sealed = epoch.sign(&a, Kind::Label, &[1; 32], b"label");
+        let sealed = epoch.sign(&a, Kind::Label, &[1; 32], b"label").unwrap();
         let opened = epoch.signed(Kind::Label, &[1; 32], &sealed);
         assert_eq!(opened, Some((a.member_key(), b"label".to_vec())));
         assert!(epoch.signed(Kind::Note, &[1; 32], &sealed).is_none());
@@ -473,7 +503,7 @@ mod tests {
         let mut forged = a.member_key().0.to_vec();
         forged.extend(DeviceKey::generate().sign(b"anything"));
         forged.extend(b"label");
-        let sealed = lock(&epoch.seal_key(), &aad, &forged);
+        let sealed = lock(&epoch.seal_key(), &aad, &forged).unwrap();
         assert!(epoch.signed(Kind::Label, &[1; 32], &sealed).is_none());
     }
 

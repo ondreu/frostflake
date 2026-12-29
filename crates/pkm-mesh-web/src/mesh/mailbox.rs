@@ -6,7 +6,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     pin::pin,
-    rc::Rc,
+    rc::{Rc, Weak},
     time::Duration,
 };
 
@@ -14,13 +14,17 @@ use js_sys::Uint8Array;
 use n0_future::time::{Instant, sleep, timeout};
 use pkm_mesh::{
     Frontier, MemberKey,
-    mailbox::{Address, Mailbox, MailboxError, Post, Request},
+    mailbox::{Address, Gate, Mailbox, MailboxError, Post, Request},
 };
-use tokio::sync::{Mutex, MutexGuard};
+use tokio::sync::{Mutex, MutexGuard, oneshot};
+use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::spawn_local;
 
 use super::{INTERVAL, Inner, MAX_BACKOFF, now};
-use crate::host::{MeshHost, message};
+use crate::{
+    host::{MeshHost, message},
+    live::Turn,
+};
 
 /// After a visit the next one waits so long, so that a note that is being
 /// written is not sent with every save.
@@ -123,24 +127,57 @@ impl Side {
 }
 
 struct Posting<'a> {
-    host: &'a MeshHost,
+    inner: &'a Inner,
     ended: &'a dyn Fn() -> bool,
+    /// The turn, while this device sends a list of members.
+    turn: RefCell<Weak<Turn>>,
+}
+
+impl<'a> Posting<'a> {
+    fn new(inner: &'a Inner, ended: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            inner,
+            ended,
+            turn: RefCell::default(),
+        }
+    }
+}
+
+impl Gate for Posting<'_> {
+    type Held = Rc<Turn>;
+
+    fn still(&self, members: &BTreeSet<MemberKey>) -> bool {
+        self.inner.state.are(members)
+    }
+
+    async fn hold(&self) -> Option<Rc<Turn>> {
+        let turn = Rc::new(self.inner.turn_unless(self.ended).await?);
+        self.turn.replace(Rc::downgrade(&turn));
+        Some(turn)
+    }
 }
 
 impl Post for Posting<'_> {
     async fn send(&self, request: Request<'_>) -> Result<(u16, Vec<u8>), String> {
         let body = (!request.body.is_empty()).then(|| Uint8Array::from(&*request.body));
-        let mut answer = pin!(self.host.ask_server(
-            request.method,
-            &request.url,
-            request.token.map(str::to_owned),
-            request.content_type.map(str::to_owned),
-            body,
-        ));
+        let host: MeshHost = JsValue::from(&self.inner.host).unchecked_into();
+        let token = request.token.map(str::to_owned);
+        let content_type = request.content_type.map(str::to_owned);
+        let (method, url) = (request.method, request.url);
+        // A request that nobody waits for any more can still arrive: the turn
+        // ends with it.
+        let turn = self.turn.borrow().upgrade();
+        let (tell, mut answer) = oneshot::channel();
+        spawn_local(async move {
+            let asked = host.ask_server(method, &url, token, content_type, body);
+            let _ = tell.send(asked.await);
+            drop(turn);
+        });
         while !(self.ended)() {
             let Ok(answer) = timeout(Duration::from_millis(200), &mut answer).await else {
                 continue;
             };
+            let answer = answer.map_err(|_| "no answer")?;
             let answer = js_sys::Array::from(&answer.map_err(|error| message(&error))?);
             let status = answer.get(0).as_f64().ok_or("no status")? as u16;
             return Ok((status, Uint8Array::new(&answer.get(1)).to_vec()));
@@ -150,6 +187,17 @@ impl Post for Posting<'_> {
 }
 
 impl Inner {
+    /// The turn (see `Live::turn`), unless `ended` says so first.
+    pub(super) async fn turn_unless(&self, ended: &dyn Fn() -> bool) -> Option<Turn> {
+        let mut turn = pin!(self.state.turn());
+        while !ended() {
+            if let Ok(turn) = timeout(Duration::from_millis(100), &mut turn).await {
+                return Some(turn);
+            }
+        }
+        None
+    }
+
     /// Keeps the connection with the page when it changed.
     async fn keep_mailbox(&self, mailbox: Option<&Mailbox>) -> Result<(), String> {
         let text = mailbox.map(Mailbox::to_text).unwrap_or_default();
@@ -167,11 +215,9 @@ impl Inner {
         let address = Address::parse(address).ok_or("address")?;
         let mut run = self.mailbox.take().await;
         let device = self.state.lock().await.device.session_snapshot();
-        let post = Posting {
-            host: &self.host,
-            ended: &|| self.stopping.get(),
-        };
-        let mailbox = Mailbox::connect(run.as_ref(), address, code, &device, &post)
+        let ended = || self.stopping.get();
+        let post = Posting::new(self, &ended);
+        let mailbox = Mailbox::connect(run.as_ref(), address, code, &device, &post, &post)
             .await
             .map_err(|error| error.code())?;
         let kept = self.keep_mailbox(Some(&mailbox)).await;
@@ -198,10 +244,8 @@ impl Inner {
         *self.mailbox.status.borrow_mut() = None;
         if let Some(mut left) = run.take() {
             let device = self.state.lock().await.device.session_snapshot();
-            let post = Posting {
-                host: &self.host,
-                ended: &|| self.stopping.get(),
-            };
+            let ended = || self.stopping.get();
+            let post = Posting::new(self, &ended);
             let _ = left.leave(&device, &post).await;
         }
         Ok(())
@@ -278,10 +322,7 @@ impl Inner {
         for (peer, (at, frontier)) in side.met.take() {
             mailbox.met(peer, frontier, at);
         }
-        let post = Posting {
-            host: &self.host,
-            ended: &ended,
-        };
+        let post = Posting::new(self, &ended);
         let result = self.visit_with(mailbox, reconcile, &post).await;
         if ended() {
             return Ok(());
@@ -310,7 +351,16 @@ impl Inner {
     ) -> Result<(), MailboxError> {
         let mut snapshot = self.state.lock().await.device.session_snapshot();
         let before = snapshot.replica.frontier();
+        let known = snapshot.roster.ids();
         let fetched = mailbox.fetch(&mut snapshot, now(), post).await;
+        // Also a removal that came from there waits for a list that is on its
+        // way: one of a server that was left just now.
+        let turn = if snapshot.roster.ids() == known {
+            None
+        } else {
+            let turn = self.turn_unless(post.ended).await;
+            Some(turn.ok_or(MailboxError::MembersChanged)?)
+        };
         let snapshot = {
             let mut state = self.state.lock().await;
             if self.stopping.get() {
@@ -328,14 +378,8 @@ impl Inner {
             }
             state.device.session_snapshot()
         };
+        drop(turn);
         fetched?;
-        let sent_to = snapshot.roster.members();
-        let still = |members: &BTreeSet<MemberKey>| {
-            sent_to.keys().eq(members) && members.iter().all(|key| self.state.is_member(key))
-        };
-        mailbox
-            .send(&snapshot, now(), post, &still)
-            .await
-            .map(|_| ())
+        mailbox.send(&snapshot, now(), post, post).await.map(|_| ())
     }
 }

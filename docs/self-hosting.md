@@ -218,8 +218,9 @@ enter the server's address and the code. On the other devices enter the address
 and leave the code empty.
 
 - A browser needs its page's address in the allowed origins (section 4).
-- A reverse proxy must pass the original `Host` header, as Caddy does. Devices
-  sign the name of the server they log in to, and the server compares it.
+- A reverse proxy must pass the original `Host` header with its port, as Caddy
+  does (in nginx `$http_host`, not `$host`). Devices sign the name and port of the
+  server they log in to, and the server compares them.
 - A notebook may take 10 GiB there; `--mailbox-limit-mb MB` after `serve`, or
   `PKM_SYNC_MAILBOX_LIMIT_MB`, changes that. What every device has is deleted.
 - The changes are in `mailbox.sqlite3`, sealed by the devices. The server sees

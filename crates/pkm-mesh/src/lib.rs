@@ -2018,23 +2018,32 @@ impl Replica {
     }
 
     /// The entries at the positions `wanted` names, in an order a peer can
-    /// apply; `None` when the bytes of one were given up here.
-    pub(crate) fn whole_entries(
+    /// apply; `None` when one is not held here, or its bytes were given up.
+    pub(crate) fn whole_entries<'a>(
         &self,
-        wanted: &dyn Fn(&Author, u64) -> bool,
+        wanted: impl Iterator<Item = (&'a Author, u64, u64)>,
     ) -> Option<Vec<Entry>> {
-        let entries: Vec<Entry> = self
-            .logs
-            .iter()
-            .flat_map(|(author, log)| log.iter().map(move |(entry, _)| (author, entry)))
-            .filter(|(author, entry)| wanted(author, entry.seq))
-            .map(|(_, entry)| entry.clone())
-            .collect();
+        let mut entries: Vec<Entry> = Vec::new();
+        for (author, from, to) in wanted {
+            let range = usize::try_from(from).ok()?..usize::try_from(to).ok()?;
+            let part = self.logs.get(author)?.get(range)?;
+            entries.extend(part.iter().map(|(entry, _)| entry.clone()));
+        }
         let whole = |entry: &Entry| entry.version.content_loaded();
         entries
             .iter()
             .all(whole)
             .then(|| self.dependency_order(entries))
+    }
+
+    /// Whether every entry that is at a position held here is the one held
+    /// here. A later one says nothing against it.
+    pub(crate) fn agrees_with(&self, entries: &[Entry]) -> bool {
+        entries.iter().all(|entry| {
+            let held = self.logs.get(&entry.author);
+            held.and_then(|log| log.get(usize::try_from(entry.seq).ok()?))
+                .is_none_or(|(_, hash)| *hash == entry.hash() && entry.verify())
+        })
     }
 
     /// Content lookup for the store/snapshot layers: bytes if loaded.

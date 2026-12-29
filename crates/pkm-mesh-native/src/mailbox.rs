@@ -4,11 +4,12 @@
 //! app ([`Courier`]), so this crate knows no HTTP.
 
 use std::{
-    collections::BTreeMap,
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
         mpsc::{RecvTimeoutError, channel},
     },
@@ -18,10 +19,13 @@ use std::{
 pub use pkm_mesh::mailbox::{Address, MailboxError, Request};
 use pkm_mesh::{
     Frontier, MemberKey,
-    mailbox::{Mailbox, Post},
+    mailbox::{Gate, Mailbox, Post},
 };
 
-use crate::state::{create_private, sync_folder};
+use crate::{
+    members::{Members, Turn},
+    state::{create_private, sync_folder},
+};
 
 /// Sends one request and returns the answer's status and body. It ends by
 /// itself after a while also when nothing answers.
@@ -134,6 +138,34 @@ pub(crate) fn forget(state: &Path) -> io::Result<()> {
 pub(crate) struct Posting<'a> {
     pub courier: Courier,
     pub ended: &'a dyn Fn() -> bool,
+    pub members: &'a Members,
+    /// The turn, while this device sends a list of members.
+    turn: RefCell<Weak<Turn>>,
+}
+
+impl<'a> Posting<'a> {
+    pub fn new(courier: Courier, ended: &'a dyn Fn() -> bool, members: &'a Members) -> Self {
+        Self {
+            courier,
+            ended,
+            members,
+            turn: RefCell::default(),
+        }
+    }
+}
+
+impl Gate for Posting<'_> {
+    type Held = Arc<Turn>;
+
+    fn still(&self, members: &BTreeSet<MemberKey>) -> bool {
+        self.members.are(members)
+    }
+
+    async fn hold(&self) -> Option<Arc<Turn>> {
+        let turn = Arc::new(self.members.turn(&|| !(self.ended)())?);
+        self.turn.replace(Arc::downgrade(&turn));
+        Some(turn)
+    }
 }
 
 impl Post for Posting<'_> {
@@ -146,6 +178,9 @@ impl Post for Posting<'_> {
         let (method, url) = (request.method, request.url);
         let (content_type, body) = (request.content_type, request.body);
         let (answer, answered) = channel();
+        // A request that nobody waits for any more can still arrive: the turn
+        // ends with it.
+        let turn = self.turn.borrow().upgrade();
         std::thread::spawn(move || {
             let token = token.as_deref();
             let _ = answer.send(courier(Request {
@@ -155,6 +190,7 @@ impl Post for Posting<'_> {
                 content_type,
                 body,
             }));
+            drop(turn);
         });
         loop {
             match answered.recv_timeout(Duration::from_millis(100)) {
@@ -170,5 +206,49 @@ impl Post for Posting<'_> {
 impl MailboxSide {
     pub fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pkm_mesh::{Device, RecoveryKit, session::at_once};
+
+    use super::*;
+
+    /// A visit began from a copy with three devices and waits for its turn,
+    /// because one of them is being removed. Then the copy is out of date,
+    /// also while the device itself is still held to save the removal.
+    #[test]
+    fn a_visit_that_waited_for_a_removal_sees_it() {
+        let mut desk = Device::first(&RecoveryKit::generate().root_key(""), "Desk");
+        let lost = Device::joining(desk.roster.create_op().clone()).unwrap();
+        desk.approve(lost.member_key(), "Lost").unwrap();
+        let members = Arc::new(Members::new(&desk.roster));
+        let copy: BTreeSet<_> = desk.roster.members().into_keys().collect();
+        let desk = Mutex::new(desk);
+
+        let removing = members.turn(&|| true).unwrap();
+        let mut held = desk.lock().unwrap();
+        std::thread::scope(|scope| {
+            let visit = scope.spawn(|| {
+                let post = Posting::new(Arc::new(|_| Err("away".into())), &|| false, &members);
+                assert!(post.still(&copy));
+                let turn = at_once(post.hold()).unwrap();
+                let still = post.still(&copy);
+                drop(turn);
+                still
+            });
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!visit.is_finished(), "it waits");
+            held.remove(lost.member_key()).unwrap();
+            members.set(&held.roster);
+            drop(removing);
+            assert!(!visit.join().unwrap());
+        });
+        drop(held);
+        // Closing the app waits for nobody.
+        let _turn = members.turn(&|| true).unwrap();
+        members.close();
+        assert!(members.turn(&|| true).is_none());
     }
 }

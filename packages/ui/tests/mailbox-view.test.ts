@@ -17,7 +17,7 @@ const map: DeviceMap = { as_of: 1000, state: "running", this_removed: false, rem
 test("the server's state is one line, green only when it works", () => {
   assert.deepEqual(mailboxLine(view(), 1000), { tone: "ok", text: "On, through sync.example.com. Last synced 2 min ago." });
   assert.equal(mailboxLine(view({ state: "connecting" }), 1000).tone, "busy");
-  const troubles = ["offline", "refused", "gone", "full", "not_a_server", "server_error", "too_many", "not_a_member", "save", "unreadable"];
+  const troubles = ["offline", "refused", "gone", "full", "not_a_server", "server_error", "too_many", "not_a_member", "save", "too_long", "unreadable"];
   const lines = troubles.map((state) => mailboxLine(view({ state }), 1000));
   assert.ok(lines.every((line) => line.tone === "trouble" && line.text));
   for (const change of [{ trouble: true }, { other_version: true }]) assert.equal(mailboxLine(view(change), 1000).tone, "trouble");
@@ -26,7 +26,7 @@ test("the server's state is one line, green only when it works", () => {
 });
 
 test("every reason a server could not be set has words", () => {
-  const codes = ["address", "offline", "not_a_server", "gone", "refused", "wrong_code", "too_many", "full", "not_a_member", "save", "server_error"];
+  const codes = ["address", "offline", "not_a_server", "gone", "refused", "wrong_code", "too_many", "full", "not_a_member", "save", "busy", "server_error"];
   for (const code of codes) assert.notEqual(mailboxProblem(code), code);
   assert.match(mailboxProblem("offline", true), /SYNC_WEB_ORIGINS/);
   assert.doesNotMatch(mailboxProblem("offline"), /SYNC_WEB_ORIGINS/);

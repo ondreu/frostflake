@@ -41,6 +41,8 @@ mod mailbox;
 /// Seconds between rounds, as in the apps; a write starts one at once.
 const INTERVAL: u64 = 30;
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
+/// How long a removal waits for a session or the user's server to let go.
+const REMOVE_WAIT: Duration = Duration::from_secs(10);
 /// Sessions other devices start here at the same time; more are turned away.
 const MAX_INCOMING: usize = 32;
 /// The saved history is shortened past this, as in the apps.
@@ -417,7 +419,16 @@ impl Inner {
         // Ends the session once this device learned that the other one was
         // removed.
         let gate = |peer: &MemberKey| self.is_member(peer);
+        let known = snapshot.roster.ids();
         let outcome = run_async(&mut snapshot, &mut NoSave, conn, initiator, &gate).await;
+        // A removal among what came waits for a list of members that is on
+        // its way to the user's server.
+        let _turn = if snapshot.roster.ids() == known {
+            None
+        } else {
+            let turn = self.turn_unless(&|| self.stopping.get()).await;
+            Some(turn.ok_or("stopped")?)
+        };
         let mut state = self.state.lock().await;
         if self.stopping.get() {
             return Err("stopped".into());
@@ -901,9 +912,18 @@ impl Mesh {
     }
 
     /// Removes members by the fingerprints the map shows, all or none.
-    /// Rejects with `unknown`, `not_a_member`, `this_device`, or `not_saved`.
+    /// Rejects with `unknown`, `not_a_member`, `this_device`, `busy`, or
+    /// `not_saved`.
     pub async fn remove_devices(&self, fingerprints: Vec<String>) -> Result<(), JsError> {
-        let mut state = self.0.state.lock().await;
+        let busy = |_| JsError::new("busy");
+        // Held until the removal is saved: no list with the device on it goes
+        // to the user's server meanwhile, or is on its way.
+        let _turn = timeout(REMOVE_WAIT, self.0.state.turn())
+            .await
+            .map_err(busy)?;
+        let mut state = timeout(REMOVE_WAIT, self.0.state.lock())
+            .await
+            .map_err(busy)?;
         let removed = state.change(|state| map::remove(&mut state.device, &fingerprints));
         removed.map_err(|error| {
             JsError::new(match error {

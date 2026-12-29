@@ -307,6 +307,7 @@ function removeProblem(code: string): string {
     case "unknown": return t("sync.mesh.remove.changed", "The device list has changed. Check it and try again.");
     case "not_a_member": return t("sync.mesh.remove.notAMember", "This device was removed from the group, so it cannot remove others.");
     case "this_device": return t("sync.mesh.remove.itself", "This device cannot remove itself. Remove it from another device.");
+    case "busy": return t("sync.mesh.remove.busy", "Sync is busy right now, so nothing was removed. Try again in a moment.");
     case "not_saved": return t("sync.mesh.remove.notSaved", "The removal could not be saved. Check that this device has free space, then try again.");
     default: return code;
   }

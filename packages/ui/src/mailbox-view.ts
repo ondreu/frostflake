@@ -46,6 +46,7 @@ export function mailboxLine(view: MailboxView, now: number): { tone: "ok" | "bus
     case "full": return { tone: "trouble", text: t("sync.mailbox.full", "{address} has no room left. Changes wait on this device.", { address }) };
     case "not_a_member": return { tone: "trouble", text: t("sync.glance.removed", "This device was removed") };
     case "save": return { tone: "trouble", text: t("sync.mailbox.notKept", "This device could not save what came from {address}. Check that it has free space.", { address }) };
+    case "too_long": return { tone: "trouble", text: t("sync.mailbox.tooLong", "This group has had too many devices to use {address}. Your devices still sync with each other directly.", { address }) };
     case "not_a_server":
     case "server_error": return { tone: "trouble", text: t("sync.mailbox.error", "{address} answers with an error. This device keeps trying.", { address }) };
     default: return { tone: "trouble", text: t("sync.mailbox.offline", "{address} does not answer. Your devices still sync with each other, and this one keeps trying.", { address }) };
@@ -72,6 +73,7 @@ export function mailboxProblem(code: string, browser = false): string {
     case "full": return t("sync.mailbox.noRoom", "The server has no room left.");
     case "not_a_member": return t("sync.glance.removed", "This device was removed");
     case "save": return t("sync.mailbox.notSaved", "This could not be saved. Check that this device has free space, then try again.");
+    case "busy": return t("sync.mailbox.busy", "Your devices are changing right now. Try again in a moment.");
     case "server_error": return t("sync.mailbox.serverError", "The server answered with an error. Look at its log, then try again.");
     default: return code;
   }
