@@ -730,7 +730,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         const choice = choices.find((item) => sameColumn(item.id, open.id)) ?? { id: open.id, name: columnProperty(open.id) ?? open.id, kind: "text" as ValueKind, values: [] };
         const value = cellOf(fresh!, open.row, open.id) ?? (definition.groupBy && sameColumn(definition.groupBy, open.id) ? loaded!.rows.groups[loaded!.rows.find(open.row.path)?.group ?? -1]?.key ?? null : null);
         if (!canEdit(open.row, open.id, value)) return null;
-        return <ValuePopover key={open.id} host={host} choice={choice} value={value} at={open.at} onSave={(next) => saveCell(open.row, open.id, choice.name, next)}
+        return <ValuePopover key={`${open.row.path}\n${open.id}`} host={host} choice={choice} value={value} at={open.at} onSave={(next) => saveCell(open.row, open.id, choice.name, next)}
           onDone={() => setPanel((now) => now === open ? null : now)} />;
       }
       default: return null;
