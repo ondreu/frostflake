@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { errorMessage } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { holdsLeave } from "./leave-safely";
 import {
   NeedsRelay, PUBLIC_RELAY, hostFailure, hostNotFound, joinFailure, joinSteps, preparingText, reachText, timeLeft, typedCode,
   type Failure, type HostProblem, type JoinProblem, type NotFound, type RelayStanding, type Way,
@@ -497,6 +498,9 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
     host.awake?.(true);
     return () => host.awake?.(false);
   }, [host, busy, scanning]);
+  // A new version waits: a restart would cut the first copy short.
+  const joining = busy || waiting || (status?.state === "joined" && !status.synced);
+  useEffect(() => joining ? holdsLeave(() => t("pair.leave", "This device is joining your notebook. Restart when that is done.")) : undefined, [joining]);
   const finished = useRef(false);
   useEffect(() => {
     if (status?.state !== "joined" || !status.synced || status.unasked || finished.current) return;

@@ -213,8 +213,10 @@ export function LinkPicker({ onPick, onClose }: { onPick: (url: string) => void;
  * when it changed. While the user types, the file's label does not replace
  * the text (a save in flight lands later), and a label is never saved twice.
  */
-export function EdgeLabelField({ label, onSave }: { label: string; onSave: (label: string) => void }) {
+export function EdgeLabelField({ label, onSave }: { label: string; onSave: (label: string) => Promise<boolean> }) {
   const [text, setText] = useState(label);
+  /** The file refused the last label: it stays in the field, and leaving the field tries again. */
+  const [refused, setRefused] = useState(false);
   /** Typed and not saved yet. */
   const typing = useRef(false);
   /** The label last saved, or the file's label last shown. */
@@ -224,14 +226,18 @@ export function EdgeLabelField({ label, onSave }: { label: string; onSave: (labe
     if (!typing.current) setText(label);
   }, [label]);
   return (
-    <input className="canvas-label-field" aria-label={t("canvas.edgeLabel", "Label")} value={text}
+    <input className="canvas-label-field" aria-label={t("canvas.edgeLabel", "Label")} value={text} aria-invalid={refused || undefined} data-unsaved={refused ? "" : undefined}
       placeholder={t("canvas.edgeLabel", "Label")}
       onChange={(event) => { typing.current = true; setText(event.currentTarget.value); }}
       onBlur={() => {
         typing.current = false;
-        if (text === shown.current) return;
+        const before = shown.current;
+        if (text === before) { setRefused(false); return; }
         shown.current = text;
-        onSave(text);
+        void onSave(text).then((saved) => {
+          if (!saved && shown.current === text) shown.current = before;
+          setRefused(!saved);
+        });
       }}
       onKeyDown={(event) => {
         if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); }
@@ -239,6 +245,8 @@ export function EdgeLabelField({ label, onSave }: { label: string; onSave: (labe
           event.preventDefault();
           event.stopPropagation();
           typing.current = false;
+          // Leaving the field finds nothing to save.
+          setRefused(false);
           setText(shown.current);
           event.currentTarget.blur();
         }

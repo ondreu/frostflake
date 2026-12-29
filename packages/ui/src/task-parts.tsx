@@ -472,6 +472,8 @@ export function TaskPanel({ task, actions, canWrite, setsStatus = canWrite, titl
 }) {
   const store = useTaskStore();
   const [draft, setDraft] = useState<string | null>(null);
+  /** The file refused the name: it stays in the field. */
+  const [refused, setRefused] = useState(false);
   const [menu, setMenu] = useState<Box | null>(null);
   const [about, setAbout] = useState<string | null>(null);
   const describe = canWrite && description ? () => setAbout(description.value) : undefined;
@@ -481,7 +483,12 @@ export function TaskPanel({ task, actions, canWrite, setsStatus = canWrite, titl
   function save() {
     const text = draft?.trim().replace(/\s+/g, " ");
     setDraft(null);
-    if (text && text !== words) void actions.update(task, { text });
+    setRefused(false);
+    if (text && text !== words) void actions.update(task, { text }).then((outcome) => {
+      if (outcome === "saved") return;
+      setDraft((now) => now ?? text);
+      setRefused(true);
+    });
   }
   function saveAbout() {
     setAbout(null);
@@ -492,11 +499,12 @@ export function TaskPanel({ task, actions, canWrite, setsStatus = canWrite, titl
     <div className="task-panel-head">
       <StatusButton task={task} canWrite={canWrite || setsStatus} onStatus={(status) => void actions.setStatus(task, status)} />
       {draft !== null
-        ? <input className="task-title" autoFocus aria-label={t("tasks.name", "Task name")} value={draft} onChange={(event) => setDraft(event.currentTarget.value)}
+        ? <input className="task-title" autoFocus={!refused} aria-label={t("tasks.name", "Task name")} aria-invalid={refused || undefined} data-unsaved={refused ? "" : undefined}
+          value={draft} onChange={(event) => setDraft(event.currentTarget.value)}
           onBlur={save} onKeyDown={(event) => {
             event.stopPropagation();
             if (event.key === "Enter") { event.preventDefault(); save(); }
-            if (event.key === "Escape") { event.preventDefault(); setDraft(null); }
+            if (event.key === "Escape") { event.preventDefault(); setRefused(false); setDraft(null); }
           }} />
         : <div className={closed ? "task-title done" : "task-title"} role={editable || linked ? "button" : undefined} tabIndex={editable || linked ? 0 : undefined}
           onClick={(event) => {

@@ -401,6 +401,18 @@ provider, key, model, search and chats.
 - **Where keys are.** Each device keeps them in its secret store like typed ones,
   and the records too (`own-sync@<vault>`, encrypted). They are never in a file of
   the vault, in the log, in readable storage or in a message between tabs.
+- **Settings** (`own-settings.ts`, December 29) are two records: one for all
+  notebooks and one for the folders and the writing column of this one. `TRAVELS`
+  in `settings-store.ts` says for every setting whether it is shared, and a new
+  one does not compile without it. A record has each setting's value and time;
+  the newest counts, and of two at once every device picks the same. Until a
+  device that joined has heard the others it says only that it waits, so its
+  defaults reach nobody; what it had chosen before gives way, what is changed
+  after joining counts. The device that let the others in starts. When it is
+  away or has an older app, the others settle among themselves after a minute.
+  Names and values this version does not know are kept and passed on, not used.
+  A removed device keeps what it has; let in again, it is a new one. A device
+  with its own settings still passes on those of the others.
 - **Chats** (`ai-chat-merge.ts`) are merged by turn, so two devices that write in
   one chat lose nothing; a deletion goes along, is kept for good and wins over an
   older copy. A chat that cannot be taken holds up none of the others. A chat
@@ -411,6 +423,6 @@ provider, key, model, search and chats.
   to make new ones, and that new keys reach the remaining devices by themselves.
 - Both apps must be open at the same time. A sync server carries none of this.
 
-Checks: `own-sync.test.ts`, `ai-chat-merge.test.ts`, `crates/pkm-mesh/tests/own_devices.rs`,
+Checks: `own-sync.test.ts`, `own-settings.test.ts`, `ai-chat-merge.test.ts`, `crates/pkm-mesh/tests/own_devices.rs`,
 `crates/pkm-mesh-native/tests/own_devices.rs`, and `scripts/own_devices.mjs` (the
 real Linux app and a phone-size browser).

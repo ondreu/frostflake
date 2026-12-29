@@ -88,6 +88,8 @@ try {
       await second.evaluate(() => window.releaseNoteLock());
       await editing;
 
+      const pins = () => first.evaluate(async () => (await window.fixture.host.listPinned()).map((pin) => pin.path));
+      await first.evaluate(async () => { for (const path of ["Dest/Keep.md", "Old/Sub/Child.md", "Home.md"]) await window.fixture.host.pin(path); });
       const action = { kind: "move", path: "Old", new_path: "Dest/New" };
       const plan = await first.evaluate((action) => window.fixture.host.planFolder(action), action);
       assert.equal(plan.entries.length, 4);
@@ -117,7 +119,7 @@ try {
         const { store } = window.fixture;
         const dec = new TextDecoder("utf-8", { ignoreBOM: true });
         return {
-          paths: await store.list(),
+          paths: (await store.list()).filter((path) => path !== ".frostflake/pinned.json"),
           link: dec.decode(await store.readBytes("Home.md")),
           child: dec.decode(await store.readBytes("Dest/New/Sub/Child.md")),
           blob: [...await store.readBytes("Dest/New/Sub/blob.bin")],
@@ -127,7 +129,9 @@ try {
       assert.equal(snapshot.link, inbound.replaceAll("Old/", "Dest/New/"));
       assert.equal(snapshot.child, child.replace("../../Home.md", "../../../Home.md"));
       assert.deepEqual(snapshot.blob, [0, 255, 7]);
+      assert.deepEqual(await pins(), ["Dest/Keep.md", "Dest/New/Sub/Child.md", "Home.md"], "a pin follows its folder, in its place");
       await second.evaluate((id) => window.fixture.host.undoFolder(id), moved.id);
+      assert.deepEqual(await pins(), ["Dest/Keep.md", "Old/Sub/Child.md", "Home.md"], "and comes back with Undo");
 
       const stale = await first.evaluate((action) => window.fixture.host.planFolder(action), action);
       await second.evaluate(({ inbound }) => window.fixture.store.put("Home.md", new TextEncoder().encode(inbound + "external\r\n")), { inbound });
@@ -139,7 +143,7 @@ try {
       assert.equal(trashed.to, ".trash/Old");
       assert.deepEqual(await second.evaluate(async () => [...await window.fixture.store.readBytes(".trash/Old/Sub/blob.bin")]), [0, 255, 7]);
       await second.evaluate((id) => window.fixture.host.undoFolder(id), trashed.id);
-      assert.deepEqual(await first.evaluate(() => window.fixture.store.list()), ["Dest/Keep.md", "Home.md", "Old/Sub/Child.md", "Old/Sub/blob.bin"]);
+      assert.deepEqual(await first.evaluate(() => window.fixture.store.list().then((paths) => paths.filter((path) => path !== ".frostflake/pinned.json"))), ["Dest/Keep.md", "Home.md", "Old/Sub/Child.md", "Old/Sub/blob.bin"]);
       if (kind === "opfs") {
         // Close the writing tab after a real source entry was removed,
         // leaving the pending journal for the second tab to recover.
@@ -159,7 +163,7 @@ try {
         await first.waitForFunction(() => window.sourceRemoved);
         await first.close();
         assert.equal(await interrupted, true);
-        assert.deepEqual(await second.evaluate(() => window.fixture.store.list()),
+        assert.deepEqual(await second.evaluate(() => window.fixture.store.list().then((paths) => paths.filter((path) => path !== ".frostflake/pinned.json"))),
           ["Dest/Keep.md", "Home.md", "Old/Sub/Child.md", "Old/Sub/blob.bin"]);
         assert.deepEqual(await second.evaluate(async () => [...await window.fixture.store.readBytes("Old/Sub/blob.bin")]), [0, 255, 7]);
         assert.equal(await second.evaluate(async () => new TextDecoder("utf-8", { ignoreBOM: true })

@@ -5,7 +5,7 @@ import test from "node:test";
 const source = (name: string) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
 
 test("compact is the default and stored spacing still takes precedence", () => {
-  const settings = source("settings.tsx");
+  const settings = source("settings-store.ts");
   assert.match(settings, /density: "compact", uiSize/);
   assert.match(settings, /\.\.\.base, \.\.\.preferences/);
 });

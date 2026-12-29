@@ -73,7 +73,12 @@ async function openNote(page, path, phone) {
   await page.waitForFunction(() => window.pkmSpike, null, { timeout: 60000 });
   const dock = page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Explorer" });
   if (phone && await dock.count()) await dock.click();
-  await page.locator(`[data-explorer-note="${path}"]`).click();
+  // The start page may still take the place of a note opened too early.
+  for (let tries = 0; tries < 5; tries += 1) {
+    await page.locator(`[data-explorer-note="${path}"]`).click();
+    if (await page.locator("figure.mermaid svg.pele").first().waitFor({ timeout: 5000 }).then(() => true, () => false)) return;
+    if (phone && await dock.count()) await dock.click();
+  }
   await page.locator("figure.mermaid svg.pele").first().waitFor({ timeout: 20000 });
 }
 async function openEditor(page, path, phone) {

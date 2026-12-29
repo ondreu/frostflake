@@ -13,7 +13,7 @@ export function usePendingList(items: string[], onCommit: (items: string[]) => P
     if (pending.current?.saves === 0) pending.current = null;
   }, [shownKey]);
   const base = (): string[] => pending.current?.items ?? items;
-  const send = (next: string[]) => {
+  const send = (next: string[]): Promise<boolean> => {
     const flight = pending.current ?? { items: next, saves: 0 };
     flight.items = next;
     flight.saves += 1;
@@ -23,18 +23,19 @@ export function usePendingList(items: string[], onCommit: (items: string[]) => P
       // A save that failed leaves the file as it was: the props are right again.
       if (saved === false && flight.saves === 0 && pending.current === flight) pending.current = null;
     };
-    onCommit(next).then(settle, () => settle(false));
+    return onCommit(next).then((saved) => { settle(saved); return saved !== false; }, () => { settle(false); return false; });
   };
   /** Removes the first occurrence of a value, if it is still in the list. */
   const remove = (item: string) => {
     const list = base();
     const at = list.indexOf(item);
-    if (at >= 0) send(list.filter((_, i) => i !== at));
+    if (at >= 0) void send(list.filter((_, i) => i !== at));
   };
-  const add = (values: string[]) => {
+  /** False when the file refused them. */
+  const add = async (values: string[]): Promise<boolean> => {
     const list = base();
     const next = [...list, ...values.filter((value, at) => !list.includes(value) && values.indexOf(value) === at)];
-    if (next.length !== list.length) send(next);
+    return next.length === list.length || await send(next);
   };
   return { base, send, remove, add };
 }

@@ -445,7 +445,7 @@ export function DailySettingsSection({ host, canWrite, onSaved }: { host: NoteHo
   return (
     <>
     {!objects && <Suspense fallback={null}><DailyRules host={host} canWrite={canWrite} settings={core} onSaved={onSaved} /></Suspense>}
-    <SetCard title={t("settings.daily.view", "On this device")} scope={SCOPE.device}>
+    <SetCard title={t("settings.daily.view", "Writing a day")} scope={SCOPE.travels}>
       {!objects && <Row title={t("settings.daily.template", "Template note")} hint="A note in this vault whose text starts every new daily note, for example Templates/Daily.md. It must exist in this vault. Empty: start with an empty note.">
         <input aria-label="Daily note template" value={settings.dailyTemplate} placeholder="Templates/Daily.md" list={templateListId}
           onChange={(event) => update({ dailyTemplate: event.currentTarget.value })} />

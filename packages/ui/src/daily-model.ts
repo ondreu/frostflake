@@ -108,9 +108,9 @@ export function dailyDayState(
 /**
  * The core's daily-notes settings from the app's: surrounding spaces are
  * dropped, an empty folder means the vault root, and an empty template means
- * none. The core validates the rest (`invalid_settings`). The settings are
- * the device's, not a vault's: an object vault offers no template of its own
- * here, so one chosen for another vault is not used in it either.
+ * none. The core validates the rest (`invalid_settings`). A template may come
+ * from when the settings were the device's and not each vault's: an object
+ * vault offers no template of its own here, so that one is not used in it.
  */
 export function dailySettings(settings: DailyAppSettings, objectVault = false): DailySettings {
   const template = objectVault ? "" : settings.dailyTemplate.trim();

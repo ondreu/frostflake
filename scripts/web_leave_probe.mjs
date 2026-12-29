@@ -15,7 +15,10 @@ await server.listen();
 const browser = await chromium.launch();
 
 const CANVAS = JSON.stringify({ nodes: [{ id: "a", type: "text", text: "Card", x: 0, y: 0, width: 260, height: 120 }], edges: [] });
-const FILES = { "Plan.md": "# Plan\n\nFirst line.\n\n- one\n\n![[missing.png]]\n", "Board.canvas": CANVAS };
+const TASK = "- [ ] Water the plants #task\n";
+const EDGES = JSON.stringify({ nodes: [{ id: "a", type: "text", text: "A", x: 0, y: 0, width: 160, height: 80 }, { id: "b", type: "text", text: "B", x: 420, y: 0, width: 160, height: 80 }],
+  edges: [{ id: "e", fromNode: "a", toNode: "b", fromSide: "right", toSide: "left", label: "to" }] });
+const FILES = { "Trip.md": "---\nplace: Lake\n---\n# Trip\n", "Jobs.md": `# Jobs\n\n${TASK}`, "Edges.canvas": EDGES, "List.base": "views:\n  - type: table\n    name: All\n    order: [file.name, note.place]\n", "Plan.md": "# Plan\n\nFirst line.\n\n- one\n\n![[missing.png]]\n", "Board.canvas": CANVAS };
 
 async function open(path) {
   const page = await (await browser.newContext({ viewport: { width: 1200, height: 800 } })).newPage();
@@ -37,7 +40,71 @@ async function open(path) {
 const ready = (page) => page.evaluate(async (from) => (await import(from)).readyToLeave(), `/@fs${ui}/leave-safely.ts`);
 const text = (page, path) => page.evaluate(async (name) => new TextDecoder().decode(new Uint8Array((await window.pkmSpike.store.read(name)).bytes)), path);
 
+/** No file takes a change any more, as on a full disk. */
+const block = (page, on) => page.evaluate((on) => {
+  const { store } = window.pkmSpike;
+  for (const name of ["edit", "writeIf", "put"]) {
+    if (on) store[name] = async () => { throw new Error("The disk is full."); };
+    else delete store[name];
+  }
+}, on);
+/** What was typed stays when the file refuses it, holds the restart, and is saved by the next try. */
+async function refusedOnce(page, typed, path, retry, look) {
+  await page.waitForFunction(() => document.querySelector("[data-unsaved]"));
+  assert.ok(await look(), `${typed} is still there`);
+  assert.match(await ready(page) ?? "", /not sent or saved yet|not saved yet/);
+  assert.doesNotMatch(await text(page, path), new RegExp(typed));
+  await block(page, false);
+  await retry();
+  await page.waitForFunction(() => !document.querySelector("[data-unsaved]"));
+  assert.equal(await ready(page), null);
+  assert.match(await text(page, path), new RegExp(typed));
+}
+
 const checks = {
+  async "a property the file refuses"() {
+    const page = await open("Trip.md");
+    if (!await page.locator(".prop-input[aria-label=place]").isVisible()) await page.getByText(/^Properties/).first().click();
+    const field = page.locator(".prop-input[aria-label=place]");
+    await block(page, true);
+    await field.fill("Forest");
+    await field.press("Enter");
+    await refusedOnce(page, "Forest", "Trip.md", () => field.press("Enter"), async () => await field.inputValue() === "Forest");
+  },
+  async "a cell of a base the file refuses"() {
+    const page = await open("List.base");
+    const cell = page.locator(".base-view").getByText("Lake", { exact: true });
+    await cell.click();
+    const field = page.locator("dialog[open] input[aria-label=place]");
+    if (!await field.isVisible().catch(() => false)) await cell.dblclick();
+    await block(page, true);
+    await field.fill("Forest");
+    await field.press("Enter");
+    await refusedOnce(page, "Forest", "Trip.md", async () => { await page.mouse.click(5, 5); }, async () => await field.inputValue() === "Forest");
+  },
+  async "the label of a line the file refuses"() {
+    const page = await open("Edges.canvas");
+    const line = page.locator(".canvas-edge-line").first();
+    await line.waitFor({ state: "attached" });
+    await page.waitForFunction(() => !document.querySelector("[data-moving]"));
+    // Beside the label, on the line itself.
+    const box = await line.evaluate((path) => { const { left, top, width, height } = path.getBoundingClientRect(); return { x: left + width / 4, y: top + height / 2 }; });
+    await page.mouse.click(box.x, box.y);
+    const field = page.locator(".canvas-label-field");
+    await block(page, true);
+    await field.fill("Forest");
+    await field.press("Enter");
+    await refusedOnce(page, "Forest", "Edges.canvas", async () => { await field.focus(); await field.press("Enter"); }, async () => await field.inputValue() === "Forest");
+  },
+  async "the name of a task the file refuses"() {
+    const page = await open("Jobs.md");
+    await page.locator(".task-panel div.task-title").click();
+    const field = page.locator("input.task-title");
+    await block(page, true);
+    await field.fill("Forest walk");
+    await field.press("Enter");
+    await refusedOnce(page, "Forest walk", "Jobs.md", async () => { await field.focus(); await field.press("Enter"); }, async () => await field.inputValue() === "Forest walk");
+  },
   async "a card of a canvas"() {
     const page = await open("Board.canvas");
     await page.locator(".canvas-node").first().dblclick();

@@ -130,7 +130,7 @@ function CreateGroup({ host, suggested, onDone, onBack }: {
     return (
       <form className="sync-setup" aria-label="Set up the first device" onSubmit={(event: FormEvent) => {
         event.preventDefault();
-        void run(async () => setKit(await host.newKit()));
+        void run(async () => { setKit(await host.newKit()); setAnswers(["", "", ""]); });
       }}>
         <SyncSteps steps={localSteps} current={0} />
         <h3>Set up this device first</h3>
@@ -313,6 +313,7 @@ export function ServerCreate({ host, suggested, onDone, onBack }: {
       if (await host.serverNeedsKit()) {
         setNeedsKit(true);
         setKit(await host.serverNewKit(passphrase));
+        setAnswers(["", "", ""]);
       } else {
         await setup(null);
       }
