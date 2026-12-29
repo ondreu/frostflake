@@ -371,11 +371,14 @@ revision-checked writes (`Vault::sync_*`, as the server path does):
   bytes that change each hour; tags from the hour before and after are
   accepted for clock skew. A former member still knows the vault's identity
   and could notice the vault's devices on a network it is on; it still
-  cannot sync. Hearing a tag only adds an address: the session checks keys
+  cannot sync. Hearing a tag only adds an address to try (64 at most), starts
+  a round for it at most once in 30 seconds, and is answered with this
+  device's own announcement at most once in 5 seconds: the session checks keys
   and membership. A broadcast to 255.255.255.255 leaves through one network
   only, the tunnel when a VPN is on, so each local network's own broadcast
-  address is used too. Android may drop broadcasts it receives; one
-  direction is enough for syncing, and a newcomer finds a pairing member by
+  address is used too. Android may drop broadcasts it receives; the
+  answer goes to it directly, so one direction is enough for both to send at
+  once, and a newcomer finds a pairing member by
   a call the member answers directly. The
   browser cannot listen and will use the internet path. On the laptop and the
   server host (Iris, December 6) broadcast arrived in one direction only, likely a

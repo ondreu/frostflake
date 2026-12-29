@@ -7,8 +7,8 @@
 //! `pkm-mesh run` tool and `pkm-mcp --mesh` both use it.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, TryLockError,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -150,8 +150,20 @@ const LAN_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// once more.
 const RETRY_AFTER: Duration = Duration::from_millis(300);
 
+/// How often an address that announces a device is answered.
+const ANSWER_EVERY: Duration = Duration::from_secs(5);
+
+/// How often an address can start a round before its time. Where devices hear
+/// each other and cannot connect, each round would else start the next one.
+const WAKE_EVERY: Duration = Duration::from_secs(30);
+
+/// How many heard addresses are kept to be tried. An announcement proves
+/// nothing, so whoever sends many must not fill the memory or the rounds.
+const MOST_HEARD: usize = 64;
+
 /// The longest pause between attempts to reach a device over the internet
-/// that is not answering. It dials the others itself when it comes back.
+/// that is not answering. It dials the others itself when it comes back, and
+/// that ends the pause.
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 
 /// Dialing one member over the internet.
@@ -639,6 +651,13 @@ impl MeshService {
                 self.log(message)
             });
         self.wrote(&reports);
+        // It is there again, whoever dialed: what is written here next must
+        // not wait for the end of a pause from when it was away.
+        if let Some(peer) = peer
+            && let Some(dial) = lock(&self.dials).get_mut(&peer)
+        {
+            (dial.failures, dial.not_before) = (0, None);
+        }
         // The device list changes with the session's contact; a
         // session that has started since is left alone (its own
         // end refreshes it).
@@ -926,6 +945,9 @@ impl MeshService {
 
     fn hear(&self, socket: UdpSocket) {
         let mut buffer = [0u8; 64];
+        // By address without the port, which anyone can change at will.
+        let mut answered: BTreeMap<IpAddr, Instant> = BTreeMap::new();
+        let mut woken: BTreeMap<IpAddr, Instant> = BTreeMap::new();
         while !self.stopped() {
             let (length, from) = match socket.recv_from(&mut buffer) {
                 Ok(received) => received,
@@ -951,8 +973,29 @@ impl MeshService {
                 discovery::decode(&buffer[..length], self.instance, &self.vault_id, hour)
             {
                 let peer = SocketAddr::new(from.ip(), port).to_string();
-                if lock(&self.heard).insert(peer.clone()) {
+                // It may not hear this device: many phones get no broadcasts.
+                // Told directly it can send what it has at once, and need not
+                // wait to be dialed. The limit also ends the exchange, since
+                // the answer is an announcement too.
+                answered.retain(|_, at| at.elapsed() < ANSWER_EVERY);
+                if let Entry::Vacant(first) = answered.entry(from.ip()) {
+                    first.insert(Instant::now());
+                    let tag = discovery::tag(&self.vault_id, hour);
+                    let answer = discovery::encode(self.instance, &tag, self.listening.port());
+                    let _ = socket.send_to(&answer, from);
+                }
+                let new = {
+                    let mut heard = lock(&self.heard);
+                    heard.len() < MOST_HEARD && heard.insert(peer.clone())
+                };
+                if new {
                     self.log(&format!("discovered {peer}"));
+                    // What was written while it was away goes out now.
+                    woken.retain(|_, at| at.elapsed() < WAKE_EVERY);
+                    if let Entry::Vacant(first) = woken.entry(from.ip()) {
+                        first.insert(Instant::now());
+                        self.round_soon();
+                    }
                 }
             }
         }
@@ -1263,6 +1306,108 @@ mod tests {
         let service = MeshService::start(a, vault, settings(), Box::new(|_| {})).unwrap();
         service.round();
         (service, laptop, dirs)
+    }
+
+    /// Whoever repeats an announcement with other ports, or cannot be
+    /// connected to, starts one round and not one after another.
+    #[test]
+    fn announcements_do_not_drive_the_rounds() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let root = RecoveryKit::generate().root_key("pass");
+        let state = MeshState::create_first(dirs[0].path(), &root, "Desktop").unwrap();
+        let free = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let calling = LanSettings {
+            discover: Some(port),
+            announce: Some(([127, 0, 0, 1], 9).into()),
+            interval: 300,
+            ..settings()
+        };
+        let vault = Vault::open(dirs[1].path()).unwrap();
+        let service = MeshService::start(state, vault, calling, Box::new(|_| {})).unwrap();
+        service.spawn();
+        let rounds = || service.rounds.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(rounds(), 1);
+        let caller = UdpSocket::bind("127.0.0.1:0").unwrap();
+        caller
+            .set_read_timeout(Some(Duration::from_millis(1)))
+            .unwrap();
+        let tag = discovery::tag(&service.vault_id, discovery::hour_now());
+        let mut answers = 0;
+        for port in 1..=200u16 {
+            let call = discovery::encode(7, &tag, port);
+            caller
+                .send_to(&call, ("127.0.0.1", service.settings.discover.unwrap()))
+                .unwrap();
+            answers += usize::from(caller.recv(&mut [0; 64]).is_ok());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(answers <= 1, "{answers}");
+        assert_eq!(rounds(), 2);
+        assert!(lock(&service.heard).len() <= MOST_HEARD);
+        service.stop();
+    }
+
+    /// A path on which nobody answers.
+    #[derive(Default)]
+    struct Silent(AtomicU64);
+
+    impl Internet for Silent {
+        fn accept(&self) -> Option<Box<dyn InternetConn>> {
+            None
+        }
+        fn connect(&self, _: MemberKey) -> Result<Box<dyn InternetConn>, String> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err("away".into())
+        }
+        fn relay(&self) -> RelayState {
+            RelayState::Connected
+        }
+        fn close(&self) {}
+    }
+
+    /// A device that was away is dialed less and less often. Once it comes
+    /// by itself, the next save here goes to it at once.
+    #[test]
+    fn a_device_that_comes_back_is_dialed_again_at_once() {
+        let (service, laptop, dirs) = running();
+        let path = Arc::new(Silent::default());
+        let open = Arc::clone(&path);
+        service
+            .set_internet(Some(&move |_| Ok(Arc::clone(&open) as Arc<dyn Internet>)))
+            .unwrap();
+        let round = || {
+            service.round();
+            while lock(&service.dials).values().any(|dial| dial.busy) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            path.0.load(Ordering::SeqCst)
+        };
+        assert_eq!(round(), 1);
+        assert_eq!(round(), 1, "it is away, so it is left alone for a while");
+        // Away for long: this pause does not end by itself during the test.
+        lock(&service.dials).get_mut(&laptop).unwrap().not_before =
+            Some(Instant::now() + MAX_BACKOFF);
+
+        let folder = tempfile::tempdir().unwrap();
+        let back = MeshService::start(
+            MeshState::open(dirs[1].path()).unwrap(),
+            Vault::open(folder.path()).unwrap(),
+            settings(),
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        lock(&back.heard).insert(service.listening().to_string());
+        back.round();
+        let until = Instant::now() + Duration::from_secs(5);
+        while lock(&service.dials)[&laptop].not_before.is_some() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(round(), 2);
+        back.stop();
+        service.stop();
     }
 
     fn view(state: &MeshState, path: &str) -> Option<Vec<u8>> {
