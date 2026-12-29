@@ -107,7 +107,10 @@ class SettingsSet {
       if (heard.length) {
         // A new device: what is there counts, and here only what was changed since it joined.
         const { since } = state, known = this.names(), there = known.filter((name) => heard.some((recs) => name in recs));
-        const chosen = ownSettingsHere() ? [] : known.filter((name) => this.inUse(name) !== undefined);
+        const chosen = ownSettingsHere() ? [] : known.filter((name) => {
+          const value = this.inUse(name);
+          return value !== undefined && !heard.some((recs) => name in recs && same(recs[name][0], value));
+        });
         // Unless it is the one that was set up, and a newer one made the group: then its choices fill in what is not chosen there.
         const fills = chosen.length >= there.length ? chosen.filter((name) => !there.includes(name)) : [];
         const mine = fills.map((name): [string, SettingRecord] => [name, [this.inUse(name), state.recs[name]?.[1] ?? 1]]);

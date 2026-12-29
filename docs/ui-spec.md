@@ -1010,7 +1010,7 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   the devices marked "Mine", never into the vault. Each setting has the time it
   was chosen and the newest counts, also after both were offline. A device that
   joins takes over what is there, defaults included. If it has at least as many
-  choices of its own as there are, as a PC that joins the group a new phone
+  choices of its own, other than those there, as there are, as a PC that joins the group a new phone
   made, they fill in what is not chosen there. Then the pages say "Shared
   with your other devices", and Appearance starts with one line and the switch
   "Use own settings on this device"; turning it off takes over the shared ones.
