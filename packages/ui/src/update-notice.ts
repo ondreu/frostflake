@@ -41,7 +41,10 @@ export function watchUpdateNotice(): void {
   if (!host) return;
   watchTyping(document);
   let shown: HTMLElement | null = null;
+  /** A restart from this notice is on its way: the notice stays, to say why when it does not happen. */
+  let starting = false;
   const put = () => {
+    if (starting) return;
     const notice = noticeOf(host, later());
     if (!notice) { shown?.remove(); shown = null; return; }
     if (shown?.dataset.updateNotice === notice.id) return;
@@ -56,12 +59,12 @@ export function watchUpdateNotice(): void {
     const close = button(notice.start ? t("update.later", "Later") : t("common.close", "Close"), "secondary", () => { putOff(notice.id); put(); });
     if (notice.start) {
       const start = button(startText(host.view().way), "primary", () => {
-        start.disabled = close.disabled = true;
+        starting = start.disabled = close.disabled = true;
         message.textContent = t("update.saving", "Saving everything…");
         void startUpdate(host).catch(() => troubleText("failed")).then((reason) => {
-          if (!banner.isConnected) return;
-          start.disabled = close.disabled = false;
+          starting = start.disabled = close.disabled = false;
           message.textContent = reason || notice.text;
+          put();
         });
       });
       actions.append(start);

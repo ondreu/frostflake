@@ -26,6 +26,7 @@ mod memory;
 mod outside;
 mod pairing;
 pub mod panic_log;
+mod sandbox;
 mod search_model;
 mod secret_store;
 mod sync_setup;
@@ -2381,11 +2382,13 @@ fn default_folder(app: &tauri::AppHandle, config: &AppConfig) -> Option<String> 
     pkm_vault_fs::load_vault_location(&config.dir)
         .default_folder
         .or_else(|| {
-            app.path().home_dir().ok().map(|home| {
-                pkm_vault_fs::default_folder(&home.join("Documents"))
+            let documents = sandbox::documents(app)
+                .or_else(|| Some(app.path().home_dir().ok()?.join("Documents")))?;
+            Some(
+                pkm_vault_fs::default_folder(&documents)
                     .display()
-                    .to_string()
-            })
+                    .to_string(),
+            )
         })
 }
 
@@ -2516,6 +2519,12 @@ fn new_vault_path(config: &AppConfig, folder: &str) -> Result<PathBuf, CommandEr
             return Err(failed(
                 "invalid_folder",
                 "Choose a folder for the new vault.",
+            ));
+        }
+        if sandbox::forgets(&path) {
+            return Err(failed(
+                "invalid_folder",
+                "Frostflake may not write to that folder. Choose it with the folder button, or pick another one.",
             ));
         }
         Ok(path)
@@ -5901,6 +5910,10 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
 fn mcp_program() -> Option<String> {
     if cfg!(target_os = "android") {
         return None;
+    }
+    if sandbox::flatpak() {
+        // Its own path means nothing outside the sandbox.
+        return Some("flatpak".into());
     }
     env::var_os("APPIMAGE")
         .map(PathBuf::from)

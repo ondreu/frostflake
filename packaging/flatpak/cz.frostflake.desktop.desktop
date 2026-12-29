@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Frostflake
+GenericName=Notes
+Comment=Notes, tasks, tables and drawings in plain files
+Exec=pkm-desktop
+Icon=cz.frostflake.desktop
+Terminal=false
+Categories=Office;
+Keywords=notes;markdown;tasks;journal;wiki;knowledge;
+StartupWMClass=pkm-desktop

@@ -707,6 +707,10 @@ impl Attempt {
     fn place(&self, app: &tauri::AppHandle, notebook: &str) -> Option<PathBuf> {
         let parent = lock(&self.parent).clone();
         let parent = parent.or_else(|| crate::new_vaults_folder(app))?;
+        // Nothing is received into a folder that goes when the app closes.
+        if crate::sandbox::forgets(&parent) {
+            return None;
+        }
         Some(free_folder(&parent, &folder_name(notebook)))
     }
 }
