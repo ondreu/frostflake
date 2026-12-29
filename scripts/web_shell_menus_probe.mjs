@@ -376,7 +376,7 @@ await check("right click on a link: inside the vault, and to the web", async () 
   await command("openLinkBeside").click();
   await page.locator(".right-col").getByText("Beans, peas, chard.").waitFor();
   await rightOn(page.locator(".ProseMirror a[href]").first());
-  assert.deepEqual(await entries(), ["Open in browser", "Copy address"]);
+  assert.deepEqual(await entries(), ["Open in browser", "Copy address", "Edit link…"]);
   await command("copyLink").click();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "https://example.org/almanac");
   await rightOn(page.locator("button.wikilink").first());
