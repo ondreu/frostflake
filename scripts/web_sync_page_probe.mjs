@@ -267,7 +267,9 @@ try {
     await code.fill("abc def ghk");
     assert.equal(await code.inputValue(), "ABC-DEF-GHK", "typed as it is written");
     assert.equal(await tab.getByLabel("Name of this device").inputValue(), "Laptop");
-    assert.equal(await tab.getByRole("button", { name: "Scan the code" }).count(), phone && chromium ? 1 : 0);
+    // The browser tells a moment later that it has a camera.
+    if (phone && chromium) await tab.getByRole("button", { name: "Scan the code" }).waitFor();
+    else assert.equal(await tab.getByRole("button", { name: "Scan the code" }).count(), 0);
     await choose(tab, "Continue");
     await tab.getByRole("alert").filter({ hasText: "typing mistake" }).waitFor();
     await look(tab, "join");
