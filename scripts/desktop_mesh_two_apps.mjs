@@ -249,6 +249,9 @@ try {
       await new Promise((done) => setTimeout(done, 500));
     }
     await window.click(await window.button("Cancel"));
+    // The code above goes once it is taken back, and what is below moves up by
+    // its height: a click at that moment finds the button out of sight.
+    await window.until(free);
     // By its name: the choice before it is the project's relay, which a test must never use.
     await window.run("[...document.querySelectorAll('.outside-network .sync-setup-choice')].find((choice) => choice.textContent.startsWith('Own relay')).querySelector('input').click()");
     // The device list above may grow just then and move the button away from
