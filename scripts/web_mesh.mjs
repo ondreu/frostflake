@@ -518,8 +518,10 @@ const parts = {
     const steal = () => page.evaluate((vault) => navigator.locks.request(`rust-pkm-mesh:${vault}`, { steal: true }, async () => {}), new URL(page.url()).searchParams.get("vault"));
     // Either tab may have begun: this one is to lose it.
     const leads = (tab) => tab.workers().some((worker) => worker.url().includes("mesh-worker"));
-    if (leads(earlier)) await steal();
-    await until("this tab to sync", async () => leads(page) && await page.evaluate(() => window.pkmSpike.mesh.current()?.map.state === "running"));
+    // Until its own worker has the device, this tab still shows what the other one last said of it.
+    const had = leads(earlier) ? await owner() : null;
+    if (had) await steal();
+    await until("this tab to sync", async () => leads(page) && await owner() !== had && await page.evaluate(() => window.pkmSpike.mesh.current()?.map.state === "running"));
     const first = await owner();
     // Each start of the worker is a new owner: this tells a tab that took over from one that began again.
     const begun = Date.now(), workers = [];
