@@ -1,16 +1,19 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { boxOf } from "./base-popover";
 import { addDays, dayLabel } from "./daily-model.ts";
 import { monthYear } from "./date-format.ts";
 import { t } from "./i18n.ts";
 import { Icon } from "./icons.tsx";
 import { stillness } from "./motion.ts";
 import { buildDateStrip, stripAnchor, wheelDays } from "./daily-strip-model.ts";
+import { DayCalendar } from "./day-calendar.tsx";
+import type { Box } from "./menu-anchor.ts";
 import "./date-strip.css";
 
 // The Daily view's compass: a strip of days with the month and year of the
 // day in its middle. The arrows, and the arrow keys, open the day before or
 // after and the strip glides along by that one day; a wheel, a drag or a
-// swipe only looks. Nothing is created here.
+// swipe only looks. The month opens a calendar. Nothing is created here.
 
 export function DateStrip({ day, today, notedDays, onDay }: {
   day: string; today: string; notedDays: string[]; onDay: (day: string) => void;
@@ -22,7 +25,9 @@ export function DateStrip({ day, today, notedDays, onDay }: {
   const goal = useRef(day);
   const drag = useRef<{ x: number; left: number; moved: boolean } | null>(null);
   const dragged = useRef(false);
-  const days = buildDateStrip(anchor, day, today, notedDays);
+  const noted = useMemo(() => new Set(notedDays), [notedDays]);
+  const [calendar, setCalendar] = useState<Box | null>(null);
+  const days = buildDateStrip(anchor, day, today, noted);
   // One day of the strip takes the Tab key: the chosen one, or the one in the middle when that is far away.
   const tabStop = days.some((entry) => entry.isSelected) ? day : middle;
 
@@ -107,7 +112,9 @@ export function DateStrip({ day, today, notedDays, onDay }: {
   const before = t("daily.previousDay", "Previous day"), after = t("daily.nextDay", "Next day");
   return (
     <div className="date-strip-wrap">
-      <p className="date-strip-month">{monthYear(middle)}</p>
+      <button type="button" className="date-strip-month" aria-haspopup="dialog" aria-expanded={calendar !== null} title={t("daily.calendar", "Go to a day")}
+        onClick={(event) => setCalendar(boxOf(event.currentTarget))}>{monthYear(middle)}</button>
+      {calendar && <DayCalendar anchor={calendar} day={day} middle={middle} today={today} noted={noted} onDay={onDay} onClose={() => setCalendar(null)} />}
       <button type="button" className="icobtn date-strip-step" data-step="back" aria-label={before} title={before} onClick={() => step(-1)}><Icon name="chevron" /></button>
       <div className="date-strip" role="group" aria-label={t("daily.dateStrip", "Dates")} ref={scroller} onScroll={scrolled}
         onKeyDown={(event) => {

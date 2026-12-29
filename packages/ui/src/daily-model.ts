@@ -1,5 +1,5 @@
 import { longDate, shortDate, weekday } from "./date-format.ts";
-import type { CommandError, DailyNoteEntry, DailySettings } from "./host";
+import type { CommandError, DailyNoteEntry, DailyNotePage, DailySettings } from "./host";
 
 // The Daily view's logic, pure and tested: local calendar days as
 // YYYY-MM-DD strings (never UTC), day arithmetic and labels, the mapping
@@ -23,9 +23,6 @@ export type DailyAppSettings = {
 export const DEFAULT_DAILY_APP_SETTINGS: DailyAppSettings = {
   dailyFolder: "Daily", dailyFormat: "YYYY-MM-DD", dailyTemplate: "", dailyOutliner: false, dailyCarryOver: false,
 };
-
-/** How many daily notes the outliner loads per page. */
-export const OUTLINER_PAGE = 10;
 
 /** The local calendar day of `now` (the browser's time zone, not UTC). */
 export function todayString(now: Date = new Date()): string {
@@ -60,6 +57,15 @@ export function addDays(day: string, count: number): string | null {
   return `${pad(moved.getUTCFullYear(), 4)}-${pad(moved.getUTCMonth() + 1)}-${pad(moved.getUTCDate())}`;
 }
 
+/** The same day of the month `by` months on, or the last one where that month is shorter. */
+export function shiftMonth(day: string, by: number): string {
+  const total = +day.slice(0, 4) * 12 + +day.slice(5, 7) - 1 + by;
+  if (total < 12) return day;
+  const first = `${String(Math.floor(total / 12)).padStart(4, "0")}-${String(total % 12 + 1).padStart(2, "0")}-01`;
+  const last = addDays(`${addDays(first, 31)!.slice(0, 8)}01`, -1)!;
+  return `${first.slice(0, 8)}${String(Math.min(+day.slice(8), +last.slice(8))).padStart(2, "0")}`;
+}
+
 /** The full label of a day: "Thursday, December 10, 2026". Anything that is not a day comes back unchanged. */
 export const dayLabel = (day: string): string => longDate(day);
 
@@ -69,6 +75,11 @@ export function dayKicker(day: string, today: string): string {
   if (day === addDays(today, -1)) return "Yesterday";
   if (day === addDays(today, 1)) return "Tomorrow";
   return isDay(day) ? `${weekday(day)}, ${shortDate(day, false)}` : day;
+}
+
+/** The day by its nearness, "Today", "Yesterday" or "Tomorrow"; empty for any other, whose date says enough. */
+export function dayNear(day: string, today: string): string {
+  return day === today || day === addDays(today, -1) || day === addDays(today, 1) ? dayKicker(day, today) : "";
 }
 
 /** What the Daily view does with a day: open its note, create today's, or offer to create it. */
@@ -81,14 +92,12 @@ export type DailyDayState =
  * Browsing must not mint notes: a day with no note under the vault's own
  * daily settings is "missing" until the person chooses to create it.
  * Today is the one exception — opening Daily creates today's note, as
- * the daily routine expects. `settings` is unused beyond documenting
- * which convention the listing came from; the core decides paths.
+ * the daily routine expects.
  */
 export function dailyDayState(
   day: string,
   today: string,
   listed: readonly DailyNoteEntry[],
-  _settings: DailySettings,
 ): DailyDayState {
   const found = listed.find((entry) => entry.date === day);
   if (found) return { kind: "exists", path: found.path };
@@ -153,6 +162,63 @@ export function mergeDailyPage(current: readonly DailyNoteEntry[], page: readonl
     merged.push(entry);
   }
   return merged.sort((a, b) => (a.date === b.date ? (a.path < b.path ? 1 : a.path > b.path ? -1 : 0) : a.date < b.date ? 1 : -1));
+}
+
+/** How many daily notes are asked for at once; the core gives no more. */
+export const DAILY_LIST_PAGE = 100;
+
+/**
+ * The vault's daily notes from the newest on, page by page, until there are no
+ * more or `enough` says so. `onPage` gets what is there after each page.
+ */
+export async function listDays(list: (cursor?: string) => Promise<DailyNotePage>, enough: (notes: DailyNoteEntry[]) => boolean = () => false,
+  onPage?: (notes: DailyNoteEntry[], more: boolean) => void): Promise<DailyNoteEntry[]> {
+  let notes: DailyNoteEntry[] = [], cursor: string | undefined;
+  do {
+    const page = await list(cursor);
+    notes = mergeDailyPage(notes, page.notes);
+    cursor = page.next;
+    onPage?.(notes, cursor !== undefined);
+  } while (cursor !== undefined && !enough(notes));
+  return notes;
+}
+
+/** Whether the list has come as far back as `day`. */
+export const reaches = (notes: readonly DailyNoteEntry[], day: string): boolean => notes.length > 0 && notes[notes.length - 1].date < day;
+
+/** What the context panel says about the day in view; `path` is null for a day without a note. */
+export type DailyInfo = { day: string; path: string | null; created: boolean; words: number; carried?: number };
+
+/** A day of the Timeline: its note, or null for one that was only asked for. */
+export type TimelineDay = { date: string; path: string | null };
+
+/** The Timeline's days, newest first: every note, and `asked` days that have none. */
+export function timelineDays(notes: readonly DailyNoteEntry[], asked: readonly string[]): TimelineDay[] {
+  const have = new Set(notes.map((note) => note.date));
+  const empty = [...new Set(asked)].filter((day) => isDay(day) && !have.has(day)).map((date) => ({ date, path: null }));
+  return empty.length ? [...notes, ...empty].sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? 1 : -1)) : [...notes];
+}
+
+/**
+ * How far below the top of the column the day being read is looked for. It
+ * stands at the top, and in the last screens goes down with the scrolling, so
+ * that the last days, which can never come to the top, have their turn too.
+ */
+export function readingLine(scrollTop: number, height: number, content: number): number {
+  const most = content - height;
+  if (most <= 0) return 0;
+  const zone = Math.min(height, most / 2);
+  return Math.max(0, 1 - (most - scrollTop) / zone) * height;
+}
+
+/** The index of the first item that ends below `line`; the last one when none does. `endOf` rises with the index. */
+export function firstBelow(count: number, endOf: (index: number) => number, line: number): number {
+  let low = 0, high = count - 1;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (endOf(middle) > line) high = middle; else low = middle + 1;
+  }
+  return Math.max(0, low);
 }
 
 const ADVICE: Record<string, (message: string) => string> = {

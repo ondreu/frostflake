@@ -74,6 +74,8 @@ type Props = {
   onUrl?: (url: string) => void;
   /** Registry conflicts naming this note's declared type, if any. */
   typeConflicts?: string[];
+  /** Which properties to show; what is left out has its place elsewhere, and so has adding one. */
+  only?: (key: string, value: Json | undefined) => boolean;
   /** The note is a template: its values may hold variables, shown with these examples. */
   variables?: Sample;
 };
@@ -328,7 +330,7 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
   return <TextField label={name} value={text(value)} onCommit={(next) => set(next)} />;
 }
 
-export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts, media, onOpen, onUrl, variables, host, stored, free = false, pictures }: Props) {
+export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts, media, onOpen, onUrl, variables, host, stored, free = false, pictures, only }: Props) {
   // In an object notebook a type owns its keys: values are edited here, keys
   // are added, renamed and removed only in Settings → Objects.
   const schemaLocked = useNotebook() === "objects" && !free;
@@ -357,15 +359,15 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
     );
   }
 
-  const rows = declaredRows(declaredType, list);
+  const rows = declaredRows(declaredType, list).filter((row) => !only || only(row.key, row.value));
   return (
     <div className="u-props-card">
-      {typeConflicts && typeConflicts.length > 0 && (
+      {!only && typeConflicts && typeConflicts.length > 0 && (
         <p className="prop-relative" role="status">
           {t("properties.typeConflicts", "Type conflict: {conflicts}", { conflicts: typeConflicts.join("; ") })}
         </p>
       )}
-      {unknownType && (
+      {!only && unknownType && (
         <p className="prop-relative" role="status">
           {t("properties.unknownType", "Unknown type: {type}. Its properties edit as plain values.", { type: unknownType })}
         </p>
@@ -416,9 +418,9 @@ export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, de
           })}
         </dl>
       )}
-      {schemaLocked && canWrite && <p className="prop-relative" data-schema-hint>
+      {schemaLocked && !only && canWrite && <p className="prop-relative" data-schema-hint>
         {t("properties.schemaInSettings", "Add or remove properties of this type in Settings → Objects.")}</p>}
-      {canWrite && media && (
+      {canWrite && media && !only && (
         <button type="button" className="ghost add-prop" aria-haspopup="dialog" aria-expanded={adding !== null} onClick={(event) => setAdding(boxOf(event.currentTarget))}>
           <Icon name="plus" />{t("properties.add", "Add property")}
         </button>
