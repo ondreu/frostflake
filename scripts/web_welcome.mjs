@@ -221,13 +221,12 @@ try {
   // The sidebar header carries the vault's name, not its storage.
   assert.equal(await page.locator("header .subtitle").textContent(), "Field notes");
 
-  // A browser joins a device group but cannot start one, and says so instead
-  // of offering what it cannot do. One's own server can be set up here.
+  // A browser starts a device group, joins one, or sets up one's own server.
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
   await page.getByRole("button", { name: "Mesh sync", exact: true }).click();
-  await page.getByText("A browser joins your devices; start in the app on your computer or phone.").waitFor();
-  assert.deepEqual(await page.locator(".sync-options button").allTextContents(), ["Join a synced notebook"]);
+  await page.getByRole("button", { name: "Join a synced notebook", exact: true }).waitFor();
+  assert.deepEqual(await page.locator(".sync-options button").allTextContents(), ["Set up sync on this device", "Join a synced notebook"]);
   await page.getByRole("button", { name: "Back to Sync" }).click();
   await page.getByRole("button", { name: "Self-hosted", exact: true }).click();
   await page.getByRole("button", { name: "Set up sync on this device", exact: true }).waitFor();

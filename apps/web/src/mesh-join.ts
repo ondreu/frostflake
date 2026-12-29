@@ -4,11 +4,11 @@
 
 import { t } from "../../../packages/ui/src/i18n.ts";
 import type { JoinHost, JoinStatus } from "../../../packages/ui/src/pairing.tsx";
-import { NeedsRelay } from "../../../packages/ui/src/pairing-copy.ts";
 import { MeshClient } from "./mesh-client.ts";
-import { relayProblem, type MeshVault } from "./mesh.ts";
+import { codeError } from "./mesh-words.ts";
 import { meshLock } from "./mesh-state.ts";
-import type { MeshEvent } from "./mesh-types.ts";
+import type { MeshEvent, MeshRequest, MeshVault } from "./mesh-types.ts";
+import { holdWay, saveWay } from "./sync-way.ts";
 import { opfsUnavailableReason } from "./storage.ts";
 import { newId, type VaultList } from "./vaults.ts";
 
@@ -21,29 +21,25 @@ export function freeName(list: Pick<VaultList, "list">, wanted: string): string 
   return name;
 }
 
-/** An attempt of this tab that was just ended lets go of the lock a moment later. */
-const PATIENCE_MS = 3000;
+/** An attempt that was just ended, or a way of sync that was just turned off, lets go a moment later. */
+const PATIENCE_MS = 10_000;
 
-/** Holds the vault's lock for as long as this device is being made. */
-async function hold(vault: string): Promise<() => void> {
+/** Holds the vault for as long as this device is being made: no tab syncs it or makes another one. */
+export async function hold(vault: string): Promise<() => void> {
   const patience = new AbortController();
   const timer = setTimeout(() => patience.abort(), PATIENCE_MS);
-  return new Promise((resolve, reject) => {
-    void navigator.locks.request(meshLock(vault), { signal: patience.signal }, () => {
-      clearTimeout(timer);
-      return new Promise<void>((release) => resolve(release));
-    }).catch((error) => reject(patience.signal.aborted
-      ? new Error(t("pair.otherTab", "Another tab is adding this vault. Finish it there, or close that tab.")) : error));
-  });
-}
-
-function startProblem(code: string): Error {
-  switch (code) {
-    case "code_mistyped": return new Error(t("pair.code.mistyped", "One character of the code is not right. Compare it with your other device."));
-    case "code_invalid": return new Error(t("pair.code.invalid", "The code has nine letters and digits. Your other device shows it under Settings → Sync → Add a device."));
-    case "needs_relay": return new NeedsRelay(t("pair.code.needsRelay",
-      "This code does not lead a browser to your other device, because that device does not use the Frostflake relay. There, open Settings → Sync → Mesh sync, choose Frostflake relay under Outside your home network, and show a new code. With your own relay, scan the QR code instead, or paste its link below."));
-    default: return new Error(relayProblem(code));
+  const { signal } = patience;
+  try {
+    return await new Promise((resolve, reject) => {
+      void navigator.locks.request(meshLock(vault), { signal }, async () => {
+        const free = await holdWay(`${vault}-`, null, signal);
+        if (!free) throw new Error();
+        await new Promise<void>((release) => resolve(() => { free(); release(); }));
+      }).catch((error) => reject(signal.aborted
+        ? new Error(t("pair.otherTab", "Another tab is adding this vault. Finish it there, or close that tab.")) : error));
+    });
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -79,6 +75,39 @@ export function webJoinHost(list: VaultList, go: (location: string) => void, her
     if ("failed" in event) crashed = true;
     onEvent(event);
   });
+  const begin = async (into: boolean, ask: (vault: MeshVault) => MeshRequest) => {
+    if (used || crashed) end();
+    const mine = ++turn;
+    [crashed, kept, location, last] = [false, false, null, null];
+    intoHere = into && here !== null;
+    const id = intoHere ? here!.id : newId();
+    const vault: MeshVault = intoHere ? here!
+      : { id, kind: opfsUnavailableReason() ? "indexeddb" : "opfs", name: `notes-${id}` };
+    const held = await hold(id);
+    if (mine !== turn) {
+      held();
+      throw new Error(t("pair.replaced", "This attempt was ended. Try again."));
+    }
+    release = held;
+    used = true;
+    onEvent = (event) => {
+      // On the list as soon as the device is kept, so a tab that is closed
+      // now leaves a notebook that goes on by itself.
+      if (!("kept" in event)) return;
+      kept = true;
+      // Also when this tab ends now: the device is there and goes on.
+      if (intoHere) saveWay(`${id}-`, "mesh");
+      if (!intoHere) location = list.create(freeName(list, event.kept), vault.kind, undefined, id).location;
+    };
+    try {
+      await worker().call(ask(vault));
+      begun = true;
+    } catch (error) {
+      // Not when another attempt runs by now: it would be ended with this one.
+      if (mine === turn) end();
+      throw codeError(error instanceof Error ? error.message : "");
+    }
+  };
   return {
     deviceName: async () => t("sync.browserName", "Browser"),
     // Some megabytes: they come while the code is typed.
@@ -86,37 +115,8 @@ export function webJoinHost(list: VaultList, go: (location: string) => void, her
       const ready = worker();
       await ready.call(["joinStatus"]).catch(() => { if (ready === client && !used) end(); });
     },
-    async start(code, name, into, relay) {
-      if (used || crashed) end();
-      const mine = ++turn;
-      [crashed, kept, location, last] = [false, false, null, null];
-      intoHere = into && here !== null;
-      const id = intoHere ? here!.id : newId();
-      const vault: MeshVault = intoHere ? here!
-        : { id, kind: opfsUnavailableReason() ? "indexeddb" : "opfs", name: `notes-${id}` };
-      const held = await hold(id);
-      if (mine !== turn) {
-        held();
-        throw new Error(t("pair.replaced", "This attempt was ended. Try again."));
-      }
-      release = held;
-      used = true;
-      onEvent = (event) => {
-        // On the list as soon as the device is kept, so a tab that is closed
-        // now leaves a notebook that goes on by itself.
-        if (!("kept" in event)) return;
-        kept = true;
-        if (!intoHere) location = list.create(freeName(list, event.kept), vault.kind, undefined, id).location;
-      };
-      try {
-        await worker().call(["join", vault, code, name, relay ?? null]);
-        begun = true;
-      } catch (error) {
-        // Not when another attempt runs by now: it would be ended with this one.
-        if (mine === turn) end();
-        throw startProblem(error instanceof Error ? error.message : "");
-      }
-    },
+    start: (code, name, into, relay) => begin(into, (vault) => ["join", vault, code, name, relay ?? null]),
+    show: (name, into) => begin(into, (vault) => ["joinShow", vault, name]),
     async status() {
       if (!client) return last;
       if (crashed) {

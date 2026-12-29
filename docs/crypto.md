@@ -170,12 +170,20 @@ The QR code holds `FROSTFLAKE/2/CODE/EXPIRY/RELAY/ADDRESSES`: the same code, whe
 it ends, the relay (with the token of an own relay) and up to 8 local addresses.
 Who photographs it can try to join until it ends, and still has to be approved.
 
-**Finding each other.** The new device tries everything at once for 30 seconds
-and the first path to a device with the same code wins:
+**Who shows the code.** Either device (since December 28). What each says in the
+exchange depends on which one has the notes, never on who showed the code, and
+both people confirm either way. The device that shows it waits; the other one
+searches. A new device waits on the local network and on the project's relay. A
+member that chose Off or an own relay does not go to the project's relay even
+then: it says so and offers to show the code itself, or to use that relay.
+
+**Finding each other.** The device that scanned or typed the code tries
+everything at once for 30 seconds and the first path to a device with the same
+code wins:
 - the addresses from the QR code, over TCP;
 - a UDP call with `SHA-256("frostflake pairing lan 2\0" || characters 1–3)[..8]`,
   broadcast and also sent to each neighbour, for routers that drop broadcasts;
-- a relay, where the member listens under an Ed25519 key made from
+- a relay, where the device that shows the code listens under an Ed25519 key made from
   `SHA-256("frostflake pairing relay 2\0" || characters 1–3)`.
 
 Both names can be derived by anyone who tries 32,768 values. They prove

@@ -2,9 +2,10 @@
 // the device's private storage (mesh-state.ts) and a relay. The page starts it
 // only while its tab may run the vault's device (mesh.ts). It writes no log.
 
-import init, { check_relay, Join, Mesh, read_code, relay_host, relay_text, type JoinStore, type MeshHost } from "./generated/pkm_mesh_web.js";
+import init, { check_relay, Join, Kit, kit_file_name, Mesh, read_code, relay_host, relay_text, type JoinStore, type MeshHost } from "./generated/pkm_mesh_web.js";
+import { USE_PUBLIC_RELAY } from "../../../packages/ui/src/relay-setup.ts";
 import { hideRelayTokens } from "./mesh-socket.ts";
-import { Damaged, MeshState, NotOwner, readKey, readRelay, saveRelay, type SavedMesh } from "./mesh-state.ts";
+import { Damaged, hasMesh, MeshState, NotOwner, readKey, readRelay, saveRelay, type SavedMesh } from "./mesh-state.ts";
 import type { DeviceVersion, MeshEvent, MeshRequest, MeshStatus, MeshVault } from "./mesh-types.ts";
 import { noCore } from "./no-core.ts";
 import { openWebSnapshots, withSnapshots } from "./snapshots.ts";
@@ -81,6 +82,7 @@ async function meshHost(vault: MeshVault, files: OpfsStore | IndexedDbStore, sta
       const row = (await snapshots?.list(path))?.find((item) => item.hash === revision);
       return row ? await snapshots!.bytes(row) : null;
     },
+    countTry: (tag, step) => state.countTry(tag, step),
     changed: onChange,
   };
 }
@@ -141,10 +143,12 @@ async function start(vault: MeshVault) {
 /** An attempt to join, and what became of it afterwards. */
 let joining: { join: Join; done: string | null } | null = null;
 
-async function join(vault: MeshVault, code: string, name: string, relay: string | null) {
-  joining?.join.cancel();
+/** Keeps a new device of the vault. */
+async function newDevice(vault: MeshVault): Promise<{ state: MeshState; store: JoinStore }> {
+  // It would take the place of the one that is there, and its records with it.
+  if (await hasMesh(vault.id)) throw new Error("already_set_up");
   const state = await MeshState.connect(vault.id);
-  const store: JoinStore = {
+  return { state, store: {
     countTry: (tag, step) => state.countTry(tag, step),
     async keep(secret, log, link, notebook) {
       const files = await openFiles(vault);
@@ -159,8 +163,13 @@ async function join(vault: MeshVault, code: string, name: string, relay: string 
     },
     append: (offset, bytes) => state.append(offset, bytes),
     saveContacts: (text) => state.saveContacts(text),
-  };
-  const attempt: NonNullable<typeof joining> = { join: new Join(store, code, name, relay ?? undefined), done: null };
+  } };
+}
+
+async function join(vault: MeshVault, begin: (store: JoinStore) => Join) {
+  joining?.join.cancel();
+  const { state, store } = await newDevice(vault);
+  const attempt: NonNullable<typeof joining> = { join: begin(store), done: null };
   joining = attempt;
   void (async () => {
     await attempt.join.run();
@@ -185,6 +194,33 @@ function joinStatus(): unknown {
   if (joining.done !== null) return JSON.parse(joining.done);
   const now = JSON.parse(joining.join.status());
   return now.state === "joined" ? { state: "copying" } : now;
+}
+
+/** The kit of a group that is not made yet. Its words leave this worker only for the screen and the file. */
+let kit: Kit | null = null;
+
+function newKit() {
+  kit?.free();
+  kit = new Kit();
+  return { words: kit.words(), challenge: [...kit.challenge()].map((at) => at + 1) };
+}
+
+const drafted = () => {
+  if (!kit) throw new Error("no_kit");
+  return kit;
+};
+
+async function createGroup(vault: MeshVault, name: string, notebook: string, answers: string[] | null) {
+  const group = drafted();
+  if (answers && !group.confirms(answers)) throw new Error("wrong_words");
+  const { state, store } = await newDevice(vault);
+  try {
+    await group.create(store, name, relay_text(USE_PUBLIC_RELAY)!, notebook);
+  } finally {
+    state.close();
+  }
+  group.free();
+  kit = null;
 }
 
 const running = () => {
@@ -223,7 +259,16 @@ async function answer(request: MeshRequest): Promise<unknown> {
     case "takePrivate": return JSON.parse(running().take_private());
     case "removeDevices": return running().remove_devices(request[1]);
     case "setRelay": return setRelay(request[1]);
-    case "join": return join(request[1], request[2], request[3], request[4]);
+    case "addDevice": return running().add_device(request[1]);
+    case "callDevice": return running().call_device(request[1], request[2]);
+    case "pairing": return JSON.parse(running().pairing() ?? "null");
+    case "answerPairing": return running().answer_pairing(request[1]);
+    case "cancelPairing": return mesh?.cancel_pairing();
+    case "newKit": return newKit();
+    case "kitFile": return { name: kit_file_name(), bytes: drafted().file() };
+    case "createGroup": return createGroup(request[1], request[2], request[3], request[4]);
+    case "join": return join(request[1], (store) => new Join(store, request[2], request[3], request[4] ?? undefined));
+    case "joinShow": return join(request[1], (store) => Join.show(store, request[2]));
     case "joinStatus": return joinStatus();
     case "joinAnswer": return joining?.join.answer(request[1]);
     case "joinCancel": return joining?.join.cancel();

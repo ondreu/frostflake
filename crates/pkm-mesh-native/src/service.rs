@@ -185,9 +185,9 @@ pub(crate) struct PairingCall {
 }
 
 impl PairingCall {
-    pub(crate) fn answer(&self, datagram: &[u8]) -> Option<[u8; crate::pair::PACKET]> {
-        (crate::pair::called(datagram)? == self.tag)
-            .then(|| crate::pair::here(&self.tag, self.port))
+    pub(crate) fn answer(&self, datagram: &[u8]) -> Option<[u8; crate::meet::PACKET]> {
+        (crate::meet::called(datagram)? == self.tag)
+            .then(|| crate::meet::here(&self.tag, self.port))
     }
 }
 
@@ -1185,8 +1185,13 @@ impl MeshService {
 
     /// Answers calls for a pairing window on the discovery port, which this
     /// service holds already, or stops (`None`).
-    pub(crate) fn answer_calls(&self, call: Option<PairingCall>) {
-        *lock(&self.calls) = call;
+    pub(crate) fn answer_calls(&self, call: PairingCall) {
+        *lock(&self.calls) = Some(call);
+    }
+
+    /// The window with this tag is closed; one opened since is not.
+    pub(crate) fn answer_no_calls(&self, tag: [u8; 8]) {
+        lock(&self.calls).take_if(|call| call.tag == tag);
     }
 
     /// Whether this service holds the discovery port `port`. The system gives

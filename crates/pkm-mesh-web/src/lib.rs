@@ -15,16 +15,23 @@ mod host;
 #[cfg(target_arch = "wasm32")]
 mod join;
 #[cfg(target_arch = "wasm32")]
+mod kit;
+#[cfg(target_arch = "wasm32")]
+mod meet;
+#[cfg(target_arch = "wasm32")]
 mod mesh;
 #[cfg(target_arch = "wasm32")]
 mod net;
 #[cfg(target_arch = "wasm32")]
 mod page;
+#[cfg(target_arch = "wasm32")]
+mod pair;
 
 #[cfg(target_arch = "wasm32")]
 pub use {
     host::{JoinStore, MeshHost},
     join::Join,
+    kit::Kit,
     mesh::Mesh,
     page::*,
 };

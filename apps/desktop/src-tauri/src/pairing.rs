@@ -21,11 +21,13 @@ use std::{
 use pkm_mesh_native::{
     config::MeshConfig,
     pair::{
-        Admitted, HostOptions, Invite, InviteError, JoinOptions, JoinProblem, JoinStatus, Joiner,
-        LIFETIME, PairingHost, PairingStatus, Settled, Unasked, Way,
+        Admitted, CallOptions, HostOptions, Invite, InviteError, JoinOptions, JoinProblem,
+        JoinStatus, Joiner, LIFETIME, PairingHost, PairingStatus, RelayStanding, Settled,
+        ShowOptions, Unasked, Way,
     },
     relay::{KeptRelay, PUBLIC, RelayLink},
 };
+use pkm_pairing::qr::Qr;
 use pkm_vault_fs::Vault;
 use serde::Serialize;
 use tauri::Manager;
@@ -57,30 +59,6 @@ fn common_relay() -> Option<RelayLink> {
 
 // --- the QR code ---------------------------------------------------------
 
-/// A QR code as its dark squares, row by row: `1` dark, `0` light.
-#[derive(Clone, Serialize, PartialEq)]
-pub struct Qr {
-    size: usize,
-    squares: String,
-}
-
-fn qr(text: &str) -> Option<Qr> {
-    use qrcodegen::{QrCode, QrCodeEcc, QrSegment};
-    let segments = QrSegment::make_segments(text);
-    // The least error correction, for the largest squares: a screen has no
-    // scratches.
-    let code = QrCode::encode_segments(&segments, QrCodeEcc::Low).ok()?;
-    let size = code.size();
-    let squares = (0..size)
-        .flat_map(|y| (0..size).map(move |x| (x, y)))
-        .map(|(x, y)| if code.get_module(x, y) { '1' } else { '0' })
-        .collect();
-    Some(Qr {
-        size: size as usize,
-        squares,
-    })
-}
-
 /// What a camera picture shows.
 #[derive(Serialize, PartialEq, Debug)]
 #[serde(tag = "seen", rename_all = "snake_case")]
@@ -88,7 +66,7 @@ pub enum Seen {
     Nothing,
     /// A QR code of something else.
     Other,
-    /// Ours; the text goes to [`mesh_join_start`].
+    /// Ours; the text goes to [`mesh_join_start`] or [`mesh_scan_device`].
     Code {
         text: String,
     },
@@ -116,7 +94,42 @@ pub async fn mesh_read_code(width: usize, grey: String) -> Result<Seen, CommandE
     .await
 }
 
-// --- the device that shows the code ----------------------------------------
+/// The code that was scanned or typed. `by_new` is which kind of device has to
+/// show it: this one is the other kind.
+fn checked_code(code: &str, by_new: bool) -> Result<Invite, CommandError> {
+    let invite = Invite::parse(code).map_err(|error| match error {
+        InviteError::Mistyped => failed(
+            "code_mistyped",
+            "One character of the code is not right. Compare it with your other device.",
+        ),
+        InviteError::NotACode if by_new => failed(
+            "code_invalid",
+            "The code has nine letters and digits. The new device shows it when you choose Show a code there.",
+        ),
+        InviteError::NotACode => failed(
+            "code_invalid",
+            "The code has nine letters and digits. Your other device shows it under Settings → Sync → Add a device.",
+        ),
+    })?;
+    match (invite.code.shown_by_new_device(), by_new) {
+        (true, false) => Err(failed(
+            "code_of_new_device",
+            "The other device is new too: it shows a code for a device that has your notes. Scan or type that code on the device with the notes.",
+        )),
+        (false, true) => Err(failed(
+            "code_of_member",
+            "This code is for a new device, and this one has the notes already. On the new device choose Show a code there, then scan or type that one here.",
+        )),
+        _ => Ok(invite),
+    }
+}
+
+/// Where proofs of codes are counted, for both sides.
+fn tries(app: &tauri::AppHandle) -> PathBuf {
+    app.state::<AppConfig>().dir.join("pairing-tries")
+}
+
+// --- the device that has the notes ----------------------------------------
 
 /// [`PairingStatus`] for the screen: the QR code drawn, not its text.
 #[derive(Serialize)]
@@ -129,7 +142,7 @@ pub enum HostView {
         expires_at: u64,
         wrong: u8,
         left: bool,
-        relays: Vec<pkm_mesh_native::pair::RelayStanding>,
+        relays: Vec<RelayStanding>,
     },
     Other(PairingStatus),
 }
@@ -146,7 +159,7 @@ fn view(status: PairingStatus) -> HostView {
         } => HostView::Waiting {
             state: "waiting",
             code,
-            qr: qr(&invite),
+            qr: Qr::of(&invite),
             expires_at,
             wrong,
             left,
@@ -162,17 +175,63 @@ pub async fn mesh_add_device(session: tauri::State<'_, Session>) -> Result<HostV
     let open = session.current()?;
     sync_setup::run_blocking(move || {
         let run = sync_setup::running(&open)?;
-        let mut pairing = lock(&run.pairing);
-        if let Some(previous) = pairing.take() {
-            previous.cancel();
-        }
-        let server_key = match &open.sync_files {
-            // The key of a server that is set up here is not the group's.
-            Some(files) if !files.has_server() => sync_setup::stored_server_key(files.id())?,
-            _ => None,
-        };
-        let keeper = Arc::downgrade(&run);
-        let host = PairingHost::open(
+        Ok(view(open_window(&open, &run)?.status()))
+    })
+    .await
+}
+
+/// Looks for a new device that shows `code` (typed, or the text of its QR
+/// code), in place of a window still open.
+#[tauri::command]
+pub async fn mesh_scan_device(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, Session>,
+    code: String,
+) -> Result<HostView, CommandError> {
+    let invite = checked_code(&code, true)?;
+    let open = session.current()?;
+    sync_setup::run_blocking(move || {
+        let run = sync_setup::running(&open)?;
+        let (server_key, meeting) = (server_key(&open)?, pkm_mesh_iroh::open_meeting(relay_ca()?));
+        let host = put_window(&run, || {
+            Ok(PairingHost::call(
+                Arc::clone(&run.service),
+                CallOptions {
+                    invite,
+                    call: run.announce,
+                    notebook: open.info().name,
+                    server_key,
+                    relay: run.relay_choice(),
+                    common_relay: common_relay(),
+                    tries: tries(&app),
+                    meeting: Some(meeting),
+                    search: search_time(),
+                    adopt: Some(adopt(&run)),
+                },
+            ))
+        })?;
+        Ok(view(host.status()))
+    })
+    .await
+}
+
+fn put_window(
+    run: &MeshRun,
+    open: impl FnOnce() -> Result<Arc<PairingHost>, CommandError>,
+) -> Result<Arc<PairingHost>, CommandError> {
+    let mut pairing = lock(&run.pairing);
+    if let Some(previous) = pairing.take() {
+        previous.cancel();
+    }
+    let host = open()?;
+    *pairing = Some(Arc::clone(&host));
+    Ok(host)
+}
+
+fn open_window(open: &Open, run: &Arc<MeshRun>) -> Result<Arc<PairingHost>, CommandError> {
+    let (server_key, meeting) = (server_key(open)?, pkm_mesh_iroh::open_meeting(relay_ca()?));
+    put_window(run, || {
+        PairingHost::open(
             Arc::clone(&run.service),
             HostOptions {
                 listen_host: run.listen_host.clone(),
@@ -183,12 +242,8 @@ pub async fn mesh_add_device(session: tauri::State<'_, Session>) -> Result<HostV
                 server_key,
                 relay: run.relay_choice(),
                 common_relay: common_relay(),
-                meeting: Some(pkm_mesh_iroh::open_meeting(relay_ca()?)),
-                adopt: Some(Box::new(move |link| {
-                    if let Some(run) = keeper.upgrade() {
-                        run.adopt_relay(link);
-                    }
-                })),
+                meeting: Some(meeting),
+                adopt: Some(adopt(run)),
             },
         )
         .map_err(|error| {
@@ -197,12 +252,41 @@ pub async fn mesh_add_device(session: tauri::State<'_, Session>) -> Result<HostV
                 "pairing_failed",
                 "This device could not wait for a new one. Check that it is connected to a network, then try again.",
             )
-        })?;
-        let status = host.status();
-        *pairing = Some(host);
-        Ok(view(status))
+        })
     })
-    .await
+}
+
+/// The relay changed. A code on the screen says where this device waits, so
+/// a new one takes its place; anything else that waits on the relay from
+/// before ends. Not while the change is still held: a window may be keeping
+/// a relay itself.
+pub fn renew_window(open: &Open, run: &Arc<MeshRun>) {
+    let Some(window) = lock(&run.pairing).clone() else {
+        return;
+    };
+    if matches!(window.status(), PairingStatus::Waiting { .. }) {
+        // It is said there when no code can be shown.
+        let _ = open_window(open, run);
+    } else {
+        window.cancel();
+    }
+}
+
+fn server_key(open: &Open) -> Result<Option<[u8; 32]>, CommandError> {
+    match &open.sync_files {
+        // The key of a server that is set up here is not the group's.
+        Some(files) if !files.has_server() => sync_setup::stored_server_key(files.id()),
+        _ => Ok(None),
+    }
+}
+
+fn adopt(run: &Arc<MeshRun>) -> pkm_mesh_native::pair::Adopt {
+    let keeper = Arc::downgrade(run);
+    Box::new(move |link| {
+        if let Some(run) = keeper.upgrade() {
+            run.adopt_relay(link);
+        }
+    })
 }
 
 fn relay_ca() -> Result<Vec<Vec<u8>>, CommandError> {
@@ -322,7 +406,7 @@ enum End {
     },
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 #[serde(untagged)]
 pub enum JoinView {
     Confirm {
@@ -338,6 +422,15 @@ pub enum JoinView {
         folder: Option<String>,
     },
     Searching(JoinStatus),
+    /// This device shows the code: drawn, not the QR code's text.
+    Waiting {
+        state: &'static str,
+        code: String,
+        qr: Option<Qr>,
+        expires_at: u64,
+        wrong: u8,
+        relays: Vec<RelayStanding>,
+    },
     Copying {
         state: &'static str,
     },
@@ -363,16 +456,70 @@ pub async fn mesh_join_start(
     here: bool,
 ) -> Result<(), CommandError> {
     let name = sync_setup::checked_name(&name)?;
-    let invite = Invite::parse(&code).map_err(|error| match error {
-        InviteError::Mistyped => failed(
-            "code_mistyped",
-            "One character of the code is not right. Compare it with your other device.",
-        ),
-        InviteError::NotACode => failed(
-            "code_invalid",
-            "The code has nine letters and digits. Your other device shows it under Settings → Sync → Add a device.",
-        ),
-    })?;
+    let invite = checked_code(&code, false)?;
+    let meeting = pkm_mesh_iroh::open_meeting(relay_ca()?);
+    let tries = tries(&app);
+    begin(app, &session, &joining, here, |call| {
+        Ok(Joiner::new(JoinOptions {
+            invite,
+            name,
+            call,
+            common_relay: common_relay(),
+            tries,
+            meeting: Some(meeting),
+            search: search_time(),
+        }))
+    })
+}
+
+/// Shows a code here, for the device that has the notes to scan or type;
+/// [`mesh_join_status`] tells it.
+#[tauri::command]
+pub async fn mesh_join_show(
+    app: tauri::AppHandle,
+    session: tauri::State<'_, Session>,
+    joining: tauri::State<'_, Joining>,
+    name: String,
+    here: bool,
+) -> Result<(), CommandError> {
+    let name = sync_setup::checked_name(&name)?;
+    let meeting = pkm_mesh_iroh::open_meeting(relay_ca()?);
+    let tries = tries(&app);
+    // It hears the calls on this port when it runs.
+    let service = session
+        .get()
+        .and_then(|open| open.mesh())
+        .map(|run| Arc::clone(&run.service));
+    begin(app, &session, &joining, here, |announce| {
+        Joiner::show(ShowOptions {
+            listen_host: sync_setup::listen_host(&sync_setup::app_settings().listen),
+            announce,
+            lifetime: LIFETIME,
+            name,
+            common_relay: common_relay(),
+            tries,
+            meeting: Some(meeting),
+            service,
+        })
+        .map_err(|error| {
+            log_line!("pkm-desktop: mesh: joining: {error}");
+            failed(
+                "pairing_failed",
+                "This device could not wait for your other one. Check that it is connected to a network, then try again.",
+            )
+        })
+    })
+}
+
+/// Makes the attempt that `joiner` says, in place of one before it.
+/// `joiner` gets where to call on the local network.
+fn begin(
+    app: tauri::AppHandle,
+    session: &Session,
+    joining: &Joining,
+    here: bool,
+    joiner: impl FnOnce(Option<SocketAddr>) -> Result<Joiner, CommandError>,
+) -> Result<(), CommandError> {
     let into = here.then(|| session.current()).transpose()?;
     if let Some(open) = &into {
         sync_setup::refuse_setup(open, sync_setup::Way::Mesh)?;
@@ -383,16 +530,11 @@ pub async fn mesh_join_start(
             .announce
             .unwrap_or_else(|| SocketAddr::from(([255, 255, 255, 255], port)))
     });
+    if let Some(previous) = lock(&joining.0).take() {
+        previous.joiner.cancel();
+    }
     let attempt = Arc::new(Attempt {
-        joiner: Joiner::new(JoinOptions {
-            invite,
-            name,
-            call,
-            common_relay: common_relay(),
-            tries: app.state::<AppConfig>().dir.join("pairing-tries"),
-            meeting: Some(pkm_mesh_iroh::open_meeting(relay_ca()?)),
-            search: search_time(),
-        }),
+        joiner: joiner(call)?,
         into,
         parent: Mutex::new(None),
         folder: Mutex::new(None),
@@ -612,6 +754,20 @@ pub async fn mesh_join_status(
                     folder: folder.map(|folder| folder.display().to_string()),
                 }
             }
+            JoinStatus::Waiting {
+                code,
+                invite,
+                expires_at,
+                wrong,
+                relays,
+            } => JoinView::Waiting {
+                state: "waiting",
+                code,
+                qr: Qr::of(&invite),
+                expires_at,
+                wrong,
+                relays,
+            },
             searching @ JoinStatus::Searching { .. } => JoinView::Searching(searching),
             JoinStatus::Admitted => JoinView::Copying { state: "copying" },
             JoinStatus::Failed(problem) => JoinView::Ended(End::Failed(problem)),
@@ -719,7 +875,7 @@ mod tests {
             expires_at: Some(1_800_000_000),
         };
         let text = invite.text();
-        let drawn = qr(&text).unwrap();
+        let drawn = Qr::of(&text).unwrap();
         // Version 7: easy for a phone held over a laptop's screen.
         assert!(drawn.size <= 45, "{}", drawn.size);
         for scale in [3, 4, 6, 9] {
@@ -733,7 +889,7 @@ mod tests {
 
     #[test]
     fn other_codes_and_pictures_are_told_apart() {
-        let (width, grey) = picture(&qr("https://example.com/").unwrap(), 6);
+        let (width, grey) = picture(&Qr::of("https://example.com/").unwrap(), 6);
         assert!(seen(width, &grey) == Seen::Other);
         assert!(seen(64, &[128; 64 * 64]) == Seen::Nothing);
         for (width, length) in [
@@ -804,6 +960,24 @@ mod tests {
         assert!(shown.contains("ABC-DEF-GHJ") && shown.contains("squares"));
         assert!(!shown.contains("TOKEN") && !shown.contains("FROSTFLAKE"));
         assert!(!plain.to_string().contains("TOKEN"));
+    }
+
+    /// Each kind of code is for one kind of device; the message names the
+    /// next step and not the code.
+    #[test]
+    fn a_code_of_the_wrong_kind_is_explained() {
+        use pkm_pairing::Code;
+        let of = |code: Code| code.shown();
+        assert!(checked_code(&of(Code::random()), false).is_ok());
+        assert!(checked_code(&of(Code::of_new_device(false)), true).is_ok());
+        for (code, by_new) in [
+            (of(Code::random()), true),
+            (of(Code::of_new_device(true)), false),
+        ] {
+            let error = checked_code(&code, by_new).err().unwrap();
+            let text = sync_setup::command_text(error);
+            assert!(!text.contains(&code) && text.contains("notes"), "{text}");
+        }
     }
 
     #[test]

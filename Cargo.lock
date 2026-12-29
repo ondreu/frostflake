@@ -4109,6 +4109,7 @@ dependencies = [
  "chacha20poly1305 0.10.1",
  "getrandom 0.3.4",
  "hmac 0.12.1",
+ "qrcodegen",
  "rand_core 0.6.4",
  "rqrr",
  "serde",

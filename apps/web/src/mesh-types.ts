@@ -1,5 +1,6 @@
 import type { DeviceMap } from "../../../packages/ui/src/devices.ts";
 import type { RelayStanding } from "../../../packages/ui/src/pairing-copy.ts";
+import type { PairingStatus } from "../../../packages/ui/src/pairing.tsx";
 import type { StoreKind } from "./vaults.ts";
 
 /** Which vault's device: its id in this browser's list, and its files. */
@@ -32,6 +33,12 @@ export type MeshCalls = {
   deviceVersion(device: string, path: string, revision: string): Uint8Array | null;
   removeDevices(fingerprints: string[]): void;
   setRelay(link: string): void;
+  /** Adding a device: with a code shown here, or the one that device shows. */
+  addDevice(notebook: string): void;
+  callDevice(notebook: string, code: string): void;
+  pairing(): PairingStatus | null;
+  answerPairing(approve: boolean): void;
+  cancelPairing(): void;
 };
 export type MeshCall = { [Name in keyof MeshCalls]: [name: Name, ...args: Parameters<MeshCalls[Name]>] }[keyof MeshCalls];
 
@@ -43,10 +50,15 @@ export type MeshRequest = MeshCall
   | ["setPrivate", own: string[], changed: [name: string, text: string][]]
   | ["takePrivate"]
   | ["join", MeshVault, code: string, name: string, relay: string | null]
+  | ["joinShow", MeshVault, name: string]
   | ["joinStatus"]
   | ["joinAnswer", boolean]
   | ["joinCancel"]
-  | ["readCode", width: number, grey: Uint8Array];
+  | ["readCode", width: number, grey: Uint8Array]
+  /** A new group: its recovery kit, and this browser as its first device. */
+  | ["newKit"]
+  | ["kitFile"]
+  | ["createGroup", MeshVault, name: string, notebook: string, answers: string[] | null];
 
 export type MeshEvent =
   | { id: number; value: unknown }

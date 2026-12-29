@@ -3356,3 +3356,47 @@ of the Undo, as for the app's own Undo.
 Run in a session container without `scripts/run_heavy.sh`, which needs the build
 desktop, with the same limits on jobs and test threads. **Not run:** the Linux
 app by hand, a real phone.
+
+## Browser sync like the desktop, pairing both ways, removing vaults (December 28, 2026)
+
+Branch `claude/vibrant-planck-qiqmzp`. Synthetic vaults only. The scripts paint
+over codes, QR codes and recovery words before a screenshot is saved.
+
+**"That device does not use the Frostflake relay", although it is on.** Two
+causes in the code; the user's own device was not looked at, so which one it was
+there is inferred.
+- A saved link to the Frostflake relay with an older token counted as an own
+  relay when a code was made, while Settings compares only the host and showed
+  the Frostflake relay as on. The code then said that no browser can follow it.
+  A link to that host is now always the one the app was built with. The test
+  fails without the change.
+- A code made before the relay was chosen or reached stayed on the screen. It is
+  now replaced when the relay changes, and a browser shows none before its
+  relay answers.
+
+**Scenarios, `scripts/web_mesh.mjs`** (OPFS and IndexedDB):
+- `start`: a group made in a browser with its kit; the relay is off at first and
+  the code comes by itself once it answers; a new native device types that code;
+  the browser types a new device's code; a phone-size browser shows the code to
+  another browser; the tab that adds a device is closed in the middle.
+- `scan`: the browser films a new device's QR code.
+- `ways`: two tabs sync with a server; one changes to the devices and the other
+  follows; a note written without a network reaches the server later; the server
+  is killed and the devices still have everything; both tabs are closed in the
+  middle of a change, and nothing is lost on either way.
+- `common`, `desktop`, `browsers`, `cut`: as before. In `common` the first of two
+  tabs may now lead again after a rejoin, so the check that takes the lock away
+  first makes the tab under test the leader.
+
+**Windows of the desktop app**: `desktop_mesh_two_apps.mjs` now ends with a third
+app that shows the code from its start screen; the one with the notes types it.
+
+**Removing a vault.** Unit tests per system: Linux and Windows run theirs in CI.
+On the Mac the code is only compiled for its target, in a crate of its own.
+Android code is type-checked for its target with stand-in C tools; its deletion
+is `pkm_vault_fs::remove_vault`, tested on Linux: a link anywhere inside stops it
+before anything is deleted, and a removal cut short is finished later.
+
+**Not run**: a real phone, a real camera, a Mac, a Windows PC by hand, the public
+relay, Firefox and Safari. A browser cannot tell whether the file with the
+recovery kit was really kept.

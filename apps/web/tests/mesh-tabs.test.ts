@@ -63,10 +63,12 @@ const settled = async () => { for (let turn = 0; turn < 20; turn++) await Promis
 const later = async (ms: number) => { mock.timers.tick(ms); await settled(); };
 const alive = () => opened.filter((worker) => !worker.over);
 
+const free = async () => () => {};
+
 test("a tab that lost the vault to another does not take it back while that one runs", async () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   const vault = { id: "one", kind: "opfs", name: "notes" } as const;
-  const [first, second] = [new WebMesh(vault), new WebMesh(vault)];
+  const [first, second] = [new WebMesh(vault, free), new WebMesh(vault, free)];
   first.start();
   second.start();
   await settled();

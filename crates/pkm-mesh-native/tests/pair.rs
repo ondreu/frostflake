@@ -17,8 +17,8 @@ use pkm_mesh_native::{
     internet::OpenMeeting,
     noise::NoiseConn,
     pair::{
-        HostOptions, HostProblem, Invite, InviteError, JoinOptions, JoinProblem, JoinStatus,
-        Joiner, PairingHost, PairingStatus,
+        CallOptions, HostOptions, HostProblem, Invite, InviteError, JoinOptions, JoinProblem,
+        JoinStatus, Joiner, KeptOff, PairingHost, PairingStatus, ShowOptions,
     },
     relay::{KeptRelay, PUBLIC, PUBLIC_HOST, RelayChoice, RelayLink},
     service::{LanSettings, MeshService},
@@ -199,7 +199,7 @@ fn with_wrong_code(invite: &Invite) -> Invite {
 }
 
 /// Returns the relay setting the new device got.
-fn joins(member: &Member, joiner: &Joiner) -> RelayChoice {
+fn joins_at(member: &Member, host: &PairingHost, joiner: &Joiner) -> RelayChoice {
     let dir = TempDir::new().unwrap();
     let (state_dir, vault_dir) = (dir.path().join("state"), dir.path().join("vault"));
     fs::create_dir_all(&vault_dir).unwrap();
@@ -224,7 +224,7 @@ fn joins(member: &Member, joiner: &Joiner) -> RelayChoice {
         );
         let PairingStatus::Approve {
             name, fingerprint, ..
-        } = member.host.status()
+        } = host.status()
         else {
             panic!("the member asks too");
         };
@@ -234,7 +234,7 @@ fn joins(member: &Member, joiner: &Joiner) -> RelayChoice {
         thread::sleep(Duration::from_millis(1500));
         assert!(!running.is_finished());
         assert_eq!(member.members(), 1);
-        member.host.answer(true);
+        host.answer(true);
         let admitted = running
             .join()
             .unwrap()
@@ -250,9 +250,13 @@ fn joins(member: &Member, joiner: &Joiner) -> RelayChoice {
         relay
     });
     assert_eq!(fs::read_to_string(vault_dir.join("Note.md")).unwrap(), NOTE);
-    wait_until(|| matches!(member.host.status(), PairingStatus::Added { .. }));
+    wait_until(|| matches!(host.status(), PairingStatus::Added { .. }));
     assert_eq!(member.members(), 2);
     relay
+}
+
+fn joins(member: &Member, joiner: &Joiner) -> RelayChoice {
+    joins_at(member, &member.host, joiner)
 }
 
 #[test]
@@ -845,4 +849,308 @@ fn a_member_from_before_is_named_after_joining_to_ask_whose_it_is() {
 fn old_member() -> pkm_mesh::Device {
     let kit = pkm_mesh::RecoveryKit::generate();
     pkm_mesh::Device::first(&kit.root_key("pass"), "Desk")
+}
+
+/// A link to the project's relay that was saved with a token, as one's own
+/// relay is: Settings shows it as the Frostflake relay, by its host. The code
+/// has to say the same, or a browser is told that the device is not there.
+#[test]
+fn a_code_leads_to_the_frostflake_relay_however_its_link_was_saved() {
+    let saved = format!("https://{PUBLIC_HOST}/#token={}", "ab".repeat(32));
+    let member = Member::with(
+        Duration::from_secs(60),
+        RelayChoice::parse(&saved).unwrap(),
+        RelayLink::parse(PUBLIC),
+        Some(Arc::new(|_, _| Err("no network in this test".into()))),
+    );
+    assert!(member.typed().code.on_known_relay());
+    assert!(member.invite().relay == RelayLink::parse(PUBLIC));
+}
+
+// --- the new device shows the code ----------------------------------------
+
+/// A new device with the code on its screen.
+fn shows(call: SocketAddr, lifetime: Duration, relay: Option<(RelayLink, OpenMeeting)>) -> Joiner {
+    let (common_relay, meeting) = relay.unzip();
+    Joiner::show(ShowOptions {
+        listen_host: "127.0.0.1".into(),
+        announce: Some(call),
+        lifetime,
+        name: "Phone".into(),
+        common_relay,
+        tries: new_tries(),
+        meeting,
+        service: None,
+    })
+    .unwrap()
+}
+
+const MINUTE: Duration = Duration::from_secs(60);
+
+fn on_screen(joiner: &Joiner) -> (Invite, Invite) {
+    match joiner.status() {
+        JoinStatus::Waiting { code, invite, .. } => (
+            Invite::parse(&invite).unwrap(),
+            Invite::parse(&code).unwrap(),
+        ),
+        other => panic!("not waiting: {other:?}"),
+    }
+}
+
+impl Member {
+    fn calls(&self, invite: Invite, seconds: u64) -> Arc<PairingHost> {
+        self.calls_with(invite, None, seconds, new_tries(), RelayChoice::Unset, None)
+    }
+
+    fn calls_with(
+        &self,
+        invite: Invite,
+        call: Option<SocketAddr>,
+        seconds: u64,
+        tries: PathBuf,
+        relay: RelayChoice,
+        common: Option<(RelayLink, OpenMeeting)>,
+    ) -> Arc<PairingHost> {
+        let (common_relay, meeting) = common.unzip();
+        PairingHost::call(
+            Arc::clone(&self.service),
+            CallOptions {
+                invite,
+                call,
+                notebook: "Garden".into(),
+                server_key: Some(SERVER_KEY),
+                relay,
+                common_relay,
+                tries,
+                meeting,
+                search: Duration::from_secs(seconds),
+                adopt: None,
+            },
+        )
+    }
+}
+
+fn problem(host: &PairingHost) -> HostProblem {
+    wait_until(|| matches!(host.status(), PairingStatus::Failed { .. }));
+    let PairingStatus::Failed { problem } = host.status() else {
+        unreachable!()
+    };
+    problem
+}
+
+#[test]
+fn a_member_scans_the_code_of_a_new_device() {
+    let member = Member::new();
+    let phone = shows(member.call, MINUTE, None);
+    let (scanned, _) = on_screen(&phone);
+    assert!(scanned.code.shown_by_new_device() && !scanned.addresses.is_empty());
+    assert!(!format!("{:?}", phone.status()).contains(&scanned.code.shown()));
+    let host = member.calls(scanned, 10);
+    joins_at(&member, &host, &phone);
+    member.stop();
+}
+
+/// Only the code: the devices find each other on the local network, also
+/// when the member calls before the code is there.
+#[test]
+fn a_member_types_the_code_of_a_new_device() {
+    let member = Member::new();
+    let phone = shows(member.call, MINUTE, None);
+    let (_, typed) = on_screen(&phone);
+    assert!(typed.addresses.is_empty() && !typed.code.on_known_relay());
+    let host = member.calls_with(
+        typed,
+        Some(member.call),
+        10,
+        new_tries(),
+        RelayChoice::Unset,
+        None,
+    );
+    joins_at(&member, &host, &phone);
+    member.stop();
+}
+
+/// The new device waits on; the member is told at once, and after five
+/// guesses, in however many attempts, neither of them goes on.
+#[test]
+fn wrong_codes_of_a_member_are_counted_on_both_devices() {
+    let member = Member::new();
+    let phone = shows(member.call, MINUTE, None);
+    let (scanned, _) = on_screen(&phone);
+    let (tries, wrong) = (new_tries(), with_wrong_code(&scanned));
+    let call = || {
+        member.calls_with(
+            wrong.clone(),
+            None,
+            10,
+            tries.clone(),
+            RelayChoice::Unset,
+            None,
+        )
+    };
+    thread::scope(|scope| {
+        let running = scope.spawn(|| phone.run().err());
+        for guess in 1..=4 {
+            assert_eq!(problem(&call()), HostProblem::WrongCode);
+            wait_until(
+                || matches!(phone.status(), JoinStatus::Waiting { wrong, .. } if wrong == guess),
+            );
+        }
+        assert_eq!(problem(&call()), HostProblem::WrongCode);
+        assert_eq!(running.join().unwrap(), Some(JoinProblem::TooManyWrong));
+    });
+    // Counted in the file, so a restart changes nothing.
+    assert_eq!(problem(&call()), HostProblem::TooManyWrong);
+    assert_eq!(member.members(), 1);
+    member.stop();
+}
+
+/// Whoever stands in for the new device tests at most five codes, however
+/// often the user tries again.
+#[test]
+fn a_stranger_in_the_new_devices_place_has_five_guesses() {
+    let member = Member::new();
+    let door = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let mut invite = member.invite();
+    invite.code = Code::of_new_device(true);
+    invite.addresses = vec![door.local_addr().unwrap()];
+    let checked = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&checked);
+    thread::spawn(move || {
+        for stream in door.incoming().flatten() {
+            let Ok(mut conn) = NoiseConn::handshake(stream, false) else {
+                continue;
+            };
+            let _ = handshake::announced(&mut conn);
+            let guess = Code::of_new_device(true);
+            let key = DeviceKey::generate();
+            let greeted =
+                handshake::Joiner::greet(&mut conn, &guess, &key, "Stranger", &mut || true);
+            if matches!(
+                greeted,
+                Err(handshake::GreetError::Refused(handshake::Notice::WrongCode))
+            ) {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    });
+    let tries = new_tries();
+    for _ in 0..8 {
+        let host = member.calls_with(
+            invite.clone(),
+            None,
+            5,
+            tries.clone(),
+            RelayChoice::Unset,
+            None,
+        );
+        problem(&host);
+    }
+    assert_eq!(checked.load(Ordering::SeqCst), 5);
+    assert_eq!(member.members(), 1);
+    member.stop();
+}
+
+#[test]
+fn either_user_can_decline_when_the_new_device_shows_the_code() {
+    let member = Member::new();
+    for (here, there) in [(false, true), (true, false)] {
+        let phone = shows(member.call, MINUTE, None);
+        let host = member.calls(on_screen(&phone).0, 10);
+        let joined = thread::scope(|scope| {
+            let running = scope.spawn(|| phone.run().err().unwrap());
+            wait_until(|| matches!(phone.status(), JoinStatus::Confirm { .. }));
+            if !here {
+                host.answer(false);
+            } else if !there {
+                phone.answer(false);
+            }
+            running.join().unwrap()
+        });
+        let (expected_here, expected_there) = if here {
+            (HostProblem::DeclinedThere, JoinProblem::Cancelled)
+        } else {
+            (HostProblem::Declined, JoinProblem::Declined)
+        };
+        assert_eq!((problem(&host), joined), (expected_here, expected_there));
+        assert_eq!(member.members(), 1);
+    }
+    member.stop();
+}
+
+/// Who turned relays off, or has their own, does not go to the project's
+/// relay for a new device either, and is told that this is why.
+#[test]
+fn a_member_looks_on_the_public_relay_only_when_the_user_chose_nothing() {
+    let own = RelayLink::parse(&format!("https://own.example/#token={}", "a".repeat(64))).unwrap();
+    let public = RelayLink::parse(PUBLIC).unwrap();
+    let member = Member::new();
+    let there = Asked::default();
+    let phone = shows(member.call, MINUTE, Some((public.clone(), there.meeting())));
+    let (scanned, typed) = on_screen(&phone);
+    assert!(scanned.relay == Some(public.clone()) && typed.code.on_known_relay());
+    wait_until(|| there.hosts() == [PUBLIC_HOST]);
+    for mut invite in [scanned, typed] {
+        invite.addresses.clear();
+        for (choice, asked) in [
+            (RelayChoice::Off, false),
+            (RelayChoice::On(own.clone()), false),
+            (RelayChoice::On(public.clone()), true),
+            (RelayChoice::Unset, true),
+        ] {
+            let here = Asked::default();
+            let host = member.calls_with(
+                invite.clone(),
+                None,
+                1,
+                new_tries(),
+                choice.clone(),
+                Some((public.clone(), here.meeting())),
+            );
+            wait_until(|| matches!(host.status(), PairingStatus::NotFound { .. }));
+            let PairingStatus::NotFound {
+                relay, kept_off, ..
+            } = host.status()
+            else {
+                unreachable!()
+            };
+            let hosts = here.hosts();
+            assert_eq!(hosts.is_empty(), !asked, "{choice:?}");
+            assert!(hosts.iter().all(|host| host == PUBLIC_HOST));
+            let expected = match choice {
+                RelayChoice::Unset => None,
+                RelayChoice::Off => Some(KeptOff::Off),
+                RelayChoice::On(_) => (!asked).then_some(KeptOff::Own),
+            };
+            assert_eq!((relay.is_some(), kept_off), (asked, expected), "{choice:?}");
+        }
+    }
+    member.stop();
+}
+
+#[test]
+fn a_code_of_a_new_device_ends_with_its_time_and_when_it_is_closed() {
+    let member = Member::new();
+    let phone = shows(member.call, Duration::from_secs(1), None);
+    let (mut scanned, _) = on_screen(&phone);
+    assert_eq!(phone.run().err(), Some(JoinProblem::Expired));
+    scanned.expires_at = Some(1);
+    assert_eq!(
+        problem(&member.calls(scanned, 1)),
+        HostProblem::Expired,
+        "the code says so"
+    );
+    let phone = shows(member.call, MINUTE, None);
+    let (scanned, _) = on_screen(&phone);
+    thread::scope(|scope| {
+        let running = scope.spawn(|| phone.run().err());
+        phone.cancel();
+        assert_eq!(running.join().unwrap(), Some(JoinProblem::Cancelled));
+    });
+    let host = member.calls(scanned.clone(), 1);
+    wait_until(|| matches!(host.status(), PairingStatus::NotFound { .. }));
+    let host = member.calls(scanned, 30);
+    host.cancel();
+    assert_eq!(host.status(), PairingStatus::Ended);
+    member.stop();
 }

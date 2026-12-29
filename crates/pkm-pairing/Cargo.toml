@@ -9,11 +9,14 @@ description = "Short-code pairing: SPAKE2, a transport-neutral channel, and the 
 [features]
 # Reading a QR code from a camera picture.
 camera = ["dep:rqrr"]
+# Drawing one for the screen.
+qr = ["dep:qrcodegen"]
 
 [dependencies]
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 getrandom = "0.3"
 hmac = "0.12"
+qrcodegen = { version = "1.8", optional = true }
 rand_core = { version = "0.6", default-features = false }
 rqrr = { version = "0.11", optional = true }
 serde = { version = "1", features = ["derive"] }

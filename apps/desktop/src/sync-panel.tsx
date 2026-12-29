@@ -241,7 +241,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, set
     {mesh ? <>
       <SetCard title={t("sync.devices", "Devices")}>
         <DeviceMapView map={mesh} onRemove={(fingerprints) => tauriSyncSetup.removeDevices(fingerprints).finally(() => store.refresh())} />
-        {!mesh.this_removed && <AddDevice host={tauriSyncSetup} />}
+        {!mesh.this_removed && <AddDevice host={setupHost} />}
       </SetCard>
       {!mesh.this_removed && (
         <SetCard title={t("sync.outside", "Outside your home network")}>
