@@ -3401,6 +3401,28 @@ before anything is deleted, and a removal cut short is finished later.
 relay, Firefox and Safari. A browser cannot tell whether the file with the
 recovery kit was really kept.
 
+## The landscape of Welcome and About (December 29, 2026)
+
+Branch `claude/gifted-carson-3z98io`. `scripts/web_scene_probe.mjs`: 26 windows in
+Chromium, all pass; `web_settings_about.mjs`, `web_welcome.mjs` and the UI unit
+tests (1842) pass. Measured against `main` at d2ee3da in a container without a
+graphics card:
+
+| | Before | After |
+| --- | --- | --- |
+| Welcome screen up, phone size, processor 6× slower, median of 9 | 570 ms | 544 ms |
+| JavaScript and CSS, Brotli | | +1.9 KB |
+| Chromium with snow, phone size, 6× slower: main thread; frames | 1.1%; 60/s | 3.3%; 60/s |
+| Chromium, snow off | | 0.04% |
+| WebKitGTK 2.52.6, 1440×900, snow: share of one core | 117% | 68% |
+| The same, hidden or snow off | | 0% |
+
+WebKitGTK composes the whole window for each step of an animation: one flake alone
+cost 112% here, 42 cost 149%. So in that engine a clock takes 20 steps a second.
+Where a graphics card composes, the share is lower; that was not measured.
+
+**Not run**: the packaged Linux app, a real phone, Firefox and Safari.
+
 ## December 29, 2026: review of properties
 
 The data-safety review of the properties work (branch `claude/hopeful-einstein-9jweu0`) found two blockers and five smaller faults. The new tests were run on the code before the fixes and failed there, except two: the browser's test of the links a delete names passes there too, and the test of the notice's words was not run there.
