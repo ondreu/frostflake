@@ -74,7 +74,7 @@ const host = {
   state: async () => ({ mode: "off", can_set_up: true, reason: null, suggested_name: "Laptop", problem: null }),
   discardKit: async () => {}, serverNeedsKit: async () => true, serverNewKit: async () => ({ words, challenge: [3, 9, 20] }),
   newKit: async () => ({ words, challenge: [3, 9, 20] }), addDevice: async () => showing, findDevice: async () => {}, useSharedRelay: async () => { window.sharedRelay = true; }, answerPairing: async () => {},
-  pairing: async () => showing, serverPairing: async () => pairing, serverAddDevice: async () => pairing, serverCancelPairing: async () => {}, cancelPairing: async () => {},
+  pairing: async () => window.takenBack ? null : showing, serverPairing: async () => pairing, serverAddDevice: async () => pairing, serverCancelPairing: async () => {}, cancelPairing: async () => { if (!window.cancelTakes) return; await new Promise((done) => setTimeout(done, window.cancelTakes)); window.takenBack = true; },
   serverDevices: async () => [{ device: "1", name: "Laptop", revoked: false }, { device: "2", name: "Phone", revoked: false }, { device: "3", name: "Old tablet", revoked: true }],
 };
 const notes = { listPaths: async () => [], readText: async () => { throw new Error("none"); }, writeConfig: async () => {} };
@@ -418,6 +418,22 @@ try {
     tab = await visit("server-ok", "&pair=approve");
     await tab.getByRole("button", { name: "Add Phone" }).scrollIntoViewIfNeeded();
     await look(tab, "approve");
+    await tab.close();
+
+    // Taking the code back takes a moment, in which the host still tells of it.
+    tab = await visit("mesh", "&show=waiting");
+    await tab.locator(".pairing-code").waitFor();
+    await tab.evaluate(() => {
+      window.cancelTakes = 1800;
+      window.seenAgain = 0;
+      new MutationObserver(() => { if (document.querySelector(".add-device-start")) window.gone = true;
+        if (window.gone && document.querySelector(".pairing-code")) window.seenAgain += 1; }).observe(document.body, { childList: true, subtree: true });
+    });
+    await choose(tab, "Cancel");
+    await tab.locator(".add-device-start:enabled").waitFor({ timeout: 5000 }).catch(() => undefined);
+    await tab.waitForTimeout(900);
+    assert.equal(await tab.evaluate(() => window.seenAgain), 0, `${shell}: a code taken back is not shown again`);
+    assert.equal(await tab.getByText("Adding the device was interrupted.").count(), 0, `${shell}: taking a code back is no failure`);
     await tab.close();
 
     tab = await visit("mesh");
