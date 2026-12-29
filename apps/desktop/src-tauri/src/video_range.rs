@@ -3,10 +3,13 @@
 const CHUNK: u64 = 2 * 1024 * 1024;
 
 pub fn select(header: Option<&str>, size: u64) -> Option<std::ops::Range<u64>> {
-    let (first, last) = header
-        .unwrap_or("bytes=0-")
-        .strip_prefix("bytes=")?
-        .split_once('-')?;
+    let range = parse(header.unwrap_or("bytes=0-"), size)?;
+    Some(range.start..range.end.min(range.start.saturating_add(CHUNK)))
+}
+
+/// The bytes a `Range` header asks for, as far as the file has them.
+pub fn parse(header: &str, size: u64) -> Option<std::ops::Range<u64>> {
+    let (first, last) = header.strip_prefix("bytes=")?.split_once('-')?;
     let (start, end) = if first.is_empty() {
         (size.saturating_sub(last.parse().ok()?), size)
     } else {
@@ -18,7 +21,7 @@ pub fn select(header: Option<&str>, size: u64) -> Option<std::ops::Range<u64>> {
         };
         (start, end)
     };
-    (start < end).then(|| start..end.min(start.saturating_add(CHUNK)))
+    (start < end).then_some(start..end)
 }
 
 #[cfg(test)]

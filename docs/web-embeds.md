@@ -143,6 +143,26 @@ always interactive (breaks panning over large cards, which is the common case),
 or an explicit "Interact" button (one more control; may come with the
 redesign).
 
+### A sharp board in WebKit
+
+In WebKit whatever has a layer of its own inside the scaled board has all of it
+painted at 100% and enlarged: one video or page, and every card is blurred. So on
+Linux (`LASTING_LAYER`) pages and videos stand in a second layer beside the board
+(`floating.tsx`, `canvas-floats.ts`), and their card holds only the room for them.
+
+- The second layer gets the camera's transform in the same step, so nothing lags.
+- Each page is placed over its room, with the card's round corners, and cut out
+  (`canvas-cutout.ts`) where a later card, a corner, a dot or a line's grip is over
+  it: those are drawn on the board below. Menus, bars and guides are above both.
+- The element never moves in the document, so a page is not loaded again and a
+  video plays on when a card is chosen, moved or resized.
+- Tab goes into it from its card and out to what follows the card; Escape returns
+  to the card.
+- Limit: a picture with see-through parts that lies on a page shows the page's
+  empty card through them, not the page.
+- Tried and left out: CSS `zoom` instead of a transform (WebKitGTK lays the page out
+  wrong and blurs it). Other engines keep pages and videos in their cards.
+
 ### Content Security Policy
 
 - Web (`apps/web/vite.config.ts`, a meta tag in the built page): adds

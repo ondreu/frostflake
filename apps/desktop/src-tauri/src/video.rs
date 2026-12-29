@@ -1,5 +1,7 @@
-// The media element gets a temporary opaque URL. No URL can name a vault
-// path directly, and switching notebooks invalidates outstanding grants.
+// A sound or a video plays from a temporary opaque address, piece by piece, so
+// a file of any size is never in memory. No address names a vault path, and
+// closing the file or switching vaults ends it. Windows, macOS and Android play
+// the app's own scheme (`vaultvideo`); Linux needs `media_server`.
 use crate::{CommandError, Open, Session, failed, vault_task, video_range};
 use pkm_core::file_kind::FileKind;
 use std::{
@@ -42,37 +44,59 @@ struct Grant {
     mime: String,
 }
 
+/// The files being played, by the address each was given.
 #[derive(Default)]
 pub struct Streams(Mutex<HashMap<String, Grant>>);
 
-/// `None` on Linux: WebKitGTK's player (GStreamer) opens only http, https and
-/// blob addresses, so there the page plays the file's bytes from a blob.
+impl Streams {
+    fn grants(&self) -> std::sync::MutexGuard<'_, HashMap<String, Grant>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The file of an address, while the vault it is in is the open one.
+    fn grant(&self, id: &str, session: &Session) -> Option<(Arc<Open>, Grant)> {
+        let grant = self.grants().get(id)?.clone();
+        let open = session.get()?;
+        grant
+            .open
+            .ptr_eq(&Arc::downgrade(&open))
+            .then_some((open, grant))
+    }
+}
+
+/// Where a file is played from until `stop_media`.
+#[derive(serde::Serialize)]
+pub struct Playing {
+    id: String,
+    /// The whole address, on Linux; elsewhere the page makes one of the app's
+    /// own (`vaultvideo`) from the id.
+    url: Option<String>,
+}
+
 #[tauri::command]
-pub async fn start_video(
+pub async fn start_media(
+    app: tauri::AppHandle,
     session: State<'_, Session>,
     streams: State<'_, Streams>,
     path: String,
-) -> Result<Option<String>, CommandError> {
-    if cfg!(target_os = "linux") {
-        return Ok(None);
-    }
+) -> Result<Playing, CommandError> {
     let open = session.current()?;
     let vault = Arc::clone(&open.vault);
     let name = path.clone();
     let kind = vault_task(move || vault.file_kind(&name)).await?;
     let mime = match kind {
-        FileKind::Media { mime } if mime.starts_with("video/") => mime,
-        _ => return Err(failed("not_video", "This file is not a video.")),
+        FileKind::Media { mime } => mime,
+        _ => return Err(failed("not_media", "This file is not sound or video.")),
     };
-    let mut random = [0; 24];
-    getrandom::fill(&mut random).map_err(|_| failed("video", "Cannot start video."))?;
+    let mut random = [0; 32];
+    getrandom::fill(&mut random).map_err(|_| failed("media", "Cannot play this file."))?;
     let id = random.map(|byte| format!("{byte:02x}")).concat();
-    let mut streams = streams
-        .0
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    streams.retain(|_, grant| grant.open.ptr_eq(&Arc::downgrade(&open)));
-    streams.insert(
+    let url = address(&app, &id)?;
+    let mut grants = streams.grants();
+    grants.retain(|_, grant| grant.open.ptr_eq(&Arc::downgrade(&open)));
+    grants.insert(
         id.clone(),
         Grant {
             open: Arc::downgrade(&open),
@@ -80,16 +104,61 @@ pub async fn start_video(
             mime,
         },
     );
-    Ok(Some(id))
+    Ok(Playing { id, url })
 }
 
 #[tauri::command]
-pub fn stop_video(streams: State<'_, Streams>, id: String) {
-    streams
-        .0
+pub fn stop_media(streams: State<'_, Streams>, id: String) {
+    streams.grants().remove(&id);
+}
+
+/// `WebKitGTK`'s player opens no address of the app's own; see `media_server`.
+#[cfg(target_os = "linux")]
+fn address(app: &tauri::AppHandle, id: &str) -> Result<Option<String>, CommandError> {
+    static PORT: Mutex<Option<u16>> = Mutex::new(None);
+    let mut port = PORT
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(&id);
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let port = match *port {
+        Some(port) => port,
+        None => {
+            let started = crate::media_server::start(Arc::new(Playable(app.clone())))
+                .map_err(|_| failed("media", "Cannot play this file."))?;
+            *port.insert(started)
+        }
+    };
+    Ok(Some(format!("http://127.0.0.1:{port}/media/{id}")))
+}
+
+#[cfg(not(target_os = "linux"))]
+#[allow(clippy::unnecessary_wraps)]
+fn address(_app: &tauri::AppHandle, _id: &str) -> Result<Option<String>, CommandError> {
+    Ok(None)
+}
+
+#[cfg(target_os = "linux")]
+struct Playable(tauri::AppHandle);
+
+#[cfg(target_os = "linux")]
+impl crate::media_server::Files for Playable {
+    type File = Box<dyn crate::media_server::Bytes>;
+
+    fn open(&self, token: &str) -> Option<(Self::File, u64, String)> {
+        let (open, grant) = self
+            .0
+            .state::<Streams>()
+            .grant(token, &self.0.state::<Session>())?;
+        // The read scope and every folder on the way are checked with every seek.
+        let (file, size) = open.vault.stream_attachment(&grant.path).ok()?;
+        Some((Box::new(file), size, grant.mime))
+    }
+
+    fn holds(&self, token: &str) -> bool {
+        self.0
+            .state::<Streams>()
+            .grant(token, &self.0.state::<Session>())
+            .is_some()
+    }
 }
 
 fn serve(app: &tauri::AppHandle, request: &Request<Vec<u8>>) -> Option<Response<Vec<u8>>> {
@@ -97,11 +166,7 @@ fn serve(app: &tauri::AppHandle, request: &Request<Vec<u8>>) -> Option<Response<
         return None;
     }
     let id = request.uri().path().strip_prefix('/')?;
-    let grant = app.state::<Streams>().0.lock().ok()?.get(id)?.clone();
-    let open = app.state::<Session>().get()?;
-    if !grant.open.ptr_eq(&Arc::downgrade(&open)) {
-        return None;
-    }
+    let (open, grant) = app.state::<Streams>().grant(id, &app.state::<Session>())?;
     // Recheck the read scope and every directory component on every seek.
     let (mut file, size) = open.vault.stream_attachment(&grant.path).ok()?;
     let header = request
@@ -138,6 +203,12 @@ fn serve(app: &tauri::AppHandle, request: &Request<Vec<u8>>) -> Option<Response<
 pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder
         .manage(Streams::default())
+        // A page that is loaded again closed no file before it went.
+        .on_page_load(|webview, load| {
+            if load.event() == tauri::webview::PageLoadEvent::Started {
+                webview.state::<Streams>().grants().clear();
+            }
+        })
         .register_asynchronous_uri_scheme_protocol("vaultvideo", |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || {

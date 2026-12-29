@@ -131,7 +131,7 @@ impl Vault {
     pub fn stream_attachment(
         &self,
         path: &str,
-    ) -> Result<(impl Read + std::io::Seek, u64), VaultError> {
+    ) -> Result<(impl Read + std::io::Seek + use<>, u64), VaultError> {
         let file = self.open_attachment(path)?;
         let size = file.metadata()?.len();
         Ok((file, size))
