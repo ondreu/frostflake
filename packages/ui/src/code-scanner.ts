@@ -16,6 +16,15 @@ export function greyOf(pixels: Uint8ClampedArray): Uint8Array {
   return grey;
 }
 
+/** Whether there is a camera to scan with. */
+export async function hasCamera(): Promise<boolean> {
+  try {
+    return (await navigator.mediaDevices.enumerateDevices()).some((device) => device.kind === "videoinput");
+  } catch {
+    return false;
+  }
+}
+
 /** Shows the back camera in `video` and reads its pictures until a code is
  *  found or the returned function is called. */
 export function startCodeScanner(video: HTMLVideoElement, read: (width: number, grey: Uint8Array) => Promise<ScanResult>,

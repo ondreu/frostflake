@@ -136,6 +136,10 @@ pub fn vault_name(name: &str) -> io::Result<&str> {
             "a vault name cannot be empty or contain a path separator",
         ));
     }
+    // A folder called so is a removal to finish, and would be deleted at the next start.
+    if name.starts_with(LEAVING) {
+        return Err(invalid("a vault cannot have that name"));
+    }
     Ok(name)
 }
 
@@ -173,16 +177,73 @@ pub fn vault_location(app_data: &Path, location: &str) -> io::Result<PathBuf> {
     Ok(resolved)
 }
 
-/// Deletes a vault created on this device. Only a direct child of
+/// What a vault that is being deleted is called, so that it is never half a
+/// vault under its own name.
+const LEAVING: &str = ".deleting-";
+
+/// Deletes a vault created on this device, for good. Only a direct child of
 /// `vaults/` may be removed, so app configuration and unrelated folders
-/// cannot be deleted by mistake.
+/// cannot be deleted by mistake. A vault with a symbolic link in it stays
+/// whole: what the link leads to is not the vault's.
+///
+/// It loses its name first and at once: a vault that lost only some of its
+/// files, because the power went, would look like one whose user deleted
+/// them. What such a cut left is deleted by the next call of this or of
+/// [`finish_removals`].
 pub fn remove_vault(app_data: &Path, location: &Path) -> io::Result<()> {
     let root = canonical(&vaults_root(app_data));
+    if fs::symlink_metadata(location)?.is_symlink() {
+        return Err(invalid("that folder is a link to another one"));
+    }
     let path = canonical(location);
     if path.parent() != Some(root.as_path()) {
         return Err(invalid("that folder is not a vault in the app's storage"));
     }
-    fs::remove_dir_all(path)
+    refuse_links(&path)?;
+    let leaving = (0..)
+        .map(|count| root.join(format!("{LEAVING}{count}")))
+        .find(|name| fs::symlink_metadata(name).is_err())
+        .expect("numbers do not run out");
+    fs::rename(&path, &leaving)?;
+    finish_removals(app_data)
+}
+
+/// Deletes what is left of vaults whose removal was cut short.
+pub fn finish_removals(app_data: &Path) -> io::Result<()> {
+    let entries = match fs::read_dir(vaults_root(app_data)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        let leaving = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix(LEAVING))
+            .is_some_and(|count| count.parse::<u64>().is_ok());
+        if leaving && entry.file_type()?.is_dir() {
+            refuse_links(&entry.path())?;
+            // Goes into no link, also if one appeared since.
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn refuse_links(folder: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            return Err(invalid(
+                "a symbolic link in the vault leads out of it, so nothing was deleted",
+            ));
+        }
+        if kind.is_dir() {
+            refuse_links(&entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 fn canonical(path: &Path) -> PathBuf {
@@ -196,6 +257,58 @@ fn invalid(message: &str) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_vault_with_a_link_in_it_stays_whole_and_so_does_what_it_leads_to() {
+        use std::os::unix::fs::symlink;
+        let app = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("mine.md"), "mine").unwrap();
+        let vault = vaults_root(app.path()).join("Garden");
+        fs::create_dir_all(vault.join("deep")).unwrap();
+        fs::write(vault.join("Note.md"), "note").unwrap();
+        symlink(outside.path(), vault.join("deep/out")).unwrap();
+        assert!(remove_vault(app.path(), &vault).is_err());
+        assert!(vault.join("Note.md").exists());
+        assert!(outside.path().join("mine.md").exists());
+        // A vault that is a link itself, to another vault or out of the app.
+        fs::remove_file(vault.join("deep/out")).unwrap();
+        for target in [vault.as_path(), outside.path()] {
+            let link = vaults_root(app.path()).join("Link");
+            symlink(target, &link).unwrap();
+            assert!(remove_vault(app.path(), &link).is_err());
+            fs::remove_file(link).unwrap();
+        }
+        assert!(vault.join("Note.md").exists());
+        remove_vault(app.path(), &vault).unwrap();
+        assert!(!vault.exists());
+        assert!(outside.path().join("mine.md").exists());
+    }
+
+    /// The app was ended in the middle: the vault is gone under its name,
+    /// and what is left goes at the next start.
+    #[test]
+    fn a_removal_that_was_cut_short_is_finished_later() {
+        let app = tempfile::tempdir().unwrap();
+        let root = vaults_root(app.path());
+        for folder in [
+            ".deleting-0/notes",
+            "Garden",
+            ".deleting-mine",
+            ".deleting-1",
+        ] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+            fs::write(root.join(folder).join("Note.md"), "note").unwrap();
+        }
+        finish_removals(app.path()).unwrap();
+        assert!(!root.join(".deleting-0").exists() && !root.join(".deleting-1").exists());
+        assert!(root.join("Garden/Note.md").exists());
+        assert!(root.join(".deleting-mine/Note.md").exists());
+        remove_vault(app.path(), &root.join("Garden")).unwrap();
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        finish_removals(&app.path().join("none")).unwrap();
+    }
 
     #[test]
     fn new_vaults_default_to_a_folder_in_documents() {
@@ -260,7 +373,7 @@ mod tests {
         for name in ["Notes", "Můj vault", "a-b_1", "  Notes  "] {
             assert!(vault_name(name).is_ok(), "{name:?}");
         }
-        for name in ["", "   ", ".", "..", "a/b", "a\\b", "a\0b"] {
+        for name in ["", "   ", ".", "..", "a/b", "a\\b", "a\0b", ".deleting-0"] {
             assert!(vault_name(name).is_err(), "{name:?}");
         }
     }

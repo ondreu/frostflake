@@ -6,13 +6,15 @@
 //! ```text
 //! pair_probe member DIR SECONDS   create DIR/vault and DIR/state, open a window
 //! pair_probe join DIR FILE SECONDS   join with the code or QR text in FILE
+//! pair_probe show DIR SECONDS     join by showing a code, in the same files
 //! pair_probe run DIR              keep an existing device running
 //! ```
 //!
 //! `member` writes `DIR/code`, `DIR/invite` (the text of the QR code) and
 //! `DIR/qr` (its size and squares). Each device let in is followed by another
 //! window, with files named `code2` and so on. A device whose name is put in
-//! `DIR/remove` is removed.
+//! `DIR/remove` is removed. A code put in `DIR/call`, of a new device that
+//! shows one, is scanned instead of showing one here.
 //!
 //! `PKM_TEST_RELAY` names a file with the link of the user's own relay (for
 //! `member`), `PKM_TEST_COMMON_RELAY` one with the relay both apps know, and
@@ -30,7 +32,10 @@ use std::{
 use pkm_mesh_iroh::{Node, Relay, open_meeting};
 use pkm_mesh_native::{
     internet::Internet,
-    pair::{HostOptions, Invite, JoinOptions, JoinStatus, Joiner, PairingHost, PairingStatus},
+    pair::{
+        CallOptions, HostOptions, Invite, JoinOptions, JoinStatus, Joiner, PairingHost,
+        PairingStatus, ShowOptions,
+    },
     relay::{RelayChoice, RelayLink},
     service::{LanSettings, MeshService},
     setup::{DISCOVERY_PORT, KitDraft},
@@ -48,10 +53,14 @@ fn main() {
             Path::new(file),
             seconds.parse().expect("seconds"),
         ),
+        ["show", dir, seconds] => show(Path::new(dir), seconds.parse().expect("seconds")),
         ["run", dir] => {
             let dir = Path::new(dir);
             let state = MeshState::open(&dir.join("state")).expect("a device");
-            let _service = serve(state, &dir.join("vault"));
+            let service = serve(state, &dir.join("vault"));
+            if let Some(link) = link("PKM_TEST_RELAY") {
+                use_relay(&service, &link);
+            }
             println!("running");
             loop {
                 thread::park();
@@ -149,7 +158,8 @@ fn use_relay(service: &Arc<MeshService>, link: &RelayLink) {
 fn let_in(dir: &Path, seconds: u64, service: Arc<MeshService>, which: &str) {
     let adopting = Arc::clone(&service);
     let removing = Arc::clone(&service);
-    let host = PairingHost::open(
+    let calling = Arc::clone(&service);
+    let mut host = PairingHost::open(
         service,
         HostOptions {
             listen_host: "0.0.0.0".into(),
@@ -195,6 +205,26 @@ fn let_in(dir: &Path, seconds: u64, service: Arc<MeshService>, which: &str) {
         if matches!(status, PairingStatus::Added { .. }) {
             return;
         }
+        if let Ok(code) = fs::read_to_string(dir.join("call")) {
+            fs::remove_file(dir.join("call")).expect("read once");
+            host.cancel();
+            let adopting = Arc::clone(&calling);
+            host = PairingHost::call(
+                Arc::clone(&calling),
+                CallOptions {
+                    invite: Invite::parse(&code).expect("a code"),
+                    call: Some(([255, 255, 255, 255], DISCOVERY_PORT).into()),
+                    notebook: "Garden".into(),
+                    server_key: None,
+                    relay: link("PKM_TEST_RELAY").map_or(RelayChoice::Unset, RelayChoice::On),
+                    common_relay: link("PKM_TEST_COMMON_RELAY"),
+                    tries: dir.join("tries"),
+                    meeting: Some(open_meeting(ca())),
+                    search: Duration::from_secs(60),
+                    adopt: Some(Box::new(move |link: &RelayLink| use_relay(&adopting, link))),
+                },
+            );
+        }
         if let Ok(name) = fs::read_to_string(dir.join("remove")) {
             let devices = removing.status().devices;
             let named = devices.into_iter().filter(|device| device.name == name);
@@ -222,9 +252,47 @@ fn join(dir: &Path, file: &Path, seconds: u64) {
         meeting: Some(open_meeting(ca())),
         search: Duration::from_secs(seconds),
     });
+    settle(dir, &vault, &joiner);
+}
+
+/// A new device that shows the code.
+fn show(dir: &Path, seconds: u64) {
+    let vault = dir.join("vault");
+    fs::create_dir_all(&vault).expect("a vault folder");
+    let joiner = Joiner::show(ShowOptions {
+        listen_host: "0.0.0.0".into(),
+        announce: Some(([255, 255, 255, 255], DISCOVERY_PORT).into()),
+        lifetime: Duration::from_secs(seconds),
+        name: "Phone".into(),
+        common_relay: link("PKM_TEST_COMMON_RELAY"),
+        tries: dir.join("tries"),
+        meeting: Some(open_meeting(ca())),
+        service: None,
+    })
+    .expect("a code");
+    settle(dir, &vault, &joiner);
+}
+
+/// Runs a join to its end, for a user who says yes.
+fn settle(dir: &Path, vault: &Path, joiner: &Joiner) {
+    let mut told = false;
     let result = thread::scope(|scope| {
         let running = scope.spawn(|| joiner.run());
         while !running.is_finished() {
+            if let JoinStatus::Waiting {
+                code,
+                invite,
+                relays,
+                ..
+            } = joiner.status()
+                && !told
+                && relays.iter().all(|relay| relay.state != "connecting")
+            {
+                told = true;
+                secret_file(dir.join("qr"), &qr(&invite));
+                secret_file(dir.join("invite"), &invite);
+                secret_file(dir.join("code"), &code);
+            }
             if let JoinStatus::Confirm { way, confirmed, .. } = joiner.status()
                 && !confirmed
             {
@@ -242,7 +310,7 @@ fn join(dir: &Path, file: &Path, seconds: u64) {
     });
     match result {
         Ok(admitted) => {
-            let vault = Vault::open(&vault).expect("a vault");
+            let vault = Vault::open(vault).expect("a vault");
             let synced = admitted
                 .settle(&dir.join("state"), &vault)
                 .expect("a home for the device")

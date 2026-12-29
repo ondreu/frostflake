@@ -13,11 +13,13 @@ use std::{
 use n0_future::time::{Instant, timeout};
 use pkm_core::merge::ConflictChoice;
 use pkm_mesh::{
-    Device, DeviceKey, MemberKey,
+    Device, DeviceKey, MemberKey, Signer,
     ask::{self, Asked, AskedVersion, Question},
     contacts::{Contacts, Via},
     disk::{Applied, AsyncDisk, ReconcileError, Report, Unsettled, reconcile_async},
+    handshake::PairError,
     map::{self, DeviceMap, DeviceStatus, DeviceView, NotRemoved, map_devices},
+    membership::Op,
     private::{self, Records},
     relay::RelayLink,
     session::{NoSave, Opened, Purpose, SessionError, run_async},
@@ -31,6 +33,7 @@ use crate::{
     host::{MeshHost, WebDisk, revision},
     live::{HasDevice, Live},
     net::{Node, Standing, WebConn, open_incoming},
+    pair::Window,
 };
 
 /// Seconds between rounds, as in the apps; a write starts one at once.
@@ -195,7 +198,7 @@ struct Private {
     says: BTreeMap<MemberKey, bool>,
 }
 
-struct Inner {
+pub struct Inner {
     private: RefCell<Private>,
     host: MeshHost,
     secret: [u8; 32],
@@ -210,9 +213,61 @@ struct Inner {
     soon: Notify,
     started: Cell<bool>,
     stopping: Cell<bool>,
+    /// A new device that is being added.
+    window: RefCell<Option<Rc<Window>>>,
 }
 
 impl Inner {
+    /// This device's name and key.
+    pub fn this_device(&self) -> (String, MemberKey) {
+        let key = DeviceKey::from_secret(self.secret).member_key();
+        let shown = self.shown.borrow();
+        let own = shown.devices.iter().find(|device| device.key == key);
+        (own.map(|own| own.name.clone()).unwrap_or_default(), key)
+    }
+
+    /// See `countTry` in the page's `MeshHost`; what cannot be counted is
+    /// none left.
+    pub async fn count_try(&self, tag: &[u8], change: i32) -> bool {
+        let tag: String = tag.iter().map(|byte| format!("{byte:02x}")).collect();
+        let counted = self.host.count_try(&tag, change).await;
+        counted.is_ok_and(|left| left.as_bool() == Some(true))
+    }
+
+    /// Saves the approval of a new member; the group's first operation for
+    /// it. The users confirmed by now, so the device is held only for this
+    /// and not while anyone decides.
+    pub async fn admit(&self, key: MemberKey, name: &str) -> Result<Op, PairError> {
+        let failed = |message: String| PairError::Io(std::io::Error::other(message));
+        let mut state = self.state.lock().await;
+        if self.stopping.get() {
+            return Err(failed("stopped".into()));
+        }
+        self.reconcile(&mut state).await.map_err(failed)?;
+        state
+            .change(|state| state.device.approve(key, name))
+            .map_err(|_| PairError::NotAMember)?;
+        state.flush(&self.host).await.map_err(failed)?;
+        self.show(&state, Vec::new());
+        Ok(state.device.roster.create_op().clone())
+    }
+
+    /// The first session with a device just admitted, over the connection it
+    /// was paired on. It is a member now: a failure here only delays its
+    /// copy of the vault until the next round.
+    pub async fn first_session(self: Rc<Self>, conn: WebConn) {
+        self.session(conn, false).await;
+        self.soon.notify_one();
+    }
+
+    /// Puts `window` in the place of the one before it, which ends.
+    async fn put_window(&self, window: Option<Rc<Window>>) {
+        let before = std::mem::replace(&mut *self.window.borrow_mut(), window);
+        if let Some(before) = before {
+            before.cancel().await;
+        }
+    }
+
     /// Notes what a reconcile did and tells the page.
     fn note(&self, state: &State, report: &Result<Report, String>) {
         let mut written = Vec::new();
@@ -602,6 +657,7 @@ impl Mesh {
             soon: Notify::new(),
             started: Cell::new(false),
             stopping: Cell::new(false),
+            window: RefCell::new(None),
         })))
     }
 
@@ -632,6 +688,51 @@ impl Mesh {
         *self.0.link.borrow_mut() = RelayLink::parse(link);
         self.0.reopen().await;
         self.0.soon.notify_one();
+        // A code on the screen names the place it was made for: the new
+        // device would look for this one where it is no longer.
+        let shown = self.0.window.borrow().clone();
+        if let Some(shown) = shown.filter(|window| window.shows_code()) {
+            let _ = self.add_device(shown.notebook()).await;
+        }
+    }
+
+    /// Shows a code for a new device, in place of one before it;
+    /// [`Mesh::pairing`] tells it.
+    pub async fn add_device(&self, notebook: String) -> Result<(), JsError> {
+        let link = self.link()?;
+        let window = Window::open(Rc::clone(&self.0), link, notebook);
+        self.0.put_window(Some(window)).await;
+        Ok(())
+    }
+
+    /// Looks for the new device whose code was scanned or typed. Rejects as
+    /// [`Window::call`] does, or with `no_relay`.
+    pub async fn call_device(&self, notebook: String, code: String) -> Result<(), JsError> {
+        let link = self.link()?;
+        let window = Window::call(Rc::clone(&self.0), link, notebook, &code);
+        let window = window.map_err(JsError::new)?;
+        self.0.put_window(Some(window)).await;
+        Ok(())
+    }
+
+    /// How adding a device stands, as JSON; nothing when none is added.
+    pub fn pairing(&self) -> Option<String> {
+        self.0.window.borrow().as_ref().map(|it| it.status())
+    }
+
+    pub fn answer_pairing(&self, approve: bool) {
+        if let Some(window) = &*self.0.window.borrow() {
+            window.answer(approve);
+        }
+    }
+
+    pub async fn cancel_pairing(&self) {
+        self.0.put_window(None).await;
+    }
+
+    fn link(&self) -> Result<RelayLink, JsError> {
+        let link = self.0.link.borrow().clone();
+        link.ok_or_else(|| JsError::new("no_relay"))
     }
 
     /// The device map, the relay and how many conflicts wait, as JSON.
@@ -802,6 +903,7 @@ impl Mesh {
     pub async fn stop(&self) {
         self.0.stopping.set(true);
         self.0.soon.notify_one();
+        self.0.put_window(None).await;
         let node = self.0.node.borrow_mut().take();
         let state = self.0.state.lock().await;
         drop(state);

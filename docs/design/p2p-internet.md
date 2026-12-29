@@ -94,8 +94,15 @@ conflicts (`pkm-mesh`), in WebAssembly (`crates/pkm-mesh-web`). It has no local
 network and no direct path, so everything goes through the relay, encrypted
 between the two devices (QUIC with their device keys).
 
-- **Joins only.** A group is made, and devices are added, in the apps. The
-  browser can remove devices, change its relay link and answer conflicts.
+- **The whole of it (December 28).** A browser starts a group, with its
+  recovery kit, adds and removes devices, changes its relay and answers
+  conflicts. It shows a code only once its relay answers, and shows a new one
+  when the relay changes: a code that names a relay nobody waits at is no use.
+- **One way at a time.** A vault syncs with devices, with a server, or not at
+  all. The choice is stored for the vault; every tab hears of a change and
+  follows. Whichever tab leads also holds a Web Lock named for the vault, and so
+  does a setup, so two ways never run together, also not while they change.
+  The setup and unsent changes of the way that rests stay, for the way back.
 - **Both online at once.** It syncs only while its tab is open; Settings, the
   start screen and the state card say so. A closed tab catches up when opened.
 - **A typed code** is enough when the group uses the Frostflake relay. A group
@@ -137,5 +144,5 @@ first, treats its own notes as any member does, and shares them once it hears.
 Any device that learns it was removed leaves its folder alone from then on:
 what was written there since stays there, and nothing goes out.
 
-Checked by `scripts/web_mesh.mjs` with real browsers, a relay and a native
-device. Not covered: Firefox, Safari, Android and the public relay itself.
+Checked by `scripts/web_mesh.mjs` with real browsers, a relay, a server and a
+native device. Not covered: Firefox, Safari, Android and the public relay itself.

@@ -17,7 +17,11 @@ export type JoinProblem =
 export class NeedsRelay extends Error {}
 
 /** Mirrors `pkm_mesh_native::pair::HostProblem`. */
-export type HostProblem = "expired" | "too_many_wrong" | "declined" | "declined_there" | "not_a_member" | "not_saved";
+export type HostProblem = "expired" | "too_many_wrong" | "wrong_code" | "declined" | "declined_there" | "not_a_member" | "not_saved" | "left";
+
+/** The device with the notes looked for the new one's code. `kept_off`: the
+ *  new device waits on the Frostflake relay, and this one has relays off or its own. */
+export type NotFound = Omit<Extract<JoinProblem, { problem: "not_found" }>, "problem"> & { kept_off: "off" | "own" | null };
 
 export const PUBLIC_RELAY = "relay.frostflake.dev";
 
@@ -32,6 +36,21 @@ const freshCode = (t: Translate) => t("pair.do.freshCode", "On your other device
 export function relayName(relay: RelayStanding, t: Translate): string {
   return relay.host === PUBLIC_RELAY ? t("pair.relay.public", "the Frostflake relay")
     : t("pair.relay.own", "your relay {host}", { host: relay.host });
+}
+
+/** The new device's code was looked for in vain. */
+export function hostNotFound({ kept_off, ...missed }: NotFound, t: Translate): Failure {
+  const { steps } = joinFailure({ problem: "not_found", ...missed }, t);
+  return {
+    title: t("pair.host.notFound", "The new device was not found."),
+    steps: kept_off ? [
+      kept_off === "off"
+        ? t("pair.do.keptOff", "The new device waits on the Frostflake relay, and relays are off here. Turn it on, or show the code on this device instead.")
+        : t("pair.do.keptOwn", "The new device waits on the Frostflake relay, but this device uses your own. Show a code here instead, and scan it on the new device."),
+      ...missed.network === "none" ? [] : [t("pair.do.sameNetwork", "Without a relay, both devices need to be on the same Wi-Fi.")],
+    ] : missed.network === "none" && missed.relay?.state === "connected"
+      ? [steps[0], t("pair.do.newOnline", "Check that the new device is online.")] : steps,
+  };
 }
 
 /** Where a join stopped (an index of `joinSteps`) and what to do. */
@@ -81,7 +100,7 @@ export function joinFailure(problem: JoinProblem, t: Translate): Failure & { ste
       return { step: 0, title: t("pair.failed.tooMany", "Too many wrong codes were tried, so this one does not work any more."), steps: [freshCode(t)] };
     case "declined":
       return { step: 1, title: t("pair.failed.declined", "This was declined on your other device."),
-        steps: [t("pair.do.declined", "If that was a mistake, show a new code there and try again.")] };
+        steps: [t("pair.do.declined", "If that was a mistake, try again with a new code.")] };
     case "left":
       return { step: 1, title: t("pair.failed.left", "Your other device stopped answering."),
         steps: [t("pair.do.left", "Wake it up and keep it on. If its code is still there, you can use it again.")] };
@@ -104,6 +123,12 @@ export function hostFailure(problem: HostProblem, t: Translate): Failure {
       return { title: t("pair.host.declined", "The device was not added."), steps: [] };
     case "declined_there":
       return { title: t("pair.host.declinedThere", "This was declined on the new device."), steps: [] };
+    case "wrong_code":
+      return { title: t("pair.host.wrongCode", "The new device was found, but the code does not match."),
+        steps: [t("pair.host.do.compare", "Compare the code with the one on the new device, and try again.")] };
+    case "left":
+      return { title: t("pair.host.left", "The new device stopped answering."),
+        steps: [t("pair.host.do.left", "Wake it up and keep it on. If its code is still there, you can use it again.")] };
     case "not_a_member":
       return { title: t("pair.host.notAMember", "This device was removed from your devices, so it cannot add another one."),
         steps: [t("pair.host.do.otherDevice", "Add the new device from one that still syncs.")] };
@@ -125,6 +150,14 @@ export function reachText(relays: RelayStanding[], t: Translate): string {
   const down = relays.find((relay) => relay.state === "refused" || relay.state === "unreachable");
   return down ? t("pair.reach.down", "Works on this network only: {relay} does not answer.", { relay: relayName(down, t) })
     : t("pair.reach.network", "Both devices need to be on the same network.");
+}
+
+/** A code needs its relay first. What is said until the relay answers. */
+export function preparingText(relays: RelayStanding[], t: Translate): string {
+  const relay = relays[0];
+  if (relay?.state === "refused") return t("pair.prepare.refused", "{relay} does not accept its link any more, so no code can be shown. Set the relay again under Settings → Sync.", { relay: capital(relayName(relay, t)) });
+  if (relay?.state === "unreachable") return t("pair.prepare.down", "{relay} does not answer. Check the internet connection. The code appears here by itself as soon as it does.", { relay: capital(relayName(relay, t)) });
+  return t("pair.prepare.connecting", "Getting a code ready…");
 }
 
 /** Whole minutes left, never "0 minutes" while it still works. */

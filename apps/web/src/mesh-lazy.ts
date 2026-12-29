@@ -16,6 +16,7 @@ export function lazyJoinHost(load: () => Promise<JoinHost>): JoinHost | undefine
     deviceName: async () => (await host()).deviceName(),
     prepare: async () => (await host()).prepare?.(),
     start: async (...args) => (await host()).start(...args),
+    show: async (...args) => (await host()).show(...args),
     status: async () => (await host()).status(),
     answer: async (join) => (await host()).answer(join),
     cancel: async () => { await (await loaded)?.cancel(); },

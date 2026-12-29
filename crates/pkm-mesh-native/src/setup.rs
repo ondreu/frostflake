@@ -11,7 +11,7 @@ use std::{
     path::Path,
 };
 
-use pkm_mesh::{RecoveryKit, TooShort, check_passphrase};
+use pkm_mesh::{RecoveryKit, TooShort, check_passphrase, kit};
 use zeroize::Zeroizing;
 
 #[cfg(unix)]
@@ -25,19 +25,7 @@ use crate::{
 /// The UDP port docs/p2p.md uses for LAN discovery.
 pub const DISCOVERY_PORT: u16 = 7421;
 
-/// The first header line of a saved recovery kit. It says what the file is,
-/// not what is in it.
-const KIT_HEADER: &str = "Frostflake device group recovery kit. Keep this file private and safe; it can restore access if devices are lost.";
-
-/// The suggested name of the saved kit on every platform.
-pub const KIT_FILE_NAME: &str = "Frostflake recovery kit.txt";
-
-/// The exact bytes of a saved kit: one header line, then the words on one
-/// line. Kept apart from the file so an Android content URI can write the
-/// same bytes; the words never go through a log or an error message.
-pub fn kit_file_bytes(words: &[&str]) -> Vec<u8> {
-    format!("{KIT_HEADER}\n{}\n", words.join(" ")).into_bytes()
-}
+pub use pkm_mesh::kit::{FILE_NAME as KIT_FILE_NAME, file_bytes as kit_file_bytes};
 
 /// A recovery kit made for a new device group, kept in memory until the
 /// group exists. It deliberately has no Debug, Display, or Serialize.
@@ -52,7 +40,7 @@ impl KitDraft {
         Self {
             kit: RecoveryKit::generate(),
             passphrase: Zeroizing::default(),
-            challenge: random_challenge(),
+            challenge: kit::random_challenge(),
         }
     }
 
@@ -111,14 +99,7 @@ impl KitDraft {
     /// Whether `answers` (in challenge order) match, ignoring case and
     /// surrounding spaces.
     pub fn confirms(&self, answers: &[String]) -> bool {
-        if answers.len() != self.challenge.len() {
-            return false;
-        }
-        let words = self.kit.words();
-        self.challenge
-            .iter()
-            .zip(answers)
-            .all(|(position, answer)| answer.trim().eq_ignore_ascii_case(words[*position]))
+        kit::confirms(&self.kit.words(), &self.challenge, answers)
     }
 
     /// The bytes a save dialog writes, whether the target is a path or an
@@ -149,22 +130,6 @@ impl KitDraft {
 impl Default for KitDraft {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-fn random_challenge() -> [usize; 3] {
-    loop {
-        let mut bytes = [0u8; 8];
-        getrandom::fill(&mut bytes).expect("the system random generator works");
-        let value = u64::from_be_bytes(bytes);
-        let first = (value % 24) as usize;
-        let second = ((value / 24) % 24) as usize;
-        let third = ((value / (24 * 24)) % 24) as usize;
-        if first != second && first != third && second != third {
-            let mut positions = [first, second, third];
-            positions.sort_unstable();
-            return positions;
-        }
     }
 }
 
@@ -260,7 +225,7 @@ mod tests {
     fn kit_bytes_have_one_header_line_and_one_word_line() {
         let bytes = kit_file_bytes(&["alpha", "beta", "gamma"]);
         let text = String::from_utf8(bytes).expect("the kit is UTF-8");
-        assert_eq!(text, format!("{KIT_HEADER}\nalpha beta gamma\n"));
+        assert_eq!(text, format!("{}\nalpha beta gamma\n", kit::HEADER));
     }
 
     #[test]

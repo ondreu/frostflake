@@ -101,7 +101,7 @@ export function browserGlance(map: DeviceMap, relay: RelayStanding | null): Sync
   const others = map.devices.filter((device) => device.status === "member");
   if (glance.tone === "trouble") return map.state === "error" && !map.this_removed && !map.removal_unsaved
     ? { ...glance, title: t("sync.glance.browserProblem", "Sync could not read or write this browser's storage") } : glance;
-  if (map.state !== "starting" && !others.length) return { ...glance,
+  if (map.state !== "starting" && !others.length) return map.devices.length === 1 ? glance : { ...glance,
     lines: [t("sync.glance.browserAlone", "Your other devices were removed from the group.")] };
   const open = t("sync.glance.browserOpen", "Changes travel only while this tab and another device with the app open are online at the same time. Until then they wait here.");
   if (relay?.state === "unreachable") return { tone: "trouble",

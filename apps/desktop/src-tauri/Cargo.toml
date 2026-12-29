@@ -38,9 +38,7 @@ pkm-sync-native = { path = "../../../crates/pkm-sync-native" }
 pkm-mesh = { path = "../../../crates/pkm-mesh" }
 pkm-mesh-iroh = { path = "../../../crates/pkm-mesh-iroh" }
 pkm-mesh-native = { path = "../../../crates/pkm-mesh-native" }
-pkm-pairing = { path = "../../../crates/pkm-pairing", features = ["camera"] }
-# The QR code that adds a device: one crate draws it, the other reads it.
-qrcodegen = "1.8"
+pkm-pairing = { path = "../../../crates/pkm-pairing", features = ["camera", "qr"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", default-features = false, features = ["wry", "x11", "compression"] }
@@ -62,6 +60,15 @@ webkit2gtk-sys = { version = "3.1", features = ["v2_42"] }
 gtk = "0.19"
 # Returns freed memory to the system (`memory.rs`).
 libc = "0.2"
+
+# The trash of the computer (`system_trash.rs`); the versions Tauri itself uses.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+# What `windows::core::implement` writes names it.
+windows-core = "0.62"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3", features = ["NSError", "NSFileManager", "NSString", "NSURL"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"

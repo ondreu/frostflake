@@ -3,7 +3,7 @@ import { t } from "../../../packages/ui/src/i18n";
 import type { ScanResult } from "../../../packages/ui/src/code-scanner";
 import type { JoinHost, JoinStatus, PairingStatus } from "../../../packages/ui/src/pairing";
 import { allowNetwork, keepAwake } from "./phone-shell";
-import type { RelayHost, RelayView } from "../../../packages/ui/src/relay-setup";
+import { USE_PUBLIC_RELAY, type RelayHost, type RelayView } from "../../../packages/ui/src/relay-setup";
 import type {
   KitView, ServerDevice, ServerPairingStatus, SetupState, SyncSetupHost,
 } from "../../../packages/ui/src/sync-setup";
@@ -16,6 +16,10 @@ export const tauriJoin: JoinHost = {
   async start(code, name, here) {
     await allowNetwork();
     await invoke("mesh_join_start", { code, name, here });
+  },
+  async show(name, here) {
+    await allowNetwork();
+    await invoke("mesh_join_show", { name, here });
   },
   status: () => invoke<JoinStatus | null>("mesh_join_status"),
   answer: (join) => invoke("mesh_join_answer", { join }),
@@ -53,6 +57,11 @@ export const tauriSyncSetup: SyncSetupHost = {
     await allowNetwork();
     return invoke<PairingStatus>("mesh_add_device");
   },
+  findDevice: async (code) => {
+    await allowNetwork();
+    await invoke("mesh_scan_device", { code });
+  },
+  useSharedRelay: () => tauriRelay.setRelay(USE_PUBLIC_RELAY),
   pairing: () => invoke<PairingStatus | null>("mesh_pairing"),
   answerPairing: (approve) => invoke("mesh_pairing_answer", { approve }),
   cancelPairing: () => invoke("mesh_pairing_cancel"),
@@ -73,7 +82,7 @@ export const tauriSyncSetup: SyncSetupHost = {
 };
 
 /** The same on a phone, which can scan a code. */
-export const phoneSyncSetup: SyncSetupHost = { ...tauriSyncSetup, joining: phoneJoin };
+export const phoneSyncSetup: SyncSetupHost = { ...tauriSyncSetup, joining: phoneJoin, readCode: phoneJoin.readCode };
 
 /** The path beyond the local network. The link holds the relay's token: it goes in, never out. */
 export const tauriRelay: RelayHost = {

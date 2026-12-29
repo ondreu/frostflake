@@ -5,8 +5,9 @@
 
 import { t } from "../../../packages/ui/src/i18n.ts";
 import type { PendingConflict } from "../../../packages/ui/src/host.ts";
-import { PUBLIC_RELAY } from "../../../packages/ui/src/pairing-copy.ts";
+import type { PairingStatus } from "../../../packages/ui/src/pairing.tsx";
 import { USE_PUBLIC_RELAY, type RelayView } from "../../../packages/ui/src/relay-setup.ts";
+import { codeProblem, relayProblem } from "./mesh-words.ts";
 import { MeshClient } from "./mesh-client.ts";
 import { meshLock } from "./mesh-state.ts";
 import type { OwnSyncHost } from "../../../packages/ui/src/own-sync.ts";
@@ -47,8 +48,9 @@ export class WebMesh {
   private release = () => {};
   private retry = 0;
 
-  /** `onStopped`: this browser is no longer a device of the group. */
-  constructor(vault: MeshVault, private readonly onStopped: () => void = () => {}) {
+  /** `hold` waits for the vault to go this way and for nothing else to sync it (sync-way.ts). */
+  constructor(vault: MeshVault, private readonly hold: (signal: AbortSignal) => Promise<(() => void) | null>,
+    private readonly onStopped: () => void = () => {}) {
     this.vault = vault;
     this.channel = new BroadcastChannel(meshLock(vault.id));
     this.channel.onmessage = (event: MessageEvent<Message>) => this.hear(event.data);
@@ -74,15 +76,24 @@ export class WebMesh {
   private queue() {
     const { signal } = this.over;
     if (signal.aborted) return;
-    void navigator.locks.request(meshLock(this.vault.id), { signal }, () => new Promise<void>((release) => {
-      this.release = release;
-      if (signal.aborted) return release();
-      this.leads = true;
-      void this.run();
-    })).catch(() => undefined).then(() => {
+    const mine = new AbortController();
+    signal.addEventListener("abort", () => mine.abort(), { signal: mine.signal });
+    let free: (() => void) | null = null;
+    void navigator.locks.request(meshLock(this.vault.id), { signal }, async () => {
+      free = await this.hold(mine.signal);
+      if (!free) return;
+      if (mine.signal.aborted) return free();
+      await new Promise<void>((release) => {
+        this.release = release;
+        this.leads = true;
+        void this.run();
+      });
+    }).catch(() => undefined).then(() => {
       // Let go of, or taken by a tab that deletes the vault.
+      mine.abort();
       this.leads = false;
       this.end();
+      free?.();
       // Behind every tab that waits.
       window.setTimeout(() => this.queue(), this.pause());
     });
@@ -233,6 +244,13 @@ export class WebMesh {
     });
   }
 
+  addDevice = (notebook: string) => this.ask<void>(["addDevice", notebook]).catch(codeProblem);
+  callDevice = (notebook: string, code: string) => this.ask<void>(["callDevice", notebook, code]).catch(codeProblem);
+  /** Null when no tab has a pairing, also when the one that had it was closed. */
+  pairing = () => this.ask<PairingStatus | null>(["pairing"]);
+  answerPairing = (approve: boolean) => this.ask<void>(["answerPairing", approve]);
+  cancelPairing = () => this.ask<void>(["cancelPairing"]);
+
   relay = async (): Promise<RelayView | null> => this.status?.relay ?? { host: null, state: "failed" };
 
   async setRelay(link: string | null) {
@@ -247,11 +265,13 @@ export class WebMesh {
     this.stop();
   }
 
-  /** Stops syncing in this tab. */
+  /** Stops syncing in this tab; what is not sent yet is sent when it starts again. */
   stop() {
     if (this.over.signal.aborted) return;
     this.over.abort();
     this.end();
+    for (const call of this.asked.values()) call.reject(new Error(t("sync.mesh.stopped", "Sync stopped.")));
+    this.asked.clear();
     this.set(null);
     this.release();
     this.channel.close();
@@ -273,26 +293,6 @@ function removeProblem(code: string): string {
     case "not_a_member": return t("sync.mesh.remove.notAMember", "This device was removed from the group, so it cannot remove others.");
     case "this_device": return t("sync.mesh.remove.itself", "This device cannot remove itself. Remove it from another device.");
     case "not_saved": return t("sync.mesh.remove.notSaved", "The removal could not be saved. Check that this device has free space, then try again.");
-    default: return code;
-  }
-}
-
-/** What the worker found out about a relay: `relay_STATE:HOST`. */
-export function relayProblem(code: string): string {
-  // The host can have a port.
-  const [state, ...rest] = code.split(":");
-  const host = rest.join(":");
-  switch (state) {
-    case "relay_link_invalid":
-    case "relay_invalid":
-      return t("sync.relay.invalid", "This is not a whole relay link. For your own relay, copy the full line it printed, from https:// to the end. The Frostflake relay needs no link.");
-    case "relay_refused":
-      if (host !== PUBLIC_RELAY) return t("sync.relay.notAccepted", "The relay answered but did not accept the link. Print a new one on the server and paste it here.");
-    // falls through
-    case "relay_unreachable":
-      return host === PUBLIC_RELAY
-        ? t("sync.relay.publicDown", "The Frostflake relay does not answer or is full right now. Check the connection, or try again later.")
-        : t("sync.relay.noAnswer", "No relay answered at {host}. Check that it is running, that the domain points to your server, and that ports 80 and 443 reach it.", { host });
     default: return code;
   }
 }

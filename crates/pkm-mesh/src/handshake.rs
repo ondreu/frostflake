@@ -17,6 +17,11 @@
 //! 5. When both have confirmed, the member records the approval and sends
 //!    what the new device needs to be a member.
 //!
+//! Either device may show the code. Who shows it waits, and who scans or types
+//! it calls; the steps above stay the same. Only a member that calls says
+//! [`announce`] first, because the new device, which speaks first after that,
+//! hears of a stream only once something came over it.
+//!
 //! A [`crate::session`] over the same connection then brings the notes.
 //! Every message after the first exchange is tagged for its sender's role;
 //! the connection itself is encrypted and bound into the tags, so nobody in
@@ -169,9 +174,41 @@ pub struct Host {
 
 /// Answers a new device's first message with a notice instead.
 pub fn refuse(conn: &mut dyn Conn, notice: Notice) -> std::io::Result<()> {
+    at_once(refuse_async(&mut Blocking(conn), notice))
+}
+
+/// [`refuse`] for a connection that cannot block.
+pub async fn refuse_async(conn: &mut impl AsyncConn, notice: Notice) -> std::io::Result<()> {
     conn.patience(PATIENCE);
-    conn.recv()?;
-    conn.send(notice.bytes())
+    conn.recv().await?;
+    conn.send(notice.bytes()).await
+}
+
+const CALLING: &[u8] = b"pkm-mesh pairing v2: member calls";
+
+/// What a member that calls a new device says first.
+pub fn announce(conn: &mut dyn Conn) -> std::io::Result<()> {
+    at_once(announce_async(&mut Blocking(conn)))
+}
+
+/// [`announce`] for a connection that cannot block.
+pub async fn announce_async(conn: &mut impl AsyncConn) -> std::io::Result<()> {
+    conn.send(CALLING).await
+}
+
+/// The new device's end of [`announce`].
+pub fn announced(conn: &mut dyn Conn) -> std::io::Result<()> {
+    at_once(announced_async(&mut Blocking(conn)))
+}
+
+/// [`announced`] for a connection that cannot block.
+pub async fn announced_async(conn: &mut impl AsyncConn) -> std::io::Result<()> {
+    conn.patience(PATIENCE);
+    if conn.recv().await? == CALLING {
+        Ok(())
+    } else {
+        Err(std::io::ErrorKind::InvalidData.into())
+    }
 }
 
 impl Host {
@@ -183,20 +220,33 @@ impl Host {
         code: &Code,
         verdict: &mut dyn FnMut(&mut dyn FnMut() -> bool) -> Option<bool>,
     ) -> Result<Self, PairError> {
+        at_once(Self::greet_async(
+            &mut Blocking(conn),
+            code,
+            &mut async |check| verdict(check),
+        ))
+    }
+
+    /// [`Self::greet`] for a connection that cannot block.
+    pub async fn greet_async(
+        conn: &mut impl AsyncConn,
+        code: &Code,
+        verdict: &mut impl AsyncFnMut(&mut dyn FnMut() -> bool) -> Option<bool>,
+    ) -> Result<Self, PairError> {
         conn.patience(PATIENCE);
         let (machine, message) = PakeHost::start(&code.text(), conn.binding());
-        let theirs = conn.recv()?;
-        conn.send(&message)?;
+        let theirs = conn.recv().await?;
+        conn.send(&message).await?;
         let pake = machine.step(&theirs)?;
-        let request = conn.recv()?;
-        match verdict(&mut || pake.open(JOINER, &request).is_ok()) {
+        let request = conn.recv().await?;
+        match verdict(&mut || pake.open(JOINER, &request).is_ok()).await {
             Some(true) => {}
             Some(false) => {
-                let _ = conn.send(Notice::WrongCode.bytes());
+                let _ = conn.send(Notice::WrongCode.bytes()).await;
                 return Err(PairError::WrongCode);
             }
             None => {
-                let _ = conn.send(Notice::TooManyWrong.bytes());
+                let _ = conn.send(Notice::TooManyWrong.bytes()).await;
                 return Err(PairError::WrongCode);
             }
         }
@@ -212,7 +262,12 @@ impl Host {
 
     /// Another device is being confirmed on this screen.
     pub fn busy(&self, conn: &mut dyn Conn) -> std::io::Result<()> {
-        conn.send(&self.pake.seal(MEMBER, &[BUSY]))
+        at_once(self.busy_async(&mut Blocking(conn)))
+    }
+
+    /// [`Self::busy`] for a connection that cannot block.
+    pub async fn busy_async(&self, conn: &mut impl AsyncConn) -> std::io::Result<()> {
+        conn.send(&self.pake.seal(MEMBER, &[BUSY])).await
     }
 
     /// Answers the new device's questions until `mine` says that this side
@@ -224,6 +279,16 @@ impl Host {
         info: &Info,
         mine: &mut dyn FnMut(Say) -> Answer,
     ) -> Result<(), PairError> {
+        at_once(self.confirm_async(&mut Blocking(conn), info, mine))
+    }
+
+    /// [`Self::confirm`] for a connection that cannot block.
+    pub async fn confirm_async(
+        &self,
+        conn: &mut impl AsyncConn,
+        info: &Info,
+        mine: &mut dyn FnMut(Say) -> Answer,
+    ) -> Result<(), PairError> {
         let mut body = vec![INFO];
         put_bytes(&mut body, info.device.as_bytes());
         put_bytes(&mut body, info.notebook.as_bytes());
@@ -231,9 +296,9 @@ impl Host {
         if let Some(key) = &info.key {
             body.extend_from_slice(&key.0);
         }
-        conn.send(&self.pake.seal(MEMBER, &body))?;
+        conn.send(&self.pake.seal(MEMBER, &body)).await?;
         loop {
-            let message = conn.recv()?;
+            let message = conn.recv().await?;
             let theirs = match self.pake.open(JOINER, &message)? {
                 [byte] => Say::read(*byte).ok_or(PairError::Protocol)?,
                 _ => return Err(PairError::Protocol),
@@ -243,7 +308,7 @@ impl Host {
             }
             match mine(theirs) {
                 Answer::Say(say) => {
-                    conn.send(&self.pake.seal(MEMBER, &[say.byte()]))?;
+                    conn.send(&self.pake.seal(MEMBER, &[say.byte()])).await?;
                     if say == Say::No {
                         return Err(PairError::Declined);
                     }
@@ -256,6 +321,16 @@ impl Host {
     /// Sends the new device what makes it a member. The approval must be on
     /// disk already.
     pub fn admit(&self, conn: &mut dyn Conn, create: &Op, gift: &Gift) -> Result<(), PairError> {
+        at_once(self.admit_async(&mut Blocking(conn), create, gift))
+    }
+
+    /// [`Self::admit`] for a connection that cannot block.
+    pub async fn admit_async(
+        &self,
+        conn: &mut impl AsyncConn,
+        create: &Op,
+        gift: &Gift,
+    ) -> Result<(), PairError> {
         let mut body = vec![ADMITTED];
         put_op(&mut body, create);
         body.extend_from_slice(&gift.port.to_be_bytes());
@@ -267,7 +342,7 @@ impl Host {
             &mut body,
             gift.relay.as_deref().unwrap_or_default().as_bytes(),
         );
-        conn.send(&self.pake.seal(MEMBER, &body))?;
+        conn.send(&self.pake.seal(MEMBER, &body)).await?;
         Ok(())
     }
 }

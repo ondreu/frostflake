@@ -37,6 +37,8 @@ export interface MeshHost {
   rewrite(bytes: Uint8Array): Promise<void>;
   saveApplied(applied: Uint8Array, unsettled: string): Promise<void>;
   saveContacts(text: string): Promise<void>;
+  /** As in JoinStore. */
+  countTry(code: string, change: number): Promise<boolean>;
   /** The versions of a note kept in this browser, newest first, as JSON; for
    * a member of the group that asks (`mesh-worker.ts`). */
   localVersions(path: string): Promise<string>;
@@ -100,6 +102,8 @@ extern "C" {
     ) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch, js_name = saveContacts)]
     async fn save_contacts(this: &MeshHost, text: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = countTry)]
+    pub async fn count_try(this: &MeshHost, code: &str, change: i32) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch, js_name = localVersions)]
     async fn local_versions(this: &MeshHost, path: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch, js_name = localVersion)]

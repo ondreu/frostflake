@@ -744,6 +744,10 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .pairing-code { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: .08em; font-variant-numeric: tabular-nums; }
 /* Adding a device: the code's side and the new device's. */
 .pair-guide { display: grid; gap: var(--space-2); margin: 0; padding-inline-start: var(--space-5); }
+.pair-way { justify-self: start; max-width: 100%; }
+.pair-way button { min-height: var(--seg-height, var(--control-height)); white-space: nowrap; }
+.pair-enter { display: grid; gap: var(--space-3); }
+.pair-relay { display: grid; justify-items: start; gap: var(--space-2); }
 .pair-code { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5); }
 .pair-code > div { display: grid; flex: 1 1 200px; gap: var(--space-2); min-width: 0; }
 /* Black on white in both themes: that is what cameras read best. */

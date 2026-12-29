@@ -15,6 +15,8 @@ pub mod conn;
 pub mod envelope;
 pub mod keys;
 pub mod pake;
+#[cfg(feature = "qr")]
+pub mod qr;
 
 pub use code::{Code, CodeError, MAX_WRONG};
 pub use conn::{AUTH_CAP, AsyncConn, Blocking, Conn, PRE_AUTH_CAP, ROSTER_CAP, at_once};

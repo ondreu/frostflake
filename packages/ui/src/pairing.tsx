@@ -3,23 +3,32 @@ import { errorMessage } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import {
-  NeedsRelay, PUBLIC_RELAY, hostFailure, joinFailure, joinSteps, reachText, timeLeft, typedCode,
-  type Failure, type HostProblem, type JoinProblem, type RelayStanding, type Way,
+  NeedsRelay, PUBLIC_RELAY, hostFailure, hostNotFound, joinFailure, joinSteps, preparingText, reachText, timeLeft, typedCode,
+  type Failure, type HostProblem, type JoinProblem, type NotFound, type RelayStanding, type Way,
 } from "./pairing-copy";
 import { OwnChoice } from "./own-choice";
 import { sayOwn } from "./own-devices";
-import { startCodeScanner, type ScanResult } from "./code-scanner";
+import { hasCamera, startCodeScanner, type ScanResult } from "./code-scanner";
 import { SyncFold, SyncSteps } from "./sync-page";
 
 // Adding a device: one screen shows a QR code and a short code to type, the
-// other device scans or types it, and both confirm. Nobody is asked how the
-// devices should connect.
+// other device scans or types it, and both confirm. The user picks which
+// device does which; both ways work whichever one has the notes. Nobody is
+// asked how the devices should connect.
 
 /** A QR code as squares, row by row: "1" dark, "0" light. */
 export type Qr = { size: number; squares: string };
 
+/** A code on the screen, and what became of it so far. */
+type Shown = { code: string; qr: Qr | null; expires_at: number; wrong: number; relays: RelayStanding[] };
+
 export type PairingStatus =
-  | { state: "waiting"; code: string; qr: Qr | null; expires_at: number; wrong: number; left: boolean; relays: RelayStanding[] }
+  /** The code follows once a relay answers: before that it would lead nowhere. */
+  | { state: "preparing"; relays: RelayStanding[] }
+  | ({ state: "waiting"; left: boolean } & Shown)
+  /** Looking for the new device whose code was scanned or typed here. */
+  | { state: "searching"; seconds: number }
+  | ({ state: "not_found" } & NotFound)
   | { state: "approve"; name: string; fingerprint: string; way: Way; relay_added: string | null; confirmed: boolean }
   | { state: "syncing"; name: string }
   | { state: "added"; name: string; relay_added: string | null }
@@ -27,6 +36,8 @@ export type PairingStatus =
   | { state: "ended" };
 
 export type JoinStatus =
+  | { state: "preparing"; relays: RelayStanding[] }
+  | ({ state: "waiting" } & Shown)
   | { state: "searching"; seconds: number }
   | { state: "confirm"; device: string; notebook: string; fingerprint: string; /** The other device's, when it told it already. */ from: string | null; way: Way; confirmed: boolean; folder: string | null }
   | { state: "copying" }
@@ -34,9 +45,19 @@ export type JoinStatus =
   | ({ state: "failed" } & JoinProblem)
   | { state: "not_saved"; message: string };
 
-/** The device that shows the code. */
+/** Reads a code in one grey picture. */
+export type ReadCode = (width: number, grey: Uint8Array) => Promise<ScanResult>;
+
+/** The device with the notes. */
 export interface ShowCodeHost {
+  /** Shows a code for a new device. */
   addDevice(): Promise<PairingStatus>;
+  /** Looks for the new device that shows this code. */
+  findDevice(code: string): Promise<void>;
+  /** With a camera. */
+  readCode?: ReadCode;
+  /** Turns the Frostflake relay on. A code on the screen is replaced by one that it can carry. */
+  useSharedRelay?(): Promise<void>;
   pairing(): Promise<PairingStatus | null>;
   answerPairing(approve: boolean): Promise<void>;
   cancelPairing(): Promise<void>;
@@ -52,13 +73,15 @@ export interface JoinHost {
   /** Starts looking for the device with this code; `here` joins the open vault.
    *  Rejects with `NeedsRelay` when it also has to have the link of the user's own relay. */
   start(code: string, name: string, here: boolean, relay?: string): Promise<void>;
+  /** Shows a code instead, for the device with the notes to scan or type. */
+  show(name: string, here: boolean): Promise<void>;
   status(): Promise<JoinStatus | null>;
   answer(join: boolean): Promise<void>;
   cancel(): Promise<void>;
   /** Puts the notebook somewhere else; false when nothing was picked. */
   pickPlace?(): Promise<boolean>;
-  /** With a camera: looks for a code in one grey picture. */
-  readCode?(width: number, grey: Uint8Array): Promise<ScanResult>;
+  /** With a camera. */
+  readCode?: ReadCode;
   awake?(on: boolean): void;
   /** Meets the other device only through a relay, so the user's own one can be given with the code. */
   ownRelay?: boolean;
@@ -103,6 +126,13 @@ function SameNumber({ fingerprint }: { fingerprint: string }) {
   );
 }
 
+/** The reader, on a device with a camera: without one the code is typed. */
+function useCamera(read: ReadCode | undefined): ReadCode | undefined {
+  const [camera, setCamera] = useState(false);
+  useEffect(() => { if (read) void hasCamera().then(setCamera); }, [read]);
+  return camera ? read : undefined;
+}
+
 /** Asks again and again while the component is there. */
 function usePoll(ask: () => Promise<void>, every: number) {
   useEffect(() => {
@@ -114,32 +144,142 @@ function usePoll(ask: () => Promise<void>, every: number) {
   }, [ask, every]);
 }
 
+/** Which device shows the code: this one, or the other one. */
+function WhoShows({ here, camera, disabled, onChange }: {
+  here: boolean; camera: boolean; disabled?: boolean; onChange: (here: boolean) => void;
+}) {
+  const choice = (value: boolean, label: string) => (
+    <button type="button" aria-pressed={here === value} disabled={disabled}
+      onClick={() => { if (here !== value) onChange(value); }}>{label}</button>
+  );
+  return (
+    <div className="seg pair-way" role="group" aria-label={t("pair.who", "How to use the code")}>
+      {choice(true, t("pair.who.show", "Show a code"))}
+      {choice(false, camera ? t("pair.who.scan", "Scan or type a code") : t("pair.who.type", "Type a code"))}
+    </div>
+  );
+}
+
+/** The code on this screen, for the other device. */
+function CodeOnScreen({ shown, now }: { shown: Shown; now: number }) {
+  return (
+    <>
+      <div className="pair-code">
+        {shown.qr && <QrCode qr={shown.qr} />}
+        <div>
+          <p className="pairing-code" aria-label={t("pair.code", "Pairing code")}>{shown.code}</p>
+          <p className="instruction">{timeLeft(shown.expires_at, now, t)}</p>
+          <p className="instruction">{reachText(shown.relays, t)}</p>
+        </div>
+      </div>
+      {shown.wrong > 0 && <p className="instruction" role="status">
+        {shown.wrong === 1 ? t("pair.wrongOne", "A wrong code was typed once. After five, this code stops working.")
+          : t("pair.wrongMany", "A wrong code was typed {count} times. After five, this code stops working.", { count: shown.wrong })}</p>}
+    </>
+  );
+}
+
+/** The other screen's code: with the camera, or typed. */
+function EnterCode({ readCode, where, code, onCode, onScanned, scanning, onScanning }: {
+  readCode?: ReadCode; where: string; code: string; onCode: (code: string) => void; onScanned: (text: string) => void;
+  scanning: boolean; onScanning: (scanning: boolean) => void;
+}) {
+  if (scanning && readCode) return <Scanner read={readCode} where={where} onCode={onScanned} onClose={() => onScanning(false)} />;
+  return (
+    <>
+      {readCode && <button type="button" className="primary pair-scan-start" onClick={() => onScanning(true)}>
+        <Icon name="camera" />{t("pair.scan", "Scan the code")}</button>}
+      <label>
+        {readCode ? t("pair.typeInstead", "Or type it") : t("pair.type", "Type the code")}
+        <input className="pair-input" value={code} autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false}
+          placeholder="ABC-DEF-GHJ" autoFocus={!readCode}
+          onChange={(event) => onCode(typedCode(event.target.value))} />
+      </label>
+    </>
+  );
+}
+
+/** Without a relay no browser can come: it has no other way to meet a device. */
+function RelayForBrowsers({ working, onUse }: { working: boolean; onUse: () => void }) {
+  return (
+    <div className="pair-relay">
+      <p className="instruction">{t("pair.noRelay", "A browser, or a device on another network, cannot use this code, because no relay is on here. The Frostflake relay passes on data it cannot read.")}</p>
+      <button type="button" className="secondary" disabled={working} onClick={onUse}>
+        {working ? t("sync.relay.testing", "Testing the relay…") : t("pair.useRelay", "Use the Frostflake relay")}</button>
+    </div>
+  );
+}
+
 /** Settings → Sync while the devices sync: add another one with a code. */
 export function AddDevice({ host }: { host: ShowCodeHost }) {
   const [status, setStatus] = useState<PairingStatus | null>(null);
   const [message, setMessage] = useState("");
   const [now, setNow] = useState(() => Date.now() / 1000);
+  /** The new device shows the code, and it is entered here. */
+  const [entering, setEntering] = useState(false);
+  const [code, setCode] = useState("");
+  const [scanning, setScanning] = useState(false);
+  const [working, setWorking] = useState(false);
+  /** The tab or the app that had the code went away with it. */
+  const [lost, setLost] = useState(false);
+  const readCode = useCamera(host.readCode);
   /** Whose the new device is, by its fingerprint. */
   const [own, setOwn] = useState<{ device: string; own: boolean } | null>(null);
-  const open = status !== null && ["waiting", "approve", "syncing"].includes(status.state);
+  const open = status !== null && ["preparing", "waiting", "searching", "approve", "syncing"].includes(status.state);
+  const wasOpen = useRef(false);
+  /** Counts what the user did: an answer from before that is old. */
+  const turn = useRef(0);
 
   // Follows an open window, including one opened before this view.
   usePoll(useCallback(async () => {
-    setStatus(await host.pairing());
+    const asked = turn.current;
+    const next = await host.pairing();
+    if (asked !== turn.current) return;
+    if (!next && wasOpen.current) setLost(true);
+    wasOpen.current = next !== null && !["added", "failed", "not_found", "ended"].includes(next.state);
+    setStatus(next);
     setNow(Date.now() / 1000);
   }, [host]), 700);
   useEffect(() => {
-    if (!open) return;
+    if (!open && !scanning) return;
     host.awake?.(true);
     return () => host.awake?.(false);
-  }, [host, open]);
+  }, [host, open, scanning]);
 
-  const act = (step: () => Promise<unknown>) => {
+  const act = async (step: () => Promise<unknown>) => {
+    turn.current++;
+    wasOpen.current = false;
     setMessage("");
-    void step().catch((error) => setMessage(errorMessage(error)));
+    setLost(false);
+    setWorking(true);
+    try {
+      await step();
+    } catch (error) {
+      setMessage(errorMessage(error));
+    } finally {
+      turn.current++;
+      setWorking(false);
+    }
   };
-  const start = () => act(async () => setStatus(await host.addDevice()));
+  const start = () => act(async () => {
+    setEntering(false);
+    setScanning(false);
+    setStatus(await host.addDevice());
+  });
+  const enter = () => act(async () => {
+    setEntering(true);
+    setCode("");
+    setStatus(null);
+    await host.cancelPairing();
+  });
+  const find = (text: string) => act(async () => {
+    setScanning(false);
+    await host.findDevice(text);
+    setStatus(await host.pairing());
+  });
   const close = () => act(async () => {
+    setEntering(false);
+    setScanning(false);
     setStatus(null);
     await host.cancelPairing();
   });
@@ -148,35 +288,95 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
     await host.answerPairing(approve);
     setStatus(await host.pairing());
   });
+  const useRelay = host.useSharedRelay && (() => act(async () => {
+    await host.useSharedRelay!();
+    setStatus(await host.pairing());
+  }));
+  const cancel = <button type="button" className="ghost" onClick={() => void close()}>{t("common.cancel", "Cancel")}</button>;
+  const way = (here: boolean) => <WhoShows here={here} camera={!!readCode} disabled={working} onChange={(show) => void (show ? start() : enter())} />;
 
   const body = (() => {
+    if (lost) {
+      return (
+        <>
+          <FailureNote failure={{ title: t("pair.host.lost", "Adding the device was interrupted."),
+            steps: [t("pair.host.do.lost", "The tab that did it was closed. If the new device is not on the list, show a new code.")] }} />
+          <div className="sync-setup-actions">
+            <button type="button" className="primary" onClick={() => void start()}>{t("pair.newCode", "New code")}</button>
+            <button type="button" className="ghost" onClick={() => void close()}>{t("common.close", "Close")}</button>
+          </div>
+        </>
+      );
+    }
     if (!status || status.state === "ended") {
-      return <button type="button" className="secondary add-device-start" onClick={start}><Icon name="plus" />{t("sync.addDevice", "Add a device")}</button>;
+      if (!entering) {
+        return <button type="button" className="secondary add-device-start" disabled={working} onClick={() => void start()}>
+          <Icon name="plus" />{t("sync.addDevice", "Add a device")}</button>;
+      }
+      return (
+        <form className="pair-enter" aria-label={t("pair.enter", "Use the new device's code")}
+          onSubmit={(event: FormEvent) => { event.preventDefault(); void find(code); }}>
+          {way(false)}
+          <ol className="pair-guide">
+            <li>{t("pair.enter.open", "On the new device, open Frostflake, choose Join a synced notebook, then Show a code.")}</li>
+            <li>{readCode ? t("pair.enter.scan", "Scan that code with this device's camera, or type it here.") : t("pair.enter.type", "Type that code here.")}</li>
+          </ol>
+          <EnterCode readCode={readCode} where={t("pair.scan.new", "the new device")} code={code} onCode={setCode}
+            onScanned={(text) => void find(text)} scanning={scanning} onScanning={(on) => { setMessage(""); setScanning(on); }} />
+          {!scanning && <div className="sync-setup-actions">
+            <button type="submit" className={readCode ? "secondary" : "primary"} disabled={working || code.length < 11}>
+              {working ? t("pair.connecting", "Connecting…") : t("pair.continue", "Continue")}</button>
+            {cancel}
+          </div>}
+        </form>
+      );
     }
     switch (status.state) {
+      case "preparing":
+        return (
+          <>
+            {way(true)}
+            <p className="instruction pair-waiting" role="status">{preparingText(status.relays, t)}</p>
+            {cancel}
+          </>
+        );
       case "waiting":
         return (
           <>
+            {way(true)}
             <ol className="pair-guide">
               <li>{t("pair.show.open", "On the new device, open Frostflake and choose Join a synced notebook.")}</li>
               <li>{t("pair.show.scan", "Scan this with its camera, or type the code.")}</li>
             </ol>
-            <div className="pair-code">
-              {status.qr && <QrCode qr={status.qr} />}
-              <div>
-                <p className="pairing-code" aria-label={t("pair.code", "Pairing code")}>{status.code}</p>
-                <p className="instruction">{timeLeft(status.expires_at, now, t)}</p>
-                <p className="instruction">{reachText(status.relays, t)}</p>
-              </div>
-            </div>
-            {status.wrong > 0 && <p className="instruction" role="status">
-              {status.wrong === 1 ? t("pair.wrongOne", "A wrong code was typed once. After five, this code stops working.")
-                : t("pair.wrongMany", "A wrong code was typed {count} times. After five, this code stops working.", { count: status.wrong })}</p>}
+            <CodeOnScreen shown={status} now={now} />
+            {status.relays.length === 0 && useRelay && <RelayForBrowsers working={working} onUse={() => void useRelay()} />}
             <p className="instruction pair-waiting" role="status">
               {status.left ? t("pair.leftAgain", "The new device went away before both of you confirmed. It can use the code again.")
                 : t("pair.waiting", "Waiting for the new device…")}
             </p>
-            <button type="button" className="ghost" onClick={close}>{t("common.cancel", "Cancel")}</button>
+            {cancel}
+          </>
+        );
+      case "searching":
+        return (
+          <>
+            <h3 role="status">{t("pair.host.searching", "Looking for the new device…")}</h3>
+            <p className="instruction">{t("pair.searchingHint", "Keep it on, with the code on its screen.")} {t("pair.searchingFor", "Up to {seconds} more seconds.", { seconds: status.seconds + 1 })}</p>
+            {cancel}
+          </>
+        );
+      case "not_found":
+        return (
+          <>
+            <FailureNote failure={hostNotFound(status, t)} />
+            <div className="sync-setup-actions">
+              {status.kept_off === "off" && useRelay
+                ? <button type="button" className="primary" disabled={working} onClick={() => void act(async () => { await host.useSharedRelay!(); await host.cancelPairing(); setStatus(null); setEntering(true); })}>
+                  {working ? t("sync.relay.testing", "Testing the relay…") : t("pair.useRelay", "Use the Frostflake relay")}</button>
+                : <button type="button" className="primary" onClick={() => void enter()}>{t("common.tryAgain", "Try again")}</button>}
+              <button type="button" className="secondary" onClick={() => void start()}>{t("pair.showHere", "Show a code here instead")}</button>
+              <button type="button" className="ghost" onClick={() => void close()}>{t("common.close", "Close")}</button>
+            </div>
           </>
         );
       case "approve":
@@ -190,8 +390,8 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
             {status.confirmed ? <p className="instruction" role="status">{t("pair.confirmThere", "Now confirm on {name}, too.", { name: status.name })}</p>
               : <OwnChoice name={status.name} value={own && own.device === status.fingerprint ? own.own : null} onChange={(value) => setOwn({ device: status.fingerprint, own: value })} />}
             <div className="sync-setup-actions">
-              {!status.confirmed && <button type="button" className="primary" disabled={!own || own.device !== status.fingerprint} onClick={() => answer(true)}>{t("pair.add", "Add {name}", { name: status.name })}</button>}
-              <button type="button" className="ghost" onClick={() => answer(false)}>{t("pair.dontAdd", "Do not add")}</button>
+              {!status.confirmed && <button type="button" className="primary" disabled={!own || own.device !== status.fingerprint} onClick={() => void answer(true)}>{t("pair.add", "Add {name}", { name: status.name })}</button>}
+              <button type="button" className="ghost" onClick={() => void answer(false)}>{t("pair.dontAdd", "Do not add")}</button>
             </div>
           </>
         );
@@ -202,7 +402,7 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
           <>
             <p className="sync-setup-result" role="status" data-state="added">
               {t("pair.added", "{name} was added. It now syncs with your devices.", { name: status.name })}</p>
-            <button type="button" className="secondary" onClick={close}>{t("common.done", "Done")}</button>
+            <button type="button" className="secondary" onClick={() => void close()}>{t("common.done", "Done")}</button>
           </>
         );
       case "failed":
@@ -210,8 +410,10 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
           <>
             <FailureNote failure={hostFailure(status.problem, t)} />
             <div className="sync-setup-actions">
-              {status.problem !== "not_a_member" && <button type="button" className="primary" onClick={start}>{t("pair.newCode", "New code")}</button>}
-              <button type="button" className="ghost" onClick={close}>{t("common.close", "Close")}</button>
+              {status.problem !== "not_a_member" && (entering || status.problem === "wrong_code" || status.problem === "left"
+                ? <button type="button" className="primary" onClick={() => void enter()}>{t("common.tryAgain", "Try again")}</button>
+                : <button type="button" className="primary" onClick={() => void start()}>{t("pair.newCode", "New code")}</button>)}
+              <button type="button" className="ghost" onClick={() => void close()}>{t("common.close", "Close")}</button>
             </div>
           </>
         );
@@ -227,24 +429,24 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
 }
 
 /** The camera's picture, until it sees a code. */
-function Scanner({ host, onCode, onClose }: { host: JoinHost; onCode: (text: string) => void; onClose: () => void }) {
+function Scanner({ read, where, onCode, onClose }: { read: ReadCode; /** The device that shows the code. */ where: string; onCode: (text: string) => void; onClose: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const [hint, setHint] = useState("");
   const [refused, setRefused] = useState(false);
   const found = useRef(onCode);
   found.current = onCode;
-  useEffect(() => startCodeScanner(video.current!, host.readCode!.bind(host), (result) => {
+  useEffect(() => startCodeScanner(video.current!, read, (result) => {
     if (result.seen === "code") found.current(result.text);
-    else if (result.seen === "other") setHint(t("pair.scan.other", "That is another QR code. Use the one under Settings → Sync → Add a device."));
+    else if (result.seen === "other") setHint(t("pair.scan.other", "That is another QR code. Use the one that Frostflake shows on {device}.", { device: where }));
     else {
       setRefused(true);
       setHint(t("pair.scan.refused", "The camera cannot be used. Allow it for Frostflake in the settings of your browser or phone, or type the code instead."));
     }
-  }), [host]);
+  }), [read, where]);
   return (
     <div className="pair-scan">
       <video ref={video} hidden={refused} muted playsInline aria-label={t("pair.scan.view", "Camera")} />
-      <p className="instruction" role="status">{hint || t("pair.scan.point", "Point the camera at the QR code on your other device.")}</p>
+      <p className="instruction" role="status">{hint || t("pair.scan.point", "Point the camera at the QR code on {device}.", { device: where })}</p>
       <button type="button" className="secondary" onClick={onClose}>{t("pair.scan.type", "Type the code instead")}</button>
     </div>
   );
@@ -274,12 +476,16 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
   /** Whose the other device is, by its fingerprint. */
   const [own, setOwn] = useState<{ device: string; own: boolean } | null>(null);
   const busy = running && status?.state !== "joined" && status?.state !== "failed" && status?.state !== "not_saved";
+  /** This device shows the code. */
+  const [showing, setShowing] = useState(false);
+  const readCode = useCamera(host.readCode);
+  const [now, setNow] = useState(() => Date.now() / 1000);
 
   useEffect(() => { void host.deviceName().then((suggested) => setName((typed) => typed || suggested), () => undefined); }, [host]);
   useEffect(() => { void host.prepare?.().catch(() => undefined); }, [host]);
   // Leaving the screen ends the search.
   useEffect(() => () => { void host.cancel().catch(() => undefined); }, [host]);
-  usePoll(useCallback(async () => { if (running) setStatus(await host.status()); }, [host, running]), 400);
+  usePoll(useCallback(async () => { if (running) { setStatus(await host.status()); setNow(Date.now() / 1000); } }, [host, running]), 400);
   useEffect(() => {
     if (!busy && !scanning) return;
     host.awake?.(true);
@@ -295,7 +501,7 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
   }, [status, host, onJoined]);
   const open = (location: string | null) => void (location ? host.open(location) : Promise.resolve()).then(onJoined, (error) => setMessage(errorMessage(error)));
 
-  const start = async (text: string) => {
+  const start = async (text: string | null) => {
     if (starting.current) return;
     starting.current = true;
     setWaiting(true);
@@ -303,9 +509,12 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
     setMessage("");
     setStatus(null);
     try {
-      await host.start(text, name, here, relay.trim() || undefined);
+      setShowing(text === null);
+      if (text === null) await host.show(name.trim() || await host.deviceName(), here);
+      else await host.start(text, name, here, relay.trim() || undefined);
       setRunning(true);
     } catch (error) {
+      setShowing(false);
       if (error instanceof NeedsRelay) setNeedsRelay(true);
       setMessage(errorMessage(error));
     } finally {
@@ -317,13 +526,31 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
     setMessage("");
     void step().then(async () => setStatus(await host.status())).catch((error) => setMessage(errorMessage(error)));
   };
-  const again = () => { setRunning(false); setStatus(null); setCode(""); setMessage(""); };
+  const again = () => { setShowing(false); setRunning(false); setStatus(null); setCode(""); setMessage(""); };
   const stop = () => { void host.cancel().catch(() => undefined); again(); };
   const heading = t("welcome.join", "Join a synced notebook");
   const alert = message && <p role="alert">{message}</p>;
   const steps = (current: number) => <SyncSteps steps={joinSteps(t)} current={current} />;
 
-  if (running && (!status || status.state === "searching")) {
+  if (running && showing && (!status || status.state === "preparing" || status.state === "waiting" || status.state === "searching")) {
+    return (
+      <section className="sync-setup pair-join" aria-label={heading}>
+        {steps(0)}
+        <h3>{heading}</h3>
+        <WhoShows here camera={!!readCode} onChange={stop} />
+        {status?.state === "waiting" ? <>
+          <ol className="pair-guide">
+            <li>{t("pair.joinShow.open", "On the device that has your notes, open Settings → Sync, choose Add a device, and switch to scanning or typing a code.")}</li>
+            <li>{t("pair.joinShow.scan", "Scan this with its camera, or type the code there.")}</li>
+          </ol>
+          <CodeOnScreen shown={status} now={now} />
+          <p className="instruction pair-waiting" role="status">{t("pair.joinShow.waiting", "Waiting for your other device…")}</p>
+        </> : <p className="instruction pair-waiting" role="status">{preparingText(status?.state === "preparing" ? status.relays : [], t)}</p>}
+        <button type="button" className="ghost" onClick={stop}>{t("common.cancel", "Cancel")}</button>
+      </section>
+    );
+  }
+  if (running && (!status || status.state === "searching" || status.state === "preparing" || status.state === "waiting")) {
     return (
       <section className="sync-setup pair-join" aria-label={heading}>
         {steps(0)}
@@ -388,13 +615,17 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
       );
     }
     case "failed": {
-      const failure = joinFailure(status, t);
+      const { problem } = status;
+      // The code was on this screen.
+      const mine = showing && (problem === "expired" || problem === "too_many_wrong");
+      const failure = mine ? { step: 0, ...hostFailure(problem, t) } : joinFailure(status, t);
       return (
         <section className="sync-setup pair-join" aria-label={heading}>
           {steps(failure.step)}
           <FailureNote failure={failure} />
           <div className="sync-setup-actions">
-            <button type="button" className="primary" onClick={again}>{t("common.tryAgain", "Try again")}</button>
+            {mine ? <button type="button" className="primary" onClick={() => void start(null)}>{t("pair.newCode", "New code")}</button>
+              : <button type="button" className="primary" onClick={again}>{t("common.tryAgain", "Try again")}</button>}
             <button type="button" className="ghost" onClick={onBack}>{t("common.back", "Back")}</button>
           </div>
         </section>
@@ -413,17 +644,12 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
   return (
     <form className="sync-setup pair-join" aria-label={heading} onSubmit={(event: FormEvent) => { event.preventDefault(); void start(code); }}>
       <h3>{heading}</h3>
+      <WhoShows here={false} camera={!!readCode} disabled={waiting} onChange={() => void start(null)} />
       <p className="instruction">{t("pair.where", "On the device that has your notes, open Settings → Sync and choose Add a device. It shows a code.")}</p>
       {host.hint && <p className="instruction">{host.hint}</p>}
-      {scanning ? <Scanner host={host} onCode={(text) => void start(text)} onClose={() => setScanning(false)} /> : <>
-        {host.readCode && <button type="button" className="primary pair-scan-start" onClick={() => { setMessage(""); setScanning(true); }}>
-          <Icon name="camera" />{t("pair.scan", "Scan the code")}</button>}
-        <label>
-          {host.readCode ? t("pair.typeInstead", "Or type it") : t("pair.type", "Type the code")}
-          <input className="pair-input" value={code} autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false}
-            placeholder="ABC-DEF-GHJ" autoFocus={!host.readCode}
-            onChange={(event) => setCode(typedCode(event.target.value))} />
-        </label>
+      <EnterCode readCode={readCode} where={t("pair.scan.other.device", "your other device")} code={code} onCode={setCode}
+        onScanned={(text) => void start(text)} scanning={scanning} onScanning={(on) => { setMessage(""); setScanning(on); }} />
+      {!scanning && <>
         <label>
           {t("pair.deviceName", "Name of this device")}
           <input value={name} maxLength={64} required onChange={(event) => setName(event.target.value)} />
@@ -432,7 +658,7 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
       {alert}
       {waiting && <p className="instruction" role="status">{t("pair.preparing", "Getting sync ready. The first time this can take a few seconds.")}</p>}
       {!scanning && <div className="sync-setup-actions">
-        <button type="submit" className={host.readCode ? "secondary" : "primary"} disabled={waiting || code.length < 11 || !name.trim()}>
+        <button type="submit" className={readCode ? "secondary" : "primary"} disabled={waiting || code.length < 11 || !name.trim()}>
           {waiting ? t("pair.connecting", "Connecting…") : t("pair.continue", "Continue")}</button>
         <button type="button" className="ghost" onClick={onBack}>{t("common.back", "Back")}</button>
       </div>}
