@@ -904,6 +904,13 @@ with the line for an error in its code, and has **Run again** (December 24;
 - **Two surfaces.** The notebooks stand on a page of snow, the other ways in on
   a winter morning beside it; on a phone the morning is a strip above and the
   ways in are a panel below. The kit is `welcome-art.tsx` and `welcome.css`.
+- **The landscape** stands here and in Settings → About: one high faceted peak,
+  two paler ranges in mist, folds of snow and a few pines, lit from the moon's
+  side, in the theme's colours. Its shape decides how the mountains are put
+  together: beside the notebooks, a tall window, a phone's strip, a long low
+  band. No mountain stands behind words. Snow falls in three depths, from above
+  the edge to the ground; it stops with its setting, with reduced motion and
+  while the window is hidden. It is drawn after the screen's first frame.
 - **Notebooks first.** The one opened last is large, with its cover, when it was
   opened, and Open. The next ones are rows; Show all opens the rest. "…", a
   right click or a long press gives Open and, on the desktop, Remove from this
