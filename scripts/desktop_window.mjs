@@ -2098,9 +2098,9 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
       .some((node) => node.textContent.includes('Streak: 2 days'))`);
   }
   assert.equal(await readFile(join(habitVault, "Daily", `${days.today}.md`), "utf8"),
-    `---\nread: true\n---\nHabit day ${days.today}\n`);
+    `---\nread: true\ndate: ${days.today}\n---\nHabit day ${days.today}\n`);
   assert.equal(await readFile(join(habitVault, "Daily", `${days.yesterday}.md`), "utf8"),
-    `---\nread: true\n---\nHabit day ${days.yesterday}\n`);
+    `---\nread: true\ndate: ${days.yesterday}\n---\nHabit day ${days.yesterday}\n`);
   assert.equal(await readFile(join(habitVault, "Attachments/habits.csv"), "utf8"),
     `date,read\n${days.today},true\n${days.yesterday},true\n`);
   const desktopPrompts = await habits.run("return [...(window.__vaultPrompts || []), ...[...document.querySelectorAll('.artifact-permission-dialog')].map((node) => node.textContent)]");

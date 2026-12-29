@@ -948,7 +948,7 @@ export function browserHost(
     return bytes === null ? "" : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   };
   /** The user's own rules file; null when this vault has none, and then nothing about it is loaded. */
-  const rulesText = () => readTextFile(store, RULES_PATH).catch((error) => {
+  const rulesText = (files: Pick<NoteStore, "readBytes"> = store) => readTextFile(files, RULES_PATH).catch((error) => {
     // Bytes that are no text are rules nobody can read, like a text that is not JSON.
     if (error instanceof TypeError) return "";
     throw error;
@@ -1163,7 +1163,8 @@ export function browserHost(
   const dateRules = async (files: Pick<NoteStore, "readBytes" | "list">): Promise<DateRules> => ({
     templates: await templateNotes(files), registry: await readTextFile(files, PROPERTY_TYPES_PATH),
     // Settings nobody can read are none: they must not stop a save.
-    rules: await rulesText().catch(() => null),
+    // Read through `files`: under the lock of a change, the store itself would wait for it forever.
+    rules: await rulesText(files).catch(() => null),
     daily_notes: await readTextFile(files, DETECTION_CONFIGS[0]).catch(() => null),
     periodic_notes: await readTextFile(files, DETECTION_CONFIGS[1]).catch(() => null),
   });

@@ -35,3 +35,32 @@ test("the first word of a day without properties can be changed: the day and the
   assert.equal(saved.source, "---\ndate: 2026-03-05\n---\n**Notes** of the day.\n");
   assert.equal(await vault.text("Daily/2026-03-05.md"), saved.source);
 });
+
+test("a task on a daily note becomes a page without asking for the vault while it is locked", async () => {
+  const line = "- [ ] Buy a gift #task\n";
+  const vault = await realVault({ "Daily/2026-03-05.md": line, "templates/Task.md": "---\ntype: Task\ndescribes: type\ndue:\n---\n" });
+  const { store } = vault;
+  // A folder store holds one lock for the whole conversion: a read beside the session would wait for it forever.
+  let locked = false;
+  const beside: string[] = [];
+  const readBytes = store.readBytes.bind(store);
+  store.readBytes = async (path) => { if (locked) beside.push(path); return readBytes(path); };
+  Object.assign(store, { withFolders: async (act: (session: unknown) => Promise<unknown>) => {
+    locked = true;
+    try {
+      return await act({
+        receipt: async () => null, readBytes,
+        inventory: async () => (await store.list()).map((path) => ({ path, directory: false })),
+        commit: async ({ changes }: { changes: { path: string; before: Uint8Array | null; after: Uint8Array }[] }) => {
+          for (const { path, before, after } of changes) await store.writeIf(path, after, before && (await store.read(path)).revision);
+        },
+      });
+    } finally { locked = false; }
+  } });
+  const { revision } = await vault.host.readNote("Daily/2026-03-05.md");
+  const [task] = await vault.host.listTasks!(await vault.host.taskFilter!());
+  const made = await vault.host.convertTask!({ ...task, revision }, "convert-1");
+  assert.deepEqual(beside, []);
+  assert.match(await vault.text("Daily/2026-03-05.md"), /^---\ndate: 2026-03-05\n---\n- \[\[/);
+  assert.match(await vault.text(made.path), /^type: Task$/m);
+});
