@@ -66,8 +66,13 @@ class Page {
   }
   async type(text) {
     await this.until("const text = document.querySelector('.preview .ProseMirror'); text?.focus(); return !!text && document.activeElement === text");
-    // The page's own way to type: the DevTools one does nothing in WebView2.
-    await this.run("document.execCommand('insertText', false, arguments[0])", text);
+    // WebView2 ignores the first way, Android's page at times the second.
+    const there = () => this.run("return document.querySelector('.preview .ProseMirror').textContent.includes(arguments[0])", text.trim());
+    for (let i = 0; i < 10 && !await there(); i++) {
+      if (i % 2) await this.run("document.querySelector('.preview .ProseMirror').focus(); document.execCommand('insertText', false, arguments[0])", text);
+      else await this.send("Input.insertText", { text });
+      await pause(700);
+    }
     // What never reached the note cannot be lost by it: tell the two apart.
     await this.until("return document.querySelector('.preview .ProseMirror').textContent.includes(arguments[0])", text.trim());
   }
