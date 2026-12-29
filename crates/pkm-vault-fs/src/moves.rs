@@ -150,6 +150,18 @@ impl Vault {
                 .into(),
             ));
         }
+        // A file whose name differs from the target only by case or Unicode
+        // form is the same file on Windows and macOS, so the move would give
+        // the vault two names for one file. The moved file itself is no
+        // collision. Checked first, because such a volume also opens the other
+        // file under the target's name, and `exists` would name the wrong path.
+        if let Some((related, reason)) = self
+            .case_collision(target, Some(&item.path))
+            .map_err(|error| item.failure(error))?
+        {
+            let visible = self.access.can_read(&related).then_some(related);
+            return Err(item.rejected(reason, None, visible));
+        }
         match self.read_movable(target) {
             // On a case-insensitive volume (Windows, macOS) a case-only
             // rename finds the moved file itself at the target.
@@ -160,17 +172,6 @@ impl Vault {
             Ok(_) => return Err(item.rejected("exists", None, Some(to.to_owned()))),
             Err(error) if is_not_found(&error) => {}
             Err(error) => return Err(item.failure(error)),
-        }
-        // A file whose name differs from the target only by case or Unicode
-        // form is the same file on Windows and macOS, so the move would give
-        // the vault two names for one file. The moved file itself is no
-        // collision.
-        if let Some((related, reason)) = self
-            .case_collision(target, Some(&item.path))
-            .map_err(|error| item.failure(error))?
-        {
-            let visible = self.access.can_read(&related).then_some(related);
-            return Err(item.rejected(reason, None, visible));
         }
         let plan = self
             .plan_move_links(&item.path, to)
