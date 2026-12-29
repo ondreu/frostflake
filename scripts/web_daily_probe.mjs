@@ -440,12 +440,14 @@ async function many() {
       const area = document.querySelector(".daily-view").closest(".doc-scroll"), found = [];
       // Where a thing stands in the frame that is painted, not in a layout on its way there.
       const painted = (one) => new Promise((done) => { const watch = new IntersectionObserver(([entry]) => { watch.disconnect(); done(entry.boundingClientRect.top); }); watch.observe(one); });
+      // What a jump comes from: the days whose height is another one, and where they stand.
+      const tall = () => [...document.querySelectorAll(".daily-day")].map((one) => `${one.dataset.date} ${Math.round(one.getBoundingClientRect().height)}px`);
       for (let step = 0; step < 120; step += 1) {
         const edge = document.querySelector(".daily-head").getBoundingClientRect().bottom;
         const piece = [...document.querySelectorAll(".daily-day")].find((one) => one.getBoundingClientRect().top > edge + 60);
-        const before = await painted(piece);
+        const before = await painted(piece), was = tall();
         area.scrollTop -= 60;
-        for (let i = 0; i < 2; i += 1) { const off = await painted(piece) - before - 60; if (Math.abs(off) > 2) found.push(`${piece.dataset.date} ${Math.round(off)}`); }
+        for (let i = 0; i < 2; i += 1) { const off = await painted(piece) - before - 60; if (Math.abs(off) > 2) found.push(`step ${step}.${i}: ${piece.dataset.date} ${Math.round(off)}; other heights: ${tall().filter((now, at) => now !== was[at]).join(", ") || "none"}`); }
       }
       return found;
     });
