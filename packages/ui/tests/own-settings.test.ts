@@ -90,6 +90,14 @@ test("a new phone that makes the group never puts its defaults over the settings
   assert.deepEqual(phone.now(), before);
 });
 
+test("nor when a few things were already chosen on it", () => {
+  desk.change({ mode: "dark", noteFont: "serif", bodySize: 18, attachmentFolder: "Files" });
+  const before = desk.now();
+  phone.change({ accent: "teal", noteFont: "mono", dailyFolder: "Journal" });
+  meet(new Group([PHONE, DESK], { [PHONE]: [DESK] }), phone, desk);
+  for (const device of [desk, phone]) assert.deepEqual(device.now(), { ...before, accent: "teal", noteFont: "mono", dailyFolder: "Journal" });
+});
+
 test("nor does the one of two waiting devices that has none", () => {
   const all = new Group([DESK, PHONE, TABLET], { [DESK]: [PHONE, TABLET], [PHONE]: [TABLET] });
   tablet.change({ mode: "dark", dailyFolder: "Journal" });
@@ -109,7 +117,7 @@ test("a value nested without end is left out", () => {
 });
 
 test("what a new device had chosen before gives way, also to a default", () => {
-  desk.change({ noteFont: "serif" });
+  desk.change({ noteFont: "serif", bodySize: 16, density: "comfortable" });
   phone.change({ noteFont: "mono", mode: "dark" });
   meet(two, phone, desk);
   for (const device of [desk, phone]) assert.deepEqual([device.now().noteFont, device.now().mode], ["serif", "system"]);
@@ -122,7 +130,7 @@ test("choices from before they were noted are taken over as well", () => {
 });
 
 test("a new device says nothing of its settings until it has heard the others", () => {
-  desk.change({ noteFont: "serif" });
+  desk.change({ noteFont: "serif", density: "comfortable", canvasWheel: "zoom" });
   phone.change({ mode: "dark" });
   const said = [...phone.round(two).values()].join();
   assert.match(said, /"waits"/);
@@ -178,7 +186,7 @@ test("a change counts after one from a clock that is ahead, and two at once end 
 });
 
 test("a removed device gets and gives nothing, and keeps what it has", () => {
-  desk.change({ mode: "dark" });
+  desk.change({ mode: "dark", density: "comfortable", canvasWheel: "zoom" });
   meet(two, desk, phone);
   two.members = [DESK];
   desk.change({ mode: "light" });
@@ -290,7 +298,7 @@ test("with the first device away for good, the one of the others that came earli
 
 test("devices of one name are told apart, and the first of them is still the one that starts", () => {
   desk.change({ noteFont: "serif" });
-  phone.change({ noteFont: "mono" });
+  phone.change({ noteFont: "mono", density: "comfortable", canvasWheel: "zoom" });
   const names = { [DESK]: "Laptop", [PHONE]: "Laptop", [TABLET]: "Laptop" };
   // The first is not the one with the lowest fingerprint.
   meet(new Group([DESK, PHONE], { [PHONE]: [DESK] }, names), phone, desk);

@@ -105,11 +105,13 @@ class SettingsSet {
     if (!state.settled) {
       state.since ??= Date.now();
       if (heard.length) {
-        const { since } = state, known = this.names() as string[];
-        // Nobody there has ever chosen anything, as on a new phone that made the group: then the choices of this one count.
-        if (!heard.some((recs) => known.some((name) => name in recs))) { if (!ownSettingsHere()) this.begin(state); }
         // A new device: what is there counts, and here only what was changed since it joined.
-        else state.recs = readRecords(Object.fromEntries(Object.entries(state.recs).filter(([name, rec]) => rec[1] > since || !known.includes(name))));
+        const { since } = state, known = this.names(), there = known.filter((name) => heard.some((recs) => name in recs));
+        const chosen = ownSettingsHere() ? [] : known.filter((name) => this.inUse(name) !== undefined);
+        // Unless it is the one that was set up, and a newer one made the group: then its choices fill in what is not chosen there.
+        const fills = chosen.length >= there.length ? chosen.filter((name) => !there.includes(name)) : [];
+        const mine = fills.map((name): [string, SettingRecord] => [name, [this.inUse(name), state.recs[name]?.[1] ?? 1]]);
+        state.recs = readRecords(Object.fromEntries([...mine, ...Object.entries(state.recs).filter(([name, rec]) => rec[1] > since || !(known as string[]).includes(name))]));
         this.settle(state);
       } else if (!ownSettingsHere() && this.first(me, over, own, state.since)) {
         this.begin(state);
