@@ -13,8 +13,8 @@ use tauri_plugin_opener::OpenerExt;
 /// Opens a file or a web address with the system's default program.
 pub fn open(app: &tauri::AppHandle, target: &str) -> Result<(), String> {
     #[cfg(target_os = "linux")]
-    if let Some(folder) = std::env::var_os("APPDIR").filter(|folder| !folder.is_empty()) {
-        return from_appimage(Path::new(&folder), target).map_err(|error| error.to_string());
+    if std::env::var_os("APPDIR").is_some_and(|folder| !folder.is_empty()) {
+        return from_appimage(target).map_err(|error| error.to_string());
     }
     if target.starts_with("http://") || target.starts_with("https://") {
         app.opener().open_url(target, None::<&str>)
@@ -24,20 +24,19 @@ pub fn open(app: &tauri::AppHandle, target: &str) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
-/// `xdg-open` with the environment the system had. Paths come absolute and
-/// addresses with their scheme, so neither can be read as an option.
+/// A program with the environment the system had before the AppImage started.
 #[cfg(target_os = "linux")]
-fn from_appimage(folder: &Path, target: &str) -> std::io::Result<()> {
-    use std::process::{Command, Stdio};
-
-    let mut command = Command::new("xdg-open");
-    command
-        .arg(target)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+pub fn system_command(program: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    let Some(folder) = std::env::var_os("APPDIR").filter(|folder| !folder.is_empty()) else {
+        return command;
+    };
     for (name, value) in std::env::vars_os() {
-        match without(folder, &name.to_string_lossy(), &value.to_string_lossy()) {
+        match without(
+            Path::new(&folder),
+            &name.to_string_lossy(),
+            &value.to_string_lossy(),
+        ) {
             Kept::Same => {}
             Kept::Changed(value) => {
                 command.env(name, value);
@@ -47,7 +46,21 @@ fn from_appimage(folder: &Path, target: &str) -> std::io::Result<()> {
             }
         }
     }
-    let mut child = command.spawn()?;
+    command
+}
+
+/// Paths come absolute and addresses with their scheme, so `xdg-open` can read
+/// neither as an option.
+#[cfg(target_os = "linux")]
+fn from_appimage(target: &str) -> std::io::Result<()> {
+    use std::process::Stdio;
+
+    let mut child = system_command(Path::new("xdg-open"))
+        .arg(target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
     // It may live as long as the browser does.
     std::thread::spawn(move || child.wait());
     Ok(())

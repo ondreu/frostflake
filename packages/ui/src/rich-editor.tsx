@@ -95,6 +95,7 @@ import { createNewBase } from "./new-base";
 import { chatState, subscribeChat } from "./ai-chat-store";
 import { agentsView, refreshAgents } from "./ai-agents";
 import { openAi } from "./ai-open";
+import { savesOnLeave } from "./leave-safely";
 
 const AiInNote = lazy(() => import("./ai-in-note"));
 const InsertCards = lazy(() => import("./insert-cards"));
@@ -5911,11 +5912,13 @@ export default function RichEditor(props: PreviewProps) {
         event.returnValue = true;
       }
     };
+    const leaving = savesOnLeave(() => controller.flush());
     window.addEventListener("beforeunload", save);
     window.addEventListener("beforeunload", guard);
     window.addEventListener("pagehide", save);
     document.addEventListener("visibilitychange", hidden);
     return () => {
+      leaving();
       window.removeEventListener("beforeunload", save);
       window.removeEventListener("beforeunload", guard);
       window.removeEventListener("pagehide", save);

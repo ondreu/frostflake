@@ -4,6 +4,7 @@ import { t } from "./i18n";
 import { errorMessage, type NoteHost, type Patch, type Snapshot } from "./host";
 import { drawingSaved, holdDrawing, initialScene, keepDrawing, keptDrawing, keptState, loadExcalidrawFonts, parseScene, sceneForSave, type DrawingApi, type DrawingScene } from "./drawing-model";
 import { useDarkMode } from "./settings";
+import { savesOnLeave } from "./leave-safely";
 
 // An Excalidraw drawing in the document panel. The scene JSON comes from the
 // shared core (readDrawing) and goes back through planDrawingSave, which
@@ -303,11 +304,13 @@ export function DrawingEditor({ host, note, canWrite, vaultKey, title, back, onN
       event.preventDefault();
       event.returnValue = true;
     };
+    const leaving = savesOnLeave(async () => { saveNow(); await chain.current; });
     document.addEventListener("visibilitychange", hidden);
     document.documentElement.addEventListener("pointerleave", left);
     window.addEventListener("pagehide", closing);
     window.addEventListener("beforeunload", guard);
     return () => {
+      leaving();
       document.removeEventListener("visibilitychange", hidden);
       document.documentElement.removeEventListener("pointerleave", left);
       window.removeEventListener("pagehide", closing);

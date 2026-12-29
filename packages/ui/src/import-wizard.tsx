@@ -13,6 +13,7 @@ import {
   stoppedImport, type ImportHost, type Preview, type RunResult, type Skip, type Suggested,
 } from "./import-model";
 import { kindLabel, PROPERTY_KINDS, type PropertyKind } from "./objects-model";
+import { holdsLeave } from "./leave-safely";
 import "./import-wizard.css";
 
 /** Welcome and Settings both open this. Nothing is written before the last
@@ -299,6 +300,7 @@ export function ImportWizard({ host, onClose, onDone, mayOpen }: {
 
   async function execute() {
     if (!host || !target) return;
+    const done = holdsLeave(() => t("import.leave", "Notes are being imported. Restart when that is done."));
     setMessage("");
     setProgress(null);
     setStep("running");
@@ -308,6 +310,8 @@ export function ImportWizard({ host, onClose, onDone, mayOpen }: {
     } catch (error) {
       setMessage(errorMessage(error));
       setStep("preview");
+    } finally {
+      done();
     }
   }
 

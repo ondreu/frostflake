@@ -146,7 +146,7 @@ pub async fn decode_image(
 ) -> Result<tauri::ipc::Response, CommandError> {
     let session = session.current()?;
     let vault = Arc::clone(&session.vault);
-    let png = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, CommandError> {
+    let png = crate::busy::spawn_blocking(move || -> Result<Vec<u8>, CommandError> {
         let bytes = vault.read_attachment(&path, MAX_BYTES)?;
         pkm_image::to_png(&bytes, pkm_image::MAX_SIDE).map_err(image_error)
     })

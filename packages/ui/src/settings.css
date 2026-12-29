@@ -357,6 +357,7 @@ dialog.phone-settings {
 .about-version { margin: 0; color: var(--color-text-secondary); font-size: var(--type-small); font-variant-numeric: tabular-nums; user-select: text; }
 .about-motto { max-width: 34ch; margin: 0; color: var(--color-text-secondary); font-size: var(--type-subheading); line-height: 1.5; text-wrap: balance; }
 .about-source-link { color: var(--color-accent-ink); font-weight: 550; }
+.about-changes { flex: 1 1 100%; margin: 0; padding-inline-start: var(--space-5); color: var(--color-text-secondary); font-size: var(--type-small); line-height: 1.5; }
 .about-foot { display: grid; justify-items: center; gap: var(--space-2); padding-block: var(--space-4); color: var(--color-text-secondary); font-size: var(--type-meta); text-align: center; }
 .about-foot p { margin: 0; padding: 0; }
 .about-license { color: var(--color-text-muted); }

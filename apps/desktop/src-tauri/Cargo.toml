@@ -45,6 +45,7 @@ tauri = { version = "2", default-features = false, features = ["wry", "x11", "co
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["rustls-tls", "system-proxy"] }
 ureq = "3"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
@@ -63,7 +64,7 @@ libc = "0.2"
 
 # The trash of the computer (`system_trash.rs`); the versions Tauri itself uses.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_Shell"] }
 # What `windows::core::implement` writes names it.
 windows-core = "0.62"
 

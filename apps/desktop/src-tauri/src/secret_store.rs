@@ -158,7 +158,7 @@ impl SecretStore for KeyringStore {
 }
 
 #[cfg(target_os = "android")]
-mod android {
+pub(crate) mod android {
     use std::sync::OnceLock;
 
     use jni::{
@@ -171,7 +171,7 @@ mod android {
     /// The helper class, resolved once through the app's own class loader.
     static HELPER: OnceLock<GlobalRef> = OnceLock::new();
 
-    pub(super) struct AndroidSecretStore;
+    pub(crate) struct AndroidSecretStore;
 
     fn unavailable(step: &str) -> SecretError {
         log_line!("secret store: {step} failed");
@@ -187,10 +187,14 @@ mod android {
         }
     }
 
-    /// Loads the helper through the app's class loader. `FindClass` on a thread
+    /// Loads one of the app's own classes through its class loader. `FindClass` on a thread
     /// attached from native code resolves through the system class loader,
     /// which cannot see the app's own classes.
-    fn load_helper(env: &mut JNIEnv<'_>, context: &JObject<'_>) -> Result<GlobalRef, SecretError> {
+    pub(crate) fn load_class(
+        env: &mut JNIEnv<'_>,
+        context: &JObject<'_>,
+        name: &str,
+    ) -> Result<GlobalRef, SecretError> {
         let loader = env
             .call_method(context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
             .map_err(|_| unavailable("getClassLoader"))?;
@@ -199,9 +203,8 @@ mod android {
             JValueOwned::Object(object) if !object.is_null() => object,
             _ => return Err(unavailable("getClassLoader returned null")),
         };
-        let name = android_helper_class_name();
         let name = env
-            .new_string(name.as_str())
+            .new_string(name)
             .map_err(|_| unavailable("class name"))?;
         let loaded = env
             .call_method(
@@ -227,7 +230,7 @@ mod android {
         let global = match HELPER.get() {
             Some(global) => global,
             None => {
-                let loaded = load_helper(env, context)?;
+                let loaded = load_class(env, context, &android_helper_class_name())?;
                 let _ = HELPER.set(loaded);
                 HELPER.get().ok_or_else(|| unavailable("class cache"))?
             }
@@ -238,7 +241,7 @@ mod android {
         Ok(JClass::from(local))
     }
 
-    fn with_env<T>(
+    pub(crate) fn with_env<T>(
         work: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Result<T, SecretError>,
     ) -> Result<T, SecretError> {
         let raw = ndk_context::android_context();

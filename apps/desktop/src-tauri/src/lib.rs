@@ -14,6 +14,7 @@ macro_rules! log_line {
 mod ai;
 mod attachments;
 mod backup_settings;
+mod busy;
 mod captures;
 mod drafts;
 mod durable_file;
@@ -32,6 +33,7 @@ mod sync_setup;
 mod system_trash;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod task_widget;
+mod updates;
 mod vault_export;
 mod vault_trash;
 mod vaults;
@@ -922,7 +924,7 @@ async fn collect_captures(
     settings: captures::CaptureSettings,
 ) -> Result<captures::Collected, CommandError> {
     let (dir, data) = (config.dir.clone(), config.data.clone());
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let result = busy::spawn_blocking(move || {
         if let Err(error) = captures::write_settings(&data, &settings) {
             log_line!("pkm-desktop: capture settings were not saved: {error}");
         }
@@ -967,7 +969,7 @@ async fn import_photo(
     let vault = Arc::clone(&session.vault);
     let vault_id = session.info().id.unwrap_or_default();
     let data = config.data.clone();
-    let embed = tauri::async_runtime::spawn_blocking(move || {
+    let embed = busy::spawn_blocking(move || {
         captures::import_photo(&vault, &vault_id, &data, &id, note_path.as_deref())
     })
     .await
@@ -992,7 +994,7 @@ async fn photo_to_inbox(
     id: String,
 ) -> Result<captures::Collected, CommandError> {
     let (dir, data) = (config.dir.clone(), config.data.clone());
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let result = busy::spawn_blocking(move || {
         captures::set_live(&id, false);
         captures::collect(&dir, &data)
     })
@@ -2473,7 +2475,7 @@ async fn panic_worker(step: String) -> Result<(), CommandError> {
         ));
     }
     let worker_step = step.clone();
-    let joined = tauri::async_runtime::spawn_blocking(move || {
+    let joined = busy::spawn_blocking(move || {
         panic!("synthetic worker panic for {worker_step}");
     });
     joined.await.map_err(|error| worker_failed(&step, &error))?;
@@ -2551,7 +2553,7 @@ async fn switch_to(
     // Sync belongs to the open vault: it stops (after a round in progress)
     // and releases that vault's sync state before another vault opens.
     if let Some(previous) = session.get() {
-        tauri::async_runtime::spawn_blocking(move || previous.stop_sync())
+        busy::spawn_blocking(move || previous.stop_sync())
             .await
             .map_err(|error| worker_failed("switch_stop_sync", &error))?;
     }
@@ -2568,7 +2570,7 @@ async fn switch_to(
     let opened = path.clone();
     let data = config.data.clone();
     let vault_id = known.id.clone();
-    let (vault, audit) = tauri::async_runtime::spawn_blocking(move || {
+    let (vault, audit) = busy::spawn_blocking(move || {
         let (vault, audit) = open_vault_at(&opened, writable, None, Some(&data), &vault_id)?;
         let index = pkm_vault_fs::index_root(&data, &vault_id);
         Ok::<_, AnyError>((finish_vault(vault, &opened, Some(&index)), audit))
@@ -2592,7 +2594,7 @@ async fn switch_to(
     open.audit = audit;
     open.sync_files = Some(sync_setup::SyncFiles::for_vault(&config.dir, &known.id));
     // The vault's own sync, when it has one, starts with it.
-    let open = tauri::async_runtime::spawn_blocking(move || {
+    let open = busy::spawn_blocking(move || {
         sync_setup::autostart(&open);
         let open = Arc::new(open);
         ai::start(&open);
@@ -2627,7 +2629,7 @@ async fn create_vault(
     vaults::prepare_new(&path).map_err(|error| failed("invalid_folder", error.to_string()))?;
     if !joining.unwrap_or(false) && !folders.unwrap_or(false) {
         let seeded_path = path.clone();
-        tauri::async_runtime::spawn_blocking(move || -> Result<(), CommandError> {
+        busy::spawn_blocking(move || -> Result<(), CommandError> {
             let vault = Vault::open(&seeded_path)
                 .map_err(|error| failed("open_failed", "The vault could not be opened. Check that the folder exists and is readable, then try again."))?;
             vault
@@ -2740,7 +2742,7 @@ async fn close_vault(session: tauri::State<'_, Session>) -> Result<(), CommandEr
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take();
     if let Some(previous) = previous {
-        tauri::async_runtime::spawn_blocking(move || {
+        busy::spawn_blocking(move || {
             previous.stop_sync();
             previous.vault.save_index();
         })
@@ -3621,7 +3623,7 @@ async fn syntax_tree(
     end: Option<usize>,
     max_bytes: Option<usize>,
 ) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || syntax_json(&source, start, end, max_bytes))
+    busy::spawn_blocking(move || syntax_json(&source, start, end, max_bytes))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -3762,7 +3764,7 @@ mod syntax_tests {
     #[test]
     fn the_command_parses_on_a_blocking_thread() {
         let caller = std::thread::current().id();
-        let worker = tauri::async_runtime::block_on(tauri::async_runtime::spawn_blocking(|| {
+        let worker = tauri::async_runtime::block_on(crate::busy::spawn_blocking(|| {
             std::thread::current().id()
         }))
         .unwrap();
@@ -4802,7 +4804,7 @@ async fn preview_batch(
 async fn vault_task<T: Send + 'static>(
     task: impl FnOnce() -> Result<T, VaultError> + Send + 'static,
 ) -> Result<T, CommandError> {
-    tauri::async_runtime::spawn_blocking(task)
+    busy::spawn_blocking(task)
         .await
         .map_err(|error| worker_failed("vault_task", &error))?
         .map_err(CommandError::from)
@@ -4813,7 +4815,7 @@ async fn vault_task<T: Send + 'static>(
 async fn command_task<T: Send + 'static>(
     task: impl FnOnce() -> Result<T, CommandError> + Send + 'static,
 ) -> Result<T, CommandError> {
-    tauri::async_runtime::spawn_blocking(task)
+    busy::spawn_blocking(task)
         .await
         .map_err(|error| worker_failed("command_task", &error))?
 }
@@ -5113,7 +5115,7 @@ async fn hearth_export_to_vault(
     }
     let source_vault = Arc::clone(&current.vault);
     let app_data = config.data.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    busy::spawn_blocking(move || {
         let source = source_vault.read_hearth_card(&card_id)?;
         let (target_vault, _audit) =
             open_vault_at(&target.location, true, None, Some(&app_data), &target.id).map_err(
@@ -5615,6 +5617,11 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         .manage(pairing::Joining::default());
     builder.invoke_handler(tauri::generate_handler![
         open_url,
+        updates::update_state,
+        updates::update_look,
+        updates::update_choose,
+        updates::update_restart,
+        updates::update_resume,
         paste,
         clipboard_picture,
         clipboard_files,
@@ -6044,7 +6051,7 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
     for window in &mut context.config_mut().app.windows {
         window.background_color = canvas.or(window.background_color);
     }
-    with_commands(with_plugins(tauri::Builder::default()))
+    with_commands(with_updater(with_plugins(tauri::Builder::default())))
         .manage(session)
         .on_window_event(|window, event| {
             // A file dropped from the system (T5b): forward the paths and
@@ -6109,6 +6116,7 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
             };
             let data = app.path().app_data_dir()?;
             panic_log::install(&data);
+            updates::start(app.handle(), &dir);
             app.manage(AppConfig {
                 registry: Registry::new(dir.clone()),
                 dir,
@@ -6285,6 +6293,11 @@ fn with_plugins<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
         .plugin(tauri_plugin_opener::init())
 }
 
+/// The page cannot reach this plugin's own commands: no capability names them.
+fn with_updater(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    builder.plugin(tauri_plugin_updater::Builder::new().build())
+}
+
 /// Mobile entry point: like the desktop without a vault named on the command
 /// line, it starts on the welcome screen. Vaults live in the app's private
 /// storage (`<app data>/vaults/<name>`) because Android folder picking is not
@@ -6292,7 +6305,7 @@ fn with_plugins<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
 #[cfg(mobile)]
 #[tauri::mobile_entry_point]
 pub fn run_mobile() {
-    with_commands(with_plugins(tauri::Builder::default()))
+    with_commands(with_updater(with_plugins(tauri::Builder::default())))
         .setup(|app| {
             use tauri::Manager;
             // Android has no HOME/XDG, so point the shared profile and
@@ -6315,6 +6328,7 @@ pub fn run_mobile() {
                 std::env::set_var("PKM_MODEL_CACHE", data.join("models"));
                 std::env::set_var("PKM_INDEX_CACHE", data.join("search-index"));
             }
+            let config = dir.clone();
             // A vault whose deletion the system cut short.
             if let Err(error) = pkm_vault_fs::finish_removals(&data) {
                 log_line!("pkm-mobile: a deleted vault is still there in part: {error}");
@@ -6325,6 +6339,7 @@ pub fn run_mobile() {
                 data,
             });
             app.manage(Session::default());
+            updates::start(app.handle(), &config);
             Ok(())
         })
         .run(tauri::generate_context!())

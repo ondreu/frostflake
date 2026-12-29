@@ -22,6 +22,7 @@ import type { WidgetNews } from "../../../packages/ui/src/tasks-widget";
 import { tauriHost } from "./tauri-host";
 import { collectCaptures, startPhoneNative, watchCaptures } from "./capture";
 import { watchTasksWidget } from "./tasks-widget";
+import { startUpdates } from "./tauri-updates";
 import { listenForFileDrop } from "./drop";
 import { appPlatform, currentVault, mobileVaults, setVaultWritable, tauriVaults, vaultAtRest, type VaultInfo } from "./tauri-vaults";
 import { openLinksWith } from "../../../packages/ui/src/external-links.ts";
@@ -214,4 +215,6 @@ void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform
   // From here on a click is for the app, also while the start screen fades.
   bootReady();
   requestAnimationFrame(() => requestAnimationFrame(() => bootDone(true)));
+  // After the first picture: a new version is never worth a slower start.
+  void startUpdates().catch(() => undefined);
 }).catch(bootFailed);

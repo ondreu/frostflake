@@ -36,7 +36,7 @@ fn as_json<T: serde::Serialize>(value: T) -> Result<Value, String> {
 async fn apart<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, pkm_import::ImportError> + Send + 'static,
 ) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(work)
+    crate::busy::spawn_blocking(work)
         .await
         .map_err(|_| "The import stopped unexpectedly. Try again.".to_owned())?
         .map_err(|error| error.to_string())
