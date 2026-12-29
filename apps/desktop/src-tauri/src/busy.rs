@@ -57,6 +57,21 @@ impl Drop for Piece<'_> {
 }
 
 static WORK: Work = Work::new();
+/// Devices being let in. They wait for people, so nobody waits for them: a
+/// restart is refused meanwhile.
+static PAIRING: Work = Work::new();
+
+/// Ends the pairing it was given for when it is dropped.
+pub struct Pairing(#[allow(dead_code)] Piece<'static>);
+
+pub fn begin_pairing() -> Pairing {
+    Pairing(PAIRING.begin())
+}
+
+/// This device is joining another one's notes.
+pub fn pairing() -> bool {
+    !PAIRING.idle()
+}
 
 /// Tauri's `spawn_blocking` for work a restart must wait for. What only waits
 /// itself (a file dialog, news from other devices) uses Tauri's own.

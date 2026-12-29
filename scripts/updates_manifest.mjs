@@ -23,8 +23,8 @@ export const platformOf = (name) => PLATFORMS.find(([end]) => end.test(name))?.[
 
 const lines = (base64) => Buffer.from(base64.trim(), "base64").toString("utf8").split(/\r?\n/);
 
-/** Throws unless `signature` (a `.sig` file) is for these bytes, by this key, and names this version. */
-export function checkSignature(bytes, signature, key, version) {
+/** Throws unless `signature` (a `.sig` file) is for these bytes, by this key, and names this version and file. */
+export function checkSignature(bytes, signature, key, version, name) {
   const open = Buffer.from(lines(key)[1] ?? "", "base64");
   if (open.length !== 42) throw new Error("the public key is not one that `tauri signer generate` makes");
   const publicKey = createPublicKey({
@@ -40,6 +40,8 @@ export function checkSignature(bytes, signature, key, version) {
   const trusted = comment.replace(/^trusted comment: /, "");
   if (!verify(null, Buffer.concat([own, Buffer.from(trusted)]), publicKey, Buffer.from(seal, "base64"))) throw new Error("the signature's comment was changed");
   if (!trusted.split("\t").includes(`version:${version}`)) throw new Error(`the signature is not for version ${version}: sign with --app-version`);
+  // By this name an app knows that the package is for its kind of computer.
+  if (!trusted.split("\t").includes(`file:${name}`)) throw new Error("the signature names another file");
 }
 
 export function newer(one, other) {
@@ -57,7 +59,7 @@ export function manifestOf({ folder, version, url, key, notes, previous, now = n
     const file = join(folder, name);
     if (!existsSync(`${file}.sig`)) throw new Error(`${name} is not signed`);
     const signature = readFileSync(`${file}.sig`, "utf8").trim();
-    try { checkSignature(readFileSync(file), signature, key, version); }
+    try { checkSignature(readFileSync(file), signature, key, version, name); }
     catch (error) { throw new Error(`${name}: ${error.message}`); }
     platforms[platform] = { signature, url: `${url.replace(/\/$/, "")}/${encodeURIComponent(name)}` };
   }

@@ -46,7 +46,7 @@ test("every commit makes the version and the version code grow", () => {
 
 test("the manifest names each package an app can take, and nothing else", (t) => {
   const { key, sign } = signer(), files = {};
-  for (const name of [APP, "f-x86_64-setup.exe", "f-aarch64.apk", "f-x86_64.apk"]) { files[name] = name; files[`${name}.sig`] = sign(name, "0.1.9"); }
+  for (const name of [APP, "f-x86_64-setup.exe", "f-aarch64.apk", "f-x86_64.apk"]) { files[name] = name; files[`${name}.sig`] = sign(name, "0.1.9", name); }
   files["f-x86_64.deb"] = files["f-x86_64.flatpak"] = files["f-web.zip"] = "x";
   const made = manifestOf({ folder: release(t, files), version: "0.1.9", url: URL, key, notes: "- One\n", previous: { version: "0.1.8" } });
   assert.deepEqual(Object.keys(made.platforms).sort(), ["android-aarch64", "android-x86_64", "linux-x86_64-appimage", "windows-x86_64-nsis"]);
@@ -58,13 +58,14 @@ test("the manifest names each package an app can take, and nothing else", (t) =>
 test("a release that the apps would refuse is never announced", (t) => {
   const { key, sign } = signer();
   const make = (files, more = {}) => manifestOf({ folder: release(t, files), version: "0.1.9", url: URL, key, notes: "", previous: null, ...more });
-  const good = { [APP]: "app", [`${APP}.sig`]: sign("app", "0.1.9") };
+  const good = { [APP]: "app", [`${APP}.sig`]: sign("app", "0.1.9", APP) };
   assert.equal(make(good).version, "0.1.9");
   assert.throws(() => make({ [APP]: "app" }), /is not signed/);
   assert.throws(() => make({ ...good, [APP]: "changed" }), /not for this file/);
-  assert.throws(() => make({ ...good, [`${APP}.sig`]: signer().sign("app", "0.1.9") }), /another key/);
-  assert.throws(() => make({ ...good, [`${APP}.sig`]: sign("app", "0.1.8") }), /not for version 0\.1\.9/);
+  assert.throws(() => make({ ...good, [`${APP}.sig`]: signer().sign("app", "0.1.9", APP) }), /another key/);
+  assert.throws(() => make({ ...good, [`${APP}.sig`]: sign("app", "0.1.8", APP) }), /not for version 0\.1\.9/);
   assert.throws(() => make({ ...good, [`${APP}.sig`]: sign("app") }), /--app-version/);
+  assert.throws(() => make({ ...good, [`${APP}.sig`]: sign("app", "0.1.9", "f-aarch64.apk") }), /names another file/);
   assert.throws(() => make(good, { previous: { version: "0.1.10" } }), /older than the published 0\.1\.10/);
   assert.equal(make(good, { previous: { version: "0.1.9" } }).version, "0.1.9", "the same build may be published again");
   assert.throws(() => make({}), /no package/);

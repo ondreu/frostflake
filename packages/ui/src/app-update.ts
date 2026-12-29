@@ -13,7 +13,7 @@ export type UpdateWay =
   | "web"
   | "deb" | "flatpak" | "store" | "by_hand" | "own";
 export type UpdateChannel = "nightly" | "stable";
-export type UpdateTrouble = "unreachable" | "nothing" | "interrupted" | "signature" | "disk_full" | "no_access" | "busy" | "other_window" | "failed";
+export type UpdateTrouble = "unreachable" | "nothing" | "interrupted" | "signature" | "disk_full" | "no_access" | "busy" | "pairing" | "other_window" | "failed";
 export type NewVersion = { version: string; notes: string };
 
 export type UpdateView = {
@@ -73,6 +73,7 @@ export function troubleText(trouble: UpdateTrouble): string {
     disk_full: t("update.trouble.diskFull", "There is not enough space for the new version, so nothing was changed. Free some space, then check again."),
     no_access: t("update.trouble.noAccess", "Frostflake may not write to the folder it is in, so it cannot replace itself. Move the app to a folder of your own, then check again."),
     busy: t("update.trouble.busy", "Frostflake is still writing files, so it did not restart. Try again in a moment."),
+    pairing: t("update.trouble.pairing", "A device is being added right now, so Frostflake did not restart. Finish or cancel that first, then restart."),
     other_window: t("update.trouble.otherWindow", "Frostflake is open in another window, or an AI app is using it. Close that first, then restart."),
     failed: t("update.trouble.failed", "The new version could not be put in place. The one you have goes on working."),
   }[trouble];
@@ -115,6 +116,15 @@ export function changeLines(notes: string): string[] {
 /** Troubles worth a notice: the person can do something, or should know. The rest is only in Settings. */
 export const tellsOfTrouble = (trouble: UpdateTrouble | null): boolean => trouble === "no_access" || trouble === "disk_full" || trouble === "signature";
 
+const INPUTS = ["keydown", "keypress", "beforeinput", "paste", "cut", "drop"] as const;
+/** Stops what an inert page still hears: shortcuts of the whole window, which make notes and change the open one. */
+function deaf(page: Document): () => void {
+  const stop = (event: Event) => { event.preventDefault(); event.stopImmediatePropagation(); };
+  const place = page.defaultView ?? page;
+  for (const name of INPUTS) place.addEventListener(name, stop, true);
+  return () => { for (const name of INPUTS) place.removeEventListener(name, stop, true); };
+}
+
 /**
  * Saves everything, then starts the new version. Returns why it did not; ""
  * when there is nothing to say. Nothing can be typed from the save on.
@@ -124,6 +134,7 @@ export async function startUpdate(on: UpdateHost, page: Document = document, rea
   const waiting = await ready(page);
   if (waiting !== null) return waiting;
   root.inert = true;
+  const hear = deaf(page);
   try {
     // What was typed while the first save ran.
     const late = await ready(page);
@@ -132,6 +143,7 @@ export async function startUpdate(on: UpdateHost, page: Document = document, rea
     const { trouble } = on.view();
     return trouble ? troubleText(trouble) : "";
   } finally {
+    hear();
     root.inert = false;
   }
 }

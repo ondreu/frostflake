@@ -69,6 +69,12 @@ try {
   assert.deepEqual([state.ready, state.trouble], [null, "signature"]);
   console.log("PASS wrong_signature");
 
+  release.publishForeign();
+  await page.invoke("update_look");
+  state = await page.state();
+  assert.deepEqual([state.ready, state.trouble], [null, "signature"]);
+  console.log("PASS package of another phone");
+
   release.publishHalf();
   await page.invoke("update_look");
   state = await page.state();

@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { ARRIVE } from "./desktop_still.mjs";
@@ -235,6 +235,39 @@ await scenario("wrong_signature", async (place) => {
   await window.invoke("update_look");
   assert.deepEqual([(await window.state()).ready, (await window.state()).trouble], [null, "signature"]);
   await untouched(place);
+});
+
+await scenario("other_computer", async (place) => {
+  release.publishForeign();
+  const window = await start(place);
+  await window.notice("not a genuine Frostflake version");
+  assert.deepEqual([(await window.state()).ready, (await window.state()).trouble], [null, "signature"]);
+  await untouched(place);
+});
+
+await scenario("link_in_the_way", async (place) => {
+  // Somebody's file, and a link to it under the name the new version gets first.
+  const other = join(place.space, "vault", "Plan.md"), before = await readFile(other);
+  await symlink(other, join(place.folder, ".Frostflake.AppImage.update"));
+  release.publish();
+  const window = await start(place);
+  await window.notice("Update ready");
+  assert.deepEqual(await readFile(other), before, "the file behind the link is as it was");
+  await untouched(place);
+});
+
+await scenario("pairing", async (place) => {
+  release.publish();
+  const window = await start(place);
+  await window.notice("Update ready");
+  assert.equal((await window.invoke("mesh_join_show", { name: "Laptop", here: false })).error, undefined);
+  await window.press("Restart");
+  await window.notice("A device is being added right now");
+  assert.equal((await window.invoke("mesh_join_status")).ok?.state, "waiting", "the code on the screen goes on working");
+  await untouched(place);
+  await window.invoke("mesh_join_cancel");
+  await pause(1000);
+  await restart(place, window, ".update-notice");
 });
 
 await scenario("interrupted", async (place) => {

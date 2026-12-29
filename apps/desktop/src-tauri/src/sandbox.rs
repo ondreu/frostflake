@@ -14,6 +14,9 @@ pub fn forgets(folder: &Path) -> bool {
     flatpak() && in_memory(folder)
 }
 
+/// What the person is told instead of losing what they put there.
+pub const REFUSED: &str = "Frostflake may not write to that folder. Choose it with the folder button, or pick another one.";
+
 /// The user's documents folder under its own name (`Dokumenty`), which is how
 /// the sandbox lets it in.
 pub fn documents(app: &tauri::AppHandle) -> Option<PathBuf> {

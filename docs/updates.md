@@ -17,11 +17,14 @@ updates and what changed. The code is in `apps/desktop/src-tauri/src/updates.rs`
 - The app looks half a minute after the start and then every 6 hours. Offline it
   says nothing, unless somebody asked.
 - A download is kept only when its signature is right, names the version that
-  the release announces, and that version is newer than the installed one. An
-  older version is never downloaded or installed.
+  the release announces and a package for this kind of computer, and that
+  version is newer than the installed one. An older version is never downloaded
+  or installed. The names of the packages must therefore keep their ends
+  (`-x86_64.AppImage`, `-x86_64-setup.exe`, `-aarch64.apk`).
 - **Restart** first saves everything typed. It then waits for saves, imports
   and sync writes; when these do not end in time, nothing is restarted and the
-  notice says why.
+  notice says why. Nor is it while a field holds text that nothing saves (a
+  comment, a new task), or while a device is being added or this one joins.
 - AppImage: the new file is written beside the old one, flushed and renamed
   over it. Whatever stops that leaves one whole version. Windows: the installer
   runs after the same wait, and not while a second window or an AI app uses

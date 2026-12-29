@@ -35,7 +35,7 @@ video, and sync with another device.
 ## What does not work
 
 - **A new notebook elsewhere than in `Documents/Frostflake`.** The sandbox
-  would keep it in memory and lose it, so the app refuses. Make the folder
+  would keep it in memory and lose it, so the app refuses, also for an import and for backups. Make the folder
   first and open it with the dialog.
 - **AI programs on the computer** (Claude Code, Codex) cannot be started from
   the sandbox. AI services over the network work.

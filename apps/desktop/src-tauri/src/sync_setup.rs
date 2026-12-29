@@ -909,7 +909,9 @@ pub async fn server_join(
 ) -> Result<(), CommandError> {
     let open = session.current()?;
     let name = checked_name(&name)?;
+    let going_on = crate::busy::begin_pairing();
     crate::busy::spawn_blocking(move || {
+        let _going_on = going_on;
         let _busy = Busy::begin(&open, Way::Server)?;
         let files = refuse_setup(&open, Way::Server)?;
         let credentials = server_setup::join(&address, &code, &name)
@@ -1009,6 +1011,23 @@ pub fn server_pairing(session: tauri::State<'_, Session>) -> Option<MemberStatus
         .server_pairing
         .as_ref()
         .map(|host| host.status())
+}
+
+/// Whether a new device is being let in through the server.
+pub fn adding_to_server(session: &Session) -> bool {
+    session.get().is_some_and(|open| {
+        lock(&open.setup)
+            .server_pairing
+            .as_ref()
+            .is_some_and(|host| {
+                matches!(
+                    host.status(),
+                    MemberStatus::Waiting { .. }
+                        | MemberStatus::Approve { .. }
+                        | MemberStatus::Syncing { .. }
+                )
+            })
+    })
 }
 
 #[tauri::command]

@@ -135,6 +135,7 @@ rest2() {
   node scripts/web_hearth_follow_probe.mjs
   node scripts/web_settings_about.mjs "$@"
   node scripts/web_updates_look.mjs
+  node scripts/web_leave_probe.mjs
   node scripts/web_settings_probe.mjs "$@"
   node scripts/web_sync_page_probe.mjs "$@"
   node scripts/web_search_index_probe.mjs "$@"

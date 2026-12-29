@@ -5672,6 +5672,7 @@ export default function RichEditor(props: PreviewProps) {
   const [blockProblem, setBlockProblem] = useState(false);
   const [mermaidVisual, setMermaidVisual] = useState<{ index: number; before: number; pending: boolean } | null>(null);
   const blockWrite = useRef<Promise<boolean> | null>(null);
+  const finishBlock = useRef<() => void>(() => {});
   const sourceTrigger = useRef<HTMLElement | null>(null);
   const [boxMenu, setBoxMenu] = useState<{ at: MenuPoint; mark: string; set: (mark: string) => void } | null>(null);
   const shownBlocks = useRef<{ unit: Unit; element: HTMLElement }[]>([]);
@@ -5798,6 +5799,8 @@ export default function RichEditor(props: PreviewProps) {
     });
   }
 
+  finishBlock.current = finishBlockSource;
+
   /** Follows a wikilink as the core resolves it: by name, path, heading, or block. */
   async function follow(target: string) {
     try {
@@ -5912,7 +5915,14 @@ export default function RichEditor(props: PreviewProps) {
         event.returnValue = true;
       }
     };
-    const leaving = savesOnLeave(() => controller.flush());
+    const leaving = savesOnLeave(async () => {
+      await controller.flush();
+      // The source of one block, open for editing: written as when the note is left.
+      const draft = pendingBlockSource.current;
+      if (!draft || blockSourceOf(draft) === visible(draft.raw)) return;
+      finishBlock.current();
+      if (!await blockWrite.current) throw new Error("the block is not saved");
+    });
     window.addEventListener("beforeunload", save);
     window.addEventListener("beforeunload", guard);
     window.addEventListener("pagehide", save);

@@ -121,6 +121,8 @@ enum Trouble {
     NoAccess,
     /// Files are still being written.
     Busy,
+    /// A device is being added, or this one is joining.
+    Pairing,
     /// Another window, or an AI client, runs from the same file.
     OtherWindow,
     Failed,
@@ -338,8 +340,14 @@ fn beside(installed: &Path) -> Option<PathBuf> {
 /// download of a hundred megabytes that could not be used.
 fn can_replace(installed: &Path) -> io::Result<()> {
     let probe = beside(installed).ok_or(io::ErrorKind::InvalidInput)?;
-    // A copy that a crash left there goes the same way.
-    fs::write(&probe, b"")?;
+    // What a crash left there. A link goes itself, never what it leads to.
+    let _ = fs::remove_file(&probe);
+    // Only a file made here, now: writing to one that is there would empty
+    // whatever a link by this name leads to.
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)?;
     fs::remove_file(probe)
 }
 
@@ -414,6 +422,44 @@ fn last_words(app: &AppHandle) {
     crate::ai::stop(app);
     if let Some(open) = app.state::<crate::Session>().get() {
         open.vault.save_index();
+    }
+}
+
+/// How the name of this computer's package ends (scripts/updates_manifest.mjs).
+const PACKAGE: &str = if cfg!(target_os = "android") {
+    ".apk"
+} else if cfg!(windows) {
+    "-setup.exe"
+} else {
+    ".AppImage"
+};
+
+/// Whether the signature names a package for this kind of computer. The
+/// manifest is not signed: it could announce another package of the same
+/// version, which is just as genuine and would not start here. Only to be asked
+/// after the updater has checked the signature, which covers the name.
+fn for_this_computer(signature: &str) -> Result<(), Trouble> {
+    use base64::Engine as _;
+    let text = base64::engine::general_purpose::STANDARD
+        .decode(signature.trim())
+        .ok()
+        .and_then(|text| String::from_utf8(text).ok())
+        .ok_or(Trouble::Signature)?;
+    let name = text
+        .lines()
+        .nth(2)
+        .and_then(|line| line.strip_prefix("trusted comment: "))
+        .and_then(|comment| {
+            comment
+                .split('\t')
+                .find_map(|field| field.strip_prefix("file:"))
+        });
+    match name {
+        Some(name) if name.ends_with(&format!("-{}{PACKAGE}", std::env::consts::ARCH)) => Ok(()),
+        _ => {
+            log_line!("updates: the download is signed for another kind of computer");
+            Err(Trouble::Signature)
+        }
     }
 }
 
@@ -522,6 +568,7 @@ fn kept(updater: &tauri_plugin_updater::Updater, updates: &Updates) -> Option<(U
     let bytes = update.and_then(|update| {
         let bytes = fs::read(updates.package()).ok()?;
         update.verify(&bytes).ok()?;
+        for_this_computer(&update.signature).ok()?;
         Some((update, bytes))
     });
     if bytes.is_none() {
@@ -635,6 +682,7 @@ async fn search(app: &AppHandle, updates: &Updates) -> Result<Option<String>, Tr
         log_line!("updates: the download was not kept: {error}");
         trouble_of(&error, true)
     })?;
+    for_this_computer(&update.signature)?;
     let (package, manifest) = (updates.package(), updates.manifest());
     let raw = update.raw_json.to_string();
     tauri::async_runtime::spawn_blocking(move || {
@@ -674,6 +722,13 @@ fn stop_sync(app: &AppHandle) {
     }
 }
 
+fn not_while_pairing(app: &AppHandle) -> Result<(), Trouble> {
+    if crate::pairing::going_on(&app.state::<crate::Session>()) {
+        return Err(Trouble::Pairing);
+    }
+    Ok(())
+}
+
 /// Puts the new version in place and starts it. Returns only when that failed,
 /// or on a phone, where the system's installer takes over.
 fn restart(app: &AppHandle) -> Result<(), Trouble> {
@@ -683,6 +738,7 @@ fn restart(app: &AppHandle) -> Result<(), Trouble> {
         updates.change(app, |state| state.ready = None);
         return Err(Trouble::Interrupted);
     };
+    not_while_pairing(app)?;
     #[cfg(windows)]
     if windows_app::runs_twice() {
         return Err(Trouble::OtherWindow);
@@ -690,6 +746,8 @@ fn restart(app: &AppHandle) -> Result<(), Trouble> {
     if !busy::wait(QUIET, PATIENCE) {
         return Err(Trouble::Busy);
     }
+    // Once more: the wait may have been long, and stopping sync ends a pairing.
+    not_while_pairing(app)?;
     // While sync still runs: when this fails, nothing was stopped for it.
     #[cfg(target_os = "linux")]
     let installed = app_image(app).ok_or(Trouble::Failed)?;
@@ -1017,6 +1075,48 @@ mod tests {
             );
         }
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_under_the_temporary_name_never_leads_to_another_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Frostflake.AppImage");
+        let other = dir.path().join("Somebody's notes.md");
+        fs::write(&app, b"old").unwrap();
+        fs::write(&other, b"mine").unwrap();
+        std::os::unix::fs::symlink(&other, beside(&app).unwrap()).unwrap();
+        can_replace(&app).unwrap();
+        assert_eq!(fs::read(&other).unwrap(), b"mine");
+        std::os::unix::fs::symlink(&other, beside(&app).unwrap()).unwrap();
+        replace(&app, b"new").unwrap();
+        assert_eq!(fs::read(&other).unwrap(), b"mine");
+        assert_eq!(fs::read(&app).unwrap(), b"new");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_genuine_package_for_another_computer_is_refused() {
+        use base64::Engine as _;
+        let signature = |comment: &str| {
+            base64::engine::general_purpose::STANDARD.encode(format!(
+                "untrusted comment: file:x-{0}{PACKAGE}\nAAAA\ntrusted comment: {comment}\nBBBB\n",
+                std::env::consts::ARCH
+            ))
+        };
+        let named = |name: &str| signature(&format!("timestamp:1\tfile:{name}\tversion:0.1.9"));
+        let own = format!("frostflake-nightly-abc-{}{PACKAGE}", std::env::consts::ARCH);
+        assert_eq!(for_this_computer(&named(&own)), Ok(()));
+        let refused = [
+            named(&format!("frostflake-nightly-abc-riscv64{PACKAGE}")),
+            named(&format!("frostflake-{}.zip", std::env::consts::ARCH)),
+            named(&format!("{own}.old")),
+            signature("timestamp:1\tversion:0.1.9"),
+            "not a signature".to_owned(),
+        ];
+        for signature in refused {
+            assert_eq!(for_this_computer(&signature), Err(Trouble::Signature));
+        }
     }
 
     #[test]

@@ -2522,10 +2522,7 @@ fn new_vault_path(config: &AppConfig, folder: &str) -> Result<PathBuf, CommandEr
             ));
         }
         if sandbox::forgets(&path) {
-            return Err(failed(
-                "invalid_folder",
-                "Frostflake may not write to that folder. Choose it with the folder button, or pick another one.",
-            ));
+            return Err(failed("invalid_folder", sandbox::REFUSED));
         }
         Ok(path)
     }
@@ -3204,6 +3201,9 @@ fn backup_configure(
             "Choose a backup folder outside the vault.",
         ));
     }
+    if settings.enabled && sandbox::forgets(Path::new(&settings.folder)) {
+        return Err(failed("invalid_backup_folder", sandbox::REFUSED));
+    }
     let mut saved = backup_settings::load(&config.dir);
     saved.enabled = settings.enabled;
     saved.folder = settings.folder;
@@ -3232,6 +3232,9 @@ async fn backup_now(
         ));
     }
     let folder = backup_settings::effective_folder(&settings.folder, &config.data);
+    if sandbox::forgets(&folder) {
+        return Err(failed("invalid_backup_folder", sandbox::REFUSED));
+    }
     let at = now_ms();
     let options = BackupOptions {
         include_trash: settings.include_trash,

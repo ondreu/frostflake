@@ -32,6 +32,14 @@ fn as_json<T: serde::Serialize>(value: T) -> Result<Value, String> {
     serde_json::to_value(value).map_err(|error| error.to_string())
 }
 
+/// The notebook must still be there when the app was closed.
+fn stays(folder: &Path, forgets: impl Fn(&Path) -> bool) -> Result<(), String> {
+    if forgets(folder) {
+        return Err(crate::sandbox::REFUSED.to_owned());
+    }
+    Ok(())
+}
+
 /// Runs file work off the window's thread.
 async fn apart<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, pkm_import::ImportError> + Send + 'static,
@@ -47,6 +55,7 @@ async fn apart<T: Send + 'static>(
 /// Never writes.
 #[tauri::command]
 pub async fn suggest_import(source: String, destination: String) -> Result<Value, String> {
+    stays(Path::new(&destination), crate::sandbox::forgets)?;
     let (probe, suggestions) = apart(move || {
         let from = Path::new(&source);
         pkm_import::check_destination_path(from, Path::new(&destination))?;
@@ -64,6 +73,7 @@ pub async fn preview_import(
     destination: String,
     choices: Option<Choices>,
 ) -> Result<Value, String> {
+    stays(Path::new(&destination), crate::sandbox::forgets)?;
     let (probe, plan) = apart(move || {
         let (from, to) = (Path::new(&source), Path::new(&destination));
         let plan = match &choices {
@@ -89,6 +99,8 @@ pub async fn run_import(
     source: String,
     destination: String,
 ) -> Result<Value, String> {
+    // Asked again: a folder the person let the app into can be gone by now.
+    stays(Path::new(&destination), crate::sandbox::forgets)?;
     let plan = state
         .previewed
         .lock()
@@ -102,4 +114,20 @@ pub async fn run_import(
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = Some(PathBuf::from(&outcome.destination));
     as_json(outcome)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_imported_into_a_folder_that_goes_with_the_app() {
+        let sandbox = |folder: &Path| !folder.starts_with("/home/someone/Documents/Frostflake");
+        assert_eq!(
+            stays(Path::new("/home/someone/Notes"), sandbox),
+            Err(crate::sandbox::REFUSED.to_owned())
+        );
+        let kept = Path::new("/home/someone/Documents/Frostflake/Notes");
+        assert_eq!(stays(kept, sandbox), Ok(()));
+    }
 }

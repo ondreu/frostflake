@@ -57,6 +57,11 @@ try {
   assert.deepEqual([(await page.state()).ready, (await page.state()).trouble], [null, "signature"]);
   console.log("PASS wrong_signature");
 
+  release.publishForeign();
+  await page.invoke("update_look");
+  assert.deepEqual([(await page.state()).ready, (await page.state()).trouble], [null, "signature"]);
+  console.log("PASS package of another computer");
+
   release.publishHalf();
   await page.invoke("update_look");
   assert.deepEqual([(await page.state()).ready, (await page.state()).trouble], [null, "interrupted"]);

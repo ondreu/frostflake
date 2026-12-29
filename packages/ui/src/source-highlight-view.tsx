@@ -237,10 +237,15 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
   // Save on close, reload, switching notes or leaving Source view.
   const flushRef = useRef(flush);
   flushRef.current = flush;
+  const writes = useRef(canWrite);
+  writes.current = canWrite;
   useEffect(() => {
     const save = () => { void flushRef.current(); };
     const hidden = () => { if (document.visibilityState === "hidden") save(); };
-    const leaving = savesOnLeave(() => flushRef.current());
+    const leaving = savesOnLeave(async () => {
+      await flushRef.current();
+      if (writes.current && dirty.current) throw new Error("the note is not saved");
+    });
     window.addEventListener("pagehide", save);
     document.addEventListener("visibilitychange", hidden);
     return () => {

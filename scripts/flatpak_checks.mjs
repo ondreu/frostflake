@@ -92,6 +92,18 @@ try {
   }
   step("no vault is made where it would be gone with the window");
 
+  // The same for an import, which makes a notebook of its own, and for backups.
+  const notes = join(own, "Garden"), lost = join(home, "Imported");
+  const refusal = async (work) => { try { await work(); } catch (error) { assert.match(error.message, /may not write to that folder/); return; } assert.fail("should have been refused"); };
+  await refusal(() => invoke("suggest_import", { source: notes, destination: lost }));
+  await refusal(() => invoke("preview_import", { source: notes, destination: lost, choices: null }));
+  await refusal(() => invoke("backup_configure", { settings: { enabled: true, folder: join(home, "Backups"), keep: 3, includeTrash: false } }));
+  const kept = join(own, "Imported");
+  await invoke("preview_import", { source: notes, destination: kept, choices: null });
+  await invoke("run_import", { source: notes, destination: kept });
+  assert.ok((await readdir(kept)).length > 0, "an import into the allowed folder is on the computer");
+  step("nothing is imported or backed up to a folder that goes with the app");
+
   // 3. Somebody's own folder, through the system's dialog.
   const outside = join(home, "Obsidian notes");
   await mkdir(join(outside, "Sub"), { recursive: true });

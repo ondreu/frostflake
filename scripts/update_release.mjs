@@ -20,15 +20,15 @@ export async function openRelease({ builds, ending, name }) {
   const OLD = join(builds, `Frostflake-901${ending}`), NEW = join(builds, `Frostflake-902${ending}`);
   const key = await readFile(join(builds, "test.key.pub"), "utf8"), platform = platformOf(name);
 
-  async function signed(file, version, secret = "test.key") {
-    const folder = await mkdtemp(join(tmpdir(), "ff-release-")), copy = join(folder, name);
+  async function signed(file, version, secret = "test.key", as = name) {
+    const folder = await mkdtemp(join(tmpdir(), "ff-release-")), copy = join(folder, as);
     await copyFile(file, copy);
     execFileSync(process.execPath, [join(desktop, "node_modules/@tauri-apps/cli/tauri.js"), "signer", "sign", "--app-version", version, copy], {
       cwd: desktop, stdio: "ignore",
       env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY_PATH: join(builds, secret), TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "" },
     });
     // The manifest is made, and its signatures checked, by what makes the real one.
-    const manifest = secret === "test.key" ? manifestOf({ folder, version, url: URL_BASE, key, notes: NOTES, previous: null }) : null;
+    const manifest = secret === "test.key" && as === name ? manifestOf({ folder, version, url: URL_BASE, key, notes: NOTES, previous: null }) : null;
     const signature = (await readFile(`${copy}.sig`, "utf8")).trim();
     await rm(folder, { recursive: true });
     return { manifest, signature };
@@ -37,6 +37,8 @@ export async function openRelease({ builds, ending, name }) {
   const { manifest: good } = await signed(NEW, "0.0.902");
   const older = (await signed(OLD, "0.0.901")).manifest;
   const forged = (await signed(NEW, "0.0.902", "other.key")).signature;
+  // Genuine and as new, but signed as the package of another kind of computer.
+  const foreign = (await signed(NEW, "0.0.902", "test.key", name.replace("-x86_64", "-aarch64"))).signature;
   const newBytes = await readFile(NEW), oldBytes = await readFile(OLD);
   assert.ok(good.platforms[platform]);
 
@@ -46,6 +48,8 @@ export async function openRelease({ builds, ending, name }) {
     publish(manifest = good, bytes = newBytes) { release.files = { "nightly/latest.json": json(manifest), [`nightly/${name}`]: bytes }; release.asked = []; },
     /** The right version, signed by somebody else. */
     publishForged() { release.publish({ ...good, platforms: { [platform]: { ...good.platforms[platform], signature: forged } } }); },
+    /** The right key and version, for another kind of computer: only the manifest says it is for this one. */
+    publishForeign() { release.publish({ ...good, platforms: { [platform]: { ...good.platforms[platform], signature: foreign } } }); },
     /** The right signature, over a file that was changed on the way. */
     publishChanged() { const changed = Buffer.from(newBytes); changed[changed.length >> 1] ^= 1; release.publish(good, changed); },
     /** The older version again, announced under a number that sounds new. */

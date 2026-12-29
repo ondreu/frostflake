@@ -293,6 +293,29 @@ fn relay_ca() -> Result<Vec<Vec<u8>>, CommandError> {
     sync_setup::relay_ca().map_err(|error| failed("relay_failed", error))
 }
 
+/// Whether a device is being added here, or this one is joining. A restart now
+/// would leave one side in the group and the other without its keys or notes.
+pub fn going_on(session: &Session) -> bool {
+    crate::busy::pairing()
+        || window(session)
+            .and_then(|(_, host)| host)
+            .is_some_and(|host| adding(&host.status()))
+        || sync_setup::adding_to_server(session)
+}
+
+fn adding(status: &PairingStatus) -> bool {
+    match status {
+        PairingStatus::Waiting { .. }
+        | PairingStatus::Searching { .. }
+        | PairingStatus::Approve { .. }
+        | PairingStatus::Syncing { .. } => true,
+        PairingStatus::NotFound { .. }
+        | PairingStatus::Added { .. }
+        | PairingStatus::Ended
+        | PairingStatus::Failed { .. } => false,
+    }
+}
+
 fn window(session: &Session) -> Option<(Arc<MeshRun>, Option<Arc<PairingHost>>)> {
     let run = session.get()?.mesh()?;
     let host = lock(&run.pairing).clone();
@@ -543,7 +566,11 @@ fn begin(
     if let Some(previous) = lock(&joining.0).replace(Arc::clone(&attempt)) {
         previous.joiner.cancel();
     }
+    // Until the thread ends, not until the screen is closed: a device that was
+    // let in goes on copying.
+    let going_on = crate::busy::begin_pairing();
     std::thread::spawn(move || {
+        let _going_on = going_on;
         let end = attempt.run(&app);
         *lock(&attempt.end) = Some(end);
     });
@@ -888,6 +915,34 @@ mod tests {
                 seen(width, &grey) == Seen::Code { text: text.clone() },
                 "{scale}"
             );
+        }
+    }
+
+    #[test]
+    fn a_device_is_being_added_until_it_has_its_notes_or_it_failed() {
+        let name = || "Phone".to_owned();
+        for status in [
+            PairingStatus::Searching { seconds: 3 },
+            PairingStatus::Waiting {
+                code: String::new(),
+                invite: String::new(),
+                expires_at: 0,
+                wrong: 0,
+                left: false,
+                relays: Vec::new(),
+            },
+            PairingStatus::Syncing { name: name() },
+        ] {
+            assert!(adding(&status), "{status:?}");
+        }
+        for status in [
+            PairingStatus::Ended,
+            PairingStatus::Added {
+                name: name(),
+                relay_added: None,
+            },
+        ] {
+            assert!(!adding(&status), "{status:?}");
         }
     }
 
