@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { openRelease, pause } from "./update_release.mjs";
 import { openPage } from "./webview_page.mjs";
 
-const APP = "cz.frostflake.desktop", NOTE = "vaults/Update/Plan.md";
+const APP = "cz.frostflake.desktop";
 const builds = resolve(process.argv[2]), shots = process.argv[3] && resolve(process.argv[3]);
 const adb = (...args) => execFileSync(process.env.ADB, args, { encoding: "utf8", timeout: 120_000, maxBuffer: 64 << 20 });
 const shell = (command) => adb("shell", command).trim();
@@ -58,8 +58,9 @@ try {
   let page = await start();
   const made = await page.invoke("create_vault", { name: "Update", folder: "Update", guide: false });
   assert.ok(made.writable);
-  await page.invoke("create_note", { request: { title: "Plan", body: "First line.\n" } });
-  assert.match(shell(`run-as ${APP} cat ${NOTE}`), /First line/);
+  const { path } = await page.invoke("create_note", { request: { title: "Plan", body: "First line.\n" } });
+  const text = () => shell(`run-as ${APP} cat 'vaults/Update/${path}'`);
+  assert.match(text(), /First line/);
   let state = await page.settled();
   assert.deepEqual([state.version, state.way, state.ready, state.trouble], ["0.0.901", "system", null, "signature"]);
   release.publishChanged();
@@ -86,12 +87,10 @@ try {
   await page.notice("Update ready");
   await shot("android-notice");
   // Text no save has written yet, typed in the note itself.
-  await page.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))");
-  await page.until("const i = document.querySelector(\"dialog.switcher input[aria-label='Find a note']\"); i?.focus(); return !!i");
-  await page.send("Input.insertText", { text: "Plan.md" });
-  await pause(1000);
-  await page.run("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))");
-  await page.until("return document.querySelector('.doc .note-header')?.dataset.path === 'Plan.md' && !!document.querySelector('.preview .ProseMirror')");
+  await page.until("const b = document.querySelector('.phone-find'); b?.click(); return !!b");
+  await page.until("const i = document.querySelector('.mobile-search input'); i?.focus(); return !!i");
+  await page.send("Input.insertText", { text: "Plan" });
+  await page.until("const b = [...document.querySelectorAll('.mobile-search button')].find((b) => b.textContent.trim().startsWith('Plan')); b?.click(); return !!b");
   await page.type("Typed at the last moment ");
   await page.until("const b = document.querySelector('.update-notice button'); b?.click(); return !!b");
   // Android asks once whether this app may bring new versions, then what to do.
@@ -105,7 +104,7 @@ try {
   assert.ok(await tap(/^update$|^install$/i), "the system's installer asks");
   for (let i = 0; i < 90 && attempt(versionCode) !== 902; i++) await pause(1000);
   assert.equal(versionCode(), 902);
-  assert.match(shell(`run-as ${APP} cat ${NOTE}`), /Typed at the last moment/, "the notes are there, with what was typed");
+  assert.match(text(), /Typed at the last moment/, "the notes are there, with what was typed");
   page.close();
   page = await start();
   state = await page.settled();
