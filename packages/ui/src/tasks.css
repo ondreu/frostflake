@@ -92,7 +92,7 @@ textarea.task-panel-extra { box-sizing: border-box; width: calc(100% - var(--spa
 .task-bar-status { display: inline-flex; align-items: center; gap: var(--space-2); font-weight: 550; }
 
 /* ---------- overview ---------- */
-.doc-inner:has(.tasks-view) { max-width: none; }
+.glacier-shell .doc-inner:has(.tasks-view) { max-width: none; }
 .tasks-view { container: tasks / inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 100%; }
 .tasks-top { display: grid; gap: var(--space-4); padding-block: var(--space-3) var(--space-2); }
 .tasks-head { display: flex; align-items: center; gap: var(--space-3) var(--space-4); min-width: 0; }

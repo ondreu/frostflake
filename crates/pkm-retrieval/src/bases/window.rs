@@ -31,6 +31,8 @@ const PIECE: usize = 1024;
 const MOST: usize = 5_000;
 /// Most paths one answer carries.
 const MOST_PATHS: usize = 50_000;
+/// Rows a view has at most, the first in its order. The total counts all.
+const MOST_ROWS: usize = 50_000;
 
 // ---------------------------------------------------------------------------
 // Questions and answers
@@ -212,7 +214,7 @@ pub struct Answer {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub windows: Vec<Rowset>,
     pub summaries: Vec<Summary>,
-    /// Matching notes before the view's limit.
+    /// Matching notes before the view's limit and [`MOST_ROWS`].
     pub total: usize,
     /// Rows in the view: those within its limit that have the words searched for.
     pub shown: usize,
@@ -2186,7 +2188,7 @@ impl Views {
         let mut matching = plan.filter(true, stop)?;
         let order = plan.sorted(&matching, stop)?;
         let total = order.len();
-        let order = &order[..total.min(view.limit.unwrap_or(usize::MAX))];
+        let order = &order[..total.min(view.limit.unwrap_or(MOST_ROWS)).min(MOST_ROWS)];
         let slots: Vec<u32> = order
             .iter()
             .map(|at| matching.slots[*at as usize])

@@ -90,10 +90,11 @@ export function tabMenuItems(kind: TabMenuKind, caps: TabMenuCaps): ExplorerMenu
 export type LinkMenuKind = "internal" | "external";
 
 /** A link's menu. Opening one reuses the renderer's own handler. */
-export function linkMenuItems(kind: LinkMenuKind, hasBeside: boolean): ExplorerMenuItem[] {
+export function linkMenuItems(kind: LinkMenuKind, hasBeside: boolean, canEdit = false): ExplorerMenuItem[] {
   if (kind === "external") return [
     { id: "openLink", label: t("embed.openBrowser", "Open in browser") },
     { id: "copyLink", label: t("link.copyAddress", "Copy address") },
+    ...(canEdit ? [{ id: "editLink", label: t("link.edit", "Edit link…") }] : []),
   ];
   return [
     { id: "openLink", label: t("link.open", "Open link") },

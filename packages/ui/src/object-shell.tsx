@@ -15,6 +15,7 @@ import { savedFileBase } from "./file-bases.ts";
 import { BASES, databaseRows, foldedRows, isCounted, objectAsks, objectRowsOf, type DatabaseRow, type FileKind, type ObjectRow } from "./object-shell-model.ts";
 import { importFiles } from "./file-upload.ts";
 import { shownPath } from "./note-names.ts";
+import { thingMenus } from "./menu-targets";
 
 // The left panel of an object notebook (Objects: one row per type, then the
 // file kinds) and of a folder notebook's Databases mode. Loaded on demand:
@@ -203,8 +204,10 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
 }
 
 /** Databases of a folder notebook: every `.base` file, with its folder when names repeat. */
-export function DatabasesList({ host, current, open, refresh, canWrite }: {
+export function DatabasesList({ host, current, open, refresh, canWrite, onDelete }: {
   host: NoteHost; current?: string; open: (path: string) => void; refresh: number; canWrite: boolean;
+  /** Moves a base to the Trash; the notes it lists stay. */
+  onDelete?: (path: string) => void;
 }) {
   const { found, error } = useFound(host, [BASES], refresh);
   const paths = found?.(BASES).paths;
@@ -217,6 +220,12 @@ export function DatabasesList({ host, current, open, refresh, canWrite }: {
       <ul className="tree">
         {rows.map((row) => <li key={row.path}>
           <button type="button" className="row tree-row" data-open-path={row.path} data-base={row.path}
+            ref={(element) => { if (element) thingMenus.set(element, () => ({ title: row.label, items: [
+              { id: "open", icon: "table", label: t("common.open", "Open"), run: () => open(row.path) },
+              { id: "copyPath", icon: "link", label: t("common.copyPath", "Copy path"), run: () => void navigator.clipboard?.writeText(row.path) },
+              ...(onDelete ? ["-" as const, { id: "delete", icon: "trash" as const, danger: true, label: t("explorer.moveToTrash", "Delete (to Trash)"), run: () => onDelete(row.path) }] : []),
+            ] })); }}
+            onKeyDown={(event) => { if (event.key === "Delete" && onDelete) { event.preventDefault(); onDelete(row.path); } }}
             title={shownPath(row.path)} aria-current={row.path === current} onClick={() => open(row.path)}>
             <Icon name="table" /><span>{row.label}</span>{row.detail && <small>{row.detail}</small>}
           </button>

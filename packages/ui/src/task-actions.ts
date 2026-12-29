@@ -377,6 +377,9 @@ export function messageOf(error: unknown): string {
   return problem?.message || t("tasks.failed", "The task could not be changed.");
 }
 
+/** What making a task as an object says. */
+export const addedAs = (path: string): string => t("tasks.saidObject", "Made the task “{name}”.", { name: noteName(path) });
+
 /** "Added to …", for a new task's message. */
 export function addedTo(path: string, daily: boolean): string {
   return daily ? t("tasks.addedDaily", "Added to today’s note.") : t("tasks.addedNote", "Added to {note}.", { note: noteName(path) });
