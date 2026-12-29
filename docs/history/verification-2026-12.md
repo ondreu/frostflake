@@ -3416,8 +3416,11 @@ Documents, a folder from the system's dialog edited to the byte, a change from
 outside, a file saved through the dialog, a key in GNOME's keyring, a restart, a
 link. With `/tmp` allowed as well: video, web embeds and sync with a second device.
 
-**Windows and Android** run in `.github/workflows/updates.yml`; the result is in
-the pull request.
+**Windows** (NSIS on a CI runner) and **Android** (15, x86_64 emulator, the
+system's installer pressed as a person does), in `.github/workflows/updates.yml`:
+from one build to the next with the text typed just before saved, a foreign
+signature, a changed file, a cut download, an older version, and an older version
+under a new number. On Windows also: no restart while another process uses the app.
 
 **Not run**: a real phone, a Windows PC by hand, an ARM phone's APK, the real
 signing key and a real GitHub release, a GNOME or KDE session of a user, the
