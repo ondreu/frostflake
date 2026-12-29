@@ -1560,7 +1560,9 @@ mod on_disk {
         }
         fn read(&self, at: usize, visit: &mut dyn FnMut(&[String], &[graph::Link])) {
             if let Ok(Some(note)) = self.vault.facts(&self.notes[at]) {
-                visit(note.tags(), &note.links);
+                let links = note.links.to_vec();
+                let links = graph::with_property_links(links, note.properties());
+                visit(note.tags(), &links);
             }
         }
         fn text(&self, at: usize) -> Option<Arc<str>> {

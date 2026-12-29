@@ -12,7 +12,7 @@ import { useIsMobile } from "./mobile";
 import { PopMenu, pointBox } from "./pop-menu";
 import { Row as SettingRow, SetCard, Toggle, WidgetRow, useSettings } from "./settings";
 import { SCOPE } from "./settings-catalog";
-import { TaskActions, addedTo, hostWriter, messageOf, taskNotice, type TaskChange } from "./task-actions";
+import { TaskActions, addedAs, addedTo, hostWriter, messageOf, taskNotice, type TaskChange } from "./task-actions";
 import { openTaskDialog, TASKS_CHANGED_EVENT } from "./task-dialog.tsx";
 import { EMPTY_DRAFT, draftDetails, draftWith, type TaskDraft } from "./task-dialog-model.ts";
 import { FieldPopover, StatusButton, TaskChips, TaskDetail, TaskMenuButton, fieldInfo, taskMenu, useTaskStore, type TaskField, type TaskStore } from "./task-parts";
@@ -145,6 +145,16 @@ export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHos
         {canWrite && <button type="button" className="secondary" disabled={busy} onClick={() => void reset()}>{t("tasks.filterReset", "Reset the task settings")}</button>}</div>
     </SetCard>}
     {host.saveTaskFilter && host.taskFilter && !problem && <Suspense fallback={null}><TaskRule host={host} canWrite={canWrite} onSaved={onSaved} /></Suspense>}
+    {host.addTaskNote && host.convertTask && <SetCard title={t("tasks.newCard", "New tasks")} scope={SCOPE.device}>
+      <SettingRow title={t("tasks.newTasks", "A new task is")} hint={settings.newTasks === "object"
+        ? t("tasks.newObjectHint", "Each new task gets a page of its own. One written in a note becomes an object as soon as you leave its line, and a link stays there.")
+        : t("tasks.newLineHint", "Goes into today’s daily note, or stays where you write it.")}>
+        <select aria-label={t("tasks.newTasks", "A new task is")} value={settings.newTasks} onChange={(event) => update({ newTasks: event.currentTarget.value as "line" | "object" })}>
+          <option value="line">{t("tasks.newLine", "A line in a note")}</option>
+          <option value="object">{t("tasks.asObject", "An object")}</option>
+        </select>
+      </SettingRow>
+    </SetCard>}
     <SetCard title={t("tasks.workspacePreferences", "Workspace")} scope={SCOPE.device}>
       <SettingRow title={labels.view}>
         <select aria-label={labels.view} value={settings.tasksView} onChange={(event) => update({ tasksView: event.currentTarget.value as TaskMode })}>
@@ -229,10 +239,11 @@ export function QuickAdd({ start, autoFocus = false, roomy = false, onAdded }: {
       // The last keys may not have been read yet.
       const words = read?.raw === raw ? read.task : await host!.quickTask?.(raw, today) ?? null;
       const { text, details } = draftDetails(quickDraft(raw, words, chosen, literal));
-      const { path } = await host!.addTask!(text, undefined, daily, details);
+      const own = settings.newTasks === "object" && !!host!.addTaskNote;
+      const { path } = own ? await host!.addTaskNote!(text, details) : await host!.addTask!(text, undefined, daily, details);
       clear();
       window.dispatchEvent(new CustomEvent(TASKS_CHANGED_EVENT, { detail: { path } }));
-      taskNotice({ text: addedTo(path, true) });
+      taskNotice({ text: own ? addedAs(path) : addedTo(path, true) });
       onAdded?.();
     } catch (error) {
       setProblem(messageOf(error));

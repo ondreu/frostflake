@@ -1092,3 +1092,28 @@ fn a_calendar_keeps_its_dates_when_no_column_shows_them() {
     assert_eq!(row.cells.len(), 1);
     assert_eq!(row.fields["note.due"], "2026-12-24");
 }
+
+#[test]
+fn a_view_has_fifty_thousand_rows_and_counts_all() {
+    let notes: Vec<NoteInput> = (0..50_003)
+        .map(|at| note(&format!("{at:05}.md"), 0, ""))
+        .collect();
+    let shown = |limit: &str| {
+        let base = Base::parse(&format!(
+            "views:\n  - type: table\n    name: All\n{limit}    sort:\n      - property: file.name\n"
+        ))
+        .unwrap();
+        let result = base.query(0, &notes, NOW);
+        (
+            result.total,
+            result
+                .groups
+                .iter()
+                .map(|group| group.rows.len())
+                .sum::<usize>(),
+        )
+    };
+    assert_eq!(shown(""), (50_003, 50_000));
+    assert_eq!(shown("    limit: 60000\n"), (50_003, 50_000));
+    assert_eq!(shown("    limit: 7\n"), (50_003, 7));
+}

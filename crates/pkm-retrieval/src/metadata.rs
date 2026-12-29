@@ -360,6 +360,28 @@ pub fn links_to(source: &str, extensions: &[&str]) -> Vec<Link> {
     })
 }
 
+/// The wikilinks in a note's property values, in order, each with the name
+/// of its property. A list gives every one of its items, whatever is nested
+/// in them. They have no place in the text here: a host may know a note's
+/// properties without it.
+pub fn property_links(properties: &Map<String, Value>) -> Vec<(&str, Link)> {
+    fn collect<'a>(key: &'a str, value: &Value, found: &mut Vec<(&'a str, Link)>) {
+        match value {
+            Value::String(text) if text.contains("[[") => {
+                found.extend(links_to(text, &[]).into_iter().map(|link| (key, link)));
+            }
+            Value::Array(items) => items.iter().for_each(|item| collect(key, item, found)),
+            Value::Object(object) => object.values().for_each(|item| collect(key, item, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for (key, value) in properties {
+        collect(key, value, &mut found);
+    }
+    found
+}
+
 /// The target of a relative Markdown link or image to any file, such as an
 /// attachment: `[text](path)` or `![alt](path)` in prose.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]

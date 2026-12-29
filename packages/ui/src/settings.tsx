@@ -102,6 +102,8 @@ export type Settings = {
   tasksSort: SortKey;
   tasksCompletedInList: boolean;
   tasksUrgencyDays: number;
+  /** What a new task is: a line in a note, or an object at once, also where its line is typed. */
+  newTasks: "line" | "object";
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -118,7 +120,7 @@ export const DEFAULT_SETTINGS: Settings = {
   attachmentFolder: "",
   ...DEFAULT_DAILY_APP_SETTINGS,
   excalidrawFolder: "Excalidraw",
-  tasksView: "list", tasksGroup: "due", tasksSort: "urgency", tasksCompletedInList: false, tasksUrgencyDays: URGENT_DAYS,
+  tasksView: "list", tasksGroup: "due", tasksSort: "urgency", tasksCompletedInList: false, tasksUrgencyDays: URGENT_DAYS, newTasks: "line",
 };
 
 const KEY = "pkm-settings";

@@ -1568,6 +1568,18 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     }
   }
 
+  // The page's own menu offers it too.
+  const exporting = useRef(exportImage);
+  exporting.current = exportImage;
+  useEffect(() => {
+    const save = (event: Event) => {
+      const { path, format } = (event as CustomEvent<{ path: string; format: "svg" | "png" }>).detail;
+      if (path === note.path) void exporting.current(format);
+    };
+    window.addEventListener("frostflake:save-canvas", save);
+    return () => window.removeEventListener("frostflake:save-canvas", save);
+  }, [note.path]);
+
   const menuItems = (at: Point, over: boolean): PopItem[] => {
     const item = (id: string, icon: ToolIcon | undefined, label: string, run: () => void, more: { danger?: boolean; disabled?: boolean } = {}): PopItem =>
       ({ id, label, run, mark: icon ? <CanvasIcon name={icon} /> : undefined, ...more });

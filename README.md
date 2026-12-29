@@ -10,10 +10,6 @@ disk. No account, no subscription, no lock-in.
 
 ![A trip with its properties and tasks, and the notes that link to it](docs/images/note.webp)
 
-Type `/upload` in a note to add files from your device. Images, videos,
-audio and PDFs appear in the note. Other files get links. On a phone,
-`/photo` opens the camera. A file with the same name gets a number.
-
 ## Why Frostflake
 
 - **It is complete.** Tasks, databases, spreadsheets, canvas, drawings, PDF
@@ -53,29 +49,23 @@ audio and PDFs appear in the note. Other files get links. On a phone,
 - **Links.** Backlinks, a graph, and similar notes found for you.
 - **Objects.** Types with their own properties and template, shown as a table,
   list, cards, board, gallery, calendar or timeline. Many ready-made ones are
-  added in one click. A note can have a cover and a picture.
+  added in one click.
 - **Tasks.** Write them in any note, with dates, priorities and repeats, and see
   them all as a list, a board or a matrix.
 - **Daily notes and Inbox.** A page for every day, and one place for quick
   captures that you sort later by your own rules.
 - **Spreadsheets.** CSV tables with some 150 of Excel's functions, filters, and
-  Excel files in and out. You are told what a file cannot keep before it is saved.
+  Excel files in and out.
 - **Canvas and drawings.** Lay notes out on an endless board, or sketch by hand.
-- **Pictures and PDFs.** Draw, highlight, write and blur, in the same file. The
-  original is kept in its version history, and a mark in a PDF can be linked
-  from any note.
-- **HTML files.** A saved page opens as a page, and its scripts run only if you
-  allow it.
+- **Pictures and PDFs.** Draw, highlight, write and blur, and link to a mark in a
+  PDF from any note.
 - **Search.** One search over names, text, tags and properties. Search by
   meaning runs on your own device.
-- **Hearth.** A home page made of cards, which you or an AI can build. A card can
-  follow a page in your notes and always shows its newest version.
+- **Hearth.** A home page made of cards, which you or an AI can build.
 - **Pages that work with your notes.** Ask the AI for a page, such as your
-  projects as a solar system. Once you allow it, you can tick off and drag tasks
-  in it, and undo each step.
+  projects as a solar system, and work with your notes in it.
 - **Looks.** Light and dark, and more than thirty colour themes.
-- **Export.** A note as a carefully typeset PDF, with a preview where you move
-  the page breaks, and the whole vault as one ZIP.
+- **Export.** A note as a carefully typeset PDF, and the whole vault as one ZIP.
 - **Import.** Bring a folder of Markdown or an export from another app. You see
   a preview first, and an honest list of what could not be carried over.
 
@@ -97,20 +87,15 @@ ready to download; see [how to install them](docs/nightly.md).
 ## Agents
 
 The [MCP server](crates/pkm-mcp) gives an agent the same careful access to your
-notes, limited to the folders you choose. It is part of the desktop app:
-Settings → AI → MCP copies instructions your agent can follow by
-itself. The
+notes, limited to the folders you choose. It is part of the desktop app, under
+Settings → AI → MCP. The
 [file-format contract](docs/format/README.md) explains how the files work.
 
 ## Sync and security
 
 - **Between your devices**, directly on the same network or through a relay.
-  Scan a QR code or type a short code, confirm on both, done. A new device can
-  join from the start screen, without a notebook of its own. Two devices sync
-  while both are on. Your own devices also get your AI setup with its keys and
-  your chats, and a note's history shows the versions kept on the others.
-  A browser joins too: it goes through a relay and syncs only
-  while its tab is open.
+  Scan a QR code or type a short code, confirm on both, done. Two devices sync
+  while both are on. Your own devices also get your AI setup and your chats.
 - **Through your own server**, with a small container: see
   [self-hosting](docs/self-hosting.md).
 

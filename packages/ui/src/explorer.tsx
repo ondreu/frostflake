@@ -1243,6 +1243,18 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
     }
   }, [disabled, host, onImported, onDeleted, onMoved]);
 
+  /** The base goes to the Trash; the notes it lists stay where they are. */
+  async function deleteBase(path: string) {
+    try {
+      const { revision } = await host.readNote(path);
+      const { trashPath } = await host.deleteNote!({ path, expectedRevision: revision });
+      onDeleted?.(path, trashPath);
+      if (trashPath && host.restoreFromTrash) setUndo({ kind: "delete", path, trashPath });
+    } catch (error) {
+      onImported?.(errorMessage(error));
+    }
+  }
+
   // Ctrl/Cmd+Z reverses the last Explorer action when focus is outside an
   // editor; inside a text field or ProseMirror the editor keeps its own undo.
   useEffect(() => {
@@ -1305,7 +1317,8 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
           }} />
         : mode === "tags" ? <TagExplorer host={host} refresh={refresh} current={tag} />
           : <Suspense fallback={<p className="tree-note" role="status">{t("explorer.loadingDatabases", "Loading databases…")}</p>}>
-            <DatabasesList host={host} current={current} open={open} refresh={refresh} canWrite={canWrite && !disabled} />
+            <DatabasesList host={host} current={current} open={open} refresh={refresh} canWrite={canWrite && !disabled}
+              onDelete={canWrite && !disabled && host.deleteNote ? (path) => void deleteBase(path) : undefined} />
           </Suspense>}
     </section>
   );

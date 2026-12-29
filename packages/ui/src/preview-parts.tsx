@@ -1,5 +1,5 @@
 import { FileIcon, LinkIcon } from "./file-icon";
-import { createElement, createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
+import { createElement, createContext, lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { closesFence, readings } from "./edit-map";
 import { useSettings } from "./settings";
@@ -34,7 +34,7 @@ import { hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource } from "./a
 import { baseViews } from "./base-rows.ts";
 import type { FileKind, NoteHost, PropertyEdit, Snapshot, TableEdit, Unit } from "./host";
 import { csvFromTableFence, noteEol } from "./csv-fence";
-import { jumpToFootnote } from "./footnotes";
+import { footnoteWords, jumpToFootnote } from "./footnotes";
 import { headingInline, headingSection, dateLink, footnoteDefinitions, mathBlockOf, relativeDate, safeHref, sliceBytes, visible, webHref, type Cell, type Inline } from "./units";
 import { artifactFence, fenceKind } from "./fence-info";
 import { sanitizeHtmlBlock } from "./sanitized-html";
@@ -653,11 +653,30 @@ function PdfFile({ host, path, page, open }: { host: NoteHost; path: string; pag
 
 /** #26: a reference links down to its definition; the definition links back. */
 function FootnoteRef({ id, label }: { id: string; label: string }): ReactNode {
+  const [card, setCard] = useState<{ words: string; left: number; top?: number; bottom?: number } | null>(null);
+  const cardId = useId();
+  const show = (link: HTMLElement) => {
+    const words = footnoteWords(link, id);
+    const at = link.getBoundingClientRect();
+    const below = at.bottom + 180 < window.innerHeight;
+    if (words) setCard({ words, left: Math.max(12, Math.min(at.left - 12, window.innerWidth - 352)), ...(below ? { top: at.bottom + 6 } : { bottom: window.innerHeight - at.top + 6 }) });
+  };
+  useEffect(() => {
+    if (!card) return;
+    const hide = () => setCard(null);
+    window.addEventListener("scroll", hide, true);
+    return () => window.removeEventListener("scroll", hide, true);
+  }, [card]);
   return (
     <sup className="footnote-ref" data-footnote-ref={id}>
-      <a href={`#fn-${id}`} aria-label={`Footnote ${label}`}
+      {card && createPortal(<span className="footnote-card" role="tooltip" id={cardId}
+        style={{ left: card.left, top: card.top, bottom: card.bottom }}>{card.words}</span>, document.body)}
+      <a href={`#fn-${id}`} aria-label={`Footnote ${label}`} aria-describedby={card ? cardId : undefined}
+        onPointerEnter={(event) => { if (event.pointerType === "mouse") show(event.currentTarget); }} onPointerLeave={() => setCard(null)}
+        onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) show(event.currentTarget); }} onBlur={() => setCard(null)}
         onClick={(event) => {
           event.preventDefault();
+          setCard(null);
           jumpToFootnote(event.currentTarget, id, "text");
         }}>{label}</a>
     </sup>
