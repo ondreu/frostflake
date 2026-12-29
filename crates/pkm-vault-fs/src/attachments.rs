@@ -1522,9 +1522,13 @@ mod tests {
             let mut source = Renaming(root.path(), std::io::repeat(7).take(1000));
             let brought =
                 vault.import_attachment_from(&mut source, 1000, "Film.mp4", None, None, None);
-            assert!(brought.is_err());
+            // Windows does not let a folder go while a file in it is open.
+            let moved = root.path().join("Moved").exists();
+            assert!(moved || cfg!(windows));
+            assert_eq!(brought.is_err(), moved, "{brought:?}");
             let there = vault.list_files().unwrap();
-            assert!(!there.iter().any(|path| path.contains("Film")), "{there:?}");
+            let kept = there.iter().any(|path| path.contains("Film"));
+            assert_eq!(kept, !moved, "{there:?}");
         }
     }
 }
