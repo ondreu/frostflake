@@ -83,7 +83,8 @@ try {
   await pause(1500);
   await page.run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))");
   await page.until("const i = document.querySelector(\"dialog.switcher input[aria-label='Find a note']\"); i?.focus(); return !!i");
-  await page.send("Input.insertText", { text: "Plan.md" });
+  await page.run("document.execCommand('insertText', false, 'Plan.md')");
+  await page.until("return document.activeElement?.value === 'Plan.md'");
   await pause(800);
   await page.run("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))");
   await page.until("return document.querySelector('.doc .note-header')?.dataset.path === 'Plan.md' && !!document.querySelector('.preview .ProseMirror')");

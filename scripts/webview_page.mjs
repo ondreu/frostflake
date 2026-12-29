@@ -11,10 +11,7 @@ export async function openPage(port, patience = 60_000) {
       if (target) {
         const socket = new WebSocket(target.webSocketDebuggerUrl);
         await new Promise((open, failed) => { socket.onopen = open; socket.onerror = failed; });
-        const page = new Page(socket);
-        // Typing goes nowhere in a window behind others without this.
-        await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-        return page;
+        return new Page(socket);
       }
     } catch { /* not there yet */ }
     if (Date.now() > until) throw new Error(`no page on port ${port}`);
@@ -69,7 +66,8 @@ class Page {
   }
   async type(text) {
     await this.until("const text = document.querySelector('.preview .ProseMirror'); text?.focus(); return !!text && document.activeElement === text");
-    await this.send("Input.insertText", { text });
+    // The page's own way to type: the DevTools one does nothing in WebView2.
+    await this.run("document.execCommand('insertText', false, arguments[0])", text);
     // What never reached the note cannot be lost by it: tell the two apart.
     await this.until("return document.querySelector('.preview .ProseMirror').textContent.includes(arguments[0])", text.trim());
   }
