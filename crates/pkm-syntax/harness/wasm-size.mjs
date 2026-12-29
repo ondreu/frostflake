@@ -158,7 +158,11 @@ const ATTACHMENTS_BROTLI_CAP = 95_000;
 // smaller and wrong. Measured in a session container: 1,551,735 raw /
 // 387,098 Brotli bytes, fetched only when someone previews an import. The
 // cap is that plus ~5%. WEB_BROTLI_CAP above is unchanged.
-const IMPORT_BROTLI_CAP = 407_000;
+// Raised from 407,000 on December 29, 2026: types come with the whole list of
+// template variables, and links in properties keep their note. Measured in a
+// session container: 1,566,048 raw / 393,539 Brotli bytes before and
+// 1,676,210 / 416,711 after; the cap is that plus ~3%.
+const IMPORT_BROTLI_CAP = 430_000;
 // The runtime of the local embedding model (tract and the tokenizer). It is not
 // part of the app: it is fetched only after someone chose to download the model
 // for search by meaning, and the size they are told includes it. Measured in a
