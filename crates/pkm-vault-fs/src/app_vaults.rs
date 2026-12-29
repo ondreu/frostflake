@@ -136,6 +136,10 @@ pub fn vault_name(name: &str) -> io::Result<&str> {
             "a vault name cannot be empty or contain a path separator",
         ));
     }
+    // A folder called so is a removal to finish, and would be deleted at the next start.
+    if name.starts_with(LEAVING) {
+        return Err(invalid("a vault cannot have that name"));
+    }
     Ok(name)
 }
 
@@ -369,7 +373,7 @@ mod tests {
         for name in ["Notes", "Můj vault", "a-b_1", "  Notes  "] {
             assert!(vault_name(name).is_ok(), "{name:?}");
         }
-        for name in ["", "   ", ".", "..", "a/b", "a\\b", "a\0b"] {
+        for name in ["", "   ", ".", "..", "a/b", "a\\b", "a\0b", ".deleting-0"] {
             assert!(vault_name(name).is_err(), "{name:?}");
         }
     }
