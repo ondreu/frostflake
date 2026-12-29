@@ -672,7 +672,7 @@ function FootnoteRef({ id, label }: { id: string; label: string }): ReactNode {
       {card && createPortal(<span className="footnote-card" role="tooltip" id={cardId}
         style={{ left: card.left, top: card.top, bottom: card.bottom }}>{card.words}</span>, document.body)}
       <a href={`#fn-${id}`} aria-label={`Footnote ${label}`} aria-describedby={card ? cardId : undefined}
-        onPointerEnter={(event) => { if (event.pointerType === "mouse") show(event.currentTarget); }} onPointerLeave={() => setCard(null)}
+        onPointerOver={(event) => { if (event.pointerType === "mouse") show(event.currentTarget); }} onPointerLeave={() => setCard(null)}
         onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) show(event.currentTarget); }} onBlur={() => setCard(null)}
         onClick={(event) => {
           event.preventDefault();
