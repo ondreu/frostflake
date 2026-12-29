@@ -355,6 +355,14 @@ a supplied image. Chromium played and sought in synthetic MP4 (H.264/AAC),
 MOV, MKV and WebM clips. Native camera and AppImage/Android playback still
 need device checks.
 
+### Large sound and video, pages and videos on a canvas (December 29, 2026)
+
+The Linux app's window at 1280×900, light and dark: a board with two pages, two
+videos, a group, a line and a card over a page at 50, 100, 200 and 400%, playing,
+panned, with a card moved and resized. Pictures of the screen, before and after:
+[canvas-pages-videos-2026-12-29](../testing/canvas-pages-videos-2026-12-29/). The players
+and the board in Chromium at 1440×900 and 412×915 are as they were.
+
 ## Pages that use the vault (December 27, 2026)
 
 `node scripts/web_vault_page_probe.mjs` uses a solar system of projects and tasks as a person does, desktop 1440×900 and phone 412×915: the question, a task completed, one dragged to another project with the mouse and with a finger, Undo, Settings and a refused page. Looked at: [the question](../testing/vault-pages-2026-12-27/phone-asks.png), [with the internet](../testing/vault-pages-2026-12-27/desktop-asks-internet.png), [desktop light](../testing/vault-pages-2026-12-27/desktop-light.png), [dark](../testing/vault-pages-2026-12-27/desktop-dark.png), [dragging](../testing/vault-pages-2026-12-27/desktop-drag.png), [phone](../testing/vault-pages-2026-12-27/phone-drag.png), [phone dark](../testing/vault-pages-2026-12-27/phone-dark.png), [moved, with Undo](../testing/vault-pages-2026-12-27/phone-moved.png), [Settings](../testing/vault-pages-2026-12-27/desktop-settings.png).

@@ -105,7 +105,7 @@ function paintEdge(curve: Curve, item: SVGElement) {
   for (const line of Array.from(label?.children ?? [])) line.setAttribute("x", `${middle.x}`);
 }
 
-/** How long after its last move the view is at rest. */
+/** How long after its last move was shown the view is at rest. */
 const REST = 120;
 /** Below this zoom a card's words are under 3 points high: nobody reads them, and they are not drawn. */
 const FAR = 0.2;
@@ -171,7 +171,7 @@ export function useBoardView(frame: RefObject<HTMLElement | null>, floats: Canva
   const followers = useRef(new Set<(view: View) => void>());
   const run = useRef(0);
   const goal = useRef<View | null>(null);
-  const rest = useRef(0);
+  const rest = useRef({ frame: 0, timer: 0 });
   /** The cards the pointer or the keys came to. */
   const near = useRef(new Set<HTMLElement>());
   /** The plane that was drawn, and with which size of controls. */
@@ -213,9 +213,10 @@ export function useBoardView(frame: RefObject<HTMLElement | null>, floats: Canva
     for (const follow of followers.current) follow(shown.current);
   }, [frame, floats]);
 
+  const restless = useCallback(() => { cancelAnimationFrame(rest.current.frame); window.clearTimeout(rest.current.timer); }, []);
   /** Everything as it is at rest. */
   const settle = useCallback(() => {
-    window.clearTimeout(rest.current);
+    restless();
     const [board, plane] = [frame.current, planeOf(frame)];
     if (!board || !plane) return;
     const at = board.getBoundingClientRect();
@@ -230,7 +231,7 @@ export function useBoardView(frame: RefObject<HTMLElement | null>, floats: Canva
     }
     draw();
     setView((before) => (before.x === now.x && before.y === now.y && before.scale === now.scale ? before : now));
-  }, [frame, draw]);
+  }, [frame, draw, restless]);
 
   const move = useCallback((next: View) => {
     const [board, plane] = [frame.current, planeOf(frame)];
@@ -241,12 +242,15 @@ export function useBoardView(frame: RefObject<HTMLElement | null>, floats: Canva
       sizeFixed(plane, next.scale, near.current, true);
       draw();
     }
-    window.clearTimeout(rest.current);
-    rest.current = window.setTimeout(settle, REST);
-  }, [frame, draw, settle]);
+    restless();
+    // Counted from the next frame: on a slow machine one takes longer than the
+    // rest, and the board would be painted anew between two steps of the hand,
+    // which makes the next frame later still.
+    rest.current.frame = requestAnimationFrame(() => { rest.current.timer = window.setTimeout(settle, REST); });
+  }, [frame, draw, settle, restless]);
 
   const stop = useCallback(() => { cancelAnimationFrame(run.current); run.current = 0; goal.current = null; }, []);
-  useEffect(() => () => { stop(); window.clearTimeout(rest.current); }, [stop]);
+  useEffect(() => () => { stop(); restless(); }, [stop, restless]);
   const jump = useCallback((next: View | ((from: View) => View)) => {
     stop();
     move(typeof next === "function" ? next(shown.current) : next);

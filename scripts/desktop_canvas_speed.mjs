@@ -72,12 +72,13 @@ try {
     if (name.endsWith("live")) { await app.run(`document.querySelector("video.att-media")?.play()`); await pause(500); }
     report[name] = {};
     for (const gesture of ["pan", "zoom", "drag"]) {
-      const times = await app.runAsync(`
-        const [gesture, id, done] = arguments;
+      await app.run(`
+        const [gesture] = arguments;
+        window.__times = null;
         const board = document.querySelector(".canvas-frame"), frame = board.getBoundingClientRect();
         const center = { clientX: frame.left + frame.width / 2, clientY: frame.top + frame.height / 2 };
         const wheel = (more) => board.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ...center, ...more }));
-        const card = [...document.querySelectorAll(".canvas-node.text")].find((node) => { const box = node.getBoundingClientRect(); return box.left > frame.left + 60 && box.top > frame.top + 60 && box.right < frame.right - 200 && box.bottom < frame.bottom - 160; });
+        const card = [...document.querySelectorAll(".canvas-node.text")].find((node) => { const box = node.getBoundingClientRect(); const at = [box.left + 12, box.top + 12]; return at[0] > frame.left + 70 && at[1] > frame.top + 30 && at[0] < frame.right - 130 && at[1] < frame.bottom - 120 && node.contains(document.elementFromPoint(...at)); });
         const box = card?.getBoundingClientRect();
         const press = (type, dx) => (type === "pointerdown" ? card : board).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: "mouse", isPrimary: true,
           button: type === "pointermove" ? -1 : 0, buttons: type === "pointerup" ? 0 : 1, clientX: box.left + 12 + dx, clientY: box.top + 12 + dx / 3 }));
@@ -86,14 +87,18 @@ try {
         const step = (now) => {
           times.push(now);
           const at = times.length;
-          if (at > 90) { if (gesture === "drag") press("pointerup", 0); done(times); return; }
+          if (at > 90) { if (gesture === "drag") press("pointerup", 0); window.__times = times; return; }
           if (gesture === "pan") wheel({ deltaX: Math.cos(at / 12) * 14, deltaY: Math.sin(at / 12) * 9 });
           else if (gesture === "zoom") wheel({ ctrlKey: true, deltaY: Math.cos(at / 14) * 4 });
           else press("pointermove", Math.sin(at / 12) * 60);
           requestAnimationFrame(step);
         };
         requestAnimationFrame(step);
-      `, gesture, all[name].middle.id);
+      `, gesture);
+      // Asked for now and then: on a slow machine a gesture takes longer than the driver waits.
+      let times = null;
+      for (const end = Date.now() + 150_000; !times && Date.now() < end;) { await pause(500); times = await app.run("return window.__times"); }
+      assert.ok(times, `${name}: ${gesture} came to its end`);
       const gaps = times.slice(1).map((time, at) => time - times[at]).sort((a, b) => a - b);
       report[name][gesture] = { fps: Math.round(1000 * gaps.length / (times.at(-1) - times[0])), p95: Math.round(gaps[Math.floor(gaps.length * 0.95)]), longest: Math.round(gaps.at(-1)) };
       await pause(700);

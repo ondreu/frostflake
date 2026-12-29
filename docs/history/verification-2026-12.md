@@ -3400,3 +3400,48 @@ before anything is deleted, and a removal cut short is finished later.
 **Not run**: a real phone, a real camera, a Mac, a Windows PC by hand, the public
 relay, Firefox and Safari. A browser cannot tell whether the file with the
 recovery kit was really kept.
+
+## Large sound and video, and a sharp canvas with pages and videos (December 29, 2026)
+
+Branch `claude/youthful-newton-zrba14`. Synthetic files only: a 2.4 GB WebM and a 2.8 GB WAV, sparse, made
+by `scripts/large_media.mjs` and deleted by each check.
+
+**Large files in the Linux app** (`desktop_media.mjs`, WebKitGTK 2.52 under Xvfb,
+debug build and the packaged AppImage): both files play in a note, on a canvas
+and in their tab, from the start and from places behind 2 GB. Memory of all the
+app's processes together, AppImage: 709 MB with the sound in a note, 723 MB on the
+canvas with both, 712 MB for the video's tab, 625 MB for the sound's; no hidden file
+on the disk. An HEVC clip and a damaged OGG say what is wrong and offer another app.
+`main` fails it: over 64 MB nothing plays.
+
+**The local server** (unit tests in `media_server.rs`): listens on 127.0.0.1 only;
+wrong address, other host name, a page's origin or referrer and a frame all get the
+same empty 404; a closed file's address ends, also in the middle of an answer; any part
+of a file over 2 GB; an answer waits for its reader and is not held in memory.
+
+**The browser** (`web_media_probe.mjs`, Chromium): the same video in the browser's
+own folder plays and seeks in a note, on a canvas and in its tab; the largest piece
+the app itself reads is 512 bytes. Fails on `main`.
+
+**Sharp canvas** (`desktop_canvas_live.mjs`, pictures of the X screen, since
+WebDriver's own are painted anew and always sharp; debug build and AppImage). Cards,
+text and lines of a board with two pages and two videos against the same board without
+them, at rest and while the videos play:
+
+| Zoom | Pixels that differ, `main` | Sharpness, `main` | Now |
+|---|---|---|---|
+| 50% | 7.0% | 0.97 | 0%, 1.00 |
+| 100% | 0% | 1.00 | 0%, 1.00 |
+| 200% | 9.7% | 0.28 | 0%, 1.00 |
+| 400% | 13.9% | 0.16 | 0%, 1.00 |
+
+Panned, zoomed and with a card dragged, no picture shows a page away from its card.
+Round corners, a card over a page, moving, resizing, connecting, Undo, Tab and
+Escape work; no page is loaded again and the videos play on.
+
+**Speed**: [measurements](../perf/2026-12-29-canvas-pages-and-videos.md).
+
+**Not run**: a graphics card, Wayland, a real Windows or Android device, macOS, Safari,
+Firefox's own playback of a file over 2 GB, a folder picked by hand (the browser's
+own folder is read by the same code), and real web pages (the network of the check
+is closed).
