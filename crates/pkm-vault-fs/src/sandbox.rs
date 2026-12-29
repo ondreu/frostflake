@@ -20,6 +20,7 @@ pub fn forgets(folder: &Path) -> bool {
 
 /// Whether the file system that `folder` is on, or would be made on, is in memory.
 #[cfg(target_os = "linux")]
+#[allow(clippy::unnecessary_cast)] // narrower on 32-bit computers
 pub fn in_memory(folder: &Path) -> bool {
     const TMPFS: i64 = 0x0102_1994;
     folder
