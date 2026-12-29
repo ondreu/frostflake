@@ -23,6 +23,7 @@ const date = (key: string): ObjectProperty => ({ key, kind: "date" });
 const list = (key: string): ObjectProperty => ({ key, kind: "list" });
 const check = (key: string): ObjectProperty => ({ key, kind: "checkbox", default: false });
 const link = (key: string, target: string): ObjectProperty => ({ key, kind: "link", target });
+const links = (key: string, target: string): ObjectProperty => ({ key, kind: "link", target, many: true });
 const choice = (key: string, ...choices: string[]): ObjectProperty => ({ key, kind: "text", choices, default: choices[0] });
 const stars: ObjectProperty = { key: "rating", kind: "number", stars: 5 };
 
@@ -33,7 +34,7 @@ export const READY_TYPES: readonly ReadyType[] = [
   { name: "Person", plural: "People", icon: "user", group: "work", properties: [text("organization"), list("roles"), text("email"), text("phone"), date("birthday"), text("photo")], sections: ["Notes"] },
   { name: "Organization", plural: "Organizations", icon: "briefcase", group: "work", properties: [text("url"), text("address"), link("contact", "Person"), list("tags"), logo], sections: ["Notes"] },
   { name: "Project", plural: "Projects", icon: "folder", group: "work", properties: [choice("status", "Todo", "In progress", "Done"), date("due"), link("lead", "Person")], sections: ["Goal", "Tasks"] },
-  { name: "Meeting", plural: "Meetings", icon: "calendar", group: "work", properties: [date("held_on"), list("attendees"), text("location")], sections: ["Agenda", "Notes", "Actions"] },
+  { name: "Meeting", plural: "Meetings", icon: "calendar", group: "work", properties: [date("held_on"), links("attendees", "Person"), text("location")], sections: ["Agenda", "Notes", "Actions"] },
   { name: "Goal", plural: "Goals", icon: "star", group: "work", properties: [choice("status", "Planned", "In progress", "Reached"), date("due"), text("measure")], sections: ["Why", "Steps"] },
   { name: "Decision", plural: "Decisions", icon: "spark", group: "work", properties: [choice("status", "Open", "Decided", "Changed"), date("decided_on"), link("decided_by", "Person")], sections: ["Options", "What we chose and why"] },
   { name: "Idea", plural: "Ideas", icon: "lightbulb", group: "work", properties: [choice("status", "new", "exploring", "done"), list("tags")], sections: ["What it is", "Why it matters"] },
@@ -42,8 +43,8 @@ export const READY_TYPES: readonly ReadyType[] = [
   { name: "Recipe", plural: "Recipes", icon: "food", group: "home", properties: [picture, choice("status", "To try", "Tried", "Favourite"), number("minutes"), number("servings"), stars, text("url"), list("tags")], sections: ["Ingredients", "Steps"] },
   { name: "Place", plural: "Places", icon: "place", group: "home", properties: [picture, choice("status", "To visit", "Visited"), text("address"), date("visited"), stars, text("url")] },
   { name: "Restaurant", plural: "Restaurants", icon: "food", color: "orange", group: "home", properties: [picture, choice("status", "To try", "Been there"), text("cuisine"), text("address"), stars, text("url")] },
-  { name: "Trip", plural: "Trips", icon: "place", color: "blue", group: "home", properties: [picture, choice("status", "Idea", "Booked", "Done"), date("starts"), date("ends"), list("people")], sections: ["Plan", "To pack"] },
-  { name: "Event", plural: "Events", icon: "calendar", color: "violet", group: "home", properties: [date("starts"), text("location"), list("people"), text("url")] },
+  { name: "Trip", plural: "Trips", icon: "place", color: "blue", group: "home", properties: [picture, choice("status", "Idea", "Booked", "Done"), date("starts"), date("ends"), links("people", "Person")], sections: ["Plan", "To pack"] },
+  { name: "Event", plural: "Events", icon: "calendar", color: "violet", group: "home", properties: [date("starts"), text("location"), links("people", "Person"), text("url")] },
   { name: "Gift", plural: "Gifts", icon: "heart", group: "home", properties: [picture, choice("status", "Idea", "Bought", "Given"), link("for_whom", "Person"), number("price"), text("url")] },
   { name: "Thing", plural: "Things", icon: "home", group: "home", properties: [picture, text("kept_in"), date("bought"), number("price"), date("warranty_until"), text("serial_number")] },
   { name: "Plant", plural: "Plants", icon: "heart", color: "green", group: "home", properties: [picture, text("kept_in"), number("water_every_days"), choice("light", "Sun", "Half shade", "Shade")], sections: ["Care"] },
@@ -67,12 +68,12 @@ export const READY_TYPES: readonly ReadyType[] = [
   { name: "Checkup", plural: "Checkups", icon: "shield", color: "rose", group: "self", properties: [date("visited_on"), link("doctor", "Person"), text("reason")], sections: ["What was said", "What to do"] },
 ];
 
-/** What is written to make it. A link to a type that is not there is a plain text until somebody makes one of it. */
+/** What is written to make it. A link to a type that is not there is a plain text until somebody makes one of it, several links a list. */
 export function readyRequest(ready: ReadyType, types: readonly Pick<ObjectType, "name">[]): CreateObjectTypeRequest {
   return {
     name: ready.name, plural: ready.plural, icon: ready.icon, ...(ready.color ? { color: ready.color } : {}),
     properties: ready.properties.map((property) => (property.kind === "link" && !types.some((type) => type.name === property.target)
-      ? { key: property.key, kind: "text" } : { ...property })),
+      ? { key: property.key, kind: property.many ? "list" : "text" } : { ...property })),
     ...(ready.sections ? { body: `# {{title}}\n\n${ready.sections.map((section) => `## ${section}\n\n`).join("")}` } : {}),
   };
 }

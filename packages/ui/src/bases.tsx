@@ -16,6 +16,7 @@ import { ColumnPanel, FilterChips, FilterPanel, GroupPanel, layoutEdit, LayoutPa
 import { noteEdits, type CellEdit } from "./base-cells.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import { editorKind, ValueEditor } from "./base-values";
+import { companionOwner, hasProperties } from "./companion.ts";
 import { applyPatch, composeBase, createRow, definitionEdit, notePaths, named, undoNotice, partlyDone, notConfirmed, undoSteps, forMany, writeProperties, writeProperty, writeView, type UndoStep } from "./base-write.ts";
 import { errorMessage, type BaseLayout, type BaseResult, type BaseViewEdit, type Json, type NoteHost, type ObjectType, type PropertyEdit } from "./host";
 import { csvText, downloadGrid } from "./grid-controls";
@@ -320,7 +321,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     }
     flushSync(() => {
       if (ofView) setFiltered((count) => count + 1);
-      refreshRows(steps.map((step) => step.path));
+      refreshRows(steps.map((step) => companionOwner(step.path) ?? step.path));
     });
   }
 
@@ -388,10 +389,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const today = todayIso();
   const allNotes = !files && fresh.notesOnly;
   // What is searched for is counted as far as it is found.
-  const total = loaded.search ? fresh.shown : fresh.total;
+  const total = loaded.search ? fresh.notes : fresh.total;
   // More notes than a view can have; a limit of its own is what the user asked for.
-  const cut = !loaded.search && fresh.total > fresh.shown && fresh.shown !== definition.limit
-    ? { most: fresh.shown.toLocaleString(), count: fresh.total.toLocaleString() } : null;
+  const cut = !loaded.search && fresh.total > fresh.notes && fresh.notes !== definition.limit
+    ? { most: fresh.notes.toLocaleString(), count: fresh.total.toLocaleString() } : null;
   const count = object ? object.elsewhere ? total === 1 ? t("objects.onePage", "1 page") : t("objects.pages", "{count} pages", { count: total }) : countOf(total, object.type) : allNotes ? (total === 1 ? t("bases.oneNote", "1 note") : t("bases.notes", "{count} notes", { count: total }))
     : (total === 1 ? t("bases.oneFile", "1 file") : t("bases.files", "{count} files", { count: total }));
   const close = () => { setPanel(null); flush.current = null; };
@@ -476,9 +477,12 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     try {
       const { all, shown } = await withRows(async (rows) => {
         const read: Row[] = [];
+        // A note in several groups is one line of the table.
+        const seen = new Set<string>();
+        const once = (all: Row[]) => all.filter(({ path }) => !seen.has(path) && seen.add(path));
         const here = rows.everyRow();
-        if (!here) for await (const parts of rows.pages(COPIED)) for (const part of parts) read.push(...part.rows);
-        return { all: here ?? read, shown: rows.result.shown };
+        if (!here) for await (const parts of rows.pages(COPIED)) for (const part of parts) read.push(...once(part.rows));
+        return { all: here ? once(here) : read, shown: rows.result.notes };
       });
       await navigator.clipboard.writeText([markdownHead(fresh!.columns), ...all.map(markdownRow)].join("\n"));
       setNotice({ text: cut && all.length < shown ? t("bases.copiedSome", "Copied the first {most} of {count} rows.", { most: all.length.toLocaleString(), count: cut.count }) : all.length < shown ? t("bases.copiedFirst", "Copied the first {most} of {count} rows. Export as CSV to have them all.", { most: all.length, count: shown }) : t("bases.copied", "Copied as a table.") });
@@ -489,8 +493,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       const parts = await withRows(async (rows) => {
         const read = [csvText([fresh!.columns.map((column) => column.name)])];
         let done = 0;
+        const seen = new Set<string>();
+        const once = (all: Row[]) => all.filter(({ path }) => !seen.has(path) && seen.add(path));
         for await (const page of rows.pages()) {
-          read.push(csvText(page.flatMap((part) => part.rows.map((row) => row.cells.map(cellText)))));
+          read.push(csvText(page.flatMap((part) => once(part.rows).map((row) => row.cells.map(cellText)))));
           done += page.reduce((sum, part) => sum + part.rows.length, 0);
           if (done < fresh!.shown) setNotice({ text: t("bases.exporting", "Reading {done} of {all} rows…", { done, all: fresh!.shown }), stays: true });
         }
@@ -717,7 +723,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         </NameForm>, { title: newLabel });
       }
       case "bulk": return pop(t("bases.setPropertyOn", "Set a property…"), <BulkPanel host={host} choices={choices} flush={flush}
-        onSet={(id, value) => { const paths = [...selected].filter((path) => /\.md$/i.test(path)); close(); setSelected(new Set()); void setValues(paths, id, value); }} />, { title: t("bases.setOn", "Set on {count} notes", { count: selected.size }) });
+        onSet={(id, value) => { const paths = [...selected].filter(hasProperties); close(); setSelected(new Set()); void setValues(paths, id, value); }} />, { title: t("bases.setOn", "Set on {count} notes", { count: selected.size }) });
       case "cell": {
         const choice = choices.find((item) => sameColumn(item.id, open.id)) ?? { id: open.id, name: columnProperty(open.id) ?? open.id, kind: "text" as ValueKind, values: [] };
         const value = cellOf(fresh!, open.row, open.id) ?? (definition.groupBy && sameColumn(definition.groupBy, open.id) ? loaded!.rows.groups[loaded!.rows.find(open.row.path)?.group ?? -1]?.key ?? null : null);

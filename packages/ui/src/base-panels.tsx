@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import {
-  columnProperty, countFilters, filterLabel, LAYOUTS, layoutDefaults, NO_VALUE, operatorLabel, operatorsFor, plainLink, propertyExpression, readFilter,
+  columnProperty, countFilters, filterValue, filterLabel, LAYOUTS, layoutDefaults, NO_VALUE, operatorLabel, operatorsFor, plainLink, propertyExpression, readFilter,
   relativeDays, relativeLabel, sameColumn, summariesFor, summaryLabel, writeFilter, cellText, fileColumn,
   type FilterGroup, type FilterNode, type FilterRow, type PropertyChoice, type ValueKind,
 } from "./base-model.ts";
@@ -124,7 +124,7 @@ function GroupEditor({ group, choices, folders, onChange, onRemove }: {
       <div className="bv-line">
         <button type="button" className="ghost" onClick={() => {
           if (!first) return;
-          onChange({ ...group, items: [...group.items, { type: "row", property: first.id, op: operatorsFor(first.id, first.kind)[0], value: "" }] });
+          onChange({ ...group, items: [...group.items, { type: "row", property: first.id, op: operatorsFor(first.id, first.kind, first.many)[0], value: "" }] });
         }}><Icon name="plus" />{t("bases.addFilter", "Add filter")}</button>
         {!onRemove && <button type="button" className="ghost" onClick={() =>
           onChange({ ...group, items: [...group.items, { type: "group", match: group.match === "or" ? "and" : "or", items: [] }] })}>
@@ -150,8 +150,9 @@ function RowInputs({ row, choices, folders, onChange }: {
   row: FilterRow; choices: PropertyChoice[]; folders: string[]; onChange: (row: FilterRow, typing?: boolean) => void;
 }) {
   const kind = kindOf(choices, row.property);
-  const ops = operatorsFor(row.property, kind);
-  const values = row.property === "file.folder" ? folders : choices.find((choice) => sameColumn(choice.id, row.property))?.values ?? [];
+  const chosen = choices.find((choice) => sameColumn(choice.id, row.property));
+  const ops = operatorsFor(row.property, kind, chosen?.many);
+  const values = row.property === "file.folder" ? folders : chosen?.values ?? [];
   const change = (next: Partial<FilterRow>, typing?: boolean) => {
     const { source: _written, ...rest } = row;
     onChange({ ...rest, ...next }, typing);
@@ -164,7 +165,7 @@ function RowInputs({ row, choices, folders, onChange }: {
     <PropertySelect label={t("bases.property", "Property")} choices={choices} value={row.property} onChange={(id) => {
       if (!id) return;
       const next = kindOf(choices, id);
-      const offered = operatorsFor(id, next);
+      const offered = operatorsFor(id, next, choices.find((choice) => sameColumn(choice.id, id))?.many);
       change({ property: id, op: offered.includes(row.op) ? row.op : offered[0], value: next === kind && id !== "file.folder" ? row.value : "" });
     }} />
     <select aria-label={t("bases.operator", "Condition")} value={row.op} onChange={(event) => change({ op: event.currentTarget.value as FilterRow["op"] })}>
@@ -184,17 +185,21 @@ function RowInputs({ row, choices, folders, onChange }: {
             <option value="" disabled>{t("bases.choose", "Choose…")}</option>
             {(row.value && !values.includes(row.value) ? [row.value, ...values] : values).map((value) => <option key={value} value={value}>{value}</option>)}
           </select>
-        : <Suggest label={label} value={row.value} values={values} number={kind === "number"} onChange={(value) => change({ value }, true)} />}
+        : <Suggest label={label} value={row.value} values={values} number={kind === "number"}
+            onChange={(value) => change({ value: filterValue(value, values, chosen?.many && (row.op === "contains" || row.op === "notContains")) }, true)} />}
   </>;
 }
 
 let listId = 0;
 function Suggest({ label, value, values, number, onChange }: { label: string; value: string; values: string[]; number: boolean; onChange: (value: string) => void }) {
   const [id] = useState(() => `bv-values-${listId += 1}`);
+  // A link is written as the name of its note; what is typed stays as typed.
+  const [text, setText] = useState(plainLink(value));
+  useEffect(() => { setText((now) => filterValue(now, values) === value || `[[${now.trim()}]]` === value ? now : plainLink(value)); }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
   return <>
-    <input aria-label={label} value={value} list={values.length ? id : undefined} inputMode={number ? "decimal" : undefined}
-      placeholder={label} onChange={(event) => onChange(event.currentTarget.value)} />
-    {values.length > 0 && <datalist id={id}>{values.map((item) => <option key={item} value={item}>{plainLink(item)}</option>)}</datalist>}
+    <input aria-label={label} value={text} list={values.length ? id : undefined} inputMode={number ? "decimal" : undefined}
+      placeholder={label} onChange={(event) => { setText(event.currentTarget.value); onChange(event.currentTarget.value); }} />
+    {values.length > 0 && <datalist id={id}>{values.map((item) => <option key={item} value={plainLink(item)} />)}</datalist>}
   </>;
 }
 

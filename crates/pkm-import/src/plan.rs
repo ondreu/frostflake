@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use pkm_core::companion::{companion_owner, companion_path};
 use pkm_retrieval::link_update::{LinkEdit, TreeLinks, TreeMove, plan_tree_links};
 
 use crate::{
@@ -159,6 +160,48 @@ pub(crate) fn build(
     Ok(keep(source, target, snapshot))
 }
 
+/// Where the properties of each canvas, drawing and table go: beside the file,
+/// wherever `placed` says it went and whatever it is called there.
+pub(crate) fn place_companions<'a>(
+    snapshot: &'a Snapshot,
+    placed: &dyn Fn(&str) -> Option<String>,
+) -> Vec<(&'a SourceEntry, String)> {
+    snapshot
+        .companions
+        .iter()
+        .filter_map(|entry| {
+            let file = placed(&companion_owner(&entry.path)?)?;
+            Some((entry, companion_path(&file)?))
+        })
+        .collect()
+}
+
+/// Properties as they are written: only links that follow a moved file change.
+/// Neither a note nor an attachment, so no count and no type has them.
+pub(crate) fn prepare_companion(
+    entry: &SourceEntry,
+    destination: String,
+    edits: &HashMap<&str, Vec<&LinkEdit>>,
+) -> Prepared {
+    let mut changes = Vec::new();
+    let bytes = match (edits.get(destination.as_str()), entry.text()) {
+        (Some(edits), Some(text)) => edited(text, edits, &mut changes).into_bytes(),
+        _ => entry.bytes.clone(),
+    };
+    Prepared {
+        file: PlannedFile {
+            source: entry.path.clone(),
+            changed: !changes.is_empty(),
+            destination,
+            kind: "properties".to_owned(),
+            changes,
+            object_type: None,
+        },
+        bytes,
+        copy: !entry.loaded(),
+    }
+}
+
 /// Every file where it was, byte for byte. Only Notion's ids go, and the
 /// links that named them follow.
 fn keep(source: &str, target: &str, snapshot: &Snapshot) -> (ImportPlan, Vec<Prepared>) {
@@ -202,9 +245,19 @@ fn keep(source: &str, target: &str, snapshot: &Snapshot) -> (ImportPlan, Vec<Pre
             object_type: None,
         });
     }
+    let companions = place_companions(snapshot, &|path| {
+        Some(moved.get(path).cloned().unwrap_or_else(|| path.to_owned()))
+    });
+    for (entry, destination) in &companions {
+        if *destination != entry.path {
+            moved.insert(&entry.path, destination.clone());
+        }
+    }
     let texts = |wanted: fn(&str) -> bool| -> Vec<(&str, &str)> {
         entries
             .iter()
+            .copied()
+            .chain(companions.iter().map(|(entry, _)| *entry))
             .filter(|entry| wanted(&entry.path))
             .filter_map(|entry| Some((entry.path.as_str(), entry.text()?)))
             .collect()
@@ -260,6 +313,12 @@ fn keep(source: &str, target: &str, snapshot: &Snapshot) -> (ImportPlan, Vec<Pre
             bytes,
             copy: !entry.loaded(),
         });
+    }
+    // Nothing moved, nothing is touched, as above.
+    let none = HashMap::new();
+    let edits = if moved.is_empty() { &none } else { &edits };
+    for (entry, destination) in companions.iter().cloned() {
+        prepared.push(prepare_companion(entry, destination, edits));
     }
     let mut report_path = "_Import report.md".to_owned();
     let mut counter = 0;

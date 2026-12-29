@@ -2,6 +2,7 @@
 // moving them together means, and the one Undo for it. No React, no host.
 
 import { t } from "./i18n.ts";
+import { unlinkedCopy } from "./display-copy.ts";
 import { folderDropTarget, parentFolder, type ExplorerRow, type ExplorerUndo } from "./explorer-model.ts";
 
 export type Picked = {
@@ -83,8 +84,9 @@ export function groupUndoLabel(steps: readonly ExplorerUndo[]): string {
 }
 
 /** What a group action says when it is over. */
-export function groupMessage(verb: "move" | "delete", done: number, failed: { path: string; message: string }[], folder = ""): string {
+export function groupMessage(verb: "move" | "delete", done: number, failed: { path: string; message: string }[], folder = "", unlinked: string[] = []): string {
   const said = verb === "delete" ? t("explorer.groupTrashed", "Moved {count} items to the Trash.", { count: done })
+    : unlinked.length ? `${t("explorer.groupMovedOnly", "Moved {count} items to {folder}.", { count: done, folder: folder || t("explorer.topFolder", "the top folder") })} ${unlinkedCopy(t, unlinked, true)}`
     : t("explorer.groupMoved", "Moved {count} items to {folder}. Links to them were updated.", { count: done, folder: folder || t("explorer.topFolder", "the top folder") });
   if (!failed.length) return said;
   return `${done ? `${said} ` : ""}${t("explorer.groupFailed", "{count} stayed where they were. {name}: {problem}", {

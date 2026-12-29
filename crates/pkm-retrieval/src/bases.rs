@@ -128,7 +128,9 @@ impl<'a> RowRef<'a> {
         let markdown = Path::new(&note.path)
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
-        let text = if markdown { note.text.as_str() } else { "" };
+        // A canvas, drawing or table comes with the text of its properties.
+        let has_text = markdown || pkm_core::companion::companion_path(&note.path).is_some();
+        let text = if has_text { note.text.as_str() } else { "" };
         let properties = match metadata::frontmatter(text) {
             Some(metadata::Frontmatter {
                 value: Some(Json::Object(object)),
@@ -418,6 +420,21 @@ fn number_json(number: f64) -> Json {
         Json::Number(Number::from(number as i64))
     } else {
         Number::from_f64(number).map_or(Json::Null, Json::Number)
+    }
+}
+
+/// The groups a value belongs to: a list of links is in the group of each
+/// object it names, any other list is one value, as in Obsidian.
+fn group_keys(value: &Value) -> Vec<&Value> {
+    match value {
+        Value::List(items)
+            if items
+                .iter()
+                .any(|item| matches!(item, Value::Text(text) if is_wikilink(text))) =>
+        {
+            items.iter().filter(|item| !item.is_empty()).collect()
+        }
+        _ => vec![value],
     }
 }
 

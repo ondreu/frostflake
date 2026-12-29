@@ -3,6 +3,7 @@
 // size or time changed, and several are read at once, so a vault with
 // thousands of notes does not start over on each question.
 
+import { companionOwner } from "../../../packages/ui/src/companion.ts";
 import { eachAtOnce } from "./note-open.ts";
 import type { NoteStore } from "./storage.ts";
 
@@ -16,6 +17,7 @@ const AT_ONCE = 8;
 const SETTLED_MS = 2_000;
 
 const isVisible = (path: string) => !path.split("/").some((part) => part.startsWith("."));
+const isCompanion = (path: string) => { const owner = companionOwner(path); return owner !== null && isVisible(owner); };
 const isNote = (path: string) => /\.md$/i.test(path);
 const byPath = (a: { path: string }, b: { path: string }) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 
@@ -49,8 +51,11 @@ async function readBatch(store: Source, paths: string[]) {
  * With `first`, the first look asks only for the names, as asking for each
  * file's time takes seconds in a vault of thousands, and reads the notes that
  * `first` names before the others.
+ *
+ * With `companions`, the notes that hold the properties of canvases, drawings
+ * and tables are among those read; `files` never names them.
  */
-export function noteSteps(store: Source, clock: () => number = Date.now, first?: () => readonly string[]): () => AsyncGenerator<NoteStep, void> {
+export function noteSteps(store: Source, clock: () => number = Date.now, first?: () => readonly string[], companions = false): () => AsyncGenerator<NoteStep, void> {
   /** The size and time a note was read at; it is not read again while both stay. */
   const kept = new Map<string, { size: number; modified: number }>();
   /** The notes the caller was told about. */
@@ -62,6 +67,7 @@ export function noteSteps(store: Source, clock: () => number = Date.now, first?:
     const listed: Listed[] = quick ? (await store.list!()).map((path) => ({ path, size: null, modified: null })) : await store.files();
     const files = listed.filter(({ path }) => isVisible(path));
     const notes = files.filter(({ path }) => isNote(path));
+    if (companions) notes.push(...listed.filter(({ path }) => isCompanion(path)));
     const present = new Set(notes.map(({ path }) => path));
     const wanted = notes.filter(({ path, size, modified }) => {
       const known = kept.get(path);

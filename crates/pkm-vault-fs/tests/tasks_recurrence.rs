@@ -160,7 +160,7 @@ fn add_task_fields_composes_natural_dates_and_priority() {
     let after = fs::read_to_string(root.path().join(&receipt.path)).unwrap();
     assert_eq!(
         after,
-        "- [ ] Call Ada #work #task [due:: 2026-12-12] [scheduled:: 2026-12-11] [start:: 2026-12-09] [priority:: high] [repeat:: every week]\n"
+        "---\ndate: 2026-12-11\n---\n- [ ] Call Ada #work #task [due:: 2026-12-12] [scheduled:: 2026-12-11] [start:: 2026-12-09] [priority:: high] [repeat:: every week]\n"
     );
 
     // A date already in the text wins; nothing is duplicated, and a bad
