@@ -17,7 +17,7 @@ Frostflake has two sync paths. Both use the same device-side crypto idea: the us
 - The server itself speaks plain HTTP. TLS is delegated to a reverse proxy (`docs/self-hosting.md:191-196`, `crates/pkm-sync-server/src/main.rs:206`).
 
 **Mesh path** (`pkm-mesh`, `pkm-mesh-native`, `pkm-mesh-iroh`):
-- There is no shared vault key. Devices have Ed25519 keys and sign membership operations and log entries.
+- There is no shared vault key (a mailbox has one of its own, 4.13). Devices have Ed25519 keys and sign membership operations and log entries.
 - Transport on the LAN is Noise NN, then both sides sign the Noise handshake hash with their device key (`crates/pkm-mesh/src/session.rs:122-135`).
 - The mesh log on disk is not encrypted at rest. Entries carry plaintext file content (`crates/pkm-mesh/src/lib.rs:70-86`, `store.rs:44-60`).
 
@@ -72,6 +72,8 @@ Not found in the workspace Cargo.toml files: `subtle` (direct), `hkdf` (direct),
 | Recovery passphrase | Chosen by the user, at least 16 characters | Nowhere. The server keeps a salt, `SHA-256(shown)` and the sealed words | Opens the vault without the 24 words (4.12) | None: it lasts as long as the vault. |
 | Server device bearer token | 32 random bytes as 64 hex (`store.rs:2031-2033`) | The server stores `SHA-256(token)` only (`store.rs:2035,2054`). The client stores it in the keyring or file. | API access for one device. | `revoked` flag, `expires_at` lease for web sessions, max 8 h (`store.rs:101,875`). Revocation takes effect at once. |
 | Server setup code | 32 random bytes as hex (`store.rs:379-406`) | SHA-256 in SQLite; plaintext in a 0600 `setup-code` file, deleted on first `/v1/setup` (`store.rs:419-455`) | Creation of the first vault | Single use. Rate limit: 10/min per client address (`api.rs:42-50,418`). |
+| Mailbox key `K` | 32 random bytes per key list (4.13) | Nowhere on a device beyond memory; on the user's server only sealed for each member | Parcels, notes and membership in the mailbox | New at every removal; the box is emptied with it. |
+| Mailbox code | 16 Crockford base-32 characters, 80 bits (`mailbox-code`) | SHA-256 on the server | Opening a box on the server | One use, one hour. 10 tries a minute per address. |
 | Joiner secret (server pairing mailbox) | 32 random bytes, hex, returned at the first "new" post (`store.rs:762-770`) | SHA-256 in the slot row. The joiner sends it as the `X-Pairing-Secret` header. | Stops a third party posting into a slot | One slot |
 | Pairing slot id | 16 random bytes, hex (`store.rs:626`-area `random_hex(16)`) | SQLite, URL path | Capability to find the slot | 300 s TTL |
 | MCP HTTP bearer tokens (not sync) | Operator-set. Hashed, compared in constant time over digests (`crates/pkm-mcp/src/http.rs:152-182`) | Config | `pkm-mcp --http` access | Config edit |
@@ -614,6 +616,75 @@ Tests: `pkm-mesh` `passphrase` and `key_vectors`, `pkm-sync-server`
 vault, an old kit needs both, a wrong one is refused), `web_server_setup.mjs`
 and `desktop_server_setup.mjs` in the apps.
 
+### 4.13 The mailbox on the user's own server (`pkm-mesh/src/mailbox/`)
+
+What it is for: [p2p.md](p2p.md#the-users-own-server-as-a-mailbox-december-29).
+`H` is SHA-256, integers are big endian, `create` is the id of the group's create
+operation (4.6). Texts in quotes end in a zero byte.
+
+1. **Box.** `box = H("frostflake mailbox box 1" || create)`. A former member can
+   compute it; it opens nothing.
+2. **Login.** The server gives a random 32-byte challenge, good once and for one
+   minute. The device signs `"frostflake mailbox login 1" || box || challenge ||
+   host` with its device key. `host` is the server's name and port as the device
+   dials it (the port left out where it is the usual one), so a server cannot pass
+   the challenge of another one on, also not one on another port of that machine. The answer is a
+   random token, in memory on both sides, for ten minutes. Every request checks
+   again that the device is on the box's list.
+3. **Key list.** A random 32-byte `K` and 16-byte epoch id. For each member the
+   wrap is `eph(32) || nonce(24) || XChaCha20-Poly1305(w, nonce, K)`, with
+   `w = H("frostflake mailbox wrap 1" || X25519(eph, member) || eph || member ||
+   box || epoch)` and the label, box and epoch as AAD. `member` is the X25519 form
+   of the member's Ed25519 key, so a device that was never here can be sealed for
+   from the membership alone. A shared secret of zeros is refused.
+   The maker signs `"frostflake mailbox keys 1" || box || number || epoch ||
+   recipients and wraps || sealed membership operations`.
+   A reader opens its wrap, applies the operations (each verifies by itself), and
+   only then asks whether the maker is a member. It *writes* under a list only
+   when the maker is a member, the recipients are its members, the operations are
+   its own, and the number is not below the highest it has seen. Else it makes
+   the next list: with a new `K` if someone left, with the same one if someone
+   came. The server takes it only as the successor of the number it holds.
+   A list goes out only while the members are still those it names, asked directly
+   before it is sent, and a removal waits until a list that is on its way has ended
+   (at most 10 seconds, then it says that sync is busy and removes nothing). So no
+   list from this device can let a device in again that it has removed. Sealed
+   operations over 1 MiB are an error: the box is then not used.
+4. **Sealed objects.** `nonce(24) || XChaCha20-Poly1305(H("frostflake mailbox seal
+   1" || K), nonce, padded, AAD)`. AAD: `"frostflake mailbox object 1" || box ||
+   epoch || kind || name || piece || pieces`. Padding is that of 4.2.
+5. **Notes and labels** carry the device key that made them and its signature over
+   the same AAD and the content. They count only if that device is a member; a
+   note also only under the name of its own device.
+6. **Parcels.** The content is a list of log entries in the encoding of a session.
+   Its name is `H("frostflake mailbox name 1" || K || H(content))`, so
+   an upload that was cut goes on where it stopped, and nobody without `K` can
+   test a guess of the content. The reader checks the name against what it opened.
+   The label says which log positions are in it. It counts only after a device
+   compared it with the entries, those it holds itself included: a removed member
+   that a device has not heard of yet could name what is not there, and so hide what
+   somebody lacks. A parcel with a false label is deleted. Entries are then checked
+   as a peer's are (4.6).
+
+**One key for two uses.** The device key signs (Ed25519) and, in its Montgomery
+form, opens wraps (X25519). That is what libsodium's conversion does and is
+proven for this kind of box (E. Thormarker, *On using the same key pair for
+Ed25519 and an X25519 based KEM*, 2021). Signatures are over labelled messages,
+and wraps use the label above.
+
+**Checked against the rest of this file.** 4.6: entries, operations and cutoffs
+are unchanged. 4.7: membership is applied before any entry is read, and nothing
+is sent for a member this device knows was removed. 4.3 and issue 1: the server
+cannot add a recipient, because the list is signed and compared with the
+membership. 4.10: a rolled-back server is noticed by the numbers of the key list
+and of the box. Issue 9: `verify_strict` everywhere.
+
+**Left over.** A removed device that kept `K` and got old bytes from the server
+reads what was sealed before its removal; it was a member then. There is no
+forward secrecy for bytes the server kept: who gets a device key later opens the
+wraps for it. A server that holds parcels back while it serves everything else is
+seen only as a device that does not catch up.
+
 ## 5. Threat model by attacker
 
 - **Malicious or compromised sync server.**
@@ -624,6 +695,9 @@ and `desktop_server_setup.mjs` in the apps.
   - It can test one code guess per pairing it can intercept.
   - It can guess a recovery passphrase offline, one Argon2id run per guess (4.12). A vault without a passphrase gives it nothing to guess against.
   - **Epoch and key substitution (see 6 and 7):** fixed by the device-signed key chain (4.9). The member set is pinned at claim/pairing/restore, not adopted from the server; wrapping registrations and epoch publications carry member signatures clients verify; unsigned, wrongly signed, or non-member-signed epochs and wrapping keys are refused with typed errors. A signed monotonic checkpoint (4.10) now refuses a rolled-back, trimmed or forged-history listing; the server can still withhold service (detectable only).
+  - As a mailbox for the mesh (4.13) it cannot read, invent, change or reorder; it
+    can refuse, delete and hold back, and sees device keys, addresses, times and
+    padded sizes. Direct sync does not depend on it.
 - **Network attacker, internet (server path).**
   - Depends on the reverse proxy TLS. Clients accept `http://` URLs, and an address with no scheme defaults to `http://` (`pkm-sync-setup/src/lib.rs:377-395`, `pkm-sync-native/src/setup.rs:186-194`).
   - Over plain HTTP the bearer token is exposed, but not content, keys or the pairing code (those travel only as AEAD or SPAKE2 messages).
@@ -636,6 +710,7 @@ and `desktop_server_setup.mjs` in the apps.
 - **Removed device.**
   - Server path: its token is revoked at once and the vault can rotate to a new epoch. Future data under the new epoch is unreadable to it (`docs/sync.md:266-300`, `store.rs:1988`). Data under epochs it holds stays readable to it, and anything it copied stays copied.
   - Mesh: there is no key to rotate. Safety comes from membership: peers refuse it, and its later entries are hidden by cutoffs (`docs/p2p.md:398-420`). Notes written by others who had not yet heard of the removal can still reach it (`docs/p2p.md:455-458`).
+  - Mailbox: a new key and a new list of devices with the first member that knows; until that one reaches the server the removed device can still log in (4.13).
   - If the removed device kept the 24 words it can still derive the mesh root key and the recovery key (`docs/sync.md:565-571`).
 - **Stolen locked device.** Not addressed beyond OS keyring or Keystore use and file modes. Vault files and the mesh log are plaintext. Full-disk encryption is outside the code.
 - **Stolen unlocked device or compromised host.** Everything is exposed: tokens, keys, plaintext. Documented as out of scope for the server host endpoint (`docs/sync.md:148-151`).

@@ -184,8 +184,12 @@ const MODEL_BROTLI_CAP = 3_180_000;
 // December 29, 2026: pairing in both directions took the module to 1,260,953
 // bytes in CI, and the rule that a canvas's, drawing's or table's properties
 // sync exactly when the file does adds about 1,000. It has to be the core's
-// own rule here too, or one device would keep half of the two files.
-const MESH_BROTLI_CAP = 1_275_000;
+// own rule here too, or one device would keep half of the two files. Raised on
+// December 29, 2026 for the user's own server as a mailbox: sealing, reading
+// and tidying the box took the module from 1,268,104 to 1,316,704 bytes. A
+// browser has to do that itself, as the server cannot open anything. The cap is
+// that plus 1%.
+const MESH_BROTLI_CAP = 1_330_000;
 const CAPS = {
   "pkm_mesh_web_bg.wasm": MESH_BROTLI_CAP,
   "pkm_model.wasm": MODEL_BROTLI_CAP,

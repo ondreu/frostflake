@@ -34,6 +34,20 @@ async function saving(save: Promise<void>): Promise<void> {
   }
 }
 
+const ANSWER_WITHIN_MS = 60_000;
+
+/** One request to the user's own server. */
+const askServer: MeshHost["askServer"] = async (method, url, token, contentType, body) => {
+  const headers = new Headers();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (contentType) headers.set("Content-Type", contentType);
+  const answer = await fetch(url, {
+    method, headers, body: body as Uint8Array<ArrayBuffer> | undefined, cache: "no-store", credentials: "omit", redirect: "error",
+    referrerPolicy: "no-referrer", signal: AbortSignal.timeout(ANSWER_WITHIN_MS),
+  });
+  return [answer.status, new Uint8Array(await answer.arrayBuffer())];
+};
+
 /** Files that stay out, for the page to say so. */
 let leftOut = (): Pick<MeshStatus, "tooLarge" | "refused"> => ({ tooLarge: [], refused: [] });
 
@@ -82,6 +96,8 @@ async function meshHost(vault: MeshVault, files: OpfsStore | IndexedDbStore, sta
       const row = (await snapshots?.list(path))?.find((item) => item.hash === revision);
       return row ? await snapshots!.bytes(row) : null;
     },
+    saveMailbox: (text) => saving(state.saveMailbox(text)),
+    askServer,
     countTry: (tag, step) => state.countTry(tag, step),
     changed: onChange,
   };
@@ -116,7 +132,7 @@ async function run(vault: MeshVault, onChange: () => void): Promise<Mesh> {
     const host = await meshHost(vault, files, state, generation, onChange);
     const relay = await readRelay(vault.id);
     try {
-      return new Mesh(host, key, relay, saved.log, saved.applied, saved.unsettled, saved.contacts);
+      return new Mesh(host, key, relay, saved.log, saved.applied, saved.unsettled, saved.contacts, saved.mailbox);
     } catch (error) {
       throw error instanceof WebAssembly.RuntimeError ? error : new Error("broken");
     }
@@ -259,6 +275,8 @@ async function answer(request: MeshRequest): Promise<unknown> {
     case "takePrivate": return JSON.parse(running().take_private());
     case "removeDevices": return running().remove_devices(request[1]);
     case "setRelay": return setRelay(request[1]);
+    case "setMailbox": return running().set_mailbox(request[1], request[2]);
+    case "leaveMailbox": return running().leave_mailbox();
     case "addDevice": return running().add_device(request[1]);
     case "callDevice": return running().call_device(request[1], request[2]);
     case "pairing": return JSON.parse(running().pairing() ?? "null");

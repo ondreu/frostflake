@@ -602,6 +602,10 @@ Threat notes:
 
 ### Mesh vaults that also use the server
 
+This section is about the server's own vaults and their epochs. The mailbox that
+"Also use my server" turns on is something else: it holds sealed mesh changes, no
+vault and no epoch ([p2p.md](p2p.md), "The user's own server as a mailbox").
+
 Mesh membership and server epochs are independent. A mesh-only vault has no
 server content key and no rotation. A bridge that runs both uses the mesh's
 existing membership rules for mesh peers and the epoch rules here for the

@@ -2,7 +2,7 @@
 //! reconciling the vault folder before and after. Shared by the tools for
 //! the local network (TCP with Noise) and the internet (iroh).
 
-use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use pkm_mesh::{disk::Report, session::Conn};
 use pkm_vault_fs::Vault;
@@ -48,6 +48,12 @@ fn wait_briefly(state: &Mutex<MeshState>) -> Option<MutexGuard<'_, MeshState>> {
     None
 }
 
+/// The device a session was with, and what both had at its end.
+pub struct Met {
+    pub peer: pkm_mesh::MemberKey,
+    pub frontier: pkm_mesh::Frontier,
+}
+
 /// One session over an open connection, reconciling before and after;
 /// failures are printed and the device carries on (peers come and go).
 /// Returns what the reconciles did, for a running device's status, and the
@@ -69,7 +75,7 @@ pub fn session(
     initiator: bool,
     via: Via,
     log: Log,
-) -> (Vec<Report>, Option<pkm_mesh::MemberKey>) {
+) -> (Vec<Report>, Option<Met>) {
     // No admission gate: with `Arc`-shared contents a snapshot clone is
     // index-sized, and every admission scheme tried here (global quota,
     // per-peer slots) starved mutual dials in testing — each side's
@@ -80,24 +86,20 @@ pub fn session(
     let result = (|| {
         // Brief lock: reconcile (edits made since the last pass go out in
         // this session) and snapshot the device for the session.
-        let mut snapshot = {
+        let (mut snapshot, members) = {
             let mut state = wait_briefly(state).ok_or("busy with another session; try again")?;
             reports.push(report(&mut state, vault, "before a session", log)?);
-            state.device.session_snapshot()
+            state.members.set(&state.device.roster);
+            (state.device.session_snapshot(), Arc::clone(&state.members))
         };
+        let known = snapshot.roster.ids();
         // Unlocked: the session proper. `NoSave` only frames in memory;
         // nothing the clone sends was not already durable on the live
         // device at snapshot time, and what it receives becomes durable
         // at merge-back below, before it can leave again.
         // Membership recheck each round: if the live device has learned
         // the peer was removed since the snapshot, stop sending.
-        let gate = |peer: &pkm_mesh::MemberKey| match state.try_lock() {
-            Ok(guard) => guard.device.roster.is_member(peer),
-            Err(TryLockError::Poisoned(poisoned)) => {
-                poisoned.into_inner().device.roster.is_member(peer)
-            }
-            Err(TryLockError::WouldBlock) => true,
-        };
+        let gate = |peer: &pkm_mesh::MemberKey| members.is_member(peer);
         let outcome = pkm_mesh::session::run_gated(
             &mut snapshot,
             &mut pkm_mesh::session::NoSave,
@@ -105,6 +107,13 @@ pub fn session(
             initiator,
             &gate,
         );
+        // A removal among what came waits for a list of members that is on
+        // its way to the user's server.
+        let _turn = if snapshot.roster.ids() == known {
+            None
+        } else {
+            Some(members.turn(&|| true).ok_or("the app closes")?)
+        };
         // Brief lock: merge back what the session exchanged, make it
         // durable, then reconcile so the folder shows it.
         let outcome = {
@@ -118,11 +127,9 @@ pub fn session(
                 .receive(&entries)
                 .map_err(|error| format!("merge back: {error:?}"))?;
             let ops = snapshot.roster.missing_for(&state.device.roster.ids());
-            state
-                .device
-                .roster
-                .receive(&ops)
-                .map_err(|error| format!("merge back roster: {error:?}"))?;
+            let received = state.device.roster.receive(&ops);
+            members.set(&state.device.roster);
+            received.map_err(|error| format!("merge back roster: {error:?}"))?;
             state.device.refresh_cutoffs();
             state.device.replica.take_answers(&snapshot.replica);
             state
@@ -142,24 +149,27 @@ pub fn session(
             }
             outcome
         };
-        Ok::<_, String>(outcome)
+        Ok::<_, String>((outcome, snapshot.replica.frontier()))
     })();
-    let peer = match result {
-        Ok(outcome) => {
+    let met = match result {
+        Ok((outcome, frontier)) => {
             log(&format!(
                 "synced with {}: {} received, {} sent",
                 outcome.peer.hex(),
                 outcome.received,
                 outcome.sent
             ));
-            Some(outcome.peer)
+            Some(Met {
+                peer: outcome.peer,
+                frontier,
+            })
         }
         Err(message) => {
             log(&format!("session failed: {message}"));
             None
         }
     };
-    (reports, peer)
+    (reports, met)
 }
 
 /// The state lock, blocking: used only when this session holds nothing the

@@ -6,10 +6,11 @@ use std::{
     cell::RefCell,
     collections::BTreeSet,
     ops::{Deref, DerefMut},
+    sync::Arc,
 };
 
 use pkm_mesh::{Device, MemberKey};
-use tokio::sync::{Mutex, MutexGuard};
+use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard};
 
 pub trait HasDevice {
     fn device(&self) -> &Device;
@@ -19,7 +20,11 @@ pub struct Live<S> {
     state: Mutex<S>,
     /// As the device's roster has them, at every moment.
     members: RefCell<BTreeSet<MemberKey>>,
+    turn: Arc<Mutex<()>>,
 }
+
+/// See [`Live::turn`].
+pub type Turn = OwnedMutexGuard<()>;
 
 impl<S: HasDevice> Live<S> {
     pub fn new(state: S) -> Self {
@@ -27,6 +32,7 @@ impl<S: HasDevice> Live<S> {
         Self {
             state: Mutex::new(state),
             members,
+            turn: Arc::default(),
         }
     }
 
@@ -35,6 +41,19 @@ impl<S: HasDevice> Live<S> {
             state: self.state.lock().await,
             members: &self.members,
         }
+    }
+
+    /// The turn that a removal and the sending of a list of members to the
+    /// user's server take one after the other: a list that is on its way
+    /// during a removal could let the removed device in again. The turn first,
+    /// then the device; whoever holds the device does not wait for the turn.
+    pub async fn turn(&self) -> Turn {
+        Arc::clone(&self.turn).lock_owned().await
+    }
+
+    /// Whether exactly these are the members now.
+    pub fn are(&self, members: &BTreeSet<MemberKey>) -> bool {
+        *self.members.borrow() == *members
     }
 
     /// Whether `peer` is a member now, whoever holds the device.
@@ -123,5 +142,24 @@ mod tests {
         assert!(live.is_member(&laptop.member_key()));
         drop(held);
         assert!(!live.is_member(&phone));
+    }
+
+    /// A list of members goes to the user's server only in its turn, and is
+    /// compared with who is a member then.
+    #[test]
+    fn a_removal_and_a_list_wait_for_each_other() {
+        let (desk, phone, _) = removed_elsewhere();
+        let live = Live::new(desk);
+        let copy: BTreeSet<_> = at_once(live.lock()).roster.members().into_keys().collect();
+        assert!(live.are(&copy));
+        let removing = at_once(live.turn());
+        assert!(live.turn.try_lock().is_err(), "a list waits");
+        let mut held = at_once(live.lock());
+        held.change(|desk| desk.remove(phone)).unwrap();
+        // The device is still held, to save the removal.
+        assert!(!live.are(&copy));
+        drop(removing);
+        let _list = at_once(live.turn());
+        assert!(live.turn.try_lock().is_err(), "a removal waits");
     }
 }

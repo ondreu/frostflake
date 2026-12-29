@@ -61,8 +61,8 @@ spike() {
   # Sync between devices, with a relay and a native device on this machine:
   # here because rest3 ran into the job's 30-minute limit with it (December 26).
   node scripts/web_mesh.mjs target/debug
-  node scripts/web_mesh.mjs target/debug --only start,scan,ways
-  node scripts/web_mesh.mjs target/debug --only desktop,ways --store indexeddb
+  node scripts/web_mesh.mjs target/debug --only start,scan,ways,mailbox
+  node scripts/web_mesh.mjs target/debug --only desktop,ways,mailbox --store indexeddb
 }
 
 rest1() {

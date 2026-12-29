@@ -7,6 +7,8 @@ import { errorMessage } from "../../../packages/ui/src/host";
 import { SyncPill } from "../../../packages/ui/src/shell";
 import { t } from "../../../packages/ui/src/i18n";
 import { OutsideNetwork } from "../../../packages/ui/src/outside-network";
+import { OwnServer } from "../../../packages/ui/src/own-server";
+import { mailboxWorks, type MailboxView } from "../../../packages/ui/src/mailbox-view";
 import { SyncFold, SyncStatusCard, SyncWays } from "../../../packages/ui/src/sync-page";
 import { SyncRules } from "../../../packages/ui/src/sync-rules";
 import {
@@ -15,7 +17,7 @@ import {
 import { meshGlance, offGlance, serverGlance } from "../../../packages/ui/src/sync-view";
 import { SetCard, useSettings } from "../../../packages/ui/src/settings";
 import { tauriHost } from "./tauri-host";
-import { phoneSyncSetup, tauriRelay, tauriSyncSetup } from "./tauri-sync-setup";
+import { phoneSyncSetup, tauriMailbox, tauriRelay, tauriSyncSetup } from "./tauri-sync-setup";
 
 /** Mirrors `pkm_sync_native::SyncStatus`. */
 export type SyncStatus = {
@@ -59,7 +61,7 @@ export function syncSummary(status: SyncStatus): string {
   return label;
 }
 
-type SyncView = { status: SyncStatus | null; mesh: DeviceMap | null; error: string };
+type SyncView = { status: SyncStatus | null; mesh: DeviceMap | null; mailbox: MailboxView | null; error: string };
 
 /** Conflict copies in the vault, read again after each sync round and each review. */
 export const conflicts = conflictStore(() => tauriHost.listConflicts());
@@ -71,7 +73,7 @@ function meshMoves(mesh: DeviceMap): number {
 
 /** Polls the embedded sync service once for the whole window. */
 const store = (() => {
-  let view: SyncView = { status: null, mesh: null, error: "" };
+  let view: SyncView = { status: null, mesh: null, mailbox: null, error: "" };
   const listeners = new Set<() => void>();
   let timer: number | undefined;
   let rounds: number | null = null;
@@ -82,8 +84,8 @@ const store = (() => {
   };
   async function poll() {
     try {
-      const [status, mesh] = await Promise.all([
-        invoke<SyncStatus | null>("sync_status"), invoke<DeviceMap | null>("mesh_devices"),
+      const [status, mesh, mailbox] = await Promise.all([
+        invoke<SyncStatus | null>("sync_status"), invoke<DeviceMap | null>("mesh_devices"), tauriMailbox.mailbox(),
       ]);
       // Conflict copies can appear after any round.
       if ((status && rounds !== status.rounds) || (mesh && meshRound !== meshMoves(mesh))) {
@@ -91,7 +93,7 @@ const store = (() => {
         meshRound = mesh && meshMoves(mesh);
         await conflicts.refresh();
       }
-      set({ status, mesh, error: "" });
+      set({ status, mesh, mailbox, error: "" });
     } catch (error) {
       set({ error: errorMessage(error) });
     }
@@ -151,7 +153,7 @@ export function useSyncChanges(): number | undefined {
  * text. Renders nothing when the app runs without `--sync`.
  */
 export function SyncStatusPill({ reread }: { reread: () => void }) {
-  const { status, mesh, error } = useSync();
+  const { status, mesh, mailbox, error } = useSync();
   const copies = useConflicts(conflicts);
   const pending = usePendingConflicts(tauriHost, status?.rounds ?? (mesh && meshMoves(mesh))).records;
   const reviewCount = copies.length + pending.length;
@@ -170,7 +172,7 @@ export function SyncStatusPill({ reread }: { reread: () => void }) {
   }, [status, mesh]);
 
   if (mesh) {
-    const summary = meshSummary(mesh);
+    const summary = meshSummary(mesh, mailboxWorks(mailbox));
     const tone = error || (reviewCount && summary.tone !== "trouble") ? "trouble" : summary.tone;
     const label = reviewCount && summary.tone !== "trouble" ? reviewLabel(reviewCount) : summary.label;
     return <SyncPill tone={tone} label={label} detail={error || undefined} state={mesh.state} />;
@@ -187,7 +189,7 @@ export function SyncStatusPill({ reread }: { reread: () => void }) {
 export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, setup, mobile }: {
   open: (path: string) => Promise<void>; busy: boolean; canWrite: boolean; refreshFiles: () => void; setup?: SetupStart; mobile: boolean;
 }) {
-  const { status, mesh, error } = useSync();
+  const { status, mesh, mailbox, error } = useSync();
   const { close } = useSettings();
   const [server, setServer] = useState(false);
   const [serverRefresh, setServerRefresh] = useState(0);
@@ -248,6 +250,11 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, set
           <OutsideNetwork host={tauriRelay} refresh={mesh} />
         </SetCard>
       )}
+      {!mesh.this_removed && (
+        <SetCard title={t("sync.mailbox.title", "Your own server")}>
+          <OwnServer host={tauriMailbox} refresh={mesh} />
+        </SetCard>
+      )}
     </> : now === "server" || isSetUp("mesh") ? change("mesh") : <SyncSetup host={setupHost} way="mesh" setup={off} onStarted={started} />}
     {now !== "server" && rules}
     {now === "mesh" && pause}
@@ -261,7 +268,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, set
           {problem}
           {status ? <SyncStatusCard glance={serverGlance(status)} tooLarge={status.too_large} restore={status.restore_notice}
             onConfirmRestore={() => void invoke("sync_confirm_restore", { notice: status.restore_notice }).then(() => store.refresh())} />
-            : now === "mesh" && mesh ? <SyncStatusCard glance={meshGlance(mesh)} />
+            : now === "mesh" && mesh ? <SyncStatusCard glance={meshGlance(mesh, mailbox)} />
             : (off.state || off.failed) && <SyncStatusCard glance={offGlance(off.state?.problem)} />}
           {status ? reviews(status.rounds) : now === "mesh" && mesh && reviews(meshMoves(mesh))}
         </>} />

@@ -196,6 +196,39 @@ without the 24 words; the server stores the words sealed with it, so choose a lo
 one ([crypto.md](crypto.md) 4.12). The `curl` request above remains the manual path
 for headless or scripted setup.
 
+### Use the server beside sync between devices
+
+A notebook that syncs directly between devices can use the same server for the
+times when they are not on together. It needs no setup code and no vault on the
+server, and does not touch one that is there. Print a code:
+
+```sh
+pkm-sync-server /var/lib/pkm-sync mailbox-code
+```
+
+With Compose, in `deploy/sync-server/`:
+
+```sh
+docker compose exec -T sync pkm-sync-server /data mailbox-code
+```
+
+It prints `XXXX-XXXX-XXXX-XXXX`, good for one use within an hour. In the app,
+open Settings → Sync → Mesh sync → Your own server → Also use my server, and
+enter the server's address and the code. On the other devices enter the address
+and leave the code empty.
+
+- A browser needs its page's address in the allowed origins (section 4).
+- A reverse proxy must pass the original `Host` header with its port, as Caddy
+  does (in nginx `$http_host`, not `$host`). Devices sign the name and port of the
+  server they log in to, and the server compares them.
+- A notebook may take 10 GiB there; `--mailbox-limit-mb MB` after `serve`, or
+  `PKM_SYNC_MAILBOX_LIMIT_MB`, changes that. What every device has is deleted.
+- The changes are in `mailbox.sqlite3`, sealed by the devices. The server sees
+  sizes, times, addresses and the devices' public keys
+  ([p2p.md](p2p.md), "The user's own server as a mailbox"). A backup of it is not
+  needed: a lost or restored one is filled again by the devices, and an old one
+  brings no deleted note back. A new server needs a new code.
+
 ## 4. HTTPS
 
 Remote devices must reach the server through TLS. The server itself speaks
