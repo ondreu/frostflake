@@ -96,6 +96,9 @@ jobs:
     if: ${{ !cancelled() && needs.same.outputs.tested != 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      # Nobody debugs here, and without it the many test programs link faster.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -229,6 +232,9 @@ jobs:
     if: ${{ !cancelled() && needs.same.outputs.tested != 'yes' }}
     runs-on: windows-latest
     timeout-minutes: 40
+    env:
+      # Nobody debugs here, and without it the many test programs link faster.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       # Keep fixture bytes (LF, CRLF, BOM) exactly as committed.
       - run: git config --global core.autocrlf false
