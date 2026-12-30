@@ -276,7 +276,10 @@ try {
         await pause(400);
         if (!await app.run(chosen)) return;
       }
-      expect(false, `a press on the empty board lets go of ${await app.run(chosen)}`);
+      const there = await app.run(`const at = document.elementFromPoint(...arguments), focus = document.activeElement; return { chosen: [...document.querySelectorAll(".canvas-node.selected")].map((card) => card.dataset.id).join(),
+        at: at?.outerHTML.slice(0, 160), focus: focus?.tagName, pressed: document.querySelector(".canvas-frame").hasAttribute("data-pressed"), frame: document.querySelector(".canvas-frame").getBoundingClientRect() }`, ...free);
+      expect(false, `a press on the empty board lets go of ${there.chosen}: ${JSON.stringify({ free, there })}`);
+      await save("not-let-go", await grab());
     };
     await clear();
     let dragging = true;

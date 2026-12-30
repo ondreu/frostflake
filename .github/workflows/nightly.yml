@@ -597,6 +597,10 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         if: steps.key.outputs.there == 'yes'
         with:
+          # A name of its own for each try: a rerun finds the earlier one still there and refuses two.
+          name: github-pages-${{ github.run_attempt }}
           path: site
       - uses: actions/deploy-pages@v4
         if: steps.key.outputs.there == 'yes'
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
