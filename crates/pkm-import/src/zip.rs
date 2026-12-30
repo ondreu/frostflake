@@ -51,10 +51,12 @@ pub fn safe_name(raw: &[u8]) -> Result<String, ImportError> {
         return Err(ImportError("malformed zip: unsafe file name".to_owned()));
     }
     let trimmed = name.strip_prefix("./").unwrap_or(name);
-    if trimmed.is_empty()
-        || trimmed
-            .split('/')
-            .any(|part| part == ".." || part.is_empty() && trimmed.len() > 1)
+    // A folder has an entry of its own in most archives, with a slash at the end.
+    if trimmed
+        .strip_suffix('/')
+        .unwrap_or(trimmed)
+        .split('/')
+        .any(|part| part == ".." || part.is_empty())
     {
         return Err(ImportError("malformed zip: unsafe file name".to_owned()));
     }

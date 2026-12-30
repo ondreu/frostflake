@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as importModel from "../src/import-model.ts";
 import {
-  changeLines, doneText, foundSummary, reasonText, safeDestination, skipLines, sourceLabel, UNAVAILABLE,
-  type Counts, type PlannedFile, type Probe, type Skip, type RunResult,
+  changeLines, doneText, foundSummary, phoneImport, reasonText, safeDestination, skipLines, sourceLabel, UNAVAILABLE,
+  type Counts, type PlannedFile, type Probe, type Skip, type RunResult, type ImportHost, type Preview, type Suggested,
 } from "../src/import-model.ts";
 
 const counts: Counts = {
@@ -74,4 +74,36 @@ test("a stopped import says so plainly and offers finish or start over", () => {
   assert.match(text.notice, /Nothing is deleted/);
   assert.equal(text.finish, "Finish the import");
   assert.equal(text.startOver, "Start over");
+});
+
+test("on a phone the notes are copied in, and only names are shown and asked for", async () => {
+  const asked: string[] = [];
+  const host: ImportHost = {
+    suggestDestination: async (source) => `/data/vaults/${source.split("/").pop()} 2`,
+    suggest: async (source, place) => { asked.push(`suggest ${source} ${place}`); return {} as Suggested; },
+    preview: async (source, place) => { asked.push(`preview ${source} ${place}`);
+      return { probe: {}, plan: { destination: place, skipped: [{ path: "x", reason: "hidden" }] } } as unknown as Preview; },
+    run: async (source, place) => { asked.push(`run ${source} ${place}`); return { destination: place } as RunResult; },
+    open: async () => undefined,
+  };
+  let done = 0;
+  const phone = phoneImport(host, {
+    pick: async (kind, onFiles) => { onFiles(3); return kind === "zip" ? null : { path: "/cache/Notes", name: "Notes", unread: ["cloud.md"] }; },
+    stop: () => undefined, done: () => { done += 1; }, place: async (name) => `/data/vaults/${name}`,
+  });
+  await assert.rejects(phone.suggest("Notes", "Mine"), /Choose your notes again/);
+  let files = 0;
+  assert.equal(await phone.pickZip!("", (count) => { files = count; }), null);
+  assert.equal(files, 3);
+  assert.equal(await phone.pickSource!(""), "Notes");
+  assert.equal(await phone.suggestDestination!("Notes"), "Notes 2");
+  await assert.rejects(phone.suggest("Notes", "a/b"), /A name cannot have/);
+  await assert.rejects(phone.suggest("Notes", ".."), /A name cannot have/);
+  await phone.suggest("Notes", "Mine");
+  // What the phone could not copy is told with the rest.
+  const { plan } = await phone.preview("Notes", "Mine");
+  assert.deepEqual([plan!.destination, plan!.skipped], ["Mine", [{ path: "cloud.md", reason: "unreadable" }, { path: "x", reason: "hidden" }]]);
+  assert.equal((await phone.run("Notes", "Mine")).destination, "/data/vaults/Mine");
+  assert.equal(done, 1);
+  assert.deepEqual(asked, ["suggest", "preview", "run"].map((what) => `${what} /cache/Notes /data/vaults/Mine`));
 });

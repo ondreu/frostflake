@@ -1030,6 +1030,10 @@ with the line for an error in its code, and has **Run again** (December 24;
   certain, switched off; notes that fit two types stand last, as plain notes.
   *Ready to import*: how many of each, then folded lists of every change and
   everything left out. A file that could not be read is never folded away.
+  On a phone, Android's own dialog chooses the folder or ZIP; the app then
+  copies the notes into its cache (the count of files runs, Stop ends it) and
+  imports that copy, which goes away afterwards. Only the notebook's name is
+  asked for: the app keeps its notebooks itself.
 - Back keeps every answer. Nothing is written before Import.
 - An import begun in Settings ends the same way as one from the welcome screen:
   Open the notebook goes to the imported one, Stay here goes on with the open

@@ -283,6 +283,7 @@ dialog.phone-settings {
 .phone-settings .set-nav-head { min-height: var(--target-touch); }
 .phone-settings .icobtn { flex: none; width: var(--target-touch); height: var(--target-touch); padding: 0; border-radius: 50%; }
 .phone-settings :is(input:not([type="range"], [type="color"], [type="checkbox"]), select, .set-control button:not(.toggle, .swatch), .set-actions button, .set-page .secondary) { min-height: var(--target-touch); }
+.phone-settings .set-page :is(.primary, .secondary) { padding-inline: var(--space-6); }
 .phone-settings .set-search input { height: var(--target-touch); background: var(--color-surface); }
 .phone-settings .set-group { gap: var(--space-2); }
 .phone-settings .set-group:not([aria-label]) { padding: 0; border: 0; }

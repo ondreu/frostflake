@@ -248,9 +248,12 @@ export function ImportWizard({ host, onClose, onDone, mayOpen }: {
     heading.current?.closest("form")?.scrollIntoView({ block: "nearest" });
   }, [step]);
 
-  async function pick(picker?: () => Promise<string | null>) {
+  async function pick(picker: (onFiles: (count: number) => void) => Promise<string | null>) {
+    setMessage("");
     try {
-      const picked = await picker?.();
+      const picked = await picker((count) => setWorking(count === 1 ? t("import.copying.one", "Reading your notes: 1 file")
+        : t("import.copying.many", "Reading your notes: {count} files", { count: count.toLocaleString("en") })));
+      setWorking("");
       if (!picked) return;
       setSource(picked);
       setFound(null);
@@ -261,6 +264,7 @@ export function ImportWizard({ host, onClose, onDone, mayOpen }: {
         if (place) setDestination(suggested.current = place);
       }
     } catch (error) {
+      setWorking("");
       setMessage(errorMessage(error));
     }
   }
@@ -364,10 +368,11 @@ export function ImportWizard({ host, onClose, onDone, mayOpen }: {
             {source && host?.sourceNeedsPicker && <output data-import-source>{source}</output>}
             {!host?.sourceNeedsPicker && <input value={source} aria-label={t("import.sourcePath", "Folder or Notion ZIP")}
               onChange={(event) => { setSource(event.currentTarget.value); setFound(null); }} />}
-            {host?.pickSource && <button type="button" className="secondary" disabled={!!working} onClick={() => void pick(() => host.pickSource!(t("import.source", "Your notes")))}>
+            {host?.pickSource && <button type="button" className="secondary" disabled={!!working} onClick={() => void pick((onFiles) => host.pickSource!(t("import.source", "Your notes"), onFiles))}>
               {t("import.chooseFolder", "Choose folder…")}</button>}
-            {host?.pickZip && <button type="button" className="secondary" disabled={!!working} onClick={() => void pick(() => host.pickZip!(t("import.source", "Your notes")))}>
+            {host?.pickZip && <button type="button" className="secondary" disabled={!!working} onClick={() => void pick((onFiles) => host.pickZip!(t("import.source", "Your notes"), onFiles))}>
               {t("import.chooseZip", "Choose ZIP…")}</button>}
+            {working && host?.stopPick && <button type="button" className="ghost" onClick={() => host.stopPick!()}>{t("common.stop", "Stop")}</button>}
           </div>
         </div>
         <label>

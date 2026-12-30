@@ -2466,13 +2466,11 @@ fn known_vaults(config: tauri::State<'_, AppConfig>) -> Vec<KnownVault> {
 /// The folder where new vaults go: the user's choice, or a Frostflake
 /// folder in Documents. Nothing is created here and no vault is touched.
 #[tauri::command]
-fn default_vault_folder(
-    app: tauri::AppHandle,
-    config: tauri::State<'_, AppConfig>,
-) -> Option<String> {
-    default_folder(&app, &config)
+fn default_vault_folder(app: tauri::AppHandle) -> Option<String> {
+    new_vaults_folder(&app).map(|folder| folder.display().to_string())
 }
 
+#[cfg(not(mobile))]
 fn default_folder(app: &tauri::AppHandle, config: &AppConfig) -> Option<String> {
     pkm_vault_fs::load_vault_location(&config.dir)
         .default_folder
@@ -2487,7 +2485,7 @@ fn default_folder(app: &tauri::AppHandle, config: &AppConfig) -> Option<String> 
         })
 }
 
-/// The folder that gets a notebook joined from another device.
+/// The folder that gets a new notebook: on a phone always the app's own.
 fn new_vaults_folder(app: &tauri::AppHandle) -> Option<PathBuf> {
     let config = app.state::<AppConfig>();
     #[cfg(mobile)]
