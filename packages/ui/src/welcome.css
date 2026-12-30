@@ -252,6 +252,7 @@ dialog.folder-question .welcome-choice:hover:not(:disabled) { border-color: var(
 /* A phone on its side: all the ways in reach the ground, so only the high peak stays, beside them. */
 @media (min-width: 821px) and (max-height: 460px) {
   .welcome-snow { --pace: .5; }
+  .welcome-land { height: 52px; }
   .welcome-snow i:nth-child(n + 25) { display: none; }
   .quiet-welcome:not([data-first="true"]) :is(.land-far, .land-mid, .land-pines) { display: none; }
   .quiet-welcome:not([data-first="true"]) .land-high { --x: 88; }

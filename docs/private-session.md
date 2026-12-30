@@ -50,7 +50,8 @@ back.
   heard of the end yet would still answer the guest, at the longest until the
   grant's own time. The page of an ended session forgets its key at once, so
   this matters only for a changed page (below).
-- Removing the device that allowed a guest ends its guests too.
+- Removing the device that allowed a guest stops its guests too, for as long as
+  that device is out. To be sure of it afterwards as well, end them first.
 - If a device cannot read its saved list, no grant from before counts there: an
   end might have been in it.
 

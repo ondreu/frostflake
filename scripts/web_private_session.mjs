@@ -438,6 +438,20 @@ const parts = {
     await until("the words after staying", async () => (await read(laptop.page, "Plan.md")).includes("plan and one more word"));
     say(part, "typed and closed in the same moment: it asks, and nothing is lost by staying");
 
+    // A title is taken over when its field loses the focus: closed before that, it asks too.
+    dialogs.length = 0;
+    await page.locator("[data-document-title]").first().click();
+    await page.locator(".document-title-edit input").fill("Renamed");
+    await page.locator(".document-title-edit input").press("End");
+    await page.keyboard.type(" plan");
+    await page.close({ runBeforeUnload: true });
+    await until("the question about the title", () => dialogs.length === 1, 10_000);
+    await page.getByRole("button", { name: "End session" }).first().click();
+    await page.getByRole("heading", { name: "End this session?" }).waitFor();
+    await page.getByRole("button", { name: "Keep working" }).click();
+    await until("the new title on the laptop", async () => (await read(laptop.page, "Renamed plan.md"))?.includes("one more word"));
+    say(part, "a title that is still typed is asked about, and taken over");
+
     // No way to a device: it says so, and asks for each way out.
     web.line.cut();
     await gWrite(page, "Offline.md", "written without a connection\n");
@@ -577,6 +591,18 @@ const parts = {
     await isOpen(page);
     await fits(page, "the start");
     await shot(page, "phone-6-open");
+    // An open note is a screen of its own; the browser's history must not name it.
+    await gWrite(page, "Appointment-at-the-clinic.md", "at nine\n");
+    await page.getByRole("button", { name: "Explorer", exact: true }).click();
+    await page.getByText("Appointment-at-the-clinic").first().click();
+    await page.locator(".ProseMirror, .cm-content").getByText("at nine").waitFor();
+    const depth = await page.evaluate(() => history.length);
+    assert.ok(depth > 1 && await page.evaluate(() => "quiet" in history.state));
+    await page.goBack();
+    await page.locator(".ProseMirror, .cm-content").getByText("at nine").waitFor({ state: "hidden" });
+    await page.getByText("Appointment-at-the-clinic").first().click();
+    await page.locator(".ProseMirror, .cm-content").getByText("at nine").waitFor();
+    assert.doesNotMatch(await page.evaluate(() => JSON.stringify(history.state)), /clinic/);
     await laptop.page.getByRole("button", { name: "Done" }).click();
     await laptop.page.locator(".device-guests").scrollIntoViewIfNeeded();
     await fits(laptop.page, "the list");
@@ -596,7 +622,9 @@ const parts = {
     await fits(page, "the end");
     await shot(page, "phone-10-ended");
     assert.deepEqual(await kept(web), NOTHING);
-    say(part, "every step fits a phone");
+    await web.close();
+    assert.deepEqual(await profileHolds(web, ["Appointment-at-the-clinic"]), []);
+    say(part, "every step fits a phone, and its history names no note");
   },
 
   async limits(part) {

@@ -145,7 +145,7 @@ export class GuestSession {
     this.waiting.clear();
     this.store.halt();
     // The last words are still in the editor; they are shown as unsent, not lost.
-    if (!this.ending) await Promise.race([this.collect().catch(() => undefined), new Promise((next) => setTimeout(next, 2000))]);
+    if (!this.ending) await Promise.race([this.collect().catch(() => undefined), new Promise((next) => setTimeout(next, 5000))]);
     this.store.stop();
     this.over = { state: "over", why, here: this.ending, pending: this.store.pending() };
     if (!this.over.pending.length) this.wipe();

@@ -9,8 +9,9 @@ import { Editor } from "../../../packages/ui/src/editor.tsx";
 import { keepAiKeyInMemory } from "../../../packages/ui/src/ai-config.ts";
 import { closeCopiesEndWithTab } from "../../../packages/ui/src/draft-store.ts";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
-import { saveEditors } from "../../../packages/ui/src/leave-safely.ts";
+import { handOver, typedNotTaken, watchTyping } from "../../../packages/ui/src/leave-safely.ts";
 import { t } from "../../../packages/ui/src/i18n.ts";
+import { keepScreensInPage } from "../../../packages/ui/src/phone-history.ts";
 import { PrivateBar, PrivateOver, PrivatePage, PrivateProblem, PrivateStartView } from "../../../packages/ui/src/private-session.tsx";
 import { SettingsProvider } from "../../../packages/ui/src/settings.tsx";
 import { changeSettings } from "../../../packages/ui/src/settings-store.ts";
@@ -30,6 +31,9 @@ import type { GuestNotice } from "./guest-store.ts";
 
 keepAiKeyInMemory();
 closeCopiesEndWithTab();
+watchTyping(document);
+// The entries of a history outlive the page, and a phone's would name the open notes.
+const screens = keepScreensInPage();
 // A picture from the web would stay in the cache of this browser. The person can turn it on.
 changeSettings({ loadRemote: false });
 
@@ -48,17 +52,19 @@ function browserName(): string {
 
 const able = "crypto" in globalThis && !!crypto.subtle && typeof Worker === "function" && typeof WebSocket === "function";
 // `notes` (a test hook) can only lower how many bytes of notes are read ahead.
-const session = able ? new GuestSession(core, browserName(), () => saveEditors(), Number(params.get("notes")) || undefined) : null;
+const session = able ? new GuestSession(core, browserName(), () => takeOver(), Number(params.get("notes")) || undefined) : null;
+/** What is typed in any field, on its way to the devices. */
+const takeOver = (): Promise<boolean> => handOver(() => session!.store.pending().join("\n"));
 session?.start();
 
 /** The page goes on its own way now: nobody is asked again. */
 let leaving = false;
-const go = (url: string) => { leaving = true; session?.leave(); location.assign(url); };
+const go = (url: string) => { leaving = true; session?.leave(); screens.forget(); location.assign(url); };
 const again = () => go("?mode=private");
 const home = () => go(WELCOME_URL);
 
-askBeforeClose(() => !leaving && !!session?.hasUnsent());
-addEventListener("pagehide", () => session?.leave());
+askBeforeClose(() => !leaving && !!session && (session.hasUnsent() || (session.current().state === "ready" && typedNotTaken())));
+addEventListener("pagehide", () => { session?.leave(); screens.forget(); });
 // A page out of the browser's back/forward cache has no session any more.
 addEventListener("pageshow", (event) => { if (event.persisted) location.reload(); });
 addEventListener("online", () => session?.online());
@@ -105,7 +111,7 @@ function Ready({ view }: { view: Extract<GuestView, { state: "ready" }> }) {
   const { leftOut } = view;
   return (
     <Editor host={host} subtitle={view.notebook} syncedVault titleBarSaysSaved syncChanges={changes}
-      titleBar={<PrivateBar state={view} notice={notice} onNoticeClose={() => setNotice(null)} onSave={() => saveEditors()} onEnd={() => void session!.end()} onCopy={copy} />}
+      titleBar={<PrivateBar state={view} notice={notice} onNoticeClose={() => setNotice(null)} onSave={takeOver} onEnd={() => void session!.end()} onCopy={copy} />}
       status={(context) => { reread.now = context.reread; return null; }}
       settings={() => [{
         id: "vault", name: t("private.title", "Private session"), icon: "shield" as const,

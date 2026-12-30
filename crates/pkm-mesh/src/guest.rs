@@ -240,12 +240,12 @@ impl Guests {
     /// Lets a guest in. The caller saves before the guest hears of it.
     pub fn grant(&mut self, grant: Grant, now: u64) -> bool {
         self.forget(now);
-        if self.kept.len() >= MOST {
+        // Never over one that is known: its end would be forgotten.
+        if self.kept.len() >= MOST || self.kept.contains_key(&grant.guest) {
             return false;
         }
-        self.kept
-            .insert(grant.guest, Kept { grant, end: None })
-            .is_none()
+        self.kept.insert(grant.guest, Kept { grant, end: None });
+        true
     }
 
     /// Takes a grant that somebody else tells of. Returns whether it is new.
@@ -826,6 +826,9 @@ pub async fn serve(conn: &mut impl AsyncConn, desk: &impl Desk) -> Result<Member
                 }
                 Ask::End { signature } => {
                     let signature = unhex(&signature).ok_or(SessionError::Protocol)?;
+                    if !signed(&guest, &End::message(&vault, &guest), &signature) {
+                        return Err(SessionError::Protocol);
+                    }
                     let end = End {
                         by: guest,
                         signature,

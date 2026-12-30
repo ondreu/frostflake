@@ -42,7 +42,10 @@ const held = (): string | null => {
 
 /** Fields somebody typed into. */
 const typed = new WeakSet<EventTarget>();
+/** When such a field last lost the focus. */
+let left = -Infinity;
 export function watchTyping(page: Document): void {
+  page.addEventListener("focusout", (event) => { if (event.target && typed.has(event.target)) left = Date.now(); }, { capture: true, passive: true });
   page.addEventListener("input", (event) => { if (event.isTrusted && event.target) typed.add(event.target); }, { capture: true, passive: true });
 }
 
@@ -51,9 +54,9 @@ export function watchTyping(page: Document): void {
  * loses the focus or by its editor's own saver, or it only looks for something.
  * Any other field is asked about, so a new one is safe before anybody thinks of it.
  */
+const LOOKS = ["[type='search']", "[role='searchbox']", "[role='search'] *", "[role='combobox']", "[enterkeyhint='search']", ".ai-history-search *", ".bv-find *", ".annotate-at *"].join(", ");
 const KEPT = [
-  // Looks for something.
-  "[type='search']", "[role='searchbox']", "[role='search'] *", "[role='combobox']", "[enterkeyhint='search']", ".ai-history-search *", ".bv-find *", ".annotate-at *",
+  LOOKS,
   // Saved when it loses the focus.
   ".document-title-edit *", "[data-explorer-inline]", ".prop-input", ".chip-input", ".note-tag-input", ".canvas-label-field", ".canvas-group-name", ".task-title", "textarea.task-panel-extra",
   // Its editor saves it, or says that it could not.
@@ -71,6 +74,39 @@ export function typedAndOpen(page: Document): boolean {
     // A field that could not be saved says so.
     && (!field.matches(KEPT) || field.getAttribute("aria-invalid") === "true"));
 }
+
+/** A field empties itself when its text was taken over. */
+const EMPTIED = ".chip-input, .note-tag-input";
+const JUST_LEFT = 1000;
+
+/**
+ * Whether a title, a property or a cell holds words that no editor has yet:
+ * its field takes them over when it loses the focus, and then a moment later.
+ */
+export function typedNotTaken(page: Document = document): boolean {
+  if (Date.now() - left < JUST_LEFT || typedAndOpen(page)) return true;
+  const field = page.activeElement as HTMLInputElement | null;
+  return !!field && typed.has(field) && field.matches("input, textarea") && !field.matches(LOOKS)
+    && (field.value.trim() !== "" || !field.matches(EMPTIED));
+}
+
+/**
+ * Has everything typed handed over, and waits until `written` (a name for what
+ * is written so far) stays the same. False when something was not taken over.
+ */
+export async function handOver(written: () => string, page: Document = document): Promise<boolean> {
+  const taken = await saveEditors(page);
+  let quiet = 0, before = written();
+  for (let waited = 0; waited < HAND_PATIENCE && quiet < 3; waited += STEP) {
+    await pause(STEP);
+    const now = written();
+    // A title says that it is on its way by taking no more letters.
+    quiet = now === before && !page.querySelector(".document-title-edit input[readonly]") ? quiet + 1 : 0;
+    before = now;
+  }
+  return taken && quiet === 3 && !typedAndOpen(page);
+}
+const HAND_PATIENCE = 4000;
 
 const SAVE_PATIENCE = 15_000;
 const STEP = 100;

@@ -577,6 +577,21 @@ fn only_a_grant_of_a_member_counts_and_only_as_it_was_signed() {
 }
 
 #[test]
+fn an_end_stays_when_the_same_grant_comes_again() {
+    let member = Member::new(&[]);
+    let (laptop, vault, guest) = (&*member.key, member.vault, DeviceKey::generate());
+    let terms = Terms::default();
+    let grant = Grant::new(laptop, &vault, guest.member_key(), "Library", terms, NOW);
+    let mut guests = Guests::default();
+    assert!(guests.grant(grant.clone(), NOW));
+    let end = End::new(laptop, &vault, &guest.member_key());
+    assert!(guests.end(&vault, &guest.member_key(), &end, &|_| true));
+    assert!(!guests.grant(grant, NOW), "it is known already");
+    let standing = guests.standing(&guest.member_key(), NOW, &|_| true);
+    assert_eq!(standing.unwrap_err(), Why::Ended);
+}
+
+#[test]
 fn a_guest_is_no_member() {
     let member = Arc::new(Member::new(&[("A.md", "one")]));
     let key = DeviceKey::generate();
