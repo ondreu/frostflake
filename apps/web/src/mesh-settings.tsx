@@ -53,7 +53,7 @@ export function MeshPage({ rules, setup, pause }: { rules: ReactNode; setup: Syn
   const { map } = status;
   return <>
     <SetCard title={t("sync.devices", "Devices")}>
-      <DeviceMapView map={map} onRemove={(fingerprints) => mesh.removeDevices(fingerprints)} />
+      <DeviceMapView map={map} onRemove={(fingerprints) => mesh.removeDevices(fingerprints)} onEndGuest={(fingerprint) => mesh.endGuest(fingerprint)} />
       {!map.this_removed && <AddDevice host={setup} />}
     </SetCard>
     {!map.this_removed && (

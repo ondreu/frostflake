@@ -113,10 +113,16 @@ type ServiceWorkers = {
  * Refuses a session while a service worker controls this page, and removes
  * any registration for the origin: a normal-mode service worker must never
  * serve the session origin. Returns the login error, or null.
+ *
+ * With `shared` the page is on the app's own address, where a notebook and its
+ * offline copy may belong to somebody: they are left alone. The app's worker
+ * caches files of the app and nothing from another address.
  */
 export async function storageProblem(
   nav: { serviceWorker?: ServiceWorkers } = navigator as unknown as { serviceWorker?: ServiceWorkers },
+  shared = false,
 ): Promise<string | null> {
+  if (shared) return null;
   const workers = nav.serviceWorker;
   if (!workers) return null;
   let problem = workers.controller ? PRIVATE_SESSION_PROBLEM : null;

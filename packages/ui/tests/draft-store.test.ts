@@ -255,3 +255,19 @@ test("a rich-editor draft record is not mistaken for a Source replacement", () =
   };
   assert.equal(sourceDraftForOpen!(rich, "Data/Note.md", "rev-a", BASE.length), null);
 });
+test("a close copy in a tab whose storage ends with it does not count as stored", () => {
+  const items = new Map<string, string>();
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => { items.set(key, value); }, removeItem: (key: string) => { items.delete(key); },
+  } });
+  try {
+    const draft = { path: "Note.md", baseRevision: "r", baseText: "a", text: "b", time: 1 };
+    assert.equal(draftStore.putCloseDraft(draft, "v"), true);
+    draftStore.closeCopiesEndWithTab();
+    assert.equal(draftStore.putCloseDraft(draft, "v"), false, "so the tab asks before it closes");
+    assert.equal(draftStore.readCloseDraft("Note.md", "v")?.text, "b", "and it still helps while the tab is open");
+  } finally {
+    if (before) Object.defineProperty(globalThis, "localStorage", before); else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+});

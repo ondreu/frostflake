@@ -121,8 +121,8 @@ try {
   await window.click(await window.button("Safety"));
   await window.until("Boolean(document.querySelector('.safety-settings'))");
   await window.until("document.querySelector('.safety-status')?.textContent.length > 0");
-  assert.match(await window.run("return document.body.innerText"), /Local version retention/);
-  const trimmed = await window.invoke("trim_snapshots");
+  assert.match(await window.run("return document.body.innerText"), /Older versions/);
+  const trimmed = await window.invoke("trim_snapshots", { retention: { recentDays: 7, dailyDays: 90, monthly: true, maxBytes: 2 ** 31, deletedDays: 30 } });
   assert.equal(trimmed.error, undefined, JSON.stringify(trimmed.error));
   assert.equal(typeof trimmed.ok.removed, "number");
   await window.click(await window.button("Back up now"));

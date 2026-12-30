@@ -88,6 +88,7 @@ async function meshHost(vault: MeshVault, files: OpfsStore | IndexedDbStore, sta
     rewrite: (bytes) => saving(state.rewrite(bytes)),
     saveApplied: (applied, unsettled) => saving(state.saveApplied(applied, unsettled)),
     saveContacts: (text) => saving(state.saveContacts(text)),
+    saveGuests: (bytes) => saving(state.saveGuests(bytes)),
     async localVersions(path) {
       const rows = await snapshots?.list(path) ?? [];
       return JSON.stringify(rows.map(({ hash, time, size, kind, deleted }): DeviceVersion => ({ revision: hash, time, size, kind, deleted })));
@@ -132,7 +133,7 @@ async function run(vault: MeshVault, onChange: () => void): Promise<Mesh> {
     const host = await meshHost(vault, files, state, generation, onChange);
     const relay = await readRelay(vault.id);
     try {
-      return new Mesh(host, key, relay, saved.log, saved.applied, saved.unsettled, saved.contacts, saved.mailbox);
+      return new Mesh(host, key, relay, saved.log, saved.applied, saved.unsettled, saved.contacts, saved.mailbox, saved.guests ?? undefined);
     } catch (error) {
       throw error instanceof WebAssembly.RuntimeError ? error : new Error("broken");
     }
@@ -274,13 +275,14 @@ async function answer(request: MeshRequest): Promise<unknown> {
     case "setPrivate": return running().set_private(request[1], request[2].flat());
     case "takePrivate": return JSON.parse(running().take_private());
     case "removeDevices": return running().remove_devices(request[1]);
+    case "endGuest": return running().end_guest(request[1]);
     case "setRelay": return setRelay(request[1]);
     case "setMailbox": return running().set_mailbox(request[1], request[2]);
     case "leaveMailbox": return running().leave_mailbox();
     case "addDevice": return running().add_device(request[1]);
     case "callDevice": return running().call_device(request[1], request[2]);
     case "pairing": return JSON.parse(running().pairing() ?? "null");
-    case "answerPairing": return running().answer_pairing(request[1]);
+    case "answerPairing": return running().answer_pairing(request[1], request[2]?.lasts, request[2]?.readOnly);
     case "cancelPairing": return mesh?.cancel_pairing();
     case "newKit": return newKit();
     case "kitFile": return { name: kit_file_name(), bytes: drafted().file() };

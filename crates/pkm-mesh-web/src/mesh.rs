@@ -17,6 +17,7 @@ use pkm_mesh::{
     ask::{self, Asked, AskedVersion, Question},
     contacts::{Contacts, Via},
     disk::{Applied, AsyncDisk, ReconcileError, Report, Unsettled, reconcile_async},
+    guest::Terms,
     handshake::PairError,
     map::{self, DeviceMap, DeviceStatus, DeviceView, NotRemoved, map_devices},
     membership::Op,
@@ -30,6 +31,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 use crate::{
+    guests,
     host::{MeshHost, WebDisk, revision},
     live::{HasDevice, Live},
     net::{Node, Standing, WebConn, open_incoming},
@@ -57,15 +59,15 @@ pub fn now() -> u64 {
     (js_sys::Date::now() / 1000.0) as u64
 }
 
-struct State {
-    device: Device,
+pub struct State {
+    pub device: Device,
     /// How much of the device's bytes the saved log holds.
     persisted: usize,
     /// The device was shortened but the log was not rewritten yet: only a
     /// rewrite may follow.
     outdated: bool,
     compacted_at: usize,
-    applied: Applied,
+    pub applied: Applied,
     unsettled: Unsettled,
     /// Whether [`Unsettled::heal`] ran since the start.
     healed: bool,
@@ -205,9 +207,10 @@ struct Private {
 pub struct Inner {
     private: RefCell<Private>,
     mailbox: mailbox::Side,
-    host: MeshHost,
-    secret: [u8; 32],
-    state: Live<State>,
+    pub guests: guests::Side,
+    pub host: MeshHost,
+    pub secret: [u8; 32],
+    pub state: Live<State>,
     node: RefCell<Option<Node>>,
     link: RefCell<Option<RelayLink>>,
     /// Since when the relay has not answered.
@@ -215,9 +218,9 @@ pub struct Inner {
     dials: RefCell<BTreeMap<MemberKey, Dial>>,
     shown: RefCell<Shown>,
     places: std::sync::Arc<Semaphore>,
-    soon: Notify,
+    pub soon: Notify,
     started: Cell<bool>,
-    stopping: Cell<bool>,
+    pub stopping: Cell<bool>,
     /// A new device that is being added.
     window: RefCell<Option<Rc<Window>>>,
 }
@@ -287,7 +290,8 @@ impl Inner {
         self.show(state, written);
     }
 
-    fn show(&self, state: &State, written: Vec<String>) {
+    pub fn show(&self, state: &State, written: Vec<String>) {
+        self.list_for_guests(&state.device, &state.applied);
         {
             let mut shown = self.shown.borrow_mut();
             shown.devices = map::views(&state.device, &state.contacts);
@@ -297,7 +301,13 @@ impl Inner {
         self.host.changed(written);
     }
 
-    async fn reconcile(&self, state: &mut State) -> Result<Report, String> {
+    /// The page shows what a guest changed as what came from a device.
+    pub fn wrote_for_guest(&self, written: Vec<String>) {
+        self.shown.borrow_mut().writes += written.len() as u64;
+        self.host.changed(written);
+    }
+
+    pub async fn reconcile(&self, state: &mut State) -> Result<Report, String> {
         let report = state.reconcile(&self.host).await;
         self.note(state, &report);
         report
@@ -320,18 +330,21 @@ impl Inner {
             let first = conn.recv().await.map_err(|error| error.to_string())?;
             let purpose = Purpose::of(&first);
             let mut opened = Opened::new(conn, first);
-            if purpose == Purpose::Ask {
-                return self.answer(&mut opened).await;
+            match purpose {
+                Purpose::Ask => return self.answer(&mut opened).await,
+                Purpose::Guest => return self.serve_guest(&mut opened).await,
+                Purpose::Sync => {}
             }
             self.exchange(&mut opened, false).await?
         };
         self.share_private(conn, initiator, peer).await;
+        self.share_guests(conn, initiator).await;
         Ok(())
     }
 
     /// Whether `peer` still gets anything: a member, as this device knows it
     /// at this moment, also while a pass or another session holds it.
-    fn is_member(&self, peer: &MemberKey) -> bool {
+    pub fn is_member(&self, peer: &MemberKey) -> bool {
         !self.stopping.get() && self.state.is_member(peer)
     }
 
@@ -632,6 +645,7 @@ impl Mesh {
         unsettled: &str,
         contacts: &str,
         mailbox: &str,
+        guests: Option<Vec<u8>>,
     ) -> Result<Mesh, JsError> {
         let secret: [u8; 32] = secret
             .try_into()
@@ -656,6 +670,7 @@ impl Mesh {
             secret,
             private: RefCell::default(),
             mailbox: mailbox::Side::open(mailbox),
+            guests: guests::Side::open(guests.as_deref()),
             state: Live::new(State {
                 // A record that was cut off is dropped by the next save.
                 persisted: kept,
@@ -752,10 +767,24 @@ impl Mesh {
         self.0.window.borrow().as_ref().map(|it| it.status())
     }
 
-    pub fn answer_pairing(&self, approve: bool) {
+    /// `lasts` (seconds) and `read_only` are for a private session.
+    pub fn answer_pairing(&self, approve: bool, lasts: Option<f64>, read_only: Option<bool>) {
         if let Some(window) = &*self.0.window.borrow() {
-            window.answer(approve);
+            let usual = Terms::default();
+            let terms = Terms {
+                lasts: lasts.map_or(usual.lasts, |lasts| lasts as u64),
+                read_only: read_only.unwrap_or(usual.read_only),
+            };
+            window.answer(approve, terms);
         }
+    }
+
+    /// Ends a private session by the fingerprint the map shows. Rejects with
+    /// `unknown`, `not_a_member` or `not_saved`; in the last case this
+    /// browser answers it no more all the same.
+    pub async fn end_guest(&self, fingerprint: String) -> Result<(), JsError> {
+        let ended = self.0.end_guest(&fingerprint).await;
+        ended.map_err(JsError::new)
     }
 
     pub async fn cancel_pairing(&self) {
@@ -781,6 +810,7 @@ impl Mesh {
             this_removed: map::this_removed(&shown.devices),
             removal_unsaved: shown.removal_unsaved,
             devices: map_devices(&shown.devices, now, INTERVAL),
+            guests: self.0.guests(),
             last_round_at: shown.last_round,
             next_round_at: shown.next_round,
             writes: shown.writes,

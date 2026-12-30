@@ -5,6 +5,7 @@ import { t } from "./i18n";
 import { DeviceOwner, KeysThere } from "./own-choice";
 import { isOwn } from "./own-devices";
 import { SyncFold } from "./sync-page";
+import { guestLine, type MapGuest } from "./private-copy.ts";
 import { addedDevices, addedLine, contactLine, mapLayout, seenAgo, viaLabel, type DeviceMap, type MapDevice, type Placed } from "./devices";
 
 export { meshSummary, type DeviceMap } from "./devices";
@@ -93,8 +94,40 @@ function RemoveDevice({ map, device, onRemove, onClose }: {
   );
 }
 
+/** Private sessions stand apart from the devices: they end by themselves, or at once. */
+function Guests({ guests, now, onEnd }: { guests: MapGuest[]; now: number; onEnd?: (fingerprint: string) => Promise<void> }) {
+  const [ending, setEnding] = useState<string | null>(null);
+  const [message, setMessage] = useState("");
+  const end = async (guest: MapGuest) => {
+    setEnding(guest.fingerprint);
+    setMessage("");
+    try { await onEnd!(guest.fingerprint); } catch (error) { setMessage(errorMessage(error)); } finally { setEnding(null); }
+  };
+  return (
+    <section className="device-guests" aria-label={t("private.guests", "Private sessions")}>
+      <h4>{t("private.guests", "Private sessions")}</h4>
+      <ul className="device-list">
+        {guests.map((guest) => (
+          <li key={guest.fingerprint} data-active={guest.here || undefined}>
+            <Icon name="shield" />
+            <div>
+              <span className="device-name">{guest.name}</span>
+              <span className="device-contact">{guestLine(guest, now, t)}</span>
+            </div>
+            {onEnd && <button type="button" className="ghost" disabled={ending === guest.fingerprint} aria-label={t("private.endNamed", "End the session on {name} now", { name: guest.name })}
+              onClick={() => void end(guest)}>{t("private.endNow", "End now")}</button>}
+          </li>
+        ))}
+      </ul>
+      {message && <p role="alert">{message}</p>}
+    </section>
+  );
+}
+
 /** `onRemove` takes fingerprints; without it the list only shows. */
-export function DeviceMapView({ map, onRemove }: { map: DeviceMap; onRemove?: (fingerprints: string[]) => Promise<void> }) {
+export function DeviceMapView({ map, onRemove, onEndGuest }: {
+  map: DeviceMap; onRemove?: (fingerprints: string[]) => Promise<void>; onEndGuest?: (fingerprint: string) => Promise<void>;
+}) {
   const [removing, setRemoving] = useState<string | null>(null);
   const now = map.as_of;
   const { center, members } = mapLayout(map.devices, SIZE);
@@ -125,6 +158,7 @@ export function DeviceMapView({ map, onRemove }: { map: DeviceMap; onRemove?: (f
           </li>
         ))}
       </ul>
+      {map.guests.length > 0 && <Guests guests={map.guests} now={now} onEnd={map.this_removed ? undefined : onEndGuest} />}
       <SyncFold title={t("sync.map", "Device map and key fingerprints")}>
         <svg viewBox={`0 0 ${SIZE} ${SIZE}`} role="img" aria-label={label} className="map-picture">
           {center && members.map((placed) => (

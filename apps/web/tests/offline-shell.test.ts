@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { assetFileName, inOfflineShell } from "../src/offline-shell.ts";
+import { assetFileName, inOfflineShell, isOnDemand } from "../src/offline-shell.ts";
 
 test("the offline shell lists the app's files and never the signed-out page", async () => {
   assert.equal(inOfflineShell("index.html"), true);
@@ -44,4 +44,11 @@ test("no built file ends in .mjs, which many web servers send as a plain downloa
   assert.equal(assetFileName("pdf.worker.min.mjs"), "assets/[name]-[hash].js");
   assert.equal(assetFileName("pkm_core_bg.wasm"), "assets/[name]-[hash][extname]");
   assert.equal(assetFileName(undefined), "assets/[name]-[hash][extname]");
+});
+
+test("the files of a private session are never part of the offline copy", () => {
+  for (const file of ["assets/guest-main-abc.js", "assets/guest-worker-a_b-1.js"]) {
+    assert.equal(inOfflineShell(file), false, file);
+    assert.equal(isOnDemand(file), false, file);
+  }
 });

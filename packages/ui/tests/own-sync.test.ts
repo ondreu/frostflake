@@ -28,7 +28,7 @@ class Mesh {
   puts = 0;
   members = [DESK, PHONE, GUEST];
   map(me: string): DeviceMap {
-    return { as_of: 1, state: "running", this_removed: !this.members.includes(me), removal_unsaved: false, last_round_at: 1, next_round_at: 2, writes: 0,
+    return { as_of: 1, state: "running", this_removed: !this.members.includes(me), removal_unsaved: false, guests: [], last_round_at: 1, next_round_at: 2, writes: 0,
       devices: Object.entries(NAMES).map(([fingerprint, name]) => ({ name, fingerprint, status: fingerprint === me ? "this" : this.members.includes(fingerprint) ? "member" : "removed",
         added_by: null, added: [], last_session_at: 1, sessions: 1, via: "lan", active: true })) };
   }

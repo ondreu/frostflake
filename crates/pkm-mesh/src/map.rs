@@ -8,6 +8,7 @@ use serde::Serialize;
 use crate::{
     Device, MemberKey, MembershipError,
     contacts::{Contact, Contacts},
+    guest::GuestView,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +106,8 @@ pub struct DeviceMap {
     pub removal_unsaved: bool,
     /// This device first, then members, then removed devices, each by name.
     pub devices: Vec<MapDevice>,
+    /// Private sessions that are let in now. They are no devices.
+    pub guests: Vec<GuestView>,
     pub last_round_at: Option<u64>,
     pub next_round_at: Option<u64>,
     /// Files the mesh has written here since it started: moves exactly when

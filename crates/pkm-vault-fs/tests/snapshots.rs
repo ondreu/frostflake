@@ -74,6 +74,7 @@ fn prune_keeps_the_last_copy_of_a_deleted_file_inside_its_window() {
     let retention = Retention {
         recent_days: 7,
         daily_days: 90,
+        monthly: false,
         max_bytes: 1,
         deleted_days: 30,
     };
@@ -489,4 +490,92 @@ fn a_damaged_count_costs_a_version_and_no_text() {
     fs::write(&file, b"{\"id\":").unwrap();
     assert!(save("Start. O.\n", "Start. One.\n"));
     assert!(!save("Start. One.\n", "Start. One. Two.\n"));
+}
+
+/// One version every six hours for 400 days, then what is left of them.
+#[test]
+fn older_versions_get_sparser_and_the_newest_days_stay_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("state");
+    let store = SnapshotStore::open(&root).unwrap();
+    let day = 86_400_000_i64;
+    let now = 20_000 * day;
+    let mut index = String::new();
+    for step in (1..=1600_i64).rev() {
+        let at = now - step * day / 4;
+        let text = format!("version {step:04}");
+        let row = store.record("Any.md", text.as_bytes(), "edit", at, "t", false);
+        let mut row = row.unwrap().unwrap();
+        row.path = "Plan.md".to_owned();
+        index += &(serde_json::to_string(&row).unwrap() + "\n");
+        if step % 100 == 0 {
+            fs::remove_file(store.index_path("Any.md")).unwrap();
+        }
+    }
+    let _ = fs::remove_file(store.index_path("Any.md"));
+    fs::write(store.index_path("Plan.md"), index).unwrap();
+    let count = |from: i64, to: i64| {
+        let rows = store.list("Plan.md").unwrap();
+        let ages = rows.iter().map(|row| now - row.at);
+        ages.filter(|age| (from * day..to * day).contains(age))
+            .count()
+    };
+
+    let report = store.prune(&Retention::default(), now).unwrap();
+    assert_eq!(count(0, 7), 27, "every version of the last week");
+    assert_eq!(count(8, 90), 82, "one for each day");
+    assert!((10..=12).contains(&count(91, 401)), "one for each month");
+    let left = store.list("Plan.md").unwrap();
+    assert_eq!(report.records_removed, 1600 - left.len());
+    // Their room is free, and each version left is whole.
+    assert_eq!(store.storage_used().unwrap(), 12 * left.len() as u64);
+    assert!(left.iter().all(|row| store.bytes(row).is_ok()));
+    // Of a day, the first: what the note was in the morning.
+    assert!(left.iter().any(|row| row.at == now - 50 * day));
+    let again = store.prune(&Retention::default(), now).unwrap();
+    assert_eq!(again.records_removed, 0);
+
+    // A cap takes the oldest first and leaves the last week alone.
+    let small = Retention {
+        max_bytes: 12 * 40,
+        ..Retention::default()
+    };
+    store.prune(&small, now).unwrap();
+    assert_eq!(store.list("Plan.md").unwrap().len(), 40);
+    assert_eq!(count(0, 7), 27);
+    let none = Retention {
+        max_bytes: 0,
+        ..Retention::default()
+    };
+    store.prune(&none, now).unwrap();
+    assert_eq!(store.list("Plan.md").unwrap().len(), count(0, 8));
+}
+
+#[test]
+fn a_version_kept_while_the_old_ones_go_is_not_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SnapshotStore::open(dir.path().join("state")).unwrap();
+    let now = 1_000_000_000_000_i64;
+    std::thread::scope(|scope| {
+        let pruning = scope.spawn(|| {
+            for step in 0..60 {
+                let old = format!("old {step}");
+                store
+                    .record("Plan.md", old.as_bytes(), "edit", step, "t", false)
+                    .unwrap();
+                store.prune(&Retention::default(), now).unwrap();
+            }
+        });
+        for step in 0..60 {
+            let text = format!("new {step}");
+            store
+                .record("Plan.md", text.as_bytes(), "edit", now + step, "t", false)
+                .unwrap();
+        }
+        pruning.join().unwrap();
+    });
+    let rows = store.list("Plan.md").unwrap();
+    let new = rows.iter().filter(|row| row.at >= now);
+    assert_eq!(new.clone().count(), 60);
+    assert!(new.into_iter().all(|row| store.bytes(row).is_ok()));
 }

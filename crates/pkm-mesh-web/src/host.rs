@@ -39,6 +39,9 @@ export interface MeshHost {
   saveContacts(text: string): Promise<void>;
   /** Keeps the user's own server, or forgets it (""). */
   saveMailbox(text: string): Promise<void>;
+  /** Keeps which private sessions were let in and which were ended; resolves
+   * once that survives a power cut. */
+  saveGuests(bytes: Uint8Array): Promise<void>;
   /** One request to the user's own server: the status and the body. Rejects
    * when no answer came. */
   askServer(method: string, url: string, token: string | undefined,
@@ -110,6 +113,8 @@ extern "C" {
     async fn save_contacts(this: &MeshHost, text: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch, js_name = saveMailbox)]
     pub async fn save_mailbox(this: &MeshHost, text: &str) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = saveGuests)]
+    async fn save_guests(this: &MeshHost, bytes: Uint8Array) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch, js_name = askServer)]
     pub async fn ask_server(
         this: &MeshHost,
@@ -197,6 +202,9 @@ impl MeshHost {
                     .then(|| Uint8Array::unchecked_from_js(bytes).to_vec())
             }
         }
+    }
+    pub async fn keep_guests(&self, bytes: &[u8]) -> Result<(), String> {
+        done(self.save_guests(bytes.into()).await)
     }
     pub async fn keep_contacts(&self, text: &str) -> Result<(), String> {
         done(self.save_contacts(text).await)

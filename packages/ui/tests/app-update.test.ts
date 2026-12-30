@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { changeLines, older, startUpdate, updateText, type UpdateHost, type UpdateTrouble, type UpdateView } from "../src/app-update.ts";
-import { holdsLeave, readyToLeave, savesOnLeave, watchTyping } from "../src/leave-safely.ts";
+import { handOver, holdsLeave, readyToLeave, savesOnLeave, typedNotTaken, watchTyping } from "../src/leave-safely.ts";
 import { noticeOf } from "../src/update-notice.ts";
 
 const VIEW: UpdateView = {
@@ -115,4 +115,18 @@ test("what one editor hands to another while it saves is written too", async () 
     assert.equal(await readyToLeave(page(), new EventTarget()), null);
     assert.equal(written, "last words");
   } finally { canvas(); card(); }
+});
+
+test("a field that still has the focus holds words nobody has yet", async () => {
+  let blurred = false;
+  const { field, shown } = typedPage("A new title", { kept: true });
+  const at = Object.assign(field, { matches: (what: string) => what === "input, textarea" || /document-title-edit/.test(what), blur: () => { blurred = true; } });
+  assert.equal(typedNotTaken(shown), false);
+  Object.assign(shown, { activeElement: at });
+  assert.equal(typedNotTaken(shown), true);
+  // It is written a moment after it lost the focus: that is waited for.
+  let written = "";
+  setTimeout(() => { written = "A new title.md"; }, 150);
+  assert.equal(await handOver(() => written, shown), true);
+  assert.ok(blurred && written);
 });

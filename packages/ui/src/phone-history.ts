@@ -162,8 +162,31 @@ export class PhoneHistory {
   }
 }
 
+/** The browser's history without what the screens say: it gets a number, and the page keeps the rest. */
+export class QuietHistory implements HistoryLike {
+  private states: unknown[] = [];
+  private history: HistoryLike;
+  constructor(history: HistoryLike) { this.history = history; }
+  pushState(state: unknown): void { this.history.pushState({ quiet: this.states.push(state) - 1 }, ""); }
+  replaceState(state: unknown): void { this.history.replaceState({ quiet: this.states.push(state) - 1 }, ""); }
+  go(steps?: number): void { this.history.go(steps); }
+  read(entry: unknown): unknown {
+    const at = (entry as { quiet?: number } | null)?.quiet;
+    return at === undefined ? null : this.states[at] ?? null;
+  }
+  forget(): void { this.states = []; }
+}
+
+let quiet: QuietHistory | null = null;
+/** For a private session: no path of a note in the browser's own history. Call it before the app is drawn. */
+export function keepScreensInPage(): QuietHistory {
+  return quiet ??= new QuietHistory(window.history);
+}
+/** What an entry of the history says about its screen. */
+export const screenOf = (entry: unknown): unknown => quiet ? quiet.read(entry) : entry;
+
 let shared: PhoneHistory | null = null;
 export function phoneHistory(): PhoneHistory {
-  shared ??= new PhoneHistory(window.history, (run) => { window.setTimeout(run, 0); });
+  shared ??= new PhoneHistory(quiet ?? window.history, (run) => { window.setTimeout(run, 0); });
   return shared;
 }

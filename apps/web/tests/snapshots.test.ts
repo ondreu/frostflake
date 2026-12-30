@@ -316,3 +316,32 @@ test("what a restore or an agent's edit replaces is always a version", async () 
   for (const text of ["Start. A", "Start. AB", "Start. ABC"]) await store.writeIf("Plan.md", new TextEncoder().encode(text), "r");
   assert.equal((await snapshots.list("Plan.md")).length, 3);
 });
+
+test("older versions get sparser, the newest days stay whole, and their bytes go", async () => {
+  const backend = new MemoryBackend();
+  const store = new WebSnapshotStore(backend);
+  const day = 86_400_000;
+  const now = 20_000 * day;
+  for (let step = 800; step > 0; step--) {
+    const text = new TextEncoder().encode(`version ${String(step).padStart(4, "0")}`);
+    await store.record("Plan.md", text, "edit", now - step * day / 2, "t", false);
+  }
+  const count = async (from: number, to: number) => (await store.list("Plan.md"))
+    .filter(({ at }) => now - at >= from * day && now - at < to * day).length;
+  const report = await store.prune(DEFAULT_RETENTION, now);
+  assert.equal(await count(0, 7), 13);
+  assert.equal(await count(8, 90), 82);
+  assert.ok(await count(91, 401) >= 10 && await count(91, 401) <= 12);
+  const left = await store.list("Plan.md");
+  assert.equal(report.recordsRemoved, 800 - left.length);
+  assert.equal(await store.storageUsed(), 12 * left.length);
+  for (const row of left) await store.bytes(row);
+  const gone = await sha256Hex(new TextEncoder().encode("version 0799"));
+  assert.equal(await backend.hasBlob(gone), left.some(({ hash }) => hash === gone));
+  assert.ok(left.some(({ at }) => at === now - 50 * day), "of a day, the first");
+  assert.equal((await store.prune(DEFAULT_RETENTION, now)).recordsRemoved, 0);
+
+  await store.prune({ ...DEFAULT_RETENTION, maxBytes: 12 * 40 }, now);
+  assert.equal((await store.list("Plan.md")).length, 40);
+  assert.equal(await count(0, 7), 13);
+});

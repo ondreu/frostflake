@@ -20,6 +20,7 @@ pub fn device_map(status: &MeshStatus, now: u64, interval: u64) -> DeviceMap {
         removal_unsaved: status.removal_unsaved,
         this_removed: this_removed(&status.devices),
         devices: map_devices(&status.devices, now, interval),
+        guests: status.guests.clone(),
         last_round_at: status.last_round.as_ref().map(|round| round.at),
         next_round_at: status.next_round_at,
         writes: status.writes,

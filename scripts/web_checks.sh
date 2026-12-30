@@ -66,6 +66,8 @@ spike() {
   strict node scripts/web_mesh.mjs target/debug
   strict node scripts/web_mesh.mjs target/debug --only start,scan,ways,mailbox
   strict node scripts/web_mesh.mjs target/debug --only desktop,ways,mailbox --store indexeddb
+  # A private session on somebody else's computer, let in by one of two devices.
+  strict node scripts/web_private_session.mjs target/debug
 }
 
 rest1() {

@@ -4,6 +4,8 @@
 // Backup names are deliberately derived from the UTC date only: no vault
 // name, folder, device id or token ever appears in a file name or a log.
 
+import { t } from "./i18n.ts";
+
 export type BackupStatus = {
   enabled: boolean;
   folder: string;
@@ -45,15 +47,16 @@ export const DEFAULT_SAFETY: SafetySettings = {
 
 export const WEEK_MS = 7 * 86_400_000;
 
-export type SnapshotRetention = { recentDays: number; dailyDays: number; maxBytes: number; deletedDays: number };
+/** Every version for `recentDays`, then one a day for `dailyDays`, then one a month; the oldest of those go first over `maxBytes`. */
+export type SnapshotRetention = { recentDays: number; dailyDays: number; monthly: boolean; maxBytes: number; deletedDays: number };
 
-export const DEFAULT_SNAPSHOT_RETENTION: SnapshotRetention = {
-  recentDays: 7, dailyDays: 90, maxBytes: 2_000_000_000, deletedDays: 30,
-};
-
-export function snapshotRetentionText(retention: SnapshotRetention): string {
-  const cap = Math.round(retention.maxBytes / 1_000_000_000);
-  return `Local versions: every write from the last ${retention.recentDays} days, then one per day for ${retention.dailyDays} days, up to ${cap} GB. Recently deleted files stay recoverable for ${retention.deletedDays} days.`;
+/** What a choice keeps, in one sentence or two; null keeps everything. */
+export function snapshotRetentionText(retention: SnapshotRetention | null): string {
+  if (!retention) return t("safety.keepsAll", "Every version stays on this device, however much room they take.");
+  const cap = retention.maxBytes < 1_000_000_000
+    ? `${Math.round(retention.maxBytes / 1_000_000)} MB` : `${Math.round(retention.maxBytes / 1_000_000_000)} GB`;
+  return t("safety.keeps", "Every version of the last {recent} days, then one a day for {daily} days, then one a month, up to about {cap}. Deleted files can be brought back for {deleted} days.",
+    { recent: String(retention.recentDays), daily: String(retention.dailyDays), cap, deleted: String(retention.deletedDays) });
 }
 
 /** Counts shown in Settings; 14 keeps two weeks of daily ZIPs. */

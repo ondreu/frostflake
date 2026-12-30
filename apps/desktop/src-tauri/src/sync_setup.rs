@@ -279,6 +279,11 @@ impl SyncFiles {
         }
     }
 
+    /// Everything the vault's sync keeps on this device.
+    pub fn folder(&self) -> &Path {
+        &self.dir
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -1748,6 +1753,41 @@ pub async fn mesh_remove_devices(
                         "remove_not_saved",
                         "The device is removed, but this could not be saved yet. Keep the app open and check that this computer has free space.",
                     )
+                }
+            })
+    })
+    .await
+}
+
+/// Ends a private session now, by the fingerprint the device map shows.
+#[tauri::command]
+pub async fn mesh_end_guest(
+    session: tauri::State<'_, Session>,
+    fingerprint: String,
+) -> Result<(), CommandError> {
+    let open = session.current()?;
+    run_blocking(move || {
+        running(&open)?
+            .service
+            .end_guest(&fingerprint)
+            .map_err(|error| match error {
+                RemoveError::NotAMember => failed(
+                    "not_a_member",
+                    "This device was removed from the group, so it cannot end sessions.",
+                ),
+                RemoveError::Busy => failed(
+                    "sync_busy",
+                    "Sync is busy right now, so the session was not ended. Try again in a moment.",
+                ),
+                RemoveError::Save(error) => {
+                    log_line!("pkm-desktop: mesh: the end of a session was not saved: {error}");
+                    failed(
+                        "end_not_saved",
+                        "The session has ended, but this could not be saved yet. Keep the app open and check that this device has free space.",
+                    )
+                }
+                RemoveError::Unknown | RemoveError::ThisDevice => {
+                    failed("unknown_session", "This session has ended already.")
                 }
             })
     })

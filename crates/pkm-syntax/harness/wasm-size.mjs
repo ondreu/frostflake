@@ -188,8 +188,10 @@ const MODEL_BROTLI_CAP = 3_180_000;
 // December 29, 2026 for the user's own server as a mailbox: sealing, reading
 // and tidying the box took the module from 1,268,104 to 1,316,704 bytes. A
 // browser has to do that itself, as the server cannot open anything. The cap is
-// that plus 1%.
-const MESH_BROTLI_CAP = 1_330_000;
+// that plus 1%. Raised on December 30, 2026 for private sessions: letting a guest
+// in and answering it, and being one in a tab, took the module from 1,316,704 to
+// 1,362,696 bytes. Both sides are here, since a browser can be either. That plus 1%.
+const MESH_BROTLI_CAP = 1_376_000;
 const CAPS = {
   "pkm_mesh_web_bg.wasm": MESH_BROTLI_CAP,
   "pkm_model.wasm": MODEL_BROTLI_CAP,

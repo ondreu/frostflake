@@ -68,7 +68,9 @@ pub trait AsyncDisk {
     async fn kept_apart<'a>(&self, paths: &[&'a str]) -> Result<Vec<&'a str>, Self::Error>;
 }
 
-struct Direct<'a, D>(&'a D);
+/// A folder that answers at once, in the form the shared code is written
+/// against.
+pub struct Direct<'a, D>(pub &'a D);
 
 impl<D: Disk> AsyncDisk for Direct<'_, D> {
     type Error = D::Error;
@@ -232,6 +234,15 @@ impl Applied {
     /// Every file the mesh last agreed with, as spelled on disk.
     pub fn paths(&self) -> Vec<&str> {
         self.0.values().map(|known| known.path.as_str()).collect()
+    }
+
+    /// Every file that syncs, as it was on disk when the mesh last agreed with
+    /// it: its path, its revision, and the versions it shows.
+    pub fn shown(&self) -> impl Iterator<Item = (&str, &str, &[VersionId])> {
+        self.0.values().filter(|known| !known.apart).map(|known| {
+            let shows = known.shows.as_slice();
+            (known.path.as_str(), known.revision.as_str(), shows)
+        })
     }
 }
 

@@ -5,7 +5,7 @@
 
 import { t } from "../../../packages/ui/src/i18n.ts";
 import type { PendingConflict } from "../../../packages/ui/src/host.ts";
-import type { PairingStatus } from "../../../packages/ui/src/pairing.tsx";
+import type { GuestTerms, PairingStatus } from "../../../packages/ui/src/pairing.tsx";
 import { USE_PUBLIC_RELAY, type RelayView } from "../../../packages/ui/src/relay-setup.ts";
 import { mailboxProblem, type MailboxView } from "../../../packages/ui/src/mailbox-view.ts";
 import { codeProblem, relayProblem } from "./mesh-words.ts";
@@ -245,11 +245,17 @@ export class WebMesh {
     });
   }
 
+  async endGuest(fingerprint: string) {
+    await this.ask(["endGuest", fingerprint]).catch((error: Error) => {
+      throw new Error(endProblem(error.message));
+    });
+  }
+
   addDevice = (notebook: string) => this.ask<void>(["addDevice", notebook]).catch(codeProblem);
   callDevice = (notebook: string, code: string) => this.ask<void>(["callDevice", notebook, code]).catch(codeProblem);
   /** Null when no tab has a pairing, also when the one that had it was closed. */
   pairing = () => this.ask<PairingStatus | null>(["pairing"]);
-  answerPairing = (approve: boolean) => this.ask<void>(["answerPairing", approve]);
+  answerPairing = (approve: boolean, terms?: GuestTerms) => this.ask<void>(["answerPairing", approve, terms]);
   cancelPairing = () => this.ask<void>(["cancelPairing"]);
 
   relay = async (): Promise<RelayView | null> => this.status?.relay ?? { host: null, state: "failed" };
@@ -299,6 +305,16 @@ function notAsked(error: Error): never {
   throw error.message === "not_a_member"
     ? { kind: "failed", code: "not_a_member", message: t("sync.mesh.askNotAMember", "That device is not in the group any more, or this one is not.") }
     : { kind: "failed", code: "device_not_reached", message: t("sync.mesh.askNotReached", "The other device is off or cannot be reached now.") };
+}
+
+/** Codes of `Mesh.end_guest`. */
+function endProblem(code: string): string {
+  switch (code) {
+    case "unknown": return t("private.end.gone", "This session has ended already.");
+    case "not_a_member": return t("private.end.notAMember", "This device was removed from the group, so it cannot end sessions.");
+    case "not_saved": return t("private.end.notSaved", "The session has ended, but this could not be saved yet. Keep the app open and check that this device has free space.");
+    default: return code;
+  }
 }
 
 /** Codes of `Mesh.remove_devices`. */

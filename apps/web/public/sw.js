@@ -117,6 +117,9 @@ self.addEventListener("fetch", (event) => {
     const hit = cache ? await cache.match(request, { ignoreSearch: target.pathname.endsWith(".wasm") }) : null;
     if (hit) return hit;
     const response = await fetch(request);
+    // What a private session fetches is not kept: afterwards nobody can tell that there was one.
+    const page = cache && event.clientId ? await self.clients.get(event.clientId) : null;
+    if (page && new URL(page.url).searchParams.get("mode") === "private") return response;
     if (cache && response.ok && /\/assets\/[\w.-]+\.(js|wasm)$/.test(target.pathname)) {
       try {
         const optional = await cache.match(MANIFEST);

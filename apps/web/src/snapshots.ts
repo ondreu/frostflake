@@ -3,6 +3,8 @@
 // IndexedDB here. The core still decides revisions; this module only keeps
 // the exact bytes a host write replaced.
 
+import type { SnapshotRetention } from "../../../packages/ui/src/safety-backup-model.ts";
+import { RETENTIONS } from "../../../packages/ui/src/storage-use.ts";
 import type { EditRequest, NoteStore, StoredNote } from "./storage.ts";
 import { isBrowserSwapFile } from "./note-open.ts";
 import { hunksOf } from "../../../packages/ui/src/text-hunks.ts";
@@ -27,21 +29,15 @@ export type SnapshotRow = {
 
 export type DeletedRow = Omit<SnapshotRow, "path" | "kind"> & { path: string; source: string };
 
-export type Retention = {
-  recentDays: number;
-  dailyDays: number;
-  maxBytes: number;
-  deletedDays: number;
-};
+/** As in pkm-vault-fs. */
+export type Retention = SnapshotRetention;
 
-export const DEFAULT_RETENTION: Retention = {
-  recentDays: 7,
-  dailyDays: 90,
-  maxBytes: 2_000_000_000,
-  deletedDays: 30,
-};
+export const DEFAULT_RETENTION: Retention = RETENTIONS.balanced!;
 
 const DAY_MS = 86_400_000;
+
+/** What counts as a month for `monthly`. */
+const MONTH_DAYS = 30;
 
 /** While a file is written on, its versions are at least this far apart: the app saves every second, and the ones between are the same text with a few words fewer. As in pkm-vault-fs. */
 const SESSION_MS = 120_000;
@@ -483,67 +479,71 @@ export class WebSnapshotStore {
   }
 
   private async storageUsedUnlocked(): Promise<number> {
-    let total = 0;
+    // The same bytes under two rows take their room once.
+    const sizes = new Map<string, number>();
     for (const path of await this.backend.indexPaths()) {
-      for (const row of await this.listUnlocked(path)) total += row.size;
+      for (const row of await this.listUnlocked(path)) sizes.set(row.hash, row.size);
     }
-    return total;
+    return [...sizes.values()].reduce((sum, size) => sum + size, 0);
   }
 
-  /** Oldest-first cache pruning; the last copy of a recently deleted file
-   * survives even below the cap. Nothing in the vault is touched. */
+  /** Lets go of older versions as `prune` of pkm-vault-fs does; the last copy
+   * of a recently deleted file and what the last days left survive even above
+   * the cap. Nothing in the vault is touched. */
   async prune(retention: Retention, now: number) {
     return this.locked(() => this.pruneUnlocked(retention, now));
   }
 
   private async pruneUnlocked(retention: Retention, now: number) {
-    const all: { path: string; row: SnapshotRow }[] = [];
+    type Entry = { path: string; row: SnapshotRow };
+    const all: Entry[] = [];
     for (const path of await this.backend.indexPaths()) {
-      for (const row of await this.listUnlocked(path)) all.push({ path, row });
+      for (const row of (await this.listUnlocked(path)).reverse()) all.push({ path, row });
     }
     all.sort((a, b) => a.row.at - b.row.at);
-    const protectedIds = new Set<string>();
-    const lastForPath = new Map<string, string>();
-    const lastKept = new Map<string, string>();
-    const firstOfDay = new Map<string, string>();
-    for (const { path, row } of all) {
-      lastForPath.set(path, row.id);
-      if (row.kind === "original") protectedIds.add(row.id);
-      if (row.next) lastKept.set(path, row.id);
-      if (row.at >= now - retention.recentDays * DAY_MS) protectedIds.add(row.id);
-      else if (row.at >= now - retention.dailyDays * DAY_MS) {
-        const key = `${path}:${Math.floor(row.at / DAY_MS)}`;
-        if (!firstOfDay.has(key)) {
-          firstOfDay.set(key, row.id);
-          protectedIds.add(row.id);
-        }
-      }
-    }
-    for (const { path, row } of all) {
-      if (row.deleted && row.at >= now - retention.deletedDays * DAY_MS) {
-        protectedIds.add(row.id);
-        const last = lastForPath.get(path);
-        if (last) protectedIds.add(last);
-      }
-    }
+    const last = new Map(all.map((entry) => [entry.path, entry] as const));
     // The last one kept of each file names the original it was made from.
-    for (const id of lastKept.values()) protectedIds.add(id);
-    const kept = all.filter(({ row }) => protectedIds.has(row.id));
-    for (const path of await this.backend.indexPaths()) {
-      await this.backend.writeIndex(
-        path,
-        kept.filter((entry) => entry.path === path).map((entry) => JSON.stringify(entry.row)),
-      );
-    }
-    const hashes = new Set(kept.map(({ row }) => row.hash));
-    const used = all.reduce((sum, { row }) => Math.max(sum, 0) + row.size, 0);
-    if (used > retention.maxBytes) {
-      for (const { row } of all) {
-        if (used <= retention.maxBytes) break;
-        if (!protectedIds.has(row.id) && !hashes.has(row.hash)) await this.backend.removeBlob(row.hash);
+    const kept = new Set(new Map(all.filter(({ row }) => row.next).map((entry) => [entry.path, entry] as const)).values());
+    // Rows of one file in one day or month: the first is what the file was when that began.
+    const begun = new Set<string>();
+    const first = (key: string) => !begun.has(key) && !!begun.add(key);
+    const thinned: Entry[] = [];
+    for (const entry of all) {
+      const { path, row } = entry;
+      const age = now - row.at;
+      if (row.kind === "original" || age <= retention.recentDays * DAY_MS) { kept.add(entry); continue; }
+      if (row.deleted && age <= retention.deletedDays * DAY_MS) { kept.add(entry).add(last.get(path)!); continue; }
+      const day = Math.floor(row.at / DAY_MS);
+      if (age <= retention.dailyDays * DAY_MS) {
+        if (first(`day ${day} ${path}`)) thinned.push(entry);
+        continue;
       }
+      const end = last.get(path)!.row;
+      const gone = end.deleted && now - end.at > retention.dailyDays * DAY_MS;
+      if (retention.monthly && !gone && first(`month ${Math.floor(day / MONTH_DAYS)} ${path}`)) thinned.push(entry);
     }
-    return { recordsRemoved: all.length - kept.length };
+    const uses = new Map<string, number>();
+    let total = 0;
+    for (const { row } of new Set([...kept, ...thinned])) {
+      if (!uses.has(row.hash)) total += row.size;
+      uses.set(row.hash, (uses.get(row.hash) ?? 0) + 1);
+    }
+    for (const entry of thinned) {
+      if (kept.has(entry)) continue;
+      if (total <= retention.maxBytes) { kept.add(entry); continue; }
+      const left = uses.get(entry.row.hash)! - 1;
+      uses.set(entry.row.hash, left);
+      if (left === 0) total -= entry.row.size;
+    }
+    const removed = all.filter((entry) => !kept.has(entry));
+    const lines = new Map(removed.map((entry) => [entry.path, [] as string[]] as const));
+    for (const entry of all) if (kept.has(entry)) lines.get(entry.path)?.push(JSON.stringify(entry.row));
+    for (const [path, rows] of lines) await this.backend.writeIndex(path, rows);
+    // Only now their bytes: a stop in between leaves some no row names, and no row without its bytes.
+    for (const hash of new Set(removed.map(({ row }) => row.hash))) {
+      if (!uses.get(hash)) await this.backend.removeBlob(hash).catch(() => undefined);
+    }
+    return { recordsRemoved: removed.length };
   }
 }
 
