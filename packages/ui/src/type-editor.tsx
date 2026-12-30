@@ -19,7 +19,7 @@ import { useFound } from "./use-paths";
 import type { BulkChange, Json, NoteHost, ObjectProperty, ObjectType, SchemaChange, SchemaChangePlan } from "./host";
 import { t } from "./i18n";
 import { AllowSeveral, KindTiles } from "./kind-tiles";
-import { Icon, iconFor, TYPE_ICONS } from "./icons";
+import { Icon, iconFor, PLAIN_ICONS, TYPE_ICONS } from "./icons";
 import type { Box } from "./menu-anchor.ts";
 import { useIsMobile } from "./mobile";
 import { Toast, type Said } from "./said";
@@ -489,7 +489,7 @@ export function NewType({ host, types, onClose, onCreated, onAdded }: {
 }) {
   const mobile = useIsMobile();
   const [name, setName] = useState("");
-  const [icon, setIcon] = useState<string>(() => TYPE_ICONS.find((item) => !types.some((type) => iconFor(type.icon) === item)) ?? "star");
+  const [icon, setIcon] = useState<string>(() => PLAIN_ICONS.find((item) => !types.some((type) => iconFor(type.icon) === item)) ?? "star");
   const [color, setColor] = useState<TypeColor | null>(null);
   const [dates, setDates] = useState<string[]>([...DATE_KEYS]);
   const [drafts, setDrafts] = useState<(PropertyDraft & { id: number; text: string })[]>([]);

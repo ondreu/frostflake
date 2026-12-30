@@ -110,6 +110,33 @@ const paths = {
   quote: "M5 17c2.5-1 3.5-3 3.5-6V7H4v5h4.5 M14.5 17c2.5-1 3.5-3 3.5-6V7h-4.5v5H18",
   marks: "M4 20l1-4L15 5l3 3L8 19z M13 7l3 3 M13 20c2-2.5 3.5 1.5 7-1",
   trash: "M4 7h16 M10 11v6 M14 11v6 M6 7l1 13h10l1-13 M9 7V4h6v3",
+  // The ready-made types of objects, each with its own.
+  people: "M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M2.5 19.5a6.5 6.5 0 0 1 13 0 M15.5 4.9a3.5 3.5 0 0 1 0 6.2 M18 14a6.5 6.5 0 0 1 3.5 5.5",
+  building: "M5 20.5V4.5h9v16 M14 9.5h5v11 M3 20.5h18 M8 8.5h3 M8 12.5h3 M8 16.5h3",
+  project: "M12 3.5l8.5 4.5-8.5 4.5L3.5 8z M3.5 12l8.5 4.5 8.5-4.5 M3.5 16l8.5 4.5 8.5-4.5",
+  target: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 16.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9z M12 12h.01",
+  signpost: "M12 3v18 M8.5 21h7 M12 5H6L3.5 7.5 6 10h6 M12 10.5h6l2.5 2.5-2.5 2.5h-6",
+  receipt: "M5.5 3.5h13v17l-2.2-1.6-2.1 1.6-2.2-1.6-2.2 1.6-2.1-1.6-2.2 1.6z M9 8.5h6 M9 12.5h6",
+  pot: "M5 10h14v7a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3z M2.5 12.5H5 M19 12.5h2.5 M9.5 7c-1-1.2 1-2 0-3.5 M14.5 7c-1-1.2 1-2 0-3.5",
+  suitcase: "M5 8h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 20H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 8z M9 8V4.5h6V8 M8 8v12 M16 8v12",
+  ticket: "M3.5 6.5h17V10a2 2 0 0 0 0 4v3.5h-17V14a2 2 0 0 0 0-4z M14.5 6.5v2 M14.5 11v2 M14.5 15.5v2",
+  gift: "M3.5 8.5h17v4h-17z M5 12.5V20h14v-7.5 M12 8.5V20 M12 8.5C10 8.5 7.5 7.7 7.5 5.7S11 3.5 12 8.5z M12 8.5c2 0 4.5-.8 4.5-2.8S13 3.5 12 8.5z",
+  package: "M12 3l8 4.3v9.4L12 21l-8-4.3V7.3z M4 7.3l8 4.4 8-4.4 M12 11.7V21 M8 5.2l8 4.4",
+  plant: "M12 14.5V9 M12 10.5C12 7 9.5 5 5.5 5c0 3.5 2.5 5.5 6.5 5.5z M12 9c0-3 2-5 6.5-5.5C18.5 7 16.5 9 12 9z M7 14.5h10l-1.3 6H8.3z",
+  paw: "M12 12.5c-2.8 0-5.3 3.2-5.3 5.3 0 3 3 1.9 5.3 1.9s5.3 1.1 5.3-1.9c0-2.1-2.5-5.3-5.3-5.3z M5 13a1.6 2 0 1 0 0-4 1.6 2 0 0 0 0 4z M19 13a1.6 2 0 1 0 0-4 1.6 2 0 0 0 0 4z M9.3 8.5a1.7 2.2 0 1 0 0-4.4 1.7 2.2 0 0 0 0 4.4z M14.7 8.5a1.7 2.2 0 1 0 0-4.4 1.7 2.2 0 0 0 0 4.4z",
+  car: "M5.5 17h-2v-4.5l2-1L7.3 7h9.4l1.8 4.5 2 1V17h-2 M9.5 17h5 M5.5 11.5h13 M7.5 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M16.5 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
+  clapper: "M4 10h16v10H4z M4 10l-.7-3.3L18.9 3.5l.8 3.3L4 10 M8.5 5.7l2.3 3 M13.5 4.6l2.3 3",
+  tv: "M4 7.5h16V19H4z M8 3.5l4 4 4-4 M8.5 21.5h7",
+  disc: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z M6.5 12A5.5 5.5 0 0 1 12 6.5",
+  microphone: "M12 14.5a3 3 0 0 0 3-3v-5a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3z M5.5 11.5a6.5 6.5 0 0 0 13 0 M12 18v3 M8.5 21h7",
+  gamepad: "M7.5 7.5h9a5 5 0 0 1 4.9 4l.9 4.3c.5 2.6-2.3 3.7-3.8 1.9L16.3 15H7.7l-2.2 2.7c-1.5 1.8-4.3.7-3.8-1.9l.9-4.3a5 5 0 0 1 4.9-4z M8.5 9.7v3 M7 11.2h3 M14.8 12.3h.01 M17 10.2h.01",
+  bookmark: "M6.5 3.5h11v17L12 16l-5.5 4.5z",
+  frame: "M4 7.5h16V20H4z M8.5 7.5L12 3.5l3.5 4 M7.5 16.5l3-3.5 2.5 2.5 1.5-1.5 2 2.5",
+  cap: "M12 5L2.5 9.5 12 14l9.5-4.5z M6.5 11.5V16c1.5 1.7 3.5 2.5 5.5 2.5s4-.8 5.5-2.5v-4.5 M21.5 9.5V15",
+  repeat: "M4 11V9.5a3 3 0 0 1 3-3h12.5 M16.5 3.5l3 3-3 3 M20 13v1.5a3 3 0 0 1-3 3H4.5 M7.5 20.5l-3-3 3-3",
+  dumbbell: "M8 12h8 M5.5 7H8v10H5.5z M16 7h2.5v10H16z M3 9.5v5 M21 9.5v5",
+  pill: "M10.5 20A4.6 4.6 0 0 1 4 13.5L13.5 4A4.6 4.6 0 0 1 20 10.5z M8.8 8.8l6.4 6.4",
+  pulse: "M3 12h4l2.5-6 4.5 12 2.5-6H21",
 } as const;
 
 export type IconName = keyof typeof paths;
@@ -118,8 +145,12 @@ export type IconName = keyof typeof paths;
 export const ICON_NAMES = Object.keys(paths) as IconName[];
 
 /** The icons offered for a type of object; any other name still works. */
-export const TYPE_ICONS: IconName[] = ["file", "user", "book", "folder", "calendar", "lightbulb", "star", "heart", "food", "film", "music", "place",
-  "briefcase", "home", "spark", "tasks", "chat", "image", "key", "device", "palette", "shield", "pin", "link"];
+export const TYPE_ICONS: IconName[] = ["file", "user", "people", "building", "briefcase", "project", "target", "signpost", "lightbulb", "calendar", "tasks", "receipt",
+  "pot", "food", "place", "suitcase", "ticket", "gift", "package", "home", "plant", "paw", "car", "key", "book", "clapper", "tv", "film", "disc", "music", "microphone",
+  "gamepad", "device", "bookmark", "link", "quote", "chat", "frame", "palette", "image", "cap", "repeat", "dumbbell", "pill", "pulse", "shield", "heart", "star", "spark", "folder", "pin"];
+
+/** Icons that fit anything, for a new type until the person picks one. */
+export const PLAIN_ICONS: IconName[] = ["star", "spark", "heart", "pin", "folder", "tasks", "file"];
 
 /** The icon a type names by token, or a plain file icon for an unknown token. */
 export function iconFor(token: string): IconName {

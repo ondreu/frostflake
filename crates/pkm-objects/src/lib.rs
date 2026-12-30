@@ -1815,7 +1815,7 @@ pub fn default_types() -> TypeSet {
         },
         ObjectType {
             name: "Project".into(),
-            icon: "folder".into(),
+            icon: "project".into(),
             plural: "Projects".into(),
             folder: "Projects".into(),
             file_name: default_file_name(),
@@ -1836,7 +1836,7 @@ pub fn default_types() -> TypeSet {
         },
         ObjectType {
             name: "Meeting".into(),
-            icon: "calendar".into(),
+            icon: "people".into(),
             plural: "Meetings".into(),
             folder: "Meetings".into(),
             file_name: default_file_name(),
@@ -1923,7 +1923,7 @@ pub fn default_types() -> TypeSet {
         },
         ObjectType {
             name: "Task".into(),
-            icon: "check".into(),
+            icon: "tasks".into(),
             plural: "Tasks".into(),
             folder: "Tasks".into(),
             file_name: default_file_name(),
@@ -1990,7 +1990,7 @@ pub fn object_notebook_types() -> TypeSet {
         (
             "Recipe",
             "Recipes",
-            "food",
+            "pot",
             vec![
                 text("picture"),
                 choice("status", &["To try", "Tried", "Favourite"]),
@@ -2017,7 +2017,7 @@ pub fn object_notebook_types() -> TypeSet {
         (
             "Bookmark",
             "Bookmarks",
-            "link",
+            "bookmark",
             vec![
                 text("url"),
                 choice("status", &["To read", "Read"]),
@@ -2884,7 +2884,7 @@ const PROJECT_TEMPLATE: &str = "\
 type: Project
 frostflake:
   plural: Projects
-  icon: folder
+  icon: project
   links:
     lead: Person
   choices:
@@ -2911,7 +2911,7 @@ const MEETING_TEMPLATE: &str = "\
 type: Meeting
 frostflake:
   plural: Meetings
-  icon: calendar
+  icon: people
   links:
     attendees: Person
   many:
@@ -2996,7 +2996,7 @@ const TASK_TEMPLATE: &str = "\
 type: Task
 frostflake:
   plural: Tasks
-  icon: check
+  icon: tasks
   links:
     project: Project
   choices:

@@ -82,7 +82,7 @@ pub const KNOWN: &[Known] = &[
         ..known(
             "Project",
             "Projects",
-            "folder",
+            "project",
             &["project"],
             &[
                 "deadline",
@@ -107,7 +107,7 @@ pub const KNOWN: &[Known] = &[
         ..known(
             "Meeting",
             "Meetings",
-            "calendar",
+            "people",
             &[
                 "meeting",
                 "meeting note",
@@ -160,7 +160,7 @@ pub const KNOWN: &[Known] = &[
         ..known(
             "Task",
             "Tasks",
-            "check",
+            "tasks",
             &["task", "todo", "to-do"],
             &["assignee", "due", "priority", "effort"],
         )
@@ -168,7 +168,7 @@ pub const KNOWN: &[Known] = &[
     known(
         "Recipe",
         "Recipes",
-        "food",
+        "pot",
         &["recipe", "cooking"],
         &[
             "ingredients",
@@ -186,7 +186,7 @@ pub const KNOWN: &[Known] = &[
     known(
         "Movie",
         "Movies",
-        "film",
+        "clapper",
         &["movie", "film"],
         &[
             "director",
@@ -202,28 +202,28 @@ pub const KNOWN: &[Known] = &[
     known(
         "Show",
         "Shows",
-        "film",
+        "tv",
         &["tv show", "tv", "show", "tv series"],
         &["seasons", "episodes", "network", "imdb"],
     ),
     known(
         "Album",
         "Albums",
-        "music",
+        "disc",
         &["album", "music", "record"],
         &["artist", "label", "tracks", "genre", "released"],
     ),
     known(
         "Game",
         "Games",
-        "star",
+        "gamepad",
         &["game", "video game", "board game"],
         &["platform", "developer", "playtime", "players", "publisher"],
     ),
     known(
         "Podcast",
         "Podcasts",
-        "music",
+        "microphone",
         &["podcast", "episode", "podcast episode"],
         &["host", "guest", "episode", "show"],
     ),
@@ -232,7 +232,7 @@ pub const KNOWN: &[Known] = &[
         ..known(
             "Article",
             "Articles",
-            "link",
+            "bookmark",
             &[
                 "article",
                 "clipping",
@@ -258,7 +258,7 @@ pub const KNOWN: &[Known] = &[
         ..known(
             "Course",
             "Courses",
-            "lightbulb",
+            "cap",
             &["course", "class", "lecture"],
             &["instructor", "teacher", "semester", "credits", "university"],
         )
@@ -283,7 +283,7 @@ pub const KNOWN: &[Known] = &[
         ..known(
             "Trip",
             "Trips",
-            "globe",
+            "suitcase",
             &["trip", "travel", "journey"],
             &["destination", "departure", "return", "flight", "hotel"],
         )
@@ -293,7 +293,7 @@ pub const KNOWN: &[Known] = &[
         ..known(
             "Company",
             "Companies",
-            "briefcase",
+            "building",
             &[
                 "company",
                 "organization",
@@ -310,7 +310,7 @@ pub const KNOWN: &[Known] = &[
         ..known(
             "Event",
             "Events",
-            "calendar",
+            "ticket",
             &["event", "conference"],
             &[
                 "venue",
@@ -327,7 +327,7 @@ pub const KNOWN: &[Known] = &[
         ..known(
             "Quote",
             "Quotes",
-            "comment",
+            "quote",
             &["quote", "quotation"],
             &["quote", "said_by"],
         )
@@ -337,7 +337,7 @@ pub const KNOWN: &[Known] = &[
         ..known(
             "Decision",
             "Decisions",
-            "flag",
+            "signpost",
             &["decision", "adr"],
             &["decided", "decided_on", "alternatives", "consequences"],
         )
