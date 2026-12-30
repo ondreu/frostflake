@@ -81,8 +81,8 @@ disk. No account, no subscription, no lock-in.
 | Agents on your computer | ✓ | ✓ | – | – |
 | Quick capture and today's tasks on the home screen | – | – | ✓ | – |
 
-[Nightly builds](https://github.com/ondreu/frostflake/releases/tag/nightly) are
-ready to download; see [how to install them](docs/nightly.md).
+Get the [beta](https://github.com/ondreu/frostflake/releases/tag/beta) and see
+[how to install it](docs/nightly.md). The apps update themselves.
 
 ## Agents
 

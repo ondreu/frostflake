@@ -1,6 +1,6 @@
 # Working on Frostflake
 
-The standing rules for every agent on the project. `plan.md` holds the decisions and the long-term plan, the kanban board `frostflake` the live state of current work, `docs/history/` the past. If a brief disagrees with this file, this file wins; if the user disagrees, the user wins.
+The standing rules for every agent on the project. `plan.md` holds the decisions and the long-term plan, the open pull requests the work in progress, `docs/open-issues.md` what is known and not done, `docs/history/` the past. If a brief disagrees with this file, this file wins; if the user disagrees, the user wins.
 
 ## Absolute limits (every role, every brief)
 
@@ -21,7 +21,7 @@ Copy this block, unchanged, to the top of every brief.
 Until January 4, 2027, or until the user ends it or the trial on a real vault starts, these replace the matching rules below. The absolute limits stay. The Orchestrator reminds the user when it runs out.
 
 - **Who codes.** The Architect may write and push fixes directly, in files no running brief owns, through `scripts/run_heavy.sh`.
-- **Merging.** Six green jobs on the PR's exact head, no conflict with `main`, and the Orchestrator's own reading of the diff. It need not contain current `main`. After every merge look at the `main` run; a red `main` is fixed before anything else merges.
+- **Merging.** All jobs green on the PR's exact head, no conflict with `main`, and the Orchestrator's own reading of the diff. It need not contain current `main`. After every merge look at the `main` run; a red `main` is fixed before anything else merges.
 - **Reviewer.** One review, only for data-safety paths: storage, writes, delete, Trash, move, Undo and restore, sync, mesh, merge, crypto, keys and secrets, content sent off the device, recovery, file formats, permissions. After a NO-GO every blocker is fixed with a test that fails without the fix, then the PR merges without a second review, unless the fix changes how data is saved, deleted or sent: that needs a confirm of the fix only.
 - **One PR per feature**, with related fixes and phases in it; no stacks.
 - **Flaky checks.** A failure listed under "Known flakes" in `plan.md` may be rerun once; a second failure is real. The web and window checks do this themselves (`scripts/probes.sh`): the job goes on after a failure, runs a failed check once more at its end and names one that then passes as unsteady in the run's summary. An unsteady check gets a fix. Checks that guard the user's data are run with `strict` there and get no second try. A check that keeps failing at random on unrelated PRs is fixed, or that one check is switched off with a line in `plan.md` naming it and who restores it. Never a data-safety check or a whole job.
@@ -35,24 +35,24 @@ Duties, inputs and report formats are in [`docs/roles/`](docs/roles/README.md).
 
 | Role | Who | Owns | Never |
 | --- | --- | --- | --- |
-| Orchestrator | Claude, delegating through the Iris MCP bridge; no Hermes profile | Talking to the user, `plan.md`, this file, the kanban, briefs from the architect's designs, merging machine PRs | Writes product code; merges without the six-job gate and a Reviewer GO; changes these rules without the user |
+| Orchestrator | Claude, delegating through the Iris MCP bridge; no Hermes profile | Talking to the user, `plan.md`, this file, briefs from the architect's designs, merging machine PRs | Writes product code; merges without the gate and a Reviewer GO; changes these rules without the user |
 | Architect | Claude Code (Haiku subagents allowed), Codex temporarily; no Hermes fallback | Designs, large briefs, root causes, conflicts between branches | Two architects on one brief |
 | Dev | `ff-dev-core` (bridge `agent="dev"`); more instances = more topics | One brief and one branch each, `iris/…` or `dev/…` | Edits files another running brief owns; pushes to `main` |
 | Reviewer | `ff-reviewer` (`agent="review"`) | GO / NO-GO with evidence on a branch and SHA | Rewrites the work under review; asks for rework on a GO |
 | Dana | `ff-tester` (`agent="dana"`) | Walkthroughs as a non-technical user, visual checks | Changes product code |
 
-- **The gate decides merges, not a role.** The Orchestrator merges the machine PR only when its head contains current `main`, all six CI jobs are green on that exact SHA, and a Reviewer GO names that SHA. Anything a rule here forbids needs the user, whoever asks.
+- **The gate decides merges, not a role.** The Orchestrator merges the machine PR only when its head contains current `main`, all CI jobs are green on that exact SHA, and a Reviewer GO names that SHA. Anything a rule here forbids needs the user, whoever asks.
 - **The Orchestrator must call the Architect** for: a change to a data format, protocol, sync, mesh, crypto, recovery or permission path; a design change to the UI, or removing or restricting a capability; a brief over about 10 files or more than one crate or package boundary; two NO-GOs in a row on one brief; a red job nobody can explain from its log, or a timing test failing after a change to the measured path; conflicting merges between running branches.
 - **Decisions** exist once they are in `plan.md` or here, on `main`. The Orchestrator records them and merges as they land.
 - **File ownership.** Every brief names its files, and the claim is recorded before dispatch. Briefs that overlap wait, or the Architect splits the work.
 - **Triage.** Only findings that may be intended or are a matter of taste go to the user (FIX / KEEP / LATER), and the answer goes to `plan.md`. Obvious bugs, data-integrity bugs included, are fixed at once and listed in the status.
-- **Every result** is a branch and SHA with a report: what changed, tests (red before the fix, green after), scenarios run, CI run id and six job results, cleanup done.
+- **Every result** is a branch and SHA with a report: what changed, tests (red before the fix, green after), scenarios run, CI run id and its result, cleanup done.
 
 ## Briefs
 
 `/goal <one line>` for long tasks, the absolute-limits block, then goal, files, interfaces, tests, verification commands, deadline or hard stop, and the report expected. One goal per brief.
 
-Workers finish in one turn, never end it to wait for their own helpers, push after each fix, and report "done" only with six green jobs on the final SHA. When one stops at its tool limit, send "continue" in the same topic. Restate an ignored rule more plainly. Workers share model quotas: at the first rate-limit error run fewer. Otherwise run as many as the NAS memory and the desktop load allow within the heavy-job rules.
+Workers finish in one turn, never end it to wait for their own helpers, push after each fix, and report "done" only with all jobs green on the final SHA. When one stops at its tool limit, send "continue" in the same topic. Restate an ignored rule more plainly. Workers share model quotas: at the first rate-limit error run fewer. Otherwise run as many as the NAS memory and the desktop load allow within the heavy-job rules.
 
 ## Language and copy
 
@@ -79,7 +79,7 @@ Follow `docs/design/WORKFLOW.md`: the user experience first, then the functions 
 ## Git and gates
 
 - `main` is the only long-lived branch. Work branches are short-lived and deleted once merged or abandoned; coding sessions cannot delete remote ones, the Orchestrator's worker does. No human PR review.
-- The gate: push the exact commit, let `check.yml` run on it, and merge the machine PR only when all six jobs pass on that head and it contains current `main`. Gate again if `main` moved in a file that code, tests or CI use; Markdown and `docs/` moves need none.
+- The gate: push the exact commit, let `check.yml` run on it, and merge the machine PR only when all jobs pass on that head and it contains current `main`. Gate again if `main` moved in a file that code, tests or CI use; Markdown and `docs/` moves need none.
 - Windows-only code (`cfg(windows)`) needs a green `windows` job on its branch.
 - Rerun only a failure shown to be unrelated. A timing test just over its bound after a change to the measured path is a real regression until shown otherwise.
 - When two branches changed one test harness, keep the side that matches the merged UI.
@@ -92,7 +92,7 @@ Follow `docs/design/WORKFLOW.md`: the user experience first, then the functions 
 - `plan.md`: decisions in force, open work, blockers, the long-term plan.
 - `docs/verification.md`: one short latest-result line per check; the dated entry goes to the month's file in `docs/history/`.
 - `README.md` is for people who use the app: what it does and the state of each platform. It is a short introduction, not a manual or a changelog: change it only for a new area of the app or a platform's state, in one line. Commands, details and limits go in `docs/`.
-- `docs/handover/`: branch inventories and handover notes.
+- `docs/open-issues.md`: what is known and not done. A fixed item is removed in the PR that fixes it.
 
 ## Hardware
 

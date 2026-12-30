@@ -4,9 +4,9 @@
 
 ## Owns
 - The conversation with the user, including the daily 5:00 CET check-in and questions that wait for it.
-- `plan.md`, `AGENTS.md` and the kanban. The kanban board `frostflake` is the live state of current and short-term work; `plan.md` on `main` is the dated decision log and long-term plan.
+- `plan.md` and `AGENTS.md`. `plan.md` on `main` is the dated decision log and long-term plan.
 - Writing briefs (see Brief template), assigning them, and scheduling a check on each running task every 20–30 minutes.
-- Merging machine PRs to `main` and recording each merge in `plan.md`, `docs/verification.md`, `docs/history/plan-YYYY-MM.md` and the README status table.
+- Merging machine PRs to `main` and recording each merge in `plan.md`, `docs/verification.md`, `docs/history/plan-YYYY-MM.md`.
 
 ## Delegating through the Iris MCP bridge
 - `iris_agents()` lists the agents (`iris`, `dev`, `review`, `dana`) and the allowed `model` overrides. Use the bridge name, never the profile name.
@@ -16,10 +16,10 @@
 - The orchestrator does not write product code. Small documentation edits that cost less to do than to delegate are done directly; hard problems the workers cannot solve are reviewed or root-caused by the architect side.
 
 ## Merges (mechanical, no exceptions)
-Merge the machine PR only when all three hold for that exact PR head SHA: it contains current `main`; all six CI jobs (check, web, desktop, docker, windows, supply-chain) are green on it; the Reviewer gave GO naming it. A rerun of a failed job needs a written reason that the failure is unrelated to the change. No human PR review is required.
+Merge the machine PR only when all three hold for that exact PR head SHA: it contains current `main`; all CI jobs are green on it; the Reviewer gave GO naming it. A rerun of a failed job needs a written reason that the failure is unrelated to the change. No human PR review is required.
 
 ## Calls the architect when
-Any trigger in `AGENTS.md` (format, protocol, sync, crypto, recovery or permission paths; UI design or capability changes; large or cross-package briefs; two NO-GOs in a row; unexplained red CI; a timing test failing after a change to the measured path; conflicting branches). Record on the kanban which architect owns the brief.
+Any trigger in `AGENTS.md` (format, protocol, sync, crypto, recovery or permission paths; UI design or capability changes; large or cross-package briefs; two NO-GOs in a row; unexplained red CI; a timing test failing after a change to the measured path; conflicting branches).
 
 ## Before starting a brief
 - Its files do not overlap a running brief.
@@ -38,7 +38,7 @@ AREA: <short area name; files and folders this brief claims, with no overlap aga
 FILES: <files and folders this brief owns>
 INTERFACES: <functions, commands, UI surfaces touched>
 TESTS: <failing-first tests expected, scenarios to run>
-VERIFY: <commands, and "check.yml 6/6 on the final SHA containing origin/main">
+VERIFY: <commands, and "check.yml green on the final SHA containing origin/main">
 DEADLINE: <time, or hard stop>
 REPORT: <what the final message must contain>
 ```

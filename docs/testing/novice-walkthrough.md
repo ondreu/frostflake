@@ -33,8 +33,8 @@ REPORT: docs/testing/novice-YYYY-MM-DD.md with one entry per finding: title in p
 3. The coding session shows the user the report summary and the triage first; Dev starts only after the user has seen it (user, December 14).
    **Dev** (a separate Iris session, topic `frostflake-novice-dev-YYYYMMDD`)
    fixes only FIX items: each with a failing-first test (a harness step that
-   reproduces Dana's steps where possible), on one branch, gated by check.yml
-   6/6 on one SHA containing main. If a FIX item turns out to need a design
+   reproduces Dana's steps where possible), on one branch, gated by a green
+   check.yml on one SHA containing main. If a FIX item turns out to need a design
    choice, Dev stops on it and moves it to DECIDE with a note. Dev never edits
    copy, layout or defaults beyond what the fix needs.
 4. **Re-check**: the next Dana run first re-tries every item fixed since the
