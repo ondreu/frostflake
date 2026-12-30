@@ -2629,7 +2629,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         }} />}
       {base && !overlay && (
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
-          onOpen={(next) => void openPath(next)} onTarget={pickBaseView} onChanged={refreshFiles} files={filesOverview}
+          onOpen={(next) => void openPath(next)} onTarget={pickBaseView} onChanged={refreshFiles} files={filesOverview} vault={vaultKey}
           object={overviewType && { type: overviewType, types: objects.types, onChanged: refreshFiles, onMoved: objectsMoved, editing: typePanelOn,
             upload: overviewType.name === "File" && host.importAttachment ? uploadFiles
               : overviewType.name === "Daily" && dailyEnabled ? () => setCreating({ type: "Daily" }) : undefined,

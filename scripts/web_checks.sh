@@ -95,6 +95,7 @@ rest1() {
   strict node scripts/web_preexisting_vault.mjs --store indexeddb "$@"
   probe node scripts/web_mobile.mjs "$@"
   probe node scripts/web_phone_touch.mjs
+  probe node scripts/web_first_views_probe.mjs
   probe node scripts/web_editor_polish_probe.mjs "$@"
 }
 
