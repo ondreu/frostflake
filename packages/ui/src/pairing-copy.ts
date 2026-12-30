@@ -53,6 +53,16 @@ export function hostNotFound({ kept_off, ...missed }: NotFound, t: Translate): F
   };
 }
 
+/** The same for the code of a private session, which always waits on the Frostflake relay. */
+export function guestNotFound(missed: NotFound, t: Translate): Failure {
+  const title = t("private.host.notFound", "The private session was not found.");
+  if (missed.kept_off === "own") return { title, steps: [t("private.host.ownRelay", "It waits on the Frostflake relay, but this device uses your own relay. Private sessions work only with the Frostflake relay for now.")] };
+  if (missed.kept_off) return { title, steps: [t("private.host.relayOff", "It waits on the Frostflake relay, and relays are off here. Turn it on to use a private session.")] };
+  const steps = [t("private.host.keep", "Keep the page with the code open on the other computer, and check the code.")];
+  if (missed.relay?.state !== "connected") steps.push(t("private.host.offline", "Check that this device has a connection to the internet."));
+  return { title, steps };
+}
+
 /** Where a join stopped (an index of `joinSteps`) and what to do. */
 export function joinFailure(problem: JoinProblem, t: Translate): Failure & { step: number } {
   switch (problem.problem) {

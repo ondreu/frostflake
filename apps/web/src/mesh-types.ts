@@ -1,7 +1,7 @@
 import type { DeviceMap } from "../../../packages/ui/src/devices.ts";
 import type { MailboxView } from "../../../packages/ui/src/mailbox-view.ts";
 import type { RelayStanding } from "../../../packages/ui/src/pairing-copy.ts";
-import type { PairingStatus } from "../../../packages/ui/src/pairing.tsx";
+import type { GuestTerms, PairingStatus } from "../../../packages/ui/src/pairing.tsx";
 import type { StoreKind } from "./vaults.ts";
 
 /** Which vault's device: its id in this browser's list, and its files. */
@@ -35,6 +35,8 @@ export type MeshCalls = {
   deviceVersions(device: string, path: string): DeviceVersion[];
   deviceVersion(device: string, path: string, revision: string): Uint8Array | null;
   removeDevices(fingerprints: string[]): void;
+  /** Ends a private session now. */
+  endGuest(fingerprint: string): void;
   setRelay(link: string): void;
   setMailbox(address: string, code: string): void;
   leaveMailbox(): void;
@@ -42,7 +44,7 @@ export type MeshCalls = {
   addDevice(notebook: string): void;
   callDevice(notebook: string, code: string): void;
   pairing(): PairingStatus | null;
-  answerPairing(approve: boolean): void;
+  answerPairing(approve: boolean, terms?: GuestTerms): void;
   cancelPairing(): void;
 };
 export type MeshCall = { [Name in keyof MeshCalls]: [name: Name, ...args: Parameters<MeshCalls[Name]>] }[keyof MeshCalls];

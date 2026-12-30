@@ -350,6 +350,7 @@ impl Search {
                 &self.invite.code,
                 &self.key,
                 &self.name,
+                false,
                 &mut may_prove,
             )
             .await

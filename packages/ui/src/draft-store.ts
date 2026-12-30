@@ -332,7 +332,15 @@ export function closeDraftFor(
   return { path: base.path, baseRevision: base.revision, baseText: base.source, text: heldText, time };
 }
 
-/** Writes synchronously (no queue, no await) so the copy survives unload. */
+let copiesLast = true;
+
+/**
+ * This page's storage ends with its tab (a private session): a close copy still
+ * helps while the tab is open, but it is no reason to let the tab go unasked.
+ */
+export function closeCopiesEndWithTab(): void { copiesLast = false; }
+
+/** Writes synchronously (no queue, no await) so the copy survives unload. True when it does. */
 export function putCloseDraft(draft: NoteDraft, vaultKey?: string): boolean {
   const key = closeDraftKey(vaultKey, draft.path);
   if (!key) return false;
@@ -340,7 +348,7 @@ export function putCloseDraft(draft: NoteDraft, vaultKey?: string): boolean {
   if (!storage) return false;
   try {
     storage.setItem(key, JSON.stringify(draft));
-    return true;
+    return copiesLast;
   } catch {
     return false;
   }

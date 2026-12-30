@@ -37,6 +37,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub mod ask;
 pub mod contacts;
 pub mod disk;
+pub mod guest;
 pub mod handshake;
 pub mod invite;
 mod keep;

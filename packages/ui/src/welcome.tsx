@@ -87,6 +87,8 @@ export interface VaultHost {
   folderUnavailableReason?(): string;
   /** Joins a notebook on another device; missing where devices cannot reach each other. */
   joining?: JoinHost;
+  /** Opens the notes of another device for a while and keeps nothing (web). */
+  privateSession?(): void;
   /** Joins a parent folder and a name the way the platform does. */
   join(parent: string, name: string): string;
   /** Optional host progress for a slow create; web shows it in the boot shell. */
@@ -503,6 +505,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
           order={3} disabled={working || !picks} onClick={() => void openOther()} />
         <WelcomeChoice icon="devices" label={joinLabel} description={WELCOME_COPY.joinDescription} order={4}
           disabled={working || vaults === null} onClick={() => { if (host.joining) go("join"); else void openEmpty("server-join"); }} />
+        {host.privateSession && <WelcomeChoice icon="shield" label={WELCOME_COPY.privateSession} description={WELCOME_COPY.privateDescription} order={5} disabled={working} onClick={() => host.privateSession!()} />}
         <WelcomeChoice icon="download" label={WELCOME_COPY.importNotes} description={WELCOME_COPY.importDescription} order={5} disabled={working} onClick={() => go("import")} />
         {!first && <WelcomeChoice icon="spark" label={WELCOME_COPY.snowbox} description={WELCOME_COPY.snowboxDescription} order={6}
           disabled={working || vaults === null} onClick={() => void openSample()} />}

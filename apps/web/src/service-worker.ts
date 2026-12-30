@@ -2,6 +2,7 @@
 // installs its storage guard before this module loads and forbids service
 // workers, so it never reaches here.
 import { setUpdateHost, type UpdateView } from "../../../packages/ui/src/app-update.ts";
+import { LIST_KEY } from "./vaults.ts";
 import { watchUpdateNotice } from "../../../packages/ui/src/update-notice.ts";
 
 declare const __APP_VERSION__: string;
@@ -28,8 +29,19 @@ function startsAgain(touched: boolean): boolean {
   return true;
 }
 
+/** Whether this browser has a notebook, or the app itself, from before. */
+export function appWasUsed(): boolean {
+  try {
+    return !!navigator.serviceWorker?.controller || localStorage.getItem(LIST_KEY) !== null;
+  } catch { return false; }
+}
+
+let registered = false;
+
+/** Once for each page: where the app was used before, else when the first notebook opens. */
 export function registerAppServiceWorker(): void {
-  if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
+  if (registered || !import.meta.env.PROD || !("serviceWorker" in navigator)) return;
+  registered = true;
   let touched = false;
   for (const kind of ["pointerdown", "keydown"]) window.addEventListener(kind, () => { touched = true; }, { capture: true, once: true, passive: true });
   let view: UpdateView = {

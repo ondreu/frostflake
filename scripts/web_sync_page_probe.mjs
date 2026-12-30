@@ -48,9 +48,11 @@ const number = "0000111122223333", show = query.get("show"), home = "192.0.2.7",
 const showing = {
   waiting: { state: "waiting", code: "ABC-DEF-GHJ", qr: { size: 33, squares }, expires_at: Math.floor(Date.now() / 1000) + 590, wrong: 0, left: false, relays: [{ host: publicHost, state: "connected" }] },
   wrong: { state: "waiting", code: "ABC-DEF-GHJ", qr: { size: 33, squares }, expires_at: Math.floor(Date.now() / 1000) + 40, wrong: 2, left: true, relays: [{ host: own, state: "unreachable" }] },
-  approve: { state: "approve", name: "Phone", fingerprint: number, way: "relay", relay_added: publicHost, confirmed: false },
-  confirmed: { state: "approve", name: "Phone", fingerprint: number, way: "network", relay_added: null, confirmed: true },
-  syncing: { state: "syncing", name: "Phone" }, added: { state: "added", name: "Phone", relay_added: null },
+  approve: { state: "approve", name: "Phone", fingerprint: number, way: "relay", relay_added: publicHost, confirmed: false, guest: false },
+  confirmed: { state: "approve", name: "Phone", fingerprint: number, way: "network", relay_added: null, confirmed: true, guest: false },
+  "guest-ask": { state: "approve", name: "Chrome on Windows", fingerprint: number, way: "relay", relay_added: null, confirmed: false, guest: true },
+  "guest-added": { state: "added", name: "Chrome on Windows", relay_added: null, guest: true },
+  syncing: { state: "syncing", name: "Phone" }, added: { state: "added", name: "Phone", relay_added: null, guest: false },
   preparing: { state: "preparing", relays: [{ host: publicHost, state: "unreachable" }] },
   looking: { state: "searching", seconds: 21 }, "not-found": { state: "not_found", network: "silent", vpn: false, relay: null, kept_off: "off" },
   "host-expired": { state: "failed", problem: "expired" }, guessed: { state: "failed", problem: "too_many_wrong" },
@@ -76,7 +78,7 @@ const joining = { deviceName: async () => "Laptop", start: async (code) => { if 
 const host = {
   state: async () => ({ mode: "off", can_set_up: true, reason: null, suggested_name: "Laptop", problem: null }),
   discardKit: async () => {}, serverNeedsKit: async () => true, serverNewKit: async () => ({ words, challenge: [3, 9, 20] }),
-  newKit: async () => ({ words, challenge: [3, 9, 20] }), addDevice: async () => showing, findDevice: async () => {}, useSharedRelay: async () => { window.sharedRelay = true; }, answerPairing: async () => {},
+  newKit: async () => ({ words, challenge: [3, 9, 20] }), addDevice: async () => showing, findDevice: async () => {}, useSharedRelay: async () => { window.sharedRelay = true; }, answerPairing: async (...answer) => { window.answered = answer; },
   pairing: async () => window.takenBack ? null : showing, serverPairing: async () => pairing, serverAddDevice: async () => pairing, serverCancelPairing: async () => {}, cancelPairing: async () => { if (!window.cancelTakes) return; await new Promise((done) => setTimeout(done, window.cancelTakes)); window.takenBack = true; },
   serverDevices: async () => [{ device: "1", name: "Laptop", revoked: false }, { device: "2", name: "Phone", revoked: false }, { device: "3", name: "Old tablet", revoked: true }],
 };
@@ -87,7 +89,10 @@ const map = { as_of: now, state: "running", this_removed: false, removal_unsaved
   { name: "Desktop", fingerprint: key("a"), status: "this", added_by: null, added: [], last_session_at: null, sessions: 0, via: null, active: false },
   { name: "Laptop", fingerprint: key("b"), status: "member", added_by: "Desktop", added: [key("c")], last_session_at: now - 40, sessions: 4, via: "lan", active: true },
   { name: "Phone", fingerprint: key("c"), status: "member", added_by: "Laptop", added: [], last_session_at: null, sessions: 0, via: null, active: false },
-  { name: "Old tablet", fingerprint: key("d"), status: "removed", added_by: null, added: [], last_session_at: now - 900000, sessions: 9, via: "lan", active: false }] };
+  { name: "Old tablet", fingerprint: key("d"), status: "removed", added_by: null, added: [], last_session_at: now - 900000, sessions: 9, via: "lan", active: false }],
+  guests: query.has("guests") ? [
+    { name: "Chrome on Windows", fingerprint: key("e"), issued: now - 60, expires: now + 7 * 3600, read_only: true, here: true },
+    { name: "Firefox on a computer with a rather long name in the library", fingerprint: key("f"), issued: now - 60, expires: now + 59 * 60, read_only: false, here: false }] : [] };
 let relay = query.has("relay") ? { host: "relay.example.com", state: query.get("relay") } : null;
 const relayHost = { relay: async () => relay, setRelay: async (link) => {
   if (link === "public") { relay = { host: "relay.frostflake.dev", state: "connected" }; return; }
@@ -129,7 +134,7 @@ const states = {
   "server-ok": () => server({}),
   "server-offline": () => server({ state: "retrying", retry_in_seconds: 30, last_error: "The server refused the connection." },
     { tooLarge: ["Attachments/A very long video name from the summer.mp4"], restore: { old_sequence: 42, new_sequence: 7 } }),
-  mesh: () => meshed({}, h(SetCard, { title: "Devices" }, h(DeviceMapView, { map, onRemove: async (list) => { if (query.has("fail")) throw new Error("Try again."); window.removed = list; } }), h(AddDevice, { host }))),
+  mesh: () => meshed({}, h(SetCard, { title: "Devices" }, h(DeviceMapView, { map, onRemove: async (list) => { if (query.has("fail")) throw new Error("Try again."); window.removed = list; }, onEndGuest: async (guest) => { if (query.has("fail")) throw new Error("Try again."); window.ended = guest; } }), h(AddDevice, { host }))),
   outside: () => h(SetCard, { title: "Outside your home network" }, h(OutsideNetwork, { host: relayHost, refresh: 0 })),
   "own-server": () => h(SetCard, { title: "Your own server" }, h(OwnServer, { host: mailboxHost, refresh: 0 })),
   "mesh-unsaved": () => meshed({ removal_unsaved: true }, h(SetCard, { title: "Devices" }, h(DeviceMapView, { map: { ...map, removal_unsaved: true }, onRemove: async () => {} }))),
@@ -386,6 +391,7 @@ try {
     // The device that shows the code.
     for (const [show, text] of [["waiting", "Works for 10 more minutes."], ["wrong", "typed 2 times"], ["approve", "Add Phone to your devices?"],
       ["confirmed", "Now confirm on Phone, too."], ["preparing", "The Frostflake relay does not answer."], ["looking", "Looking for"], ["not-found", "relays are off here"], ["syncing", "Sending it your notes…"], ["added", "It now syncs with your devices."],
+      ["guest-ask", "Open your notes on Chrome on Windows?"], ["guest-added", "Your notes are open on Chrome on Windows now."],
       ["host-expired", "The code expired before a device used it."], ["guessed", "typed wrong five times"]]) {
       tab = await visit("mesh", `&show=${show}`);
       await tab.getByText(text).first().waitFor();
@@ -395,8 +401,32 @@ try {
         await choose(tab, "Use the Frostflake relay");
         assert.equal(await tab.evaluate(() => window.sharedRelay), true, "the way out is one press");
       }
+      if (show === "guest-ask") {
+        assert.equal(await tab.locator(".private-terms [aria-pressed=true]").textContent(), "8 hours", "the usual time");
+        assert.equal(await tab.locator(".add-device").getByRole("radio").count(), 0, "a session belongs to nobody's devices");
+        await choose(tab, "1 hour");
+        await tab.getByRole("checkbox", { name: "Only read, change nothing" }).check();
+        await choose(tab, "Allow");
+        assert.deepEqual(await tab.evaluate(() => window.answered), [true, { lasts: 3600, readOnly: true }]);
+      }
       await tab.close();
     }
+
+    // Private sessions: apart from the devices, and ended with one press.
+    tab = await visit("mesh", "&guests");
+    await tab.locator(".device-guests").scrollIntoViewIfNeeded();
+    assert.deepEqual(await tab.locator(".device-guests .device-contact").allTextContents(),
+      ["Open now · ends in 7 h · only reads", "Not connected to this device · ends in 59 min"]);
+    assert.equal(await tab.locator(".sync-glance h3").textContent(), "Synced with 1 of 2 devices", "they are not counted as devices");
+    await look(tab, "guests");
+    await tab.getByRole("button", { name: "End the session on Chrome on Windows now" }).click();
+    await tab.waitForFunction(() => window.ended);
+    assert.equal(await tab.evaluate(() => window.ended), "e".repeat(16));
+    await tab.close();
+    tab = await visit("mesh", "&guests&fail");
+    await tab.getByRole("button", { name: /^End the session on Chrome/ }).click();
+    await tab.locator(".device-guests [role=alert]").filter({ hasText: "Try again." }).waitFor();
+    await tab.close();
 
     // With sync on, the choice in use is marked and opens what belongs to it.
     for (const [state, on] of [["server-ok", "Self-hosted"], ["mesh", "Mesh sync"]]) {

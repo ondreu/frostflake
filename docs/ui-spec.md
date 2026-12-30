@@ -979,7 +979,7 @@ with the line for an error in its code, and has **Run again** (December 24;
   Delete are red in the menu and in the confirmation in the same place, which
   names the vault. Delete says that it cannot be undone.
 - **Other ways in**: New notebook, Open a folder, Join a synced notebook,
-  Import notes…, Snowbox. With no notebook yet, the screen offers a notebook of
+  Private session (web only), Import notes…, Snowbox. With no notebook yet, the screen offers a notebook of
   objects, Snowbox and, smaller, My own way.
 - **Snowbox** is the sample notebook. It is made once and opened after that;
   one made under its earlier name, Guide, opens too.
@@ -1078,6 +1078,20 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
 - **Joining needs no vault.** The start screen has "Join a synced notebook"
   beside making and opening one, at the same size. The notebook's folder is made
   only once the other person confirmed.
+- **Private session** ([private-session.md](private-session.md), December 30).
+  "Private session" on the web's welcome screen opens a page with one sentence,
+  two steps, the QR code and the code, Back, and a way to the mode for a vault
+  with an own server. On the device it stands beside Add a device. The question
+  there shows the number, 1, 4, 8 (chosen) or 24 hours, "Only read, change
+  nothing" and what the session cannot do; Allow and Do not allow. A new device
+  that comes in through this button is called that, with a warning. During the
+  session a bar stands above the app: whether everything is on the devices, the
+  time left and End session; a line below it when no device can be reached or
+  there is no connection. The editor's own "Saved." is left out, because here it
+  would mean only the tab. End session asks, names what is not saved and offers
+  to copy it. The page after the end says why it ended, and keeps unsaved
+  changes to copy until they are removed. Sessions are listed under the devices
+  with End now and are not counted as devices.
 - **Restore from the recovery kit** takes the 24 words or the passphrase; only
   kits from before December 24, 2026 with a passphrase need both.
 - **Saved settings** keep their keys when a setting moves to another page.

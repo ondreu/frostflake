@@ -72,6 +72,7 @@ Not found in the workspace Cargo.toml files: `subtle` (direct), `hkdf` (direct),
 | Recovery passphrase | Chosen by the user, at least 16 characters | Nowhere. The server keeps a salt, `SHA-256(shown)` and the sealed words | Opens the vault without the 24 words (4.12) | None: it lasts as long as the vault. |
 | Server device bearer token | 32 random bytes as 64 hex (`store.rs:2031-2033`) | The server stores `SHA-256(token)` only (`store.rs:2035,2054`). The client stores it in the keyring or file. | API access for one device. | `revoked` flag, `expires_at` lease for web sessions, max 8 h (`store.rs:101,875`). Revocation takes effect at once. |
 | Server setup code | 32 random bytes as hex (`store.rs:379-406`) | SHA-256 in SQLite; plaintext in a 0600 `setup-code` file, deleted on first `/v1/setup` (`store.rs:419-455`) | Creation of the first vault | Single use. Rate limit: 10/min per client address (`api.rs:42-50,418`). |
+| Guest key (Ed25519) | 32 random bytes in the tab of a private session (`pkm-mesh-web/src/guest.rs`) | That tab's memory only | Proofs of the guest, its iroh identity, its own end | Gone with the tab. The grant for it lasts 24 hours at most and ends at once with a signed end (4.14) |
 | Mailbox key `K` | 32 random bytes per key list (4.13) | Nowhere on a device beyond memory; on the user's server only sealed for each member | Parcels, notes and membership in the mailbox | New at every removal; the box is emptied with it. |
 | Mailbox code | 16 Crockford base-32 characters, 80 bits (`mailbox-code`) | SHA-256 on the server | Opening a box on the server | One use, one hour. 10 tries a minute per address. |
 | Joiner secret (server pairing mailbox) | 32 random bytes, hex, returned at the first "new" post (`store.rs:762-770`) | SHA-256 in the slot row. The joiner sends it as the `X-Pairing-Secret` header. | Stops a third party posting into a slot | One slot |
@@ -685,6 +686,27 @@ forward secrecy for bytes the server kept: who gets a device key later opens the
 wraps for it. A server that holds parcels back while it serves everything else is
 seen only as a device that does not catch up.
 
+### 4.14 Guests (`pkm-mesh/src/guest.rs`)
+A private session ([private-session.md](private-session.md)) is a guest: not a
+member, with a key of its own.
+- **Meeting** is 4.5 with the guest showing the code on the project's relay. The
+  guest's first message says that it is a guest, inside the tagged body, so a
+  member never takes a guest for a new device or the other way round. It gets a
+  pass (the id of the `Create` op, the grant, the members' public keys and
+  names) instead of an `Add`, the server key and the relay's token.
+- **Grant**: Ed25519 by a member over `"pkm-mesh guest grant 1\0" || create_op_id
+  || guest || name || issued || expires || read_only || granter`. It counts for
+  24 hours at most and while its granter is a member.
+- **End**: Ed25519 over `"pkm-mesh guest end 1\0" || create_op_id || guest`, by
+  the guest, by the granter or by anybody who is or was a member. It always wins
+  and is remembered for 24 hours after the grant would have been over.
+- **Connections** go over the relay with TLS 1.3 as in 4.7. Both sides prove their
+  keys over the exported keying material under `"pkm-mesh guest session 1\0"`,
+  so neither proof is of use for a member's session. The member looks at the
+  grant again before each answer and each write.
+- Grants and ends travel between members after the history of a session. A member
+  that does not know a grant takes it from the guest and checks the signature.
+
 ## 5. Threat model by attacker
 
 - **Malicious or compromised sync server.**
@@ -712,6 +734,7 @@ seen only as a device that does not catch up.
   - Mesh: there is no key to rotate. Safety comes from membership: peers refuse it, and its later entries are hidden by cutoffs (`docs/p2p.md:398-420`). Notes written by others who had not yet heard of the removal can still reach it (`docs/p2p.md:455-458`).
   - Mailbox: a new key and a new list of devices with the first member that knows; until that one reaches the server the removed device can still log in (4.13).
   - If the removed device kept the 24 words it can still derive the mesh root key and the recovery key (`docs/sync.md:565-571`).
+- **Guest (private session), and who takes its tab or key.** Reads what syncs and changes it, unless only reading was allowed, until its end or time. It cannot add, approve or remove devices, change what syncs or an assistant's connections, or get any key of a member. A member that has not heard of its end answers until the grant is over ([private-session.md](private-session.md)).
 - **Stolen locked device.** Not addressed beyond OS keyring or Keystore use and file modes. Vault files and the mesh log are plaintext. Full-disk encryption is outside the code.
 - **Stolen unlocked device or compromised host.** Everything is exposed: tokens, keys, plaintext. Documented as out of scope for the server host endpoint (`docs/sync.md:148-151`).
 - **Lost recovery words.**

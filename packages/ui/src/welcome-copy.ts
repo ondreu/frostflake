@@ -17,6 +17,8 @@ export const WELCOME_COPY = {
   ownWayDescription: t("welcome.ownWayDescription", "Your own folders and properties, with nothing set up for you. Like Obsidian."),
   join: t("welcome.join", "Join a synced notebook"),
   joinDescription: t("welcome.joinShort", "Your notes are on another device already. Bring them here."),
+  privateSession: t("welcome.private", "Private session"),
+  privateDescription: t("welcome.privateShort", "Your notes on a computer that is not yours. Nothing stays on it."),
 } as const;
 
 /** What the sample notebook was called before; one that is there still opens. */

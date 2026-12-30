@@ -20,6 +20,7 @@ Frostflake is a local-first, Obsidian-compatible Markdown notes app: notes, grap
 - Pairing: the user picks which device shows the code, and both ways work for every pair of desktop, phone and browser (user, December 28, 2026) — [docs/crypto.md](docs/crypto.md) 4.5.
 - Removing a whole vault: system trash on Linux, Windows and macOS, for good on Android and the web after a red confirmation that names it; a symbolic link inside stops the removal on Android (user, December 28, 2026).
 - Sync between devices in the browser: relay only, starts a group with its recovery kit or joins one, changes between devices, a server and off in all tabs at once (December 28, 2026), one browser is one device whatever its tabs, syncs while its tab is open; its own lazy module, `WEB_BROTLI_CAP` unchanged (December 26, 2026) — [design](docs/design/p2p-internet.md#in-the-browser).
+- Private session in the web app for a vault that syncs between devices: a guest with a grant from one device, never a member, so its end needs no new key; 8 hours at first, 24 at most, only in memory, over the Frostflake relay; notes past 256 MB are found by name only (December 30, 2026) — [docs/private-session.md](docs/private-session.md).
 - The user's own sync server can be a mailbox for sync between devices, sealed by the devices; never the Frostflake relay, which stores nothing. Each device takes the step itself; what every device has is deleted, a device away for 60 days is not waited for (December 29, 2026) — [docs/p2p.md](docs/p2p.md#the-users-own-server-as-a-mailbox-december-29).
 - Recovery: the 24 words or the passphrase open a new server vault, each alone; older kits with a passphrase need both (December 24, 2026) — [docs/crypto.md](docs/crypto.md) 4.12.
 - No conflict-copy files; a pending conflict is a shared reviewable record with the losing side in retained history (December 14, 2026) — [docs/sync.md](docs/sync.md), [docs/sync-auto-merge.md](docs/sync-auto-merge.md).
@@ -113,6 +114,7 @@ Open blockers and in-flight work:
 - Dictation, the tasks widget and the touch fixes of December 25 were not tried on a phone; the list is in [docs/testing/android-phone-2026-12-25.md](docs/testing/android-phone-2026-12-25.md).
 - PDF export, the vault ZIP and the vault choice of quick capture were not tried on a phone: the capture screen ran under Robolectric, the two exports in a phone-sized browser and in the Linux window (December 26, 2026).
 - A vault of 1,000,000 files was measured in the Linux app, not on Android; the web app still holds the whole file list and all tasks in the page (December 26, 2026).
+- Private session: a device on an own relay only cannot let one in, and it was not tried on a real phone or between two real networks (December 30, 2026).
 - Relay sync across two real networks is not yet tried; a public share path for Hearth cards is not designed; the Windows checklist is not run on a Windows VM; power-cut checks have not run on real storage/power cuts (December 6–12, 2026).
 
 ## What comes later

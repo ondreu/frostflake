@@ -12,7 +12,7 @@ const view = (change: Partial<MailboxView> = {}): MailboxView => ({
 const device = (change: Partial<MapDevice>): MapDevice => ({ name: "Laptop", fingerprint: "a", status: "member", added_by: "Desk", added: [],
   last_session_at: 940, sessions: 1, via: "lan", active: false, ...change });
 const me = device({ name: "Desk", status: "this", last_session_at: null, via: null });
-const map: DeviceMap = { as_of: 1000, state: "running", this_removed: false, removal_unsaved: false, devices: [me, device({})], last_round_at: 990, next_round_at: null, writes: 0 };
+const map: DeviceMap = { as_of: 1000, state: "running", this_removed: false, removal_unsaved: false, guests: [], devices: [me, device({})], last_round_at: 990, next_round_at: null, writes: 0 };
 
 test("the server's state is one line, green only when it works", () => {
   assert.deepEqual(mailboxLine(view(), 1000), { tone: "ok", text: "On, through sync.example.com. Last synced 2 min ago." });

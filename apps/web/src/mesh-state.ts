@@ -47,6 +47,8 @@ export type SavedMesh = {
   contacts: string;
   /** The user's own server, or "". */
   mailbox: string;
+  /** The private sessions that were let in. */
+  guests: Uint8Array | null;
   log: Uint8Array;
 };
 
@@ -216,12 +218,14 @@ export class MeshState {
         await requested(pieces.put(log, [this.vault, 0]));
       }
       const applied = await part("applied");
+      const guests = await part("guests");
       return {
         generation: record.generation,
         applied: applied instanceof Uint8Array ? applied : null,
         unsettled: String(await part("unsettled") ?? ""),
         contacts: String(await part("contacts") ?? ""),
         mailbox: String(await part("mailbox") ?? ""),
+        guests: guests instanceof Uint8Array ? guests : null,
         log,
       };
     });
@@ -288,6 +292,12 @@ export class MeshState {
   saveContacts(text: string): Promise<void> {
     return this.own([PARTS], async (transaction) => {
       await requested(transaction.objectStore(PARTS).put(text, [this.vault, "contacts"]));
+    });
+  }
+
+  saveGuests(bytes: Uint8Array): Promise<void> {
+    return this.own([PARTS], async (transaction) => {
+      await requested(transaction.objectStore(PARTS).put(bytes, [this.vault, "guests"]));
     });
   }
 

@@ -102,7 +102,7 @@ export function webSetupHost(stateKey: string, way: WayStore, /** The vault, whe
       await (await meshStore.ready()).callDevice(name, code);
     },
     pairing: async () => await meshStore.mesh()?.pairing() ?? null,
-    answerPairing: async (approve) => meshStore.mesh()?.answerPairing(approve),
+    answerPairing: async (approve, terms) => meshStore.mesh()?.answerPairing(approve, terms),
     cancelPairing: async () => meshStore.mesh()?.cancelPairing(),
     removeDevices: async (fingerprints) => (await meshStore.ready()).removeDevices(fingerprints),
     async serverNeedsKit() {

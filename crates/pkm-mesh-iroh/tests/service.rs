@@ -11,11 +11,15 @@ use std::{
 };
 
 use iroh_relay::server::Server;
-use pkm_mesh::{MemberKey, RecoveryKit, connect};
+use pkm_mesh::{
+    DeviceKey, MemberKey, RecoveryKit, Signer, connect,
+    guest::{self, Ask, Change, Pass, Reply, Terms, Why},
+    session::{Blocking, at_once},
+};
 use pkm_mesh_iroh::{Node, Relay, check_relay};
 use pkm_mesh_native::{
     contacts::Via,
-    internet::{Internet, RelayState},
+    internet::{Internet, InternetConn, RelayState},
     relay::RelayLink,
     service::{LanSettings, MeshService},
     state::{DeviceStatus, MeshState},
@@ -265,4 +269,103 @@ fn the_link_the_relay_prints_is_the_link_the_app_reads() {
             "no token in debug output"
         );
     }
+}
+
+/// A guest's connection to a member; `Err` when it is not let in.
+fn visit(
+    node: &dyn Internet,
+    key: &DeviceKey,
+    pass: &Pass,
+    host: MemberKey,
+) -> Result<Box<dyn InternetConn>, Why> {
+    let mut conn = node.connect(host).unwrap();
+    at_once(guest::enter(&mut Blocking(&mut *conn), key, pass, &host))
+        .unwrap()
+        .map(|()| conn)
+}
+
+fn ask(conn: &mut dyn InternetConn, ask: &Ask, bytes: &[u8]) -> (Reply, Vec<u8>) {
+    at_once(guest::ask(&mut Blocking(conn), ask, bytes)).unwrap()
+}
+
+#[test]
+fn a_guest_works_with_any_member_until_it_is_ended_on_one() {
+    let runtime = Runtime::new().unwrap();
+    let (_server, relay) = relay(&runtime);
+    // Long rounds: whatever is quick here was told at once.
+    let ([a, b], [desktop, laptop]) = pair_every(600);
+    for device in [&a, &b] {
+        let open = |key| node(key, relay.clone());
+        device.service.set_internet(Some(&open)).unwrap();
+    }
+    a.write("A.md", "one");
+    a.service.round_soon();
+    assert!(eventually(|| b.has("A.md", "one")));
+
+    let key = DeviceKey::generate();
+    let me = key.member_key();
+    let outside = node(key.secret(), relay).unwrap();
+    let refused = |pass: &Pass, host| visit(&*outside, &key, pass, host).err();
+    let pass = a.service.let_in(me, "Library", Terms::default()).unwrap();
+    assert_eq!(pass.members[0], (desktop, "Desktop".into()));
+    assert_eq!(pass.members[1], (laptop, "Laptop".into()));
+
+    // At the other device, whether it has heard of it by now or not.
+    let mut conn = visit(&*outside, &key, &pass, laptop).unwrap();
+    let (Reply::Files { files, .. }, _) = ask(&mut *conn, &Ask::Watch, &[]) else {
+        panic!();
+    };
+    assert_eq!(files.len(), 1);
+    let read = Ask::Read {
+        path: "A.md".into(),
+    };
+    assert_eq!(ask(&mut *conn, &read, &[]).1, b"one");
+    let write = Ask::Change(Change::Write {
+        path: "A.md".into(),
+        expected: Some(files[0].revision.clone()),
+    });
+    assert!(matches!(
+        ask(&mut *conn, &write, b"by the guest").0,
+        Reply::Done { .. }
+    ));
+    assert!(b.has("A.md", "by the guest"));
+    assert!(eventually(|| a.has("A.md", "by the guest")));
+    assert!(b.service.status().writes > 0, "the app there shows it");
+
+    // Both list it, as a guest and not as a device.
+    let name = me.hex()[..16].to_owned();
+    for device in [&a, &b] {
+        assert!(eventually(|| {
+            let guests = device.service.guests();
+            guests.len() == 1 && guests[0].fingerprint == name
+        }));
+        assert_eq!(device.service.status().devices.len(), 2);
+    }
+    assert!(b.service.guests()[0].here && !a.service.guests()[0].here);
+
+    // Ended on the first; the second hears of it.
+    a.service.end_guest(&name).unwrap();
+    assert_eq!(refused(&pass, desktop), Some(Why::Ended));
+    assert!(eventually(|| b.service.guests().is_empty()));
+    let over = Reply::Over { why: Why::Ended };
+    assert_eq!(ask(&mut *conn, &read, &[]).0, over);
+    assert_eq!(refused(&pass, laptop), Some(Why::Ended));
+    outside.close();
+    a.service.stop();
+
+    // Also after a restart.
+    let Running {
+        service,
+        vault,
+        _state: state,
+    } = a;
+    drop((service, vault));
+    let again = start(state, 600);
+    assert!(again.service.guests().is_empty());
+    assert!(again.service.end_guest(&name).is_ok(), "it is still known");
+    assert!(again.service.end_guest("0000000000000000").is_err());
+    let stops = Instant::now();
+    again.service.stop();
+    b.service.stop();
+    assert!(stops.elapsed() < Duration::from_secs(10));
 }
