@@ -10,7 +10,7 @@
 #        full fullkeep recreated refused away files cutshort fulldisk twoshares
 set -euo pipefail
 ADB=${ADB:-${ANDROID_HOME:-$HOME/pkm-android-build/sdk}/platform-tools/adb}
-PACKAGE=cz.frostflake.desktop
+PACKAGE=dev.frostflake.Frostflake
 SHOTS=${ANDROID_CAPTURE_SHOTS:-}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT

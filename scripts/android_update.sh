@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 ADB=${ADB:-${ANDROID_HOME:-$HOME/pkm-android-build/sdk}/platform-tools/adb}
 export ADB
 [[ -x "$ADB" ]] || { echo "no adb at $ADB (set ANDROID_HOME)" >&2; exit 1; }
-if "$ADB" shell pm path cz.frostflake.desktop </dev/null | grep -q package: && [[ -z "${CI:-}" ]]; then
+if "$ADB" shell pm path dev.frostflake.Frostflake </dev/null | grep -q package: && [[ -z "${CI:-}" ]]; then
   echo "Frostflake is installed on this device. Remove it yourself first: its notes would go." >&2
   exit 1
 fi

@@ -1,4 +1,4 @@
-package cz.frostflake.desktop
+package dev.frostflake.Frostflake
 
 import android.Manifest
 import android.app.Activity
@@ -792,8 +792,8 @@ class CaptureActivity : Activity() {
 
         private const val UNSEEN = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         private const val LONGEST_LEAVE = 4_000L
-        const val ACTION_CAPTURE = "cz.frostflake.desktop.CAPTURE"
-        const val ACTION_PHOTO = "cz.frostflake.desktop.CAPTURE_PHOTO"
+        const val ACTION_CAPTURE = "dev.frostflake.Frostflake.CAPTURE"
+        const val ACTION_PHOTO = "dev.frostflake.Frostflake.CAPTURE_PHOTO"
         /** Text the app's own add sheet hands over. */
         const val EXTRA_TEXT = "text"
         private const val KEY_ID = "id"

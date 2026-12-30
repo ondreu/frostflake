@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-const work = process.argv[2], ID = "cz.frostflake.desktop", driver = "http://127.0.0.1:4474";
+const work = process.argv[2], ID = "dev.frostflake.Frostflake", driver = "http://127.0.0.1:4474";
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 async function webdriver(method, path, body) {
   const response = await fetch(`${driver}${path}`, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(60_000) });

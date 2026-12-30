@@ -18,6 +18,8 @@ mod busy;
 mod captures;
 mod drafts;
 mod durable_file;
+#[cfg(not(target_os = "android"))]
+mod former_id;
 #[cfg(target_os = "linux")]
 mod frame_rate;
 mod imports;
@@ -6059,7 +6061,7 @@ fn mcp_program() -> Option<String> {
 pub fn run_mcp() -> Result<(), Box<dyn std::error::Error>> {
     let sandboxed = sandbox::flatpak();
     let command = if sandboxed {
-        ["flatpak", "run", "cz.frostflake.desktop", "mcp"]
+        ["flatpak", "run", "dev.frostflake.Frostflake", "mcp"]
             .map(String::from)
             .to_vec()
     } else {
@@ -6201,6 +6203,16 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
     };
     // A window shows its own colour until its page has painted.
     let mut context = tauri::generate_context!();
+    // Before anything opens a folder that is named after the identifier.
+    #[cfg(not(target_os = "android"))]
+    {
+        let places: Vec<_> = [dirs::data_dir(), dirs::data_local_dir()]
+            .into_iter()
+            .flatten()
+            .collect();
+        let identifier = former_id::take_over(&places, &context.config().identifier);
+        context.config_mut().identifier = identifier;
+    }
     let canvas = pkm_vault_fs::app_config_dir()
         .and_then(|dir| fs::read_to_string(dir.join(CANVAS_FILE)).ok())
         .and_then(|text| canvas_color(&text));
@@ -6528,7 +6540,7 @@ mod plugin_tests {
         let source = include_str!("lib.rs");
         for entry in ["pub fn run_mobile() {", "pub fn run_desktop() ->"] {
             let body = source.split(entry).nth(1).expect("entry point");
-            let start: String = body.chars().take(1200).collect();
+            let start: String = body.chars().take(1800).collect();
             assert!(
                 start.contains("with_plugins(tauri::Builder::default())"),
                 "{entry} must register plugins through with_plugins"

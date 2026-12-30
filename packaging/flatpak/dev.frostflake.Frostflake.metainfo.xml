@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- For the project's own Flatpak (docs/flatpak.md). build.sh fills in the release. -->
 <component type="desktop-application">
-  <id>cz.frostflake.desktop</id>
+  <id>dev.frostflake.Frostflake</id>
   <name>Frostflake</name>
   <summary>Notes, tasks and tables in plain files</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>AGPL-3.0-or-later</project_license>
-  <developer id="cz.frostflake">
+  <developer id="dev.frostflake">
     <name>Frostflake</name>
   </developer>
   <description>
@@ -26,8 +26,8 @@
       This is alpha software. Keep a backup of any folder you open with it.
     </p>
   </description>
-  <launchable type="desktop-id">cz.frostflake.desktop.desktop</launchable>
-  <icon type="stock">cz.frostflake.desktop</icon>
+  <launchable type="desktop-id">dev.frostflake.Frostflake.desktop</launchable>
+  <icon type="stock">dev.frostflake.Frostflake</icon>
   <categories>
     <category>Office</category>
   </categories>

@@ -13,7 +13,7 @@ pub const UNAVAILABLE: &str = "The secret store is unavailable.";
 
 /// The Android helper class, as a JNI name. Keep this in sync with the package
 /// the helper script derives from `MainActivity.kt` and the app identifier.
-const CLASS: &str = "cz/frostflake/desktop/FrostflakeSecretStore";
+const CLASS: &str = "dev/frostflake/Frostflake/FrostflakeSecretStore";
 
 /// The name the app's class loader takes: the JNI name with dots.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -394,7 +394,7 @@ mod tests {
     fn the_helper_class_is_named_for_the_class_loader() {
         assert_eq!(
             android_helper_class_name(),
-            "cz.frostflake.desktop.FrostflakeSecretStore"
+            "dev.frostflake.Frostflake.FrostflakeSecretStore"
         );
     }
 

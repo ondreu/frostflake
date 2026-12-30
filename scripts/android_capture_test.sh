@@ -5,7 +5,7 @@
 set -euo pipefail
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
-code="$root/app/src/main/java/cz/frostflake/desktop"
+code="$root/app/src/main/java/dev/frostflake/Frostflake"
 manifest="$root/app/src/main/AndroidManifest.xml"
 mkdir -p "$code"
 cat > "$manifest" <<'XML'
@@ -20,7 +20,7 @@ cat > "$manifest" <<'XML'
 </manifest>
 XML
 cat > "$code/MainActivity.kt" <<'KT'
-package cz.frostflake.desktop
+package dev.frostflake.Frostflake
 
 import android.os.Bundle
 

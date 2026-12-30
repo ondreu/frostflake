@@ -148,7 +148,7 @@ test("this computer's agents and the others make one list, and a taken name is t
 test("one instruction connects an agent, without sudo and without a word the shell could take apart", () => {
   const choice: ConnectChoice = { kind: "claude", write: true, here: { folder: "/home/me/My 'notes'; ls", app: "/home/me/Apps/Frostflake.AppImage" }, vault: "My notes", device: "KEY" };
   assert.equal(connectCommand(choice), "/home/me/Apps/Frostflake.AppImage mcp connect claude '/home/me/My '\\''notes'\\''; ls' --for KEY");
-  assert.equal(connectCommand({ ...choice, here: { folder: "/v", app: "flatpak" }, write: false }), "flatpak run cz.frostflake.desktop mcp connect claude /v --read-only --for KEY");
+  assert.equal(connectCommand({ ...choice, here: { folder: "/v", app: "flatpak" }, write: false }), "flatpak run dev.frostflake.Frostflake mcp connect claude /v --read-only --for KEY");
   const there = { ...choice, here: null };
   assert.equal(connectCommand(there), "pkm-mcp connect claude VAULT_FOLDER --for KEY --keep-running");
   assert.equal(connectCommand({ ...there, kind: "other", name: "My $agent", command: "my-agent --quiet", device: null }), "pkm-mcp connect 'My $agent' VAULT_FOLDER --keep-running -- my-agent --quiet");

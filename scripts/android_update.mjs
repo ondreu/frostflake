@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { openRelease, pause } from "./update_release.mjs";
 import { openPage } from "./webview_page.mjs";
 
-const APP = "cz.frostflake.desktop";
+const APP = "dev.frostflake.Frostflake";
 const builds = resolve(process.argv[2]), shots = process.argv[3] && resolve(process.argv[3]);
 const adb = (...args) => execFileSync(process.env.ADB, args, { encoding: "utf8", timeout: 120_000, maxBuffer: 64 << 20 });
 const shell = (command) => adb("shell", command).trim();

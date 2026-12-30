@@ -17,7 +17,7 @@ package=$(sed -n 's/^package //p' "$main_activity" | head -1)
 activity="$main/java/${package//.//}/TestViewerActivity.kt"
 mkdir -p "$(dirname "$activity")"
 cat > "$activity" <<'KOTLIN'
-package cz.frostflake.desktop
+package dev.frostflake.Frostflake
 
 import android.app.Activity
 import android.content.Intent

@@ -51,6 +51,8 @@ ureq = "3"
 [target.'cfg(not(target_os = "android"))'.dependencies]
 pkm-mcp = { path = "../../../crates/pkm-mcp" }
 keyring = "4.2"
+# Where the system keeps the data of apps (`former_id.rs`); the version Tauri itself uses.
+dirs = "7"
 
 # The webview's own paste (`paste` in lib.rs); the version Tauri itself uses.
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -52,7 +52,7 @@ node scripts/flatpak_checks.mjs "$PKM_FLATPAK_INSIDE" "${@:2}"
 # The checks of the ordinary app that need the network, links and video. Only
 # here the sandbox also gets /tmp, where they keep their vaults.
 wide="$PKM_FLATPAK_INSIDE/pkm-desktop"
-printf '#!/bin/sh\nexec flatpak run --filesystem=/tmp cz.frostflake.desktop "$@"\n' > "$wide"
+printf '#!/bin/sh\nexec flatpak run --filesystem=/tmp dev.frostflake.Frostflake "$@"\n' > "$wide"
 chmod 755 "$wide"
 node scripts/desktop_embeds.mjs "$wide"
 node scripts/desktop_sync.mjs "$wide" "$1"
