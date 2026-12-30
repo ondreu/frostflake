@@ -7,6 +7,7 @@ export type TypeColor = (typeof TYPE_COLORS)[number];
 // The everyday types get a colour that fits them; any other gets one by its name, the same on every device.
 const BY_ICON: Record<string, TypeColor> = {
   user: "violet", folder: "blue", calendar: "rose", check: "green", tasks: "green", book: "amber", lightbulb: "orange", heart: "rose", file: "gray", inbox: "gray",
+  project: "blue", people: "rose", receipt: "gray", gift: "rose", repeat: "green",
 };
 
 export function typeColor(type: Pick<ObjectType, "name" | "icon" | "color">): TypeColor {

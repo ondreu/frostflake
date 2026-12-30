@@ -1,3 +1,4 @@
+import { READY_TYPES } from "../src/type-catalog.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { colorSlots, slotToken, typeSlots } from "../src/graph-look.ts";
@@ -42,4 +43,12 @@ test("a link leads to the type of its object, by path, name or heading, and to n
   assert.equal(linked("Ada"), undefined);
   assert.equal(linked("Free"), undefined);
   assert.equal(linked("Missing"), undefined);
+});
+
+test("a ready type keeps its colour when it gets another icon", () => {
+  const colors = Object.fromEntries(READY_TYPES.map((type) => [type.name, typeColor(type as never)]));
+  assert.deepEqual(colors, { Person: "violet", Organization: "green", Project: "blue", Meeting: "rose", Goal: "green", Decision: "rose", Idea: "orange", Invoice: "gray",
+    Recipe: "rose", Place: "green", Restaurant: "orange", Trip: "blue", Event: "violet", Gift: "rose", Thing: "blue", Plant: "green", Pet: "amber", Vehicle: "teal",
+    Book: "amber", Movie: "amber", Series: "violet", Album: "blue", Podcast: "teal", Game: "violet", Bookmark: "orange", Quote: "amber", Artwork: "rose",
+    Course: "teal", Habit: "green", Workout: "orange", Medicine: "violet", Checkup: "rose" });
 });
