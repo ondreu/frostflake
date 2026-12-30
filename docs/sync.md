@@ -208,9 +208,11 @@ the scan is a safety net there.
   - `GET  /heads?after=SEQ&limit=N` returns heads in sequence order (at most
     200 by default, 500 at most), `more` when others follow, and the vault
     sequence when the page was read: the starting point for a new device.
-    The client reads pages until it passes the first page's sequence `S` and
-    keeps only heads at or below `S`; a file written meanwhile arrives with
-    `/changes?after=S`, so the result is the vault exactly at `S`. One
+    The client reads every page and keeps the newest version of each file: one
+    written meanwhile comes again on a later page, so the result is the vault
+    exactly at the last page's sequence. It is read after the signed
+    checkpoints: another device's save in between is then newer than they are
+    and not mistaken for a server that holds versions back (December 30). One
     response used to carry every head and stopped at the 8 MiB response cap,
     about 1,500 files (December 9).
   - `GET  /changes?after=SEQ&at_seq=CHECK&at=VERSION&limit=N` returns

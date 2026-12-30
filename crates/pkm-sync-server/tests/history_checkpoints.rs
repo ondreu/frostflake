@@ -4,12 +4,20 @@
 //! typed and must leave the local vault bytes untouched.
 
 use std::{
-    cell::RefCell, collections::BTreeMap, net::SocketAddr, rc::Rc, sync::Arc, time::Duration,
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    future::{Future, poll_fn},
+    net::SocketAddr,
+    pin::pin,
+    rc::Rc,
+    sync::Arc,
+    task::{Context, Poll, Waker},
+    time::Duration,
 };
 
 use futures_executor::block_on;
 use pkm_sync::{
-    BlobId, Checkpoint, DeviceId, KeyRing, VaultId, VaultKey,
+    BlobId, Checkpoint, DeviceId, KeyEpoch, KeyRing, VaultId, VaultKey,
     api::{ApiTransport, Http},
     engine::{Engine, Replica, Report, StateStore, SyncError, SyncState, revision_of},
 };
@@ -54,6 +62,8 @@ struct Proxy {
     heads: Rc<RefCell<Option<Vec<u8>>>>,
     changes: Rc<RefCell<Option<Vec<u8>>>>,
     checkpoints: Rc<RefCell<Option<Vec<u8>>>>,
+    /// The next answer to a path with this in it waits once before it goes on.
+    pause: Rc<Cell<Option<&'static str>>>,
 }
 
 impl Proxy {
@@ -63,6 +73,7 @@ impl Proxy {
             heads: Rc::new(RefCell::new(None)),
             changes: Rc::new(RefCell::new(None)),
             checkpoints: Rc::new(RefCell::new(None)),
+            pause: Rc::default(),
         }
     }
 
@@ -127,13 +138,26 @@ impl Http for Proxy {
             .agent
             .run(request.body(body.unwrap_or_default().to_vec()).unwrap())
             .map_err(|error| SyncError::Transport(error.to_string()))?;
-        Ok((
+        let answer = (
             response.status().as_u16(),
             response
                 .body_mut()
                 .read_to_vec()
                 .map_err(|error| SyncError::Transport(error.to_string()))?,
-        ))
+        );
+        if self.pause.get().is_some_and(|part| url.contains(part)) {
+            self.pause.set(None);
+            let mut waited = false;
+            poll_fn(|_| {
+                if std::mem::replace(&mut waited, true) {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                }
+            })
+            .await;
+        }
+        Ok(answer)
     }
 }
 
@@ -277,6 +301,10 @@ impl Device<'_> {
     /// Every device runs the same shared guard through the engine, on the
     /// wire exactly as native, web and server-mode hosts do.
     fn round(&self) -> Result<Report, SyncError> {
+        block_on(self.start())
+    }
+
+    async fn start(&self) -> Result<Report, SyncError> {
         let engine = Engine {
             vault: self.trust_check_vault(),
             keys: self.keys,
@@ -289,13 +317,31 @@ impl Device<'_> {
             lazy: None,
         };
         let guard = DeviceHistory::new(&self.trust, Some(&self.signing));
-        block_on(engine.sync_with(&guard))
+        engine.sync_with(&guard).await
     }
 
     fn trust_check_vault(&self) -> VaultId {
         // Every fixture vault is derived from the owner root; the harness
         // fills this in when it constructs the device.
         self.trust_vault
+    }
+
+    /// A round during which `meanwhile` happens right after the first answer
+    /// to a path with `part` in it.
+    fn round_with(
+        &self,
+        part: &'static str,
+        meanwhile: impl FnOnce(),
+    ) -> Result<Report, SyncError> {
+        self.transport.http().pause.set(Some(part));
+        let mut round = pin!(self.start());
+        let waiting = round
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending();
+        assert!(waiting, "nothing asked for {part}");
+        meanwhile();
+        block_on(round)
     }
 
     fn sync(&self) -> Report {
@@ -559,4 +605,75 @@ async fn a_superseded_checkpoint_replay_is_refused_and_applies_nothing() {
             if notice.code == "checkpoint_replay" && notice.old_sequence > notice.new_sequence
     ));
     assert_eq!(laptop.replica.snapshot(), before);
+}
+
+/// Another device saves between two requests of one round. That is not a
+/// server that holds versions back: it used to stop sync until the app was
+/// started again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_save_between_two_requests_is_not_taken_for_an_attack() {
+    for part in ["/heads?", "/checkpoints"] {
+        let h = Harness::new().await;
+        let laptop = h.honest(0);
+        laptop.replica.put(NOTE, FIRST);
+        laptop.sync();
+        let phone = h.honest(1);
+        phone
+            .round_with(part, || {
+                laptop.replica.put(NOTE, SECOND);
+                laptop.sync();
+            })
+            .unwrap_or_else(|error| panic!("a save after {part}: {error}"));
+        phone.sync();
+        assert_eq!(phone.replica.snapshot(), laptop.replica.snapshot());
+    }
+}
+
+/// The same with a list that takes more than one answer: the changed file is
+/// on neither page as it was, and the list still has to match what is signed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_save_between_two_pages_is_not_taken_for_an_attack() {
+    let h = Harness::new().await;
+    let laptop = h.honest(0);
+    for index in 0..250 {
+        laptop.replica.put(&format!("Notes/{index}.md"), FIRST);
+    }
+    laptop.sync();
+    let last = {
+        let heads = h.server.store().heads(h.vault).unwrap();
+        let file = heads.heads.last().unwrap().version.file_id;
+        laptop.state.state.borrow().as_ref().unwrap().files[&file]
+            .path
+            .clone()
+    };
+    let phone = h.honest(1);
+    phone
+        .round_with("/heads?after=0", || {
+            laptop.replica.put(&last, SECOND);
+            laptop.sync();
+        })
+        .unwrap();
+    phone.sync();
+    assert_eq!(phone.replica.snapshot(), laptop.replica.snapshot());
+}
+
+/// A device that has not fetched the vault's new key yet waits for it. Nothing
+/// is applied, and it is no reason to stop for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_change_under_way_is_tried_again() {
+    let h = Harness::new().await;
+    let laptop = h.honest(0);
+    laptop.replica.put(NOTE, FIRST);
+    laptop.sync();
+    let mut newer = h.keys.clone();
+    let epoch = KeyEpoch::from_bytes([9; 16]);
+    newer.insert(epoch, VaultKey::generate().unwrap());
+    newer.set_current(epoch).unwrap();
+    let mut phone = h.honest(1);
+    phone.keys = &newer;
+    assert!(matches!(phone.round(), Err(SyncError::Transport(_))));
+    assert!(phone.replica.snapshot().is_empty());
+    phone.keys = &h.keys;
+    phone.sync();
+    assert_eq!(phone.replica.snapshot(), laptop.replica.snapshot());
 }

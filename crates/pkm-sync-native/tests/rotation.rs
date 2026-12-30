@@ -985,11 +985,12 @@ impl pkm_sync::api::Http for EditAfterFirstPage {
     }
 }
 
-/// A file edited while the pages are read is left out of the heads and
-/// arrives with the changes after the first page's sequence, so the result
-/// is the vault exactly at that sequence: no file twice, none lost.
+/// A file edited while the pages are read is in the heads once, with its new
+/// version: the result is the vault exactly at the last page's sequence. It
+/// used to be missing, and then the list did not match what a device had
+/// signed for its sequence.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_head_written_between_pages_arrives_with_the_changes() {
+async fn a_head_written_between_pages_is_listed_once_in_its_new_version() {
     let fixture = Fixture::new(450).await;
     let server = fixture.server.clone();
     let vault = fixture.vault;
@@ -1013,17 +1014,18 @@ async fn a_head_written_between_pages_arrives_with_the_changes() {
         .lock()
         .unwrap()
         .expect("the edit ran after the first page");
-    assert_eq!(heads.sequence, 450);
-    assert_eq!(heads.heads.len(), 449);
-    assert!(heads.heads.iter().all(|head| head.seq <= 450));
-    assert!(!heads.heads.iter().any(|head| head.version.file_id == file));
+    assert_eq!(heads.sequence, 451);
+    assert_eq!(heads.heads.len(), 450);
+    let mine: Vec<u64> = heads
+        .heads
+        .iter()
+        .filter(|head| head.version.file_id == file)
+        .map(|head| head.seq)
+        .collect();
+    assert_eq!(mine, [451]);
+    assert_eq!(heads, fixture.server.store().heads(vault).unwrap());
     let changes = futures_executor::block_on(transport.changes(heads.sequence, None)).unwrap();
-    assert!(
-        changes
-            .versions
-            .iter()
-            .any(|version| version.version.file_id == file)
-    );
+    assert!(changes.versions.is_empty());
 }
 
 /// The epoch key `device` holds for `epoch`, opened with its wrapping key.

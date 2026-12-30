@@ -937,8 +937,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         state: &mut SyncState,
         guard: &dyn HistoryGuard,
     ) -> Result<(), SyncError> {
-        let heads = self.transport.heads().await?;
+        // The signed checkpoints first: when another device saves in between,
+        // the list is newer than they are, never older. The other way round an
+        // honest server looked as if it held versions back.
         let served = self.transport.checkpoints().await?;
+        let heads = self.transport.heads().await?;
         let listing = HistoryListing {
             vault: self.vault,
             sequence: heads.sequence,
@@ -955,6 +958,21 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             return Err(restore_error(error, pin.as_ref(), offered));
         }
         if let Err(error) = guard.check_listing(self.vault, &listing, &served, pin.as_ref()) {
+            // The same versions, signed under another key epoch: the vault's
+            // key is being changed, and this round began with the keys from
+            // before it, or the other way round. Nothing is applied, and the
+            // next round fetches the keys again.
+            if error == SyncError::Untrusted("history_mismatch".into())
+                && served
+                    .iter()
+                    .chain(pin.iter())
+                    .filter(|checkpoint| checkpoint.sequence == listing.sequence)
+                    .all(|checkpoint| checkpoint.head_digest == listing.head_digest)
+            {
+                return Err(SyncError::Transport(
+                    "the vault's key is being changed; trying again".into(),
+                ));
+            }
             return Err(restore_error(error, pin.as_ref(), listing.sequence));
         }
         for checkpoint in served {
