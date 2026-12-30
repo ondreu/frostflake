@@ -100,7 +100,7 @@ struct Seen {
 
 impl Replica {
     /// How many versions are on the longest way back from `id`.
-    fn generation(&self, id: &VersionId) -> u32 {
+    pub(crate) fn generation(&self, id: &VersionId) -> u32 {
         self.generations.get(id).copied().unwrap_or(0)
     }
 

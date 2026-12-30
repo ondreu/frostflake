@@ -890,6 +890,45 @@ fn the_shown_side_stays_among_three_devices() {
 }
 
 #[test]
+fn a_second_edit_at_the_old_name_survives_a_later_edit_at_the_new_one() {
+    let mut d = ["a", "b", "c"].map(Replica::new);
+    write(&mut d[0], "A.md", "line1\nline2\n");
+    settle(&mut d);
+    rename(&mut d[0], "A.md", "B.md");
+    write(&mut d[1], "A.md", "B1\nline2\n");
+    write(&mut d[2], "A.md", "line1\nC2\n");
+    let [a, b, _] = &mut d;
+    meet(a, b, None).unwrap();
+    let now = text(&a.view(), "B.md").expect("B.md");
+    write(a, "B.md", &format!("{now}typed at the new name\n"));
+    settle(&mut d);
+    for device in &d {
+        let shown = text(&device.view(), "B.md").expect("B.md");
+        assert_eq!(shown, "B1\nC2\ntyped at the new name\n");
+    }
+}
+
+#[test]
+fn an_edit_after_a_removed_devices_late_rename_is_not_overwritten() {
+    let mut d = ["a", "b", "r"].map(Replica::new);
+    write(&mut d[0], "A.md", "v0\n");
+    settle(&mut d);
+    rename(&mut d[2], "A.md", "Z.md");
+    let [a, b, r] = &mut d;
+    meet(b, r, None).unwrap();
+    let cutoff = BTreeMap::from([(r.author().clone(), 0)]);
+    a.set_cutoffs(cutoff.clone());
+    b.set_cutoffs(cutoff);
+    write(b, "A.md", "v1\n");
+    meet(a, b, None).unwrap();
+    for device in [&*a, &*b] {
+        let view = device.view();
+        assert_eq!(text(&view, "A.md").as_deref(), Some("v1\n"));
+        assert_eq!(view.len(), 1, "{view:?}");
+    }
+}
+
+#[test]
 fn many_files_and_devices_stay_fast() {
     // Group 10 of Iris's list: 10,000 files, five devices.
     let started = std::time::Instant::now();

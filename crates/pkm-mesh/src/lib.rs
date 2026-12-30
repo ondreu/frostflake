@@ -379,6 +379,15 @@ struct Stopped {
 /// A path's shown spelling, its bytes, and the heads shown as copies.
 type Resolved = (String, Vec<u8>);
 
+/// The names of one note while [`Replica::rename_links`] puts them together.
+#[derive(Default)]
+struct Note {
+    names: BTreeSet<String>,
+    sources: BTreeSet<String>,
+    targets: BTreeSet<String>,
+    bases: BTreeSet<VersionId>,
+}
+
 /// A rename lineage (step 3): a note deleted at `source` while a create
 /// with its last bytes (or an edit descending from such a create) appeared
 /// at `winner` and possibly at `losers`. Path keys; `base` is the last
@@ -419,6 +428,8 @@ pub struct Replica {
     /// Per path identity, the other ones where a version goes on from one
     /// there: the only places a rename can have led to.
     moved_to: BTreeMap<String, BTreeSet<String>>,
+    /// The same the other way round.
+    came_to: BTreeMap<String, BTreeSet<String>>,
     /// The paths of versions whose parent has not come yet, by that parent.
     unplaced: HashMap<VersionId, BTreeSet<String>>,
     /// How many versions are on the longest way back from each version.
@@ -460,6 +471,7 @@ impl Replica {
             generations: HashMap::new(),
             tips: BTreeMap::new(),
             moved_to: BTreeMap::new(),
+            came_to: BTreeMap::new(),
             unplaced: HashMap::new(),
             peers: BTreeSet::new(),
             asked: HashMap::new(),
@@ -911,15 +923,11 @@ impl Replica {
                 tips.remove(parent);
             }
             tips.insert(id);
+            let mut moves: Vec<(String, String)> = Vec::new();
             for parent in &entry.version.parents {
                 match self.versions.get(parent) {
                     Some(from) if from.path == entry.version.path => {}
-                    Some(from) => {
-                        let from = path_key(&from.path);
-                        if from != key {
-                            self.moved_to.entry(from).or_default().insert(key.clone());
-                        }
-                    }
+                    Some(from) => moves.push((path_key(&from.path), key.clone())),
                     None => {
                         self.unplaced
                             .entry(*parent)
@@ -928,10 +936,14 @@ impl Replica {
                     }
                 }
             }
-            let mut later = self.unplaced.remove(&id).unwrap_or_default();
-            later.remove(&key);
-            if !later.is_empty() {
-                self.moved_to.entry(key.clone()).or_default().extend(later);
+            let later = self.unplaced.remove(&id).unwrap_or_default();
+            moves.extend(later.into_iter().map(|to| (key.clone(), to)));
+            for (from, to) in moves.into_iter().filter(|(from, to)| from != to) {
+                self.came_to
+                    .entry(to.clone())
+                    .or_default()
+                    .insert(from.clone());
+                self.moved_to.entry(from).or_default().insert(to);
             }
             self.by_path.entry(key).or_default().push(id);
             self.versions.insert(id, entry.version.clone());
@@ -1012,7 +1024,13 @@ impl Replica {
                 continue;
             }
             if self.hidden(id) {
-                stack.extend(self.versions[&id].parents.iter().copied());
+                // Not where it was renamed from: that is another path's.
+                let here = path_key(path);
+                let parents = self.versions[&id].parents.iter().copied();
+                stack.extend(parents.filter(|parent| {
+                    let parent = self.versions.get(parent);
+                    parent.is_some_and(|parent| path_key(&parent.path) == here)
+                }));
             } else {
                 visible.insert(id);
             }
@@ -1420,11 +1438,28 @@ impl Replica {
         found
     }
 
+    /// The versions whose text went into `id`. Not what lies behind a deletion:
+    /// a file that came back after one goes on from it too, but its text does
+    /// not have what was deleted.
+    fn texts_in(&self, id: VersionId) -> BTreeSet<VersionId> {
+        let mut seen = BTreeSet::from([id]);
+        let mut stack = vec![id];
+        while let Some(next) = stack.pop() {
+            for parent in &self.versions[&next].parents {
+                let text = self.versions.get(parent).is_some_and(Version::has_content);
+                if text && seen.insert(*parent) {
+                    stack.push(*parent);
+                }
+            }
+        }
+        seen
+    }
+
     /// Whether what is at `target` came from `base`, a version at another path.
     fn came_from(&self, target: &str, base: &VersionId) -> bool {
         self.heads(target)
             .into_iter()
-            .any(|head| self.ancestors(head).contains(base))
+            .any(|head| self.texts_in(head).contains(base))
     }
 
     /// Rename lineages across all path groups (step 3). A rename is a delete
@@ -1434,6 +1469,27 @@ impl Replica {
     /// Deterministic: depends only on the version graph and author device ids,
     /// never on arrival order or clocks.
     fn rename_links(&self) -> Vec<RenameLink> {
+        self.links_from(self.moved_to.keys())
+    }
+
+    /// [`Replica::rename_links`] of the note at `key` alone, whatever its names
+    /// were: nothing else is looked at, so it costs the same in any vault.
+    fn rename_links_of(&self, key: &str) -> Vec<RenameLink> {
+        let mut names = BTreeSet::from([key.to_owned()]);
+        let mut near = vec![key.to_owned()];
+        while let Some(name) = near.pop() {
+            let next = [&self.moved_to, &self.came_to].map(|moves| moves.get(&name));
+            for other in next.into_iter().flatten().flatten() {
+                if names.insert(other.clone()) {
+                    near.push(other.clone());
+                }
+            }
+        }
+        names.retain(|name| self.moved_to.contains_key(name));
+        self.links_from(names.iter())
+    }
+
+    fn links_from<'a>(&self, sources: impl Iterator<Item = &'a String>) -> Vec<RenameLink> {
         if self.tombstones == 0 || self.moved_to.is_empty() {
             return Vec::new();
         }
@@ -1441,12 +1497,11 @@ impl Replica {
             let heads = self.heads(key).into_iter();
             heads.filter(|id| self.versions[id].has_content())
         };
-        // Per source, whether it is only a deletion, its base and its targets.
-        let mut candidates: Vec<(bool, String, VersionId, Vec<String>)> = Vec::new();
-        for source in self.moved_to.keys() {
-            // One base per source: the lowest tombstone whose replacement
-            // chain names exactly one content version.
-            let mut bases: Vec<VersionId> = self
+        // Per source its bases and its targets.
+        let mut candidates: Vec<(String, BTreeSet<VersionId>, Vec<String>)> = Vec::new();
+        for source in sources {
+            // What each deletion there was made on, when that is one version.
+            let bases: BTreeSet<VersionId> = self
                 .heads(source)
                 .into_iter()
                 .filter(|id| !self.versions[id].has_content())
@@ -1455,10 +1510,9 @@ impl Replica {
                     _ => None,
                 })
                 .collect();
-            bases.sort();
-            let Some(base) = bases.first().copied() else {
+            if bases.is_empty() {
                 continue;
-            };
+            }
             // What is at the old path now may itself have come from a target:
             // renamed there and back. Then that one is no target.
             let back: BTreeSet<String> = live(source)
@@ -1472,7 +1526,7 @@ impl Replica {
                     if target != source
                         && !back.contains(target)
                         && !targets.contains(target)
-                        && self.came_from(target, &base)
+                        && bases.iter().any(|base| self.came_from(target, base))
                     {
                         targets.insert(target.clone());
                         near.push(target.clone());
@@ -1486,41 +1540,95 @@ impl Replica {
                 targets.retain(|target| live(target).next().is_some());
             }
             if !targets.is_empty() {
-                candidates.push((live(source).next().is_none(), source.clone(), base, targets));
+                candidates.push((source.clone(), bases, targets));
             }
         }
-        // An edit at an old path needs its new one before a mere deletion does.
-        candidates.sort();
-        // Winner per source: smallest (carrier device, version id) of the
-        // version that began the target. Not of its heads: the winner must not
-        // move just because somebody writes in it.
-        let begun = |target: &str, base: &VersionId| -> (String, VersionId) {
-            self.by_path[target]
+        // All names one note ever had belong together (renamed twice, renamed on
+        // two devices, written on under each of them): one decision for all, or
+        // the winner of one would be hidden by another.
+        let mut notes: Vec<Note> = Vec::new();
+        let mut note_of: BTreeMap<String, usize> = BTreeMap::new();
+        for (source, bases, targets) in candidates {
+            let mut note = Note {
+                names: targets.iter().cloned().chain([source.clone()]).collect(),
+                targets: targets.into_iter().collect(),
+                sources: BTreeSet::from([source]),
+                bases,
+            };
+            let others: BTreeSet<usize> = note
+                .names
                 .iter()
-                .filter(|id| {
-                    !self.versions[*id].parents.iter().any(|parent| {
-                        self.versions
-                            .get(parent)
-                            .is_some_and(|parent| path_key(&parent.path) == target)
-                    }) && self.ancestors(**id).contains(base)
-                })
-                .map(|id| (self.carrier_device(*id), *id))
-                .min()
-                .unwrap_or_else(|| (String::new(), Hash([0; 32])))
-        };
-        let mut links: Vec<RenameLink> = Vec::new();
-        let mut claimed_winners: BTreeSet<String> = BTreeSet::new();
-        for (_, source, base, mut losers) in candidates {
-            losers.sort_by_cached_key(|target| (begun(target, &base), target.clone()));
-            let winner = losers.remove(0);
-            if claimed_winners.insert(winner.clone()) {
-                links.push(RenameLink {
-                    source,
-                    winner,
-                    losers,
-                    base,
-                });
+                .filter_map(|name| note_of.get(name).copied())
+                .collect();
+            for other in others {
+                let other = std::mem::take(&mut notes[other]);
+                note.names.extend(other.names);
+                note.targets.extend(other.targets);
+                note.sources.extend(other.sources);
+                note.bases.extend(other.bases);
             }
+            for name in &note.names {
+                note_of.insert(name.clone(), notes.len());
+            }
+            notes.push(note);
+        }
+        let mut links: Vec<RenameLink> = Vec::new();
+        for note in notes {
+            // The nearest one that all the texts go on from: over any other, what
+            // one of them never had would look deleted. The other side of a
+            // conflict has none with the side that was moved. Without one, every
+            // name stays, as a note of its own.
+            let histories: Vec<BTreeSet<VersionId>> = note
+                .names
+                .iter()
+                .flat_map(|name| live(name))
+                .map(|id| self.texts_in(id))
+                .collect();
+            let shared = |id: &&VersionId| histories.iter().all(|seen| seen.contains(id));
+            let Some(base) = note
+                .bases
+                .iter()
+                .filter(shared)
+                .max_by_key(|id| (self.generation(id), **id))
+                .copied()
+            else {
+                continue;
+            };
+            // The name of the smallest (carrier device, version id) of the
+            // versions that began one. Not of its heads: the winner must not
+            // move just because somebody writes in it. And not a name that was
+            // itself given up.
+            let begun = |target: &&String| {
+                let first = self.by_path[*target]
+                    .iter()
+                    .filter(|id| !self.hidden(**id))
+                    .filter(|id| {
+                        !self.versions[*id].parents.iter().any(|parent| {
+                            self.versions
+                                .get(parent)
+                                .is_some_and(|parent| path_key(&parent.path) == **target)
+                        })
+                    })
+                    .map(|id| {
+                        let stray = !self.texts_in(*id).contains(&base);
+                        (stray, self.carrier_device(*id), *id)
+                    })
+                    .min();
+                (first, (*target).clone())
+            };
+            let last = note.targets.difference(&note.sources);
+            let Some(winner) = last.min_by_key(begun).cloned() else {
+                continue;
+            };
+            let mut losers: Vec<String> = note.names.into_iter().collect();
+            losers.retain(|name| *name != winner);
+            let source = losers.remove(0);
+            links.push(RenameLink {
+                source,
+                winner,
+                losers,
+                base,
+            });
         }
         links.sort_by(|a, b| a.source.cmp(&b.source));
         links
@@ -1546,7 +1654,7 @@ impl Replica {
             let known: BTreeSet<VersionId> = self
                 .heads(&link.winner)
                 .into_iter()
-                .flat_map(|head| self.ancestors(head))
+                .flat_map(|head| self.texts_in(head))
                 .collect();
             let unknown = std::iter::once(&link.source)
                 .chain(&link.losers)
@@ -1581,51 +1689,37 @@ impl Replica {
         // session re-fetches the base (fetch-on-demand) and the next
         // reconcile collapses then.
         let base_arc = self.versions[&link.base].content_bytes()?;
-        // What is left at the old path goes along only if it was made from
-        // what was moved. The other side of a conflict was not: over that base
-        // it would replace the moved text without a word.
-        let left: Vec<VersionId> = self.heads(&link.source);
-        if left
-            .iter()
-            .any(|id| self.versions[id].has_content() && !self.ancestors(*id).contains(&link.base))
-        {
-            return None;
-        }
         let base_bytes: &[u8] = &base_arc;
         let winner_content = self.resolve(&link.winner)?.1;
-        let source_live: Vec<VersionId> = self
-            .heads(&link.source)
+        // What the winner already goes on from is in its text. Every other
+        // edit still has to come in, also one that arrived later.
+        let known: BTreeSet<VersionId> = self
+            .heads(&link.winner)
             .into_iter()
-            .filter(|id| self.versions[id].has_content())
+            .flat_map(|head| self.texts_in(head))
             .collect();
+        let new_there = |key: &str| {
+            let live = self.live(&self.heads(key));
+            !live.iter().all(|id| known.contains(id))
+        };
         // Loser groups that merely renamed carry the base bytes; only a
         // loser whose resolved bytes moved past them takes part.
         let mut divergent: Vec<Vec<u8>> = Vec::new();
-        for loser in &link.losers {
+        for loser in link.losers.iter().filter(|loser| new_there(loser)) {
             if let Some((_, content)) = self.resolve(loser)
                 && content != base_bytes
             {
                 divergent.push(content);
             }
         }
-        if source_live.is_empty() && divergent.is_empty() {
-            return Some(Some(winner_content));
-        }
-        // The winner's disk file already carries the source edit (a later
-        // edit based on both): its bytes stand as written.
-        let winner_heads = self.heads(&link.winner);
-        let descended = winner_heads.iter().any(|head| {
-            let ancestors = self.ancestors(*head);
-            source_live.iter().any(|id| ancestors.contains(id))
-        });
-        if descended && divergent.is_empty() {
-            return Some(Some(winner_content));
-        }
-        let source_content = if source_live.is_empty() {
-            base_bytes.to_vec()
-        } else {
+        let source_content = if new_there(&link.source) {
             self.resolve(&link.source)?.1
+        } else {
+            base_bytes.to_vec()
         };
+        if source_content == base_bytes && divergent.is_empty() {
+            return Some(Some(winner_content));
+        }
         if winner_content == base_bytes && divergent.is_empty() {
             return Some(Some(source_content));
         }
@@ -1657,7 +1751,7 @@ impl Replica {
     /// source, and the competing targets), for history lookups.
     fn lineage_groups(&self, key: &str) -> Vec<String> {
         let mut groups = vec![key.to_owned()];
-        for link in self.rename_links() {
+        for link in self.rename_links_of(key) {
             if link.source == key || link.winner == key || link.losers.iter().any(|l| l == key) {
                 groups.push(link.source);
                 groups.push(link.winner);
@@ -1912,7 +2006,7 @@ impl Replica {
         // path with the pre-rename edit. Not from a deletion: it has no text,
         // and as a parent it would be the base of later merges, which then
         // conflict over nothing or miss lines.
-        for link in self.rename_links() {
+        for link in self.rename_links_of(&key) {
             // Where both paths stay, each is a note of its own.
             if link.winner == key && self.renamed_content(&link).is_some() {
                 let groups = std::iter::once(&link.source).chain(&link.losers);

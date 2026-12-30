@@ -1152,3 +1152,64 @@ fn files_nobody_touched_stay_whatever_happens_to_equal_ones() {
         }
     }
 }
+
+/// Three devices write, rename and meet in random order, and nobody deletes
+/// anything: every line written is in a file at the end, or in a side of a
+/// conflict the user is asked about.
+#[test]
+fn every_line_written_stays_while_files_are_renamed() {
+    for seed in 1..=150 {
+        let mut rng = Rng(seed * 104_729);
+        let mut nodes = nodes(&[false, true, false]);
+        let start: String = (0..12).map(|line| format!("line {line}\n\n")).collect();
+        nodes[0].folder.put("N0.md", &start);
+        nodes[0].folder.put("N1.md", &start);
+        settle(&mut nodes);
+        let mut written = Vec::new();
+        for step in 0..16 {
+            let at = rng.below(3);
+            let files: Vec<String> = nodes[at].folder.contents().into_keys().collect();
+            let file = &files[rng.below(files.len())];
+            match rng.below(4) {
+                0 | 1 => {
+                    let mark = format!("[{at} in {step}]");
+                    let text = nodes[at].folder.text(file).unwrap();
+                    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+                    let place = rng.below(12) * 2;
+                    let line = format!("{mark}\n\n");
+                    lines.insert(place.min(lines.len()), &line);
+                    nodes[at].folder.put(file, &lines.concat());
+                    written.push(mark);
+                }
+                2 => {
+                    let to = format!("R{step}.md");
+                    nodes[at].folder.rename_outside(file, &to);
+                }
+                _ => {
+                    let other = (at + 1 + rng.below(2)) % 3;
+                    meet(&mut nodes, at, other);
+                }
+            }
+            nodes[at].reconcile();
+        }
+        settle(&mut nodes);
+        assert_in_step(&nodes);
+        let replica = &nodes[0].device.replica;
+        let mut texts: Vec<String> = nodes[0]
+            .folder
+            .contents()
+            .into_values()
+            .map(|bytes| String::from_utf8(bytes).unwrap())
+            .collect();
+        // Of more than two sides the later ones are asked about in turn.
+        for record in replica.pending_conflicts() {
+            let sides = replica.heads(&record.path).into_iter();
+            let sides = sides.filter_map(|id| replica.version_content(&id));
+            texts.extend(sides.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()));
+        }
+        for mark in written {
+            let kept = texts.iter().any(|text| text.contains(&mark));
+            assert!(kept, "seed {seed}: {mark} is gone");
+        }
+    }
+}

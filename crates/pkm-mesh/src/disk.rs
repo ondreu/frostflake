@@ -507,6 +507,19 @@ pub async fn reconcile_async<D: AsyncDisk>(
     // What each file on disk shows once its changes are taken: kept if a
     // later disk change is refused.
     let mut scanned = Applied::default();
+    // By their bytes: the files gone from where they were, and the new ones.
+    let mut gone: BTreeMap<&str, Vec<&Known>> = BTreeMap::new();
+    for (key, known) in &applied.0 {
+        if !known.apart && !apart.contains(key) && !on_disk.contains_key(key) {
+            gone.entry(&known.revision).or_default().push(known);
+        }
+    }
+    let mut new: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (key, (path, revision)) in &on_disk {
+        if !applied.0.contains_key(key) {
+            new.entry(revision).or_default().push(path);
+        }
+    }
     for (key, (path, revision)) in &on_disk {
         let base = match applied.0.get(key) {
             Some(known) if known.path == *path && known.revision == *revision => {
@@ -518,7 +531,19 @@ pub async fn reconcile_async<D: AsyncDisk>(
                 continue;
             }
             Some(known) => known.shows.clone(),
-            None => moved_from(applied, &on_disk, &apart, path, revision),
+            None => {
+                let gone = gone.get(revision.as_str()).map_or(&[][..], Vec::as_slice);
+                let mut from = match new.get(revision.as_str()) {
+                    Some(new) if !gone.is_empty() => moved_from(gone, new, path),
+                    _ => Vec::new(),
+                };
+                // The text goes along, an earlier deletion there does not.
+                from.retain(|id| {
+                    let version = device.replica.versions.get(id);
+                    version.is_some_and(crate::Version::has_content)
+                });
+                from
+            }
         };
         let bytes = disk.read(path).await.map_err(ReconcileError::Disk)?;
         if disk.revision(&bytes) != *revision {
@@ -669,40 +694,15 @@ pub async fn reconcile_async<D: AsyncDisk>(
 /// that is gone from another path and had the same bytes. Of several, the one
 /// with the same name (a folder was moved). When that does not say it, it is a
 /// new file: a second copy at worst, never one file taken for another.
-fn moved_from(
-    applied: &Applied,
-    on_disk: &BTreeMap<String, (String, String)>,
-    apart: &BTreeSet<String>,
-    path: &str,
-    revision: &str,
-) -> Vec<VersionId> {
-    let gone: Vec<&Known> = applied
-        .0
-        .iter()
-        .filter(|(key, known)| {
-            known.revision == revision
-                && !known.apart
-                && !apart.contains(*key)
-                && !on_disk.contains_key(*key)
-        })
-        .map(|(_, known)| known)
-        .collect();
-    if gone.is_empty() {
-        return Vec::new();
-    }
-    let new: Vec<&str> = on_disk
-        .iter()
-        .filter(|(key, (_, now))| now == revision && !applied.0.contains_key(*key))
-        .map(|(_, (path, _))| path.as_str())
-        .collect();
-    if let ([gone], [_]) = (&gone[..], &new[..]) {
+fn moved_from(gone: &[&Known], new: &[&str], path: &str) -> Vec<VersionId> {
+    if let ([gone], [_]) = (gone, new) {
         return gone.shows.clone();
     }
     let name = |path: &str| path_key(path.rsplit('/').next().unwrap_or(path));
-    let same = |other: &str| name(other) == name(path);
-    let mut from = gone.iter().filter(|known| same(&known.path));
+    let this = name(path);
+    let mut from = gone.iter().filter(|known| name(&known.path) == this);
     match (from.next(), from.next()) {
-        (Some(known), None) if new.iter().filter(|new| same(new)).count() == 1 => {
+        (Some(known), None) if new.iter().filter(|new| name(new) == this).count() == 1 => {
             known.shows.clone()
         }
         _ => Vec::new(),
