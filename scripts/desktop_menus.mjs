@@ -116,5 +116,5 @@ try {
   console.log("PASS the picker leads to the welcome screen, and a restart opens the last vault");
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
-  await rm(workspace, { recursive: true, force: true });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }

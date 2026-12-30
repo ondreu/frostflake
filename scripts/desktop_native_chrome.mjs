@@ -148,7 +148,7 @@ async function main(desktopBinary) {
     console.log("desktop native-chrome fallback: window opened, native resize worked, note created and saved");
   } finally {
     if (session) await webdriver("DELETE", `/session/${session}`, undefined, 15000).catch(() => {});
-    await rm(workspace, { recursive: true, force: true });
+    await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   }
 }
 

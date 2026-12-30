@@ -189,6 +189,6 @@ try {
   console.log(JSON.stringify({ runs, mode: values.mode, gapMs, passed, failed }));
   if (failed) process.exitCode = 1;
 } finally {
-  await rm(workspace, { recursive: true, force: true });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }
 process.exit(failed ? 1 : 0);

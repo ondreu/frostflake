@@ -81,5 +81,5 @@ try {
     + "the JoinError step survive in a 0600 log; the UI keeps the generic step-aware code.");
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
-  await rm(workspace, { recursive: true, force: true });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }

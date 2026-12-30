@@ -164,7 +164,7 @@ async function main(desktopBinary) {
     console.log("desktop Settings About probe passed");
   } finally {
     if (session) await webdriver("DELETE", `/session/${session}`, undefined, 15000).catch(() => {});
-    await rm(workspace, { recursive: true, force: true });
+    await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   }
 }
 

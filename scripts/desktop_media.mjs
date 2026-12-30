@@ -134,5 +134,5 @@ try {
   console.log("desktop media: over 2 GB played and sought in a note, on a canvas and in a tab, passed.");
 } finally {
   await app?.close();
-  await rm(workspace, { recursive: true, force: true, maxRetries: 5 });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }

@@ -95,7 +95,7 @@ exec ${quote(binary)} ${quote(vault)} --allow-write
   // closes. Retry the same removal so a race in teardown cannot fail a
   // scenario whose assertions all passed.
   for (let attempt = 0; ; attempt += 1) {
-    try { await rm(workspace, { recursive: true, force: true }); break; }
+    try { await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); break; }
     catch (error) {
       if (error?.code !== "ENOTEMPTY" || attempt >= 9) throw error;
       await new Promise((done) => setTimeout(done, 250));

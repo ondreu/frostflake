@@ -226,5 +226,5 @@ try {
     + `from the welcome screen${extras ? ", through symlinked, non-ASCII and XDG Videos parents" : ""}.`);
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
-  await rm(workspace, { recursive: true, force: true });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }

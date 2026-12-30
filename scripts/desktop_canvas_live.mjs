@@ -365,5 +365,5 @@ try {
   screen?.close();
   server.closeAllConnections();
   server.close();
-  await rm(workspace, { recursive: true, force: true, maxRetries: 5 });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }

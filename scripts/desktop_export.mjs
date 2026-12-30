@@ -132,5 +132,5 @@ try {
   console.log(`desktop export: ${pdf.numPages} pages with ${links} links, letters ${(shifted / letters).toFixed(1)}/1000 em off the font's spacing, ${names.length} files in the ZIP, passed.`);
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
-  await rm(workspace, { recursive: true, force: true });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }

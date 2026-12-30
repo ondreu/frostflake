@@ -113,5 +113,5 @@ try {
   process.exitCode = 1;
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
-  await rm(workspace, { recursive: true, force: true });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }
