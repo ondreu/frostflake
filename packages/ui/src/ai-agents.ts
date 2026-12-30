@@ -208,7 +208,7 @@ const placeOf = (card: AgentCard) => card.place || t("agents.itsDevice", "its de
 export function cutOff(card: OutsideAgent): string | null {
   const name = card.label || card.name;
   if (card.off) return t("agents.offThere", "{name} is cut off on {place}. Let it back in there, in Settings → AI.", { name, place: placeOf(card) });
-  if (card.switch.off) return t("agents.off", "{name} is cut off. Let it back in in Settings → AI.", { name });
+  if (card.switch.off) return t("agents.off", "{name} is cut off. The switch in Settings → AI lets it back.", { name });
   if (card.starts === "never" && !card.write) return t("agents.cannotAnswer", "{name} may only read this vault and nothing starts it, so it cannot answer here.", { name });
   return null;
 }

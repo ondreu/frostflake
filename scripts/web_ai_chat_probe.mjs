@@ -225,7 +225,7 @@ try {
         const settings = page.getByRole("region", { name: "Settings" });
         await settings.getByRole("heading", { name: "AI", exact: true }).waitFor();
         assert.deepEqual(await settings.locator(".set-ways button").evaluateAll((all) => all.map((one) => [one.textContent, one.disabled])),
-          [["Frostflake AI", true], ["Your own key", false], ["MCP", false]], `${label}: three choices`);
+          [["Frostflake AI", true], ["Your own key", false], ["Your own agent", false]], `${label}: three choices`);
         assert.equal(await settings.locator(".set-page input").count(), 0, `${label}: nothing to fill in before a choice`);
         await shot(page, "desktop-settings-ways");
         await settings.getByRole("button", { name: "Your own key" }).click();

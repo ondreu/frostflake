@@ -185,7 +185,7 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
         onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((item) => item.type.startsWith("image/")); if (files.length && !forAgent) { event.preventDefault(); void fromDevice(files); } }}
         onChange={(event) => setDraft({ text: event.currentTarget.value })} onKeyDown={onKey} />
       {problem && <p className="ai-error" role="alert">{problem}</p>}
-      {forAgent && (no || hold) && <p className="ai-hold">{no ?? hold!.text}</p>}
+      {forAgent && (no || hold) && !(who.chat && chat && ["waiting", "working"].includes(chat.state)) && <p className="ai-hold">{no ?? hold!.text}</p>}
       <div className="ai-composer-foot">
         {!forAgent && <div className="ai-plus" ref={plus} onKeyDown={(event) => { if (event.key === "Escape" && menu) { event.stopPropagation(); setMenu(false); } }}>
           <button type="button" className="icobtn" aria-label={t("ai.attach.open", "Attach")} title={t("ai.attach.open", "Attach")} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="plus" /></button>

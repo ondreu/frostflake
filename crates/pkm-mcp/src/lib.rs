@@ -10634,6 +10634,25 @@ pub fn run(
     serve(args, host.state, only_agents)
 }
 
+/// Lets the other devices hear that nobody is here before the process ends.
+fn last_word(replica: &Replica) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    match replica {
+        Replica::Server(sync) => {
+            sync.notify_write();
+            while sync.status().pending && std::time::Instant::now() < end {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+        // The devices connected now take it from a round; there is no
+        // answer that says when they have it.
+        Replica::Mesh(mesh) => {
+            mesh.round_soon();
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+    }
+}
+
 /// Until the process is told to end, so that programs it started end too.
 async fn until_told() {
     #[cfg(unix)]
@@ -10846,7 +10865,13 @@ async fn serve(
     if only_agents {
         until_told().await;
         // Stops what runs, writes that it stopped, and that nobody is here.
-        tokio::task::spawn_blocking(move || drop(agents)).await?;
+        tokio::task::spawn_blocking(move || {
+            drop(agents);
+            if let Some(replica) = &sync {
+                last_word(replica);
+            }
+        })
+        .await?;
         return Ok(());
     }
     let list = identity::registry(&path)
@@ -10936,7 +10961,13 @@ async fn serve(
             }
         };
         http::serve(clients, address, allowed_hosts, allowed_origins).await?;
-        tokio::task::spawn_blocking(move || drop(agents)).await?;
+        tokio::task::spawn_blocking(move || {
+            drop(agents);
+            if let Some(replica) = &sync {
+                last_word(replica);
+            }
+        })
+        .await?;
         return Ok(());
     }
     let service = server.serve(rmcp::transport::stdio()).await?;

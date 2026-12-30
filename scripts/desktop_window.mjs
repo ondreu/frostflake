@@ -179,7 +179,7 @@ class Window {
 class Mcp {
   constructor(vault, state) {
     this.process = spawn(mcpBinary, [vault, "--allow-write"], {
-      stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, PKM_TEST_RECOVERY_STATE: state },
+      stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, PKM_TEST_RECOVERY_STATE: state, HOME: "", XDG_DATA_HOME: "" },
     });
     this.lines = createInterface({ input: this.process.stdout })[Symbol.asyncIterator]();
     this.nextId = 1;

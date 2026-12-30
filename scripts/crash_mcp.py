@@ -114,7 +114,8 @@ def setup(workspace, mode):
     (vault / SPILLS).write_bytes(SPILLS_TEXT.encode())
     for path, text in LINKS.items():
         (vault / path).write_bytes(text.encode())
-    env = {**os.environ, "PKM_INDEX_CACHE": "off", "PKM_SEARCH": "bm25",
+    # Without a data folder there is no list of agents, so the fault hits the edit and not a client's card.
+    env = {**os.environ, "PKM_INDEX_CACHE": "off", "PKM_SEARCH": "bm25", "HOME": "", "XDG_DATA_HOME": "",
            "PKM_AUDIT_LOG": str(workspace / "audit.jsonl")}
     env.pop("PKM_TEST_CRASH_AT", None)
     env["PKM_TEST_RECOVERY_STATE" if mode == "recovery" else "PKM_BATCH_STATE"] = str(state)

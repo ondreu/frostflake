@@ -244,18 +244,19 @@ export function AgentThread({ chat, card, name, compact = false, ...to }: Shared
   const writing = open ? live.find((item) => item.chat === chat.id && item.re === chat.message.id)?.text : undefined;
   const who = agentTitle(card, name);
   const hold = card && open ? holdOf(card, me, Date.now() - chat.message.at) : null;
+  const cut = card ? cutOff(card) : null;
   const trouble = !open ? null : !card ? loaded ? t("agents.goneNow", "{name} is not connected to this vault any more.", { name }) : null
-    : cutOff(card) ?? (chat.state === "waiting" || hold?.kind === "away" ? hold?.text ?? null : null);
+    : cut ?? (chat.state === "waiting" || hold?.kind === "away" ? hold?.text ?? null : null);
   const end = <div className="ai-agent-end" role="status">
     {trouble && <p className="ai-hold">{trouble}{hold?.kind === "ask" && <> {t("agents.yourCode", "This device’s code:")} <strong>{deviceCode(me)}</strong></>}</p>}
     <p className="ai-tick">
       {open && <Icon name={chat.state === "waiting" ? "clock" : "check"} />}
       <span>{chat.state === "waiting" && (trouble ? t("agents.waits", "Your message to {name} waits. You can close the app.", { name: who })
         : t("agents.waitingFor", "Waiting for {name}. You can close the app, the answer will be here.", { name: who }))}
-      {chat.state === "working" && (writing ? t("agents.writing", "{name} is writing", { name: who }) : t("agents.pickedUp", "Picked up by {name}, {time}", { name: who, time: clock(picked?.at ?? chat.updated) }))}
+      {chat.state === "working" && (cut ? t("agents.stopping", "Stopping…") : writing ? t("agents.writing", "{name} is writing", { name: who }) : t("agents.pickedUp", "Picked up by {name}, {time}", { name: who, time: clock(picked?.at ?? chat.updated) }))}
       {chat.state === "stopped" && t("agents.stoppedNow", "Stopped.")}
       {chat.state === "failed" && t("agents.failed", "{name} did not finish this.", { name: who })}</span>
-      {open && <button type="button" className="link" disabled={stopping === chat.message.id}
+      {open && !(cut && chat.state === "working") && <button type="button" className="link" disabled={stopping === chat.message.id}
         onClick={() => { setStopping(chat.message.id); void stopAgent(to.host, chat).catch(() => setStopping("")); }}>
         {stopping === chat.message.id ? t("agents.stopping", "Stopping…") : t("ai.stop", "Stop")}</button>}
       {(chat.state === "failed" || chat.state === "stopped") && card && !cutOff(card) && <button type="button" className="link" disabled={again === chat.message.id}

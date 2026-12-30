@@ -150,7 +150,7 @@ over MCP.
   was; the note is not changed. Its state shows under the line and beside its
   chat in the list: Waiting, Working, Needs you, Done. These are not tasks.
 - Who starts the agent: the desktop app while it is open, or
-  `pkm-mcp /vault --allow-write --agents agents.json` on a server. Program,
+  `pkm-mcp agents /vault` on a server ("Your own agents" below). Program,
   arguments and folder live only in that device's own settings, never in the
   vault, so nothing synced can choose what runs. The program is started
   directly, without a shell, and gets the message on standard input.
@@ -163,14 +163,14 @@ over MCP.
 - An agent already connected over MCP uses `list_chats`, `read_chat` and
   `append_chat_reply`. A read-only client cannot answer. A client limited to
   some folders sees none of the three, because a message can hold any note.
-- Whoever can write to the vault can give its agents work. The form that adds
-  an agent says so.
+- Only messages from devices the agent's computer knows start it. Until
+  December 30 whoever could write to the vault could.
 
 | Module | Role |
 | --- | --- |
 | `ai-composer.tsx`, `ai-attach.tsx`, `ai-attachments.ts` | Message box, pickers, what is sent |
 | `ai-thread.tsx`, `ai-chart*.ts(x)`, `ai-artifact.tsx` | The conversation and its cards |
-| `ai-pages.tsx`, `ai-agents-page.tsx`, `ai-add-agent.tsx` | Agents, Skills, Connections, the form for an outside agent |
+| `ai-pages.tsx`, `ai-agents-page.tsx` | Agents, Skills, Connections |
 | `ai-in-note.tsx`, `ai-writing.ts` | Suggestion, caret and bar in the note |
 | `ai-research.ts`, `ai-clean-page.ts` | Search and pages |
 | `ai-files.ts`, `ai-agents.ts`, `ai-skills.ts`, `agent-lines.tsx` | The three vault folders and the line in a note |
@@ -246,8 +246,8 @@ are measured in every frame).
   same host as the app, with the same cards, Ask first, conflicts and Undo. A
   new object type cannot be undone, so it asks in every mode.
 - **MCP** stands beside OpenAI-compatible and Anthropic as a provider: no
-  model runs in the app; Settings shows the setup to paste into one's own
-  client (`ai-mcp.tsx`). `pkm-mcp` is built from source, and a vault kept by
+  model runs in the app; Settings shows one instruction to paste into one's own
+  agent (`ai-connect.tsx`). `pkm-mcp` is built from source, and a vault kept by
   the browser cannot be opened by it.
 - **No notes about sending.** The question before sending stays while it waits;
   nothing about it is left in the chat afterwards.
@@ -364,7 +364,7 @@ The app and MCP differ in these, for these reasons:
   are not in the vault (waiting, failed, refused, undone), open questions, charts and artifacts stay in the open, and
   nothing folds while a turn runs.
 - **Settings.** Sync: the status, then Frostflake sync (Planned), Mesh sync,
-  Self-hosted. AI: Frostflake AI (Planned), Your own key, MCP. Each opens only
+  Self-hosted. AI: Frostflake AI (Planned), Your own key, Your own agent. Each opens only
   its own settings. Agents, Skills, Connections and "When it asks" are under
   Workspace, and the settings search opens the page a setting is on.
 
@@ -426,3 +426,65 @@ provider, key, model, search and chats.
 Checks: `own-sync.test.ts`, `own-settings.test.ts`, `ai-chat-merge.test.ts`, `crates/pkm-mesh/tests/own_devices.rs`,
 `crates/pkm-mesh-native/tests/own_devices.rs`, and `scripts/own_devices.mjs` (the
 real Linux app and a phone-size browser).
+
+## Your own agents (December 30)
+
+A person connects an agent once and writes to it from every device of the
+vault. User's request; the parts were there, hidden and set up by hand.
+
+- **Connecting.** Settings → AI → Your own agent: pick Claude Code, Codex,
+  Hermes or Another, read only or not, and copy one instruction. The agent runs
+  the one command in it (`… connect claude VAULT --for KEY`), which finds its
+  program, adds the MCP server to its settings and puts it on the list. No
+  administrator rights and no file by hand; the form says when it arrived.
+- **The list** (`ai-connected.tsx`) has every agent and MCP client: name,
+  computer, when it was last here, read only or may change. One switch cuts it
+  off: a running answer is stopped with its program, and the next MCP call is
+  refused. A second one says whether a message starts it. Remove takes it off
+  everywhere; only connecting again brings it back.
+- **Chat.** Connected agents are in the picker beside the app's own. The chat
+  says who is asked and where, and why nothing happens: cut off, not started by
+  messages, computer away, Frostflake closed there, device not allowed yet.
+  Failures say what to do and offer Try again. Claude Code and Codex report
+  while they write; from another program every printed line is shown.
+- **What a program printed as an error is never shown**, because it can hold a
+  key. The chat gives the exit code and says to run it in its folder.
+
+### Who may start a program
+
+The computer with the agent decides alone, from files outside the vault
+(`pkm-agents`, `registry.rs`): the program, its arguments, its folder (never
+inside the vault), and the list of devices it listens to.
+
+- Each device has a key pair that cannot be read out of the browser or app and
+  signs its messages. The instruction carries the public key of the device it
+  was copied on, so that one is known at once.
+- Another device's first message waits. A device that is known shows "Allow"
+  with the asking device's code, which the asking one shows too. A yes is a
+  signature, so the agent's computer can check it. "Take back" ends it.
+- Another person in the same vault can therefore write a message, a card or a
+  device file, and start nothing. They can switch an agent off, as they could
+  delete its files: that only takes away.
+- A message starts a program once. It is noted on that computer, on disk,
+  before the program starts; after a crash the message ends with a reason and
+  is not run again. A card names its `runner`, so a second computer with the
+  same agent name does not answer too.
+
+Limits: a synced vault is as fast as its sync. A computer that vanished
+without a word counts as away after 20 minutes; the chat says after 90 seconds
+that it may be off or busy. Cutting off binds what goes through Frostflake,
+not the account the agent runs under. One "Allow" is needed for each device,
+also for your own.
+
+| Module | Role |
+| --- | --- |
+| `ai-connect.tsx`, `agent-instruction.ts` | The form and its instruction |
+| `ai-connected.tsx`, `ai-connected-list.ts`, `use-connected.ts` | The list |
+| `agent-device.ts`, `agent-device-ask.tsx` | This device's key; Allow |
+| `crates/pkm-agents` `registry.rs`, `trust.rs`, `run.rs`, `stream.rs`, `connect_command.rs` | The list, whose messages count, the run, the answer on its way, `connect` |
+| `crates/pkm-mcp/src/identity.rs` | Who calls, and the refusal |
+
+Checks: `crates/pkm-agents/tests`, `crates/pkm-mcp/tests/agents.rs`,
+`packages/ui/tests/agent-device.test.ts` and
+`scripts/web_ai_outside_probe.mjs` (computer, phone and a NAS with a fake
+agent over a real sync server).

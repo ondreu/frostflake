@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from datetime import date, timedelta
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -63,6 +64,24 @@ class Client:
 
     async def tool(self, name, arguments):
         return await self.result("tools/call", {"name": name, "arguments": arguments})
+
+
+# The list of connected agents (`pkm_mcp::data_dir`) of a test stays out of the
+# user's own data folder, also in the scripts that import this one.
+if "PKM_TEST_AGENT_DATA" not in os.environ:
+    _agent_data = tempfile.TemporaryDirectory(prefix="pkm-agent-data-")
+    os.environ["PKM_TEST_AGENT_DATA"] = os.environ["XDG_DATA_HOME"] = _agent_data.name
+
+
+def names_in(root):
+    """What the vault holds, without the card of a client that may write."""
+    found = {str(path.relative_to(root)) for path in root.rglob("*")}
+    cards = {name for name in found if name.startswith(".frostflake/agents/")}
+    assert len(cards) <= 1, cards
+    found -= cards | {".frostflake/agents"} if cards else set()
+    if cards and not any(name.startswith(".frostflake/") for name in found):
+        found.discard(".frostflake")
+    return sorted(found)
 
 
 @asynccontextmanager
@@ -796,7 +815,7 @@ async def batch_smoke(command, root, *, recovery=False):
         daily.write_bytes(edited.replace("Updated", "Another").encode())
         expired = await client.tool("search", {"query": "UPDATED résumé review", "limit": 1, "cursor": cursor})
         assert refusal(expired["structuredContent"]) == {"error": "cursor_expired"}, expired
-        assert sorted(path.name for path in root.iterdir()) == ["Résumé Review.md", "Today.md"]
+        assert names_in(root) == ["Résumé Review.md", "Today.md"]
         body = daily.read_bytes()
         current = (await client.tool("read_note", {"path": daily.name}))["structuredContent"]
         meta = {"batch_id": "frontmatter", "items": [{"item_id": "tags", "path": daily.name, "operation": {
@@ -1109,7 +1128,7 @@ async def hybrid_smoke(command, root):
         }))["structuredContent"]
         assert edited["search_index"]["dense"] == "unavailable", edited
     assert {path: (root / path).read_bytes() for path in notes} == before
-    assert sorted(str(p.relative_to(root)) for p in root.rglob("*")) == sorted(
+    assert names_in(root) == sorted(
         ["Archive", "Field", "Kitchen", *notes]), list(root.rglob("*"))
 
 
@@ -1261,7 +1280,7 @@ async def typed_smoke(command, root, state):
         types = (await client.tool("list_note_types", {}))["structuredContent"]
         assert [kind["name"] for kind in types["types"]] == ["Note"], types
     assert (root / "Kept.md").read_bytes() == kept.encode()
-    assert sorted(str(p.relative_to(root)) for p in root.rglob("*")) == [
+    assert names_in(root) == [
         "Kept.md", "Meetings", "Meetings/2026", path]
 
 
@@ -1339,7 +1358,7 @@ async def move_smoke(command, root):
     files["Daily/Today.md"] = files["Daily/Today.md"].replace("Spills", "Spill kit")
     files["Procedures/Kit.md"] = files["Procedures/Kit.md"].replace(
         "../Research/Spills.md", "../Archive/Spill%20kit.md")
-    actual = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    actual = {name: (root / name).read_bytes() for name in names_in(root) if (root / name).is_file()}
     assert actual == {p: t.encode() for p, t in files.items()}, actual
 
 
@@ -1463,7 +1482,8 @@ async def scope_smoke(command, root, state):
             "path": "Projects/Beta/Beta.md", "expected_revision": beta["revision"],
             "start_byte": 0, "end_byte": 0, "replacement": "x"})
         assert refused["structuredContent"]["error"] == "out_of_scope", refused
-        assert not audit.exists() or audit.read_bytes() == b""
+        assert all(json.loads(line)["kind"] == "ai_file" for line in audit.read_text().splitlines()) \
+            if audit.exists() else True
         plan = (await client.tool("read_note", {"path": "Projects/Alpha/Plan.md"}))["structuredContent"]
         start = files["Projects/Alpha/Plan.md"].encode().index(b"Ship")
         edited = (await client.tool("edit_note", {
@@ -1493,6 +1513,10 @@ async def scope_smoke(command, root, state):
     assert {path: (root / path).read_bytes() for path in files} == {
         path: text.encode() for path, text in files.items()}
     records = [json.loads(line) for line in audit.read_text().splitlines()]
+    # A client that may write puts its card on the list of agents, on record too.
+    cards = [r for r in records if r["kind"] == "ai_file"]
+    assert cards and all(r["path"].startswith(".frostflake/agents/") for r in cards), cards
+    records = [r for r in records if r["kind"] != "ai_file"]
     assert [(r["phase"], r["kind"], r.get("outcome")) for r in records] == [
         ("intent", "edit", None), ("result", "edit", "applied"),
         ("intent", "append_task", None), ("result", "append_task", "applied")], records

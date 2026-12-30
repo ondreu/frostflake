@@ -100,7 +100,8 @@ def scenario(binary, root, mode):
     state.mkdir(mode=0o700)
     (vault / NOTE).write_bytes(TEXT.encode())
     (vault / "Other.md").write_bytes(b"# Other\n")
-    env = {**os.environ, "PKM_INDEX_CACHE": "off", "PKM_SEARCH": "bm25",
+    # Without a data folder there is no list of agents, so the fault hits the edit and not a client's card.
+    env = {**os.environ, "PKM_INDEX_CACHE": "off", "PKM_SEARCH": "bm25", "HOME": "", "XDG_DATA_HOME": "",
            "PKM_AUDIT_LOG": str(state / "audit.jsonl")}
     env["PKM_TEST_RECOVERY_STATE" if mode == "recovery" else "PKM_BATCH_STATE"] = str(state)
     client = Client(binary, vault, env)

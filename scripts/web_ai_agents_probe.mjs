@@ -284,7 +284,8 @@ const places = [
       await workspace(page);
       await ws.locator(".ai-history-foot").getByRole("button", { name: "Agents", exact: true }).click();
       await agentRow("Frosty").waitFor();
-      assert.deepEqual(await ws.locator(".ai-page .ai-row b").allTextContents(), ["Frosty", "Connect an outside agent"]);
+      assert.deepEqual(await ws.locator(".ai-page .ai-row b").allTextContents(), ["Frosty", "No agent is connected yet"]);
+      await ws.locator(".ai-page").getByRole("button", { name: "Connect your agent" }).waitFor();
       await shot(page, "agents-first");
       await ws.getByRole("button", { name: "New agent" }).click();
       await ws.getByLabel("Name", { exact: true }).fill("Editor");

@@ -3621,3 +3621,32 @@ Each test was seen to fail with its fix taken out.
 
 Not run: a real phone and the Android app, a server behind a real proxy with its
 own certificate, Firefox and Safari, a box near its 10 GiB.
+
+## Your own agent in the chat (December 30, 2026, `claude/inspiring-pasteur-0qgyj6`)
+
+Synthetic vaults and a small fake agent (a shell or Node program) only; no
+model was called.
+
+- `crates/pkm-agents` tests: an unsigned message, one with a changed text, one
+  signed by an unknown device and one for another computer start nothing; a
+  known device's word lets another in and is taken back; a message is noted
+  before the program starts, so a kill does not run it twice; folder inside the
+  vault refused; a slow, a failing, a missing and a cut-off program.
+- `crates/pkm-mcp/tests/agents.rs`: every client is listed; a cut-off or removed
+  one is refused on its next call, also after a restart; one answer to a message.
+- `scripts/web_ai_outside_probe.mjs`: two browsers and a NAS over the real sync
+  server. Steps: the copied instruction is run, the agent appears, an answer
+  shows while it is written, the phone's message waits for Allow, exit code 1,
+  cut off during an answer (its process ends, MCP refused), switch for starting
+  by itself, NAS ended and started again, NAS killed during an answer, Remove.
+  Then the vault, the server's folder and the logs are searched for the key the
+  fake agent prints and for program paths.
+- Found on the way and fixed: after a sent message the page looked for the
+  answer only after up to 30 seconds (test "after a message the answer is looked
+  for soon, also when nothing was awaited before").
+- The MCP smoke, crash and sync scripts keep their list of agents out of the
+  user's data folder.
+
+Not tried: the real Claude Code, Codex and Hermes programs (their options are
+from their documentation), a real NAS with systemd, a real phone, the Linux
+window and the Flatpak.

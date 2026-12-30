@@ -72,7 +72,10 @@ const renderFiles = {
 
 class Mcp {
   constructor(vault) {
-    this.process = spawn(mcpBinary, [vault, "--allow-write"], { stdio: ["pipe", "pipe", "inherit"] });
+    this.process = spawn(mcpBinary, [vault, "--allow-write"], {
+      // No data folder, so no list of agents: the vault holds only what this check wrote.
+      stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, HOME: "", XDG_DATA_HOME: "" },
+    });
     this.lines = createInterface({ input: this.process.stdout })[Symbol.asyncIterator]();
     this.nextId = 1;
   }

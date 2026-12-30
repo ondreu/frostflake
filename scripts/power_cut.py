@@ -357,7 +357,8 @@ def scenario_vault(build, disk, work, rng):
         save_durably(vault / path, data)
     fsync_directory(vault)
     fsync_directory(disk.mount)
-    env = {**os.environ, "PKM_INDEX_CACHE": "off", "PKM_SEARCH": "bm25",
+    # Without a data folder there is no list of agents, so the fault hits the edit and not a client's card.
+    env = {**os.environ, "PKM_INDEX_CACHE": "off", "PKM_SEARCH": "bm25", "HOME": "", "XDG_DATA_HOME": "",
            "PKM_AUDIT_LOG": str(disk.mount / "audit.jsonl"), "PKM_BATCH_STATE": str(state)}
     for name in ("PKM_TEST_CRASH_AT", "PKM_TEST_FAIL_SYNC", "PKM_TEST_RECOVERY_STATE"):
         env.pop(name, None)

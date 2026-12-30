@@ -278,6 +278,7 @@ try {
 
   // ----- the NAS is off -----
   await stop("SIGTERM");
+  await phone.getByText(/Frostflake is closed on NAS/).first().waitFor();
   await say(phone, "While you sleep");
   await sleep(3000);
   assert.equal(await runs("While you sleep"), 0);

@@ -2,6 +2,9 @@
 
 Status: design — decisions of 2026-12-12 incorporated (§11); docs
 only — no code in this change.
+Superseded in part on 2026-12-30: connecting is one copied instruction, not
+writes to config files from the app, and connected clients are listed and cut
+off in Settings → AI ([AI workspace](ai-workspace.md#your-own-agents-december-30)).
 Date: 2026-12-12 (decisions: user + coding session). Branch:
 `iris/mcp-connect-design`.
 Scope: how a user connects Frostflake to Claude and similar AI clients
