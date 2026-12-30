@@ -28,8 +28,8 @@ gpg --export "$FLATPAK_SIGN_KEY" > "$work/key.gpg"
 export FLATPAK_NO_CATALOG=1 FLATPAK_SIGN_KEY FLATPAK_KEY=$work/key.gpg FLATPAK_SITE=http://127.0.0.1:18461/flatpak
 unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME
 
-packaging/flatpak/build.sh "$old" 0.0.901 "$work/901.flatpak" beta >/dev/null & first=$!
-packaging/flatpak/build.sh "$new" 0.0.902 "$work/902.flatpak" beta >/dev/null & second=$!
+FLATPAK_DATE=2026-01-01T00:00:00Z packaging/flatpak/build.sh "$old" 0.0.901 "$work/901.flatpak" beta >/dev/null & first=$!
+FLATPAK_DATE=2026-01-02T00:00:00Z packaging/flatpak/build.sh "$new" 0.0.902 "$work/902.flatpak" beta >/dev/null & second=$!
 wait "$first"
 wait "$second"
 packaging/flatpak/repo.sh "$work/site/flatpak" "$work/901.flatpak" >/dev/null

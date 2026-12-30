@@ -74,7 +74,9 @@ if [[ -n "${FLATPAK_SIGN_KEY:-}" ]]; then
   [[ -z "${GNUPGHOME:-}" ]] || sign+=(--gpg-homedir="$GNUPGHOME")
   from=(--repo-url="$FLATPAK_SITE/repo" --gpg-keys="$FLATPAK_KEY")
 fi
-flatpak build-export --disable-sandbox "${sign[@]}" "$work/repo" "$app" "$channel"
+# Flatpak installs no update that is dated before what is installed. Only a check
+# that packs two versions at once has to give the date itself.
+flatpak build-export --disable-sandbox ${FLATPAK_DATE:+--timestamp="$FLATPAK_DATE"} "${sign[@]}" "$work/repo" "$app" "$channel"
 mkdir -p "$(dirname "$out")"
 # The file says where the runtime comes from, so that one command installs both.
 flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo "${from[@]}" \
