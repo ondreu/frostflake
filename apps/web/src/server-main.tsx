@@ -10,6 +10,7 @@ import { AtRestSection, webAtRest } from "../../../packages/ui/src/at-rest.tsx";
 import { keepAiKeyInMemory } from "../../../packages/ui/src/ai-config.ts";
 import { closeCopiesEndWithTab } from "../../../packages/ui/src/draft-store.ts";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
+import { PrivatePage } from "../../../packages/ui/src/private-session.tsx";
 import { SettingsProvider } from "../../../packages/ui/src/settings.tsx";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
@@ -211,6 +212,12 @@ function App() {
     // The signed-out page carries Clear-Site-Data from the session origin.
     if (state.kind === "logged_out" && !shared) location.replace(new URL("signed-out.html", location.href).href);
   }, [state.kind]);
+  // Beside the app, its pages look like the app's own private session.
+  return shared && state.kind !== "ready"
+    ? <PrivatePage><div className="private-start server-start">{page(state, host)}</div></PrivatePage> : page(state, host);
+}
+
+function page(state: ServerState, host: NoteHost | null) {
   switch (state.kind) {
     case "login": return <Login problemText={state.problem} />;
     case "pairing": return <p data-testid="server-pairing">{COPY.enterCode}</p>;

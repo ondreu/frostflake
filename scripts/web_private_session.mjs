@@ -5,7 +5,7 @@
 //
 //   cargo build --locked -p pkm-relay --example local_relay -p pkm-mesh-iroh --example pair_probe
 //   npm --prefix apps/web ci && npm --prefix apps/web run build
-//   node scripts/web_private_session.mjs target/debug [--only join,close,ended,limits,away] [--shots DIR]
+//   node scripts/web_private_session.mjs target/debug [--only join,close,ended,phone,limits,away] [--shots DIR]
 //
 // The parts run side by side, each with its own devices:
 //   join    from the welcome screen of a browser that never had the app, edits
@@ -15,6 +15,7 @@
 //           button; a browser that has a notebook of its own keeps it, unseen
 //   ended   refused, expired and read-only sessions get nothing more; the way
 //           to the mode of the user's own server
+//   phone   the same on two phones: it fits, and can be tapped
 //   limits  a large notebook: the list first, notes when they are opened,
 //           the search up to its limit
 //   away    the device that answers goes away: the other one takes over with
@@ -33,7 +34,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const { values: options, positionals } = parseArgs({ allowPositionals: true, options: {
-  only: { type: "string", default: "join,close,ended,limits,away" }, shots: { type: "string" },
+  only: { type: "string", default: "join,close,ended,phone,limits,away" }, shots: { type: "string" },
 } });
 const { chromium } = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -175,7 +176,11 @@ async function home(part, notes, more) {
 
 async function syncPage(page) {
   if (!await page.locator(".sync-settings-view").count()) {
-    await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+    const more = page.locator("button.phone-icon[aria-label=More]");
+    if (await more.count()) {
+      await more.click();
+      await page.getByRole("menu", { name: "More" }).getByRole("menuitem", { name: "Settings", exact: true }).click();
+    } else await page.getByRole("button", { name: "Settings", exact: true }).first().click();
     await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Sync" }).click();
   }
   const way = page.getByRole("button", { name: "Mesh sync", exact: true });
@@ -356,7 +361,7 @@ const parts = {
 
     await laptop.page.getByRole("button", { name: "Done" }).click();
     const row = laptop.page.locator(".device-guests li");
-    await until("the guest on the list", async () => /(Open now|Not connected here) · ends in 7 h/.test(await row.textContent()));
+    await until("the guest on the list", async () => /(Open now|Not connected to this device) · ends in 7 h/.test(await row.textContent()));
     assert.equal(await laptop.page.locator(".device-list li").filter({ hasText: "Chrome on" }).count(), 1, "among the sessions, not the devices");
     await shot(laptop.page, "8-device-list");
     await row.getByRole("button", { name: /^End the session/ }).click();
@@ -529,6 +534,62 @@ const parts = {
     await shot(page, "15-server");
     assert.deepEqual(await kept(web), NOTHING);
     say(part, "the same page leads to the session of the user's own server");
+  },
+
+  async phone(part) {
+    // Both on phones: every step fits, and every button is large enough to tap.
+    const small = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
+    const fits = async (page, what) => {
+      const found = await page.evaluate(() => ({
+        wide: document.documentElement.scrollWidth > innerWidth,
+        tiny: [...document.querySelectorAll(".private-page button, .private-bar button, .private-question button, .private-terms button, .private-terms label, .device-guests button, .add-device-ways button")]
+          .filter((button) => button.checkVisibility()).map((button) => [button.textContent, button.getBoundingClientRect().height]).filter(([, height]) => height < 43.5),
+      }));
+      assert.deepEqual(found, { wide: false, tiny: [] }, what);
+    };
+    const laptop = await home(part, { "Plan.md": "# Plan\n\nplan\n" }, small);
+    await laptop.page.getByRole("button", { name: "Cancel" }).click();
+    const web = await openBrowser("guest-phone", small);
+    const page = await web.tab();
+    await page.getByRole("button", { name: /^Private session/ }).waitFor();
+    await shot(page, "phone-1-welcome");
+    await page.getByRole("button", { name: /^Private session/ }).click();
+    const code = await guestCode(page);
+    await fits(page, "the code");
+    await shot(page, "phone-2-code");
+    await laptop.page.locator(".add-device-ways").scrollIntoViewIfNeeded();
+    await fits(laptop.page, "the two ways");
+    await shot(laptop.page, "phone-3-device");
+    await ask(laptop.page, code);
+    await laptop.page.locator(".private-terms").scrollIntoViewIfNeeded();
+    await fits(laptop.page, "the question");
+    await shot(laptop.page, "phone-4-ask");
+    await fits(page, "the number");
+    await shot(page, "phone-5-confirm");
+    await laptop.page.getByRole("button", { name: "Allow", exact: true }).click();
+    await isOpen(page);
+    await fits(page, "the start");
+    await shot(page, "phone-6-open");
+    await laptop.page.getByRole("button", { name: "Done" }).click();
+    await laptop.page.locator(".device-guests").scrollIntoViewIfNeeded();
+    await fits(laptop.page, "the list");
+    await shot(laptop.page, "phone-7-list");
+    web.line.cut();
+    await gWrite(page, "Offline.md", "offline\n");
+    await page.getByText("Not saved", { exact: true }).waitFor();
+    await page.locator(".private-words").waitFor({ timeout: 60_000 });
+    await fits(page, "without a connection");
+    await shot(page, "phone-8-unsent");
+    await page.getByRole("button", { name: "End session" }).first().click();
+    await page.getByRole("heading", { name: "End the session and lose what is not saved?" }).waitFor();
+    await fits(page, "the last question");
+    await shot(page, "phone-9-end");
+    await page.getByRole("button", { name: "End and lose them" }).click();
+    await page.getByText("Nothing of your notes is in this browser.").waitFor();
+    await fits(page, "the end");
+    await shot(page, "phone-10-ended");
+    assert.deepEqual(await kept(web), NOTHING);
+    say(part, "every step fits a phone");
   },
 
   async limits(part) {

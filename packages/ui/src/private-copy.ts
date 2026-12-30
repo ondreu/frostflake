@@ -28,7 +28,7 @@ export type MapGuest = {
 
 export function guestLine(guest: MapGuest, now: number, t: Translate): string {
   const left = shortTime(Math.max(0, guest.expires - now), t);
-  const parts = [guest.here ? t("private.guest.here", "Open now") : t("private.guest.away", "Not connected here"),
+  const parts = [guest.here ? t("private.guest.here", "Open now") : t("private.guest.away", "Not connected to this device"),
     t("private.guest.left", "ends in {time}", { time: left })];
   if (guest.read_only) parts.push(t("private.guest.readOnly", "only reads"));
   return parts.join(" · ");

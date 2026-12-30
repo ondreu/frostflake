@@ -104,7 +104,7 @@ function Ready({ view }: { view: Extract<GuestView, { state: "ready" }> }) {
   const host = useMemo(() => sessionHost(view.readOnly), [view.readOnly]);
   const { leftOut } = view;
   return (
-    <Editor host={host} subtitle={view.notebook} syncedVault syncChanges={changes}
+    <Editor host={host} subtitle={view.notebook} syncedVault titleBarSaysSaved syncChanges={changes}
       titleBar={<PrivateBar state={view} notice={notice} onNoticeClose={() => setNotice(null)} onSave={() => saveEditors()} onEnd={() => void session!.end()} onCopy={copy} />}
       status={(context) => { reread.now = context.reread; return null; }}
       settings={() => [{

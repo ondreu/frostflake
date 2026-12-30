@@ -44,3 +44,11 @@ dialog.private-question { width: min(480px, calc(100vw - 32px)); }
   .private-bar-name b { display: none; }
   .private-bar button, .private-question button { min-height: 44px; }
 }
+
+/* The session through the user's own server, when the app leads to it. */
+.server-start > * { display: grid; justify-items: start; gap: var(--space-4); }
+.server-start h1 { font-size: 1.75rem; }
+.server-start p { margin: 0; max-width: 60ch; color: var(--color-text-secondary); font-size: .875rem; line-height: 1.5; }
+.server-start label { display: grid; gap: var(--space-2); width: min(100%, 420px); font-weight: 600; }
+.server-start button { min-height: 44px; padding-inline: var(--space-6); }
+.server-start a { color: var(--color-text-primary); }

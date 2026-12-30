@@ -20,6 +20,6 @@ test("eight hours is offered as the usual time, and a day as the longest", () =>
 test("the list says whether a session is open here, when it ends, and that it only reads", () => {
   const guest = { name: "Firefox on Windows", fingerprint: "0123456789abcdef", issued: 0, expires: 7200, read_only: false, here: true };
   assert.equal(guestLine(guest, 0, t), "Open now · ends in 2 h");
-  assert.equal(guestLine({ ...guest, here: false, read_only: true }, 7000, t), "Not connected here · ends in 3 min · only reads");
+  assert.equal(guestLine({ ...guest, here: false, read_only: true }, 7000, t), "Not connected to this device · ends in 3 min · only reads");
   assert.equal(guestLine(guest, 9000, t), "Open now · ends in less than a minute");
 });
