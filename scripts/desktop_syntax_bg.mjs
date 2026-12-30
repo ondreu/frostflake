@@ -229,5 +229,5 @@ try {
     await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
   }
 } finally {
-  await import("node:fs/promises").then(({ rm }) => rm(workspace, { recursive: true, force: true }));
+  await import("node:fs/promises").then(({ rm }) => rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }));
 }

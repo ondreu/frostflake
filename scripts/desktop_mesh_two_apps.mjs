@@ -475,7 +475,7 @@ try {
     secondDriverProcess.stdout?.destroy();
     secondDriverProcess.unref();
   }
-  await rm(workspace, { recursive: true, force: true });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }
 // The driver's native child can keep a stdio pipe open; do not hang CI.
 process.exit(0);

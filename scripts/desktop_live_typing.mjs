@@ -289,7 +289,7 @@ try {
   for (const window of sessions) await window.call("DELETE", "").catch(() => {});
   if (secondDriver) { try { process.kill(-secondDriver.pid, "SIGKILL"); } catch { /* already gone */ } }
   if (process.env.KEEP_LOGS) for (const name of ["one", "two"]) console.log((await readFile(join(workspace, `${name}.log`), "utf8").catch(() => "")).split("\n").slice(-Number(process.env.KEEP_LOGS)).join("\n"));
-  await rm(workspace, { recursive: true, force: true });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }
 console.log(failures.length ? `${failures.length} checks failed` : "Live typing checks passed.");
 process.exit(failures.length && !measureOnly ? 1 : 0);

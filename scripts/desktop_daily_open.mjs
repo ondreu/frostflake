@@ -146,5 +146,5 @@ try {
   console.log("Desktop Daily quick access passed.");
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
-  await rm(workspace, { recursive: true, force: true });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }

@@ -497,5 +497,5 @@ try {
     + "a folder from another app opened read-only and left byte for byte.");
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
-  await rm(workspace, { recursive: true, force: true });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }

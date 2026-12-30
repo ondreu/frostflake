@@ -491,5 +491,5 @@ try {
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
   server?.kill("SIGKILL");
-  await rm(workspace, { recursive: true, force: true });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }

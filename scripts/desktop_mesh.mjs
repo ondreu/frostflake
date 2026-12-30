@@ -232,5 +232,5 @@ try {
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
   for (const child of children) child.kill("SIGKILL");
-  await rm(workspace, { recursive: true, force: true });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }

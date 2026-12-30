@@ -58,7 +58,10 @@ build() {
   cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
   # The desktop crate is its own workspace, so the root checks never ran its
   # unit tests (December 12: the closed-stderr regression test lives there).
-  cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+  # With the features of the build above, so the app is not built again beside its
+  # tests: two compilers at once share Tauri's folder of packed page files, and one
+  # took a file the other was still writing. The app then stayed at its start screen.
+  cargo test --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
   cargo build --locked -p pkm-mcp -p pkm-sync-server -p pkm-sync-native -p pkm-mesh-native
   cargo build --locked -p pkm-relay --example local_relay
 }

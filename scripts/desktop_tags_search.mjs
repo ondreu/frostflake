@@ -160,5 +160,5 @@ try {
   console.log("desktop tags/search scenarios passed");
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
-  await rm(workspace, { recursive: true, force: true });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }

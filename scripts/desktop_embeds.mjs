@@ -303,6 +303,6 @@ try {
     + `canvas card inert, no request with remote content off, passed.`);
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => undefined);
-  await rm(workspace, { recursive: true, force: true });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   server.close();
 }

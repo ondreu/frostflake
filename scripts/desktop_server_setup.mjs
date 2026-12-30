@@ -438,5 +438,5 @@ try {
   for (const child of children) child.kill("SIGKILL");
   secondDriverProcess?.kill("SIGKILL");
   proxy?.server.close();
-  await rm(workspace, { recursive: true, force: true });
+  await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }
