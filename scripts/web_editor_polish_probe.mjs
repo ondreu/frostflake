@@ -200,6 +200,16 @@ async function run(browser, config) {
     // 1, 2. A grip in the left gutter, never over the text; a compact menu
     // tailored per block; Edit source only where the block needs it.
     const paragraph = unit(page, "paragraph", "plain words");
+    if (!phone) {
+      // Hundreds of handles that only look absent made a long note slow in WebKit: they are hidden until needed, and Tab still reaches them.
+      const ready = () => page.locator(".preview .block-tools").evaluateAll((all) => all.filter((each) => getComputedStyle(each).visibility === "visible").length);
+      await page.mouse.move(2, 2);
+      await page.waitForFunction(() => [...document.querySelectorAll(".preview .block-tools")].every((each) => getComputedStyle(each).visibility === "hidden"));
+      await page.keyboard.press("Tab");
+      assert.equal(await ready(), await page.locator(".preview .block-tools").count(), "with Tab every handle can be reached");
+      await page.mouse.move(4, 4);
+      await page.waitForFunction(() => [...document.querySelectorAll(".preview .block-tools")].filter((each) => getComputedStyle(each).visibility === "visible").length <= 1);
+    }
     const { grip, items: paragraphItems } = await blockMenu(page, paragraph);
     const geometry = await paragraph.evaluate((node) => {
       const grip = node.querySelector('[aria-label="Block options"]').getBoundingClientRect();
@@ -227,6 +237,8 @@ async function run(browser, config) {
     await page.keyboard.press("Escape");
     assert.equal(await page.locator('.preview button[aria-label="Edit source"]').count(), 0, "no separate source button");
     // The grip is keyboard-reachable: focus it and open the menu with Enter.
+    await page.keyboard.press("Tab"); // brings the handles back for the keyboard
+    await page.waitForTimeout(150); // Tab may scroll to what it reached, and a scroll closes a menu
     await grip.focus();
     await page.keyboard.press("Enter");
     await page.getByRole("menu").last().waitFor();

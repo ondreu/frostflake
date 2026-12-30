@@ -4128,6 +4128,7 @@ async function rendering(kind, url) {
     await detail.waitFor();
     await unchanged();
     // Editor polish: "Edit source" lives only in the block handle's menu.
+    await callout.hover();
     await callout.getByLabel("Block options").press("Enter");
     await callout.getByRole("menuitem", { name: "Edit source" }).press("Enter");
     const draft = callout.getByRole("textbox", { name: "Text", exact: true });
@@ -4401,6 +4402,7 @@ async function blockControls(kind, url) {
     await history.getByRole("button", { name: "Close", exact: true }).press("Escape");
     await history.waitFor({ state: "detached" });
     assert.equal(await page.getByLabel("View options", { exact: true }).evaluate((control) => control === document.activeElement), true);
+    await html.hover();
     await html.getByLabel("Block options").press("Enter");
     await html.getByRole("menuitem", { name: "Edit source" }).press("Enter");
     const source = html.getByRole("textbox", { name: "Block Markdown" });
@@ -4412,6 +4414,7 @@ async function blockControls(kind, url) {
     assert.deepEqual((await exportStore(page))[path], encode(expected), "leaving the block edits only its source bytes");
 
     const math = page.locator(".preview [data-unit=math_block]");
+    await math.hover();
     await math.getByLabel("Block options").press("Enter");
     await math.getByRole("menuitem", { name: "Edit source" }).press("Enter");
     // A formula is edited as LaTeX, without its $$ lines (user, December 23).
@@ -4423,6 +4426,7 @@ async function blockControls(kind, url) {
     assert.deepEqual((await exportStore(page))[path], encode(expected), "cancelling source leaves its bytes intact");
 
     const paragraph = page.locator(".preview [data-unit=paragraph]").filter({ hasText: "A nearby note." });
+    await paragraph.hover();
     await paragraph.getByLabel("Block options").press("Enter");
     await paragraph.getByRole("menuitem", { name: "Duplicate" }).click();
     await page.waitForFunction(() => [...document.querySelectorAll(".preview [data-unit=paragraph]")]

@@ -853,6 +853,10 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 }
 .block-grip .icon { width: 16px; height: 16px; }
 @media (hover: hover) and (pointer: fine) {
+  /* Hidden and not only clear: WebKit draws each clear handle as a layer of its own, and with hundreds
+     of them a long note scrolled and slid beside a panel at half the speed. */
+  .block-tools { visibility: hidden; transition: visibility 0s .12s; }
+  .unit:is(:hover, :focus-within) > .block-controls > .block-tools, .block-tools[data-open], :root[data-tabbing] .block-tools { visibility: visible; transition: none; }
   .block-grip { opacity: 0; }
   .unit:is(:hover, :focus-within) > .block-controls > .block-tools > .block-grip,
   .block-grip:focus-visible, .block-grip[aria-expanded="true"] { opacity: 1; }

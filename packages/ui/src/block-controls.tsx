@@ -39,6 +39,14 @@ type Props = {
   onTouch: (event: PointerEvent) => void;
 };
 
+// The handles are hidden until they are needed (workspace.css), and a hidden one cannot take the focus:
+// Tab brings them back before the focus moves, the pointer puts them away again.
+if (typeof document !== "undefined") {
+  const root = document.documentElement;
+  document.addEventListener("keydown", (event) => { if (event.key === "Tab") root.dataset.tabbing = ""; }, true);
+  document.addEventListener("pointermove", () => { if (root.dataset.tabbing !== undefined) delete root.dataset.tabbing; }, { capture: true, passive: true });
+}
+
 /**
  * The block handle: a quiet grip in the left gutter (shown on hover or focus,
  * always reachable by keyboard) that drags the block and opens a short menu.
@@ -141,7 +149,7 @@ export function BlockControls({ unit, up, down, facts, current, onStep, onAddLin
   );
 
   return (
-    <div className="block-tools" contentEditable={false}>
+    <div className="block-tools" contentEditable={false} data-open={open || undefined}>
       <button ref={grip} type="button" className="block-grip" data-box={current === "task" || undefined} aria-label={t("block.options", "Block options")}
         title={t("block.handle", "Drag to move, click for options")}
         aria-haspopup="menu" aria-expanded={open} draggable="true" onDragStart={onDrag}
