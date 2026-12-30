@@ -13,13 +13,13 @@ import { baseDesk } from "./base-desk.ts";
 import { isTemplatePath } from "../../../packages/ui/src/objects-model.ts";
 import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type ConflictExit, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type Json, type PropertyEdit, type RulePreview, type VaultRules } from "../../../packages/ui/src/host.ts";
 import { loadSheets, loadTables, localNow, modelRuntime, type Core, type DetectionRequest, type PlannedObject } from "./core.ts";
-import { DEFAULT_RETENTION } from "./snapshots.ts";
 import type { WebSnapshotStore } from "./snapshots.ts";
 import { convertLine, recoverConversion } from "./convert-task.ts";
 import { EditSessions, noteTime, type DateRules } from "./edit-sessions.ts";
 import { openDraftStore, type DraftStore } from "./drafts.ts";
 import { buildBackup, downloadBackup } from "./backup.ts";
 import type { BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
+import { storagePlace, type StorageUse } from "../../../packages/ui/src/storage-use.ts";
 import { SyntaxWorker } from "./syntax.ts";
 import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import { planNewTask, queryResult, readTaskSettings, taskMethods, taskPatch } from "../../../packages/ui/src/task-api.ts";
@@ -2121,10 +2121,22 @@ export function browserHost(
       onWrite();
       return { path: target, originalPath: path, taken: target !== path };
     },
-    async trimSnapshots() {
-      if (!snapshots) return { removed: 0 };
-      const report = await snapshots.prune(DEFAULT_RETENTION, Date.now());
+    trimSnapshots: snapshots ? async (retention) => {
+      const report = await snapshots.prune(retention, Date.now());
       return { removed: report.recordsRemoved };
+    } : undefined,
+    async storageUse() {
+      const use: StorageUse = {
+        files: {}, trash: { files: 0, bytes: 0 }, hidden: { files: 0, bytes: 0 },
+        versions: await snapshots?.storageUsed() ?? 0, index: null, sync: null,
+      };
+      for (const { path, size } of await store.files()) {
+        const place = storagePlace(path);
+        const share = typeof place === "string" ? use[place] : use.files[place.extension] ??= { files: 0, bytes: 0 };
+        share.files += 1;
+        share.bytes += size;
+      }
+      return use;
     },
     exportVault: async (request) => (await import("./vault-export.ts")).exportVault(store, request),
     async backupStatus(): Promise<BackupStatus> {

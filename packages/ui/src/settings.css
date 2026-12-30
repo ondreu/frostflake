@@ -147,6 +147,15 @@
 .settings .sync-setup-note { font-size: var(--type-meta); }
 .sync-mark { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .sync-mark .icon { width: 18px; height: 18px; }
+/* Letting a private session in, and the sessions that are open. */
+.private-terms { display: grid; justify-items: start; gap: var(--space-3); }
+.private-terms b { font-size: var(--type-ui); font-weight: 600; }
+.private-terms .seg { max-width: 100%; }
+.private-terms .seg button { white-space: nowrap; }
+.settings .sync-setup label.private-only-read { display: flex; flex-direction: row; align-items: center; gap: var(--space-3); min-height: var(--target-touch); }
+.settings .sync-setup label.private-only-read > input[type="checkbox"] { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; accent-color: var(--color-accent-ink); }
+.device-guests { display: grid; gap: var(--space-2); padding-block-start: var(--space-4); }
+.settings .device-guests h4 { font-size: var(--type-ui); font-weight: 600; }
 /* The state card: one mark, one sentence, then why. */
 .sync-glance-head { display: flex; align-items: flex-start; gap: var(--space-4); }
 .sync-glance-head > div { display: grid; flex: 1; gap: var(--space-1); min-width: 0; }
@@ -387,3 +396,25 @@ dialog.phone-settings {
 .ai-ask dt { color: var(--color-text-muted); font-size: var(--type-meta); }
 .ai-ask dd { overflow-wrap: anywhere; margin-block-end: var(--space-2); }
 .ai-ask input:not([type="checkbox"]) { width: 100%; max-width: 420px; }
+
+/* Settings → Safety: what the vault takes on this device. */
+.storage-use { display: grid; gap: var(--space-4); padding-block: var(--space-4); }
+.storage-use p { margin: 0; color: var(--color-text-muted); }
+.storage-use .storage-total b { color: var(--color-text); font-size: var(--type-title, 1.25rem); font-weight: 600; }
+.storage-bar { display: flex; gap: 2px; height: 10px; overflow: hidden; border-radius: var(--radius-control); background: var(--color-line); }
+.storage-bar span { min-width: 3px; flex: 0 1 0; }
+.storage-use dl { display: grid; gap: var(--space-3); margin: 0; }
+.storage-use dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); }
+.storage-use dt { min-width: 0; }
+.storage-use dt i { display: inline-block; width: 9px; height: 9px; margin-inline-end: var(--space-3); border-radius: 50%; }
+.storage-use dt small { margin-inline-start: var(--space-3); color: var(--color-text-muted); font-size: var(--type-meta); white-space: nowrap; }
+.storage-use dd { margin: 0; color: var(--color-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.storage-use [data-kind] { background: var(--graph-plain); }
+.storage-use [data-kind="notes"] { background: var(--graph-1); }
+.storage-use [data-kind="boards"] { background: var(--graph-7); }
+.storage-use [data-kind="images"] { background: var(--graph-6); }
+.storage-use [data-kind="media"] { background: var(--graph-2); }
+.storage-use [data-kind="pdf"] { background: var(--graph-5); }
+.storage-use [data-kind="other"] { background: var(--graph-8); }
+.storage-use [data-kind="versions"] { background: var(--graph-4); }
+.storage-use [data-kind="trash"] { background: var(--graph-3); }

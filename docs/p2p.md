@@ -906,6 +906,16 @@ A device that made the only copy of a change, left it in the box and never
 came back is the reason a parcel waits for as long as one that lacks it is
 expected.
 
+## Guests: private sessions (December 30)
+
+A browser on somebody else's computer can work with the vault for some hours
+without becoming a device. It has a key in memory and a grant that a member
+signed, asks a member for files and changes over the relay, and is on no list of
+members. Members look at the grant before every answer and tell each other of
+grants and ends after each session, on the same connection. Nothing has to be
+exchanged for new when one ends. Mailboxes carry no grants. What it can do, its
+limits and who can attack what: [private-session.md](private-session.md).
+
 ## Setting up from an app
 
 The app sets up the same LAN mesh without a terminal. `MeshConfig::for_app`

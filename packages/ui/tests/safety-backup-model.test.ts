@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  DEFAULT_SAFETY, DEFAULT_SNAPSHOT_RETENTION, backupSummary, downloadName, previewNote,
+  DEFAULT_SAFETY, backupSummary, downloadName, previewNote,
   retentionChoices, shouldRemind, snapshotRetentionText,
   type BackupStatus,
 } from "../src/safety-backup-model.ts";
@@ -13,6 +13,7 @@ const status: BackupStatus = {
   lastAt: "2026-12-15T10:00:00Z", lastResult: "Verified", sizeBytes: 2048,
   files: [{ name: "frostflake-backup-2026-12-15.zip", size: 2048 }],
 };
+import { RETENTIONS } from "../src/storage-use.ts";
 
 test("backup is off by default until the user chooses a folder", () => {
   assert.deepEqual(DEFAULT_SAFETY, { enabled: false, folder: "", keep: 14, includeTrash: false });
@@ -43,11 +44,13 @@ test("download names carry only a UTC date, never a vault name or token", () => 
 });
 
 test("snapshot retention is stated plainly without exposing paths", () => {
-  const text = snapshotRetentionText(DEFAULT_SNAPSHOT_RETENTION);
+  const text = snapshotRetentionText(RETENTIONS.balanced);
   assert.match(text, /7 days/);
   assert.match(text, /90 days/);
   assert.match(text, /30 days/);
   assert.match(text, /2 GB/);
+  assert.match(snapshotRetentionText(RETENTIONS.less), /500 MB/);
+  assert.match(snapshotRetentionText(null), /Every version stays/);
   assert.doesNotMatch(text, /\//);
 });
 

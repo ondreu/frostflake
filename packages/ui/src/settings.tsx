@@ -17,7 +17,7 @@ import { keepRingsWhole } from "./focus-rings.ts";
 import { keepPaint } from "./first-paint.ts";
 import { startThemedLists } from "./themed-lists.ts";
 import {
-  changeSettings, DEFAULT_SETTINGS, hasOwnDevices, ownSettingsHere, readLineMode, readPhoneHome, readSettings, saveSettings, setOwnSettingsHere, subscribeSettings, writePhoneHome,
+  changeSettings, DEFAULT_SETTINGS, hasOwnDevices, keepsSettings, ownSettingsHere, readLineMode, readPhoneHome, readSettings, saveSettings, setOwnSettingsHere, subscribeSettings, writePhoneHome,
   type HomeStart, type Settings,
 } from "./settings-store.ts";
 import "./settings.css";
@@ -118,12 +118,13 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
     if (settings.spellcheck) root.removeAttribute("spellcheck"); else root.setAttribute("spellcheck", "false");
     if (settings.reduceMotion) root.dataset.motion = "reduce"; else delete root.dataset.motion;
     applied.current = Object.keys(vars);
-    keepPaint(settings.mode, dark);
-  }, [settings, dark, lineMode]);
+    keepPaint(settings.mode, dark, keepsSettings(vaultKey, start.current));
+  }, [settings, dark, lineMode, vaultKey]);
 
   // What is changed elsewhere, in another window or on another of the user's devices, shows here at once.
   useEffect(() => {
-    if (!saveSettings({ lineMode: readLineMode(vaultKey) }, start.current, vaultKey)) return;
+    // Somebody who only passes the welcome screen, for a private session on a computer that is not theirs, leaves nothing.
+    if (keepsSettings(vaultKey, start.current) && !saveSettings({ lineMode: readLineMode(vaultKey) }, start.current, vaultKey)) return;
     const again = () => {
       setSettings((current) => { const next = readSettings(start.current); return JSON.stringify(next) === JSON.stringify(current) ? current : next; });
       showLineMode(readLineMode(vaultKey));
@@ -441,7 +442,8 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
     setSection(page);
     if (hit) setQuery("");
   };
-  const importRow = <Row title={t("import.settingsTitle", "Import notes…")} hint={t("import.settingsHint", "Copy a folder or a Notion export into a new notebook, as it is or as objects. You see everything first, and the original is never changed.")}>
+  // A host that cannot make a notebook, as in a private session, has nothing to offer.
+  const importRow = getImportHost() && <Row title={t("import.settingsTitle", "Import notes…")} hint={t("import.settingsHint", "Copy a folder or a Notion export into a new notebook, as it is or as objects. You see everything first, and the original is never changed.")}>
     <button type="button" className="secondary" data-settings-import onClick={() => setImporting(true)}>
       {t("import.open", "Import notes")}
     </button>

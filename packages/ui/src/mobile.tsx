@@ -11,7 +11,7 @@ import { SIDE_ITEMS, useGlideList } from "./use-glide-list";
 import { t } from "./i18n";
 import { keepScroll } from "./keep-scroll";
 import { Icon, type IconName } from "./icons";
-import { phoneHistory } from "./phone-history.ts";
+import { phoneHistory, screenOf } from "./phone-history.ts";
 import { HOME, opened, toNote as noteMove, type MobileScreen, type Seen } from "./phone-way.ts";
 import { PhoneTiles, type HomeParts } from "./phone-home";
 import { PhoneSheet, SheetMenu, type SheetItem } from "./phone-sheet";
@@ -199,7 +199,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
     const onPop = (event: PopStateEvent) => {
       // A bottom sheet closes first, and leaves the screen as it is.
       if (phoneHistory().handled()) return;
-      const target: Nav = { ...HOME, ...(event.state as SavedView | null)?.pkmMobile };
+      const target: Nav = { ...HOME, ...(screenOf(event.state) as SavedView | null)?.pkmMobile };
       phoneHistory().arrived(saved(target), target.depth);
       while (target.doc !== undefined && renamed.current.has(target.doc)) target.doc = renamed.current.get(target.doc);
       wanted.current = target.view === "note" && target.doc !== undefined ? { path: target.doc, asked: false } : null;

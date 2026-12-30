@@ -46,3 +46,10 @@ test("a controlling or registered service worker blocks the session and is remov
   assert.equal(removed, 1);
   assert.equal(await storageProblem({ serviceWorker: { controller: {}, getRegistrations: async () => [] } }), PRIVATE_SESSION_PROBLEM);
 });
+
+test("on the app's own address the owner's notebook keeps its offline app", async () => {
+  let removed = 0;
+  const registration = { unregister: async () => { removed += 1; return true; } };
+  assert.equal(await storageProblem({ serviceWorker: { controller: {}, getRegistrations: async () => [registration] } }, true), null);
+  assert.equal(removed, 0);
+});

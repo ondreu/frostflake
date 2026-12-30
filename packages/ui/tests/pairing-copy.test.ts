@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { t } from "../src/i18n.ts";
 import { greyOf } from "../src/code-scanner.ts";
 import {
-  PUBLIC_RELAY, hostFailure, hostNotFound, preparingText, joinFailure, reachText, timeLeft, typedCode, type HostProblem, type JoinProblem, type RelayStanding,
+  PUBLIC_RELAY, guestNotFound, hostFailure, hostNotFound, preparingText, joinFailure, reachText, timeLeft, typedCode, type HostProblem, type JoinProblem, type RelayStanding,
 } from "../src/pairing-copy.ts";
 
 const missed = (extra: Partial<Extract<JoinProblem, { problem: "not_found" }>> = {}) =>
@@ -90,4 +90,13 @@ test("a browser is told about its relay, never about Wi-Fi or a VPN", () => {
   assert.match(seen("connected"), /the other device is not there/);
   assert.match(seen("refused", "relay.example.com"), /does not accept its link/);
   assert.match(seen("unreachable"), /could not reach the Frostflake relay/);
+});
+
+test("a private session that is not found names the reason that this device can change", () => {
+  const missed = { network: "silent", vpn: false, relay: null } as const;
+  const said = (more: object) => guestNotFound({ ...missed, ...more } as Parameters<typeof guestNotFound>[0], t).steps.join(" ");
+  assert.match(said({ kept_off: "own" }), /your own relay.*only with the Frostflake relay/);
+  assert.match(said({ kept_off: "off" }), /relays are off here/);
+  assert.match(said({ kept_off: null }), /check the code.*connection to the internet/);
+  assert.doesNotMatch(said({ kept_off: null, relay: { host: "relay.frostflake.dev", state: "connected" } }), /internet/);
 });

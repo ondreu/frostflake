@@ -36,6 +36,7 @@ use pkm_pairing::{
 
 use crate::{
     Device,
+    guest::Pass,
     membership::{DeviceKey, MemberKey, Op, RosterError, Signer},
     session::Conn,
     store::{Reader, put_bytes, put_op},
@@ -43,6 +44,8 @@ use crate::{
 
 const JOINER: &[u8] = b"pkm-mesh pairing v2: new device";
 const MEMBER: &[u8] = b"pkm-mesh pairing v2: member device";
+/// Behind the name of a new device that asks to be a guest.
+const GUEST: u8 = 1;
 
 #[derive(Debug)]
 pub enum PairError {
@@ -139,6 +142,7 @@ impl Say {
 const ADMITTED: u8 = 3;
 const BUSY: u8 = 4;
 const INFO: u8 = 5;
+const GRANTED: u8 = 6;
 
 /// What the member tells a device that proved the code.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,6 +174,9 @@ pub struct Host {
     pake: Pake,
     pub key: MemberKey,
     pub name: String,
+    /// It asks to be a guest for some hours, not a device
+    /// ([`crate::guest`]).
+    pub guest: bool,
 }
 
 /// Answers a new device's first message with a notice instead.
@@ -254,10 +261,20 @@ impl Host {
         let (Some(key), Some(name)) = (reader.key(), reader.text()) else {
             return Err(PairError::Protocol);
         };
-        if !reader.0.is_empty() || !acceptable(&name) {
+        let guest = match reader.0 {
+            [] => false,
+            [GUEST] => true,
+            _ => return Err(PairError::Protocol),
+        };
+        if !acceptable(&name) {
             return Err(PairError::Protocol);
         }
-        Ok(Self { pake, key, name })
+        Ok(Self {
+            pake,
+            key,
+            name,
+            guest,
+        })
     }
 
     /// Another device is being confirmed on this screen.
@@ -345,6 +362,23 @@ impl Host {
         conn.send(&self.pake.seal(MEMBER, &body)).await?;
         Ok(())
     }
+
+    /// Sends a guest what lets it in. Its grant must be on disk already.
+    pub async fn grant_async(
+        &self,
+        conn: &mut impl AsyncConn,
+        pass: &Pass,
+    ) -> Result<(), PairError> {
+        let mut body = vec![GRANTED];
+        pass.put(&mut body);
+        conn.send(&self.pake.seal(MEMBER, &body)).await?;
+        Ok(())
+    }
+
+    /// [`Self::grant_async`] over a connection that blocks.
+    pub fn grant(&self, conn: &mut dyn Conn, pass: &Pass) -> Result<(), PairError> {
+        at_once(self.grant_async(&mut Blocking(conn), pass))
+    }
 }
 
 /// What the member's side does with the new device's question.
@@ -387,6 +421,7 @@ impl Joiner {
             code,
             key,
             name,
+            false,
             &mut async || may_prove(),
         ))
     }
@@ -397,6 +432,7 @@ impl Joiner {
         code: &Code,
         key: &DeviceKey,
         name: &str,
+        guest: bool,
         may_prove: &mut impl AsyncFnMut() -> bool,
     ) -> Result<Self, GreetError> {
         let nobody = |_: std::io::Error| GreetError::Nobody;
@@ -413,6 +449,9 @@ impl Joiner {
         }
         let mut body = key.member_key().0.to_vec();
         put_bytes(&mut body, name.as_bytes());
+        if guest {
+            body.push(GUEST);
+        }
         conn.send(&pake.seal(JOINER, &body)).await.map_err(nobody)?;
         let answer = conn.recv().await.map_err(nobody)?;
         if let Some(notice) = Notice::read(&answer) {
@@ -459,6 +498,29 @@ impl Joiner {
         key: DeviceKey,
         mine: &mut dyn FnMut(Say) -> Say,
     ) -> Result<(Device, Gift), PairError> {
+        let body = self.settle(conn, ADMITTED, mine).await?;
+        admitted(Reader(&body), key).ok_or(PairError::Protocol)?
+    }
+
+    /// [`Self::confirm_async`] for a guest, which gets a grant and nothing
+    /// that would make it a member.
+    pub async fn confirm_guest(
+        &self,
+        conn: &mut impl AsyncConn,
+        key: &DeviceKey,
+        mine: &mut dyn FnMut(Say) -> Say,
+    ) -> Result<Pass, PairError> {
+        let body = self.settle(conn, GRANTED, mine).await?;
+        Pass::read(Reader(&body), &key.member_key()).ok_or(PairError::Protocol)
+    }
+
+    /// Waits for both users; returns what the member sent with `last`.
+    async fn settle(
+        &self,
+        conn: &mut impl AsyncConn,
+        last: u8,
+        mine: &mut dyn FnMut(Say) -> Say,
+    ) -> Result<Vec<u8>, PairError> {
         let mut theirs = Say::Undecided;
         loop {
             let say = mine(theirs);
@@ -469,8 +531,8 @@ impl Joiner {
             let message = conn.recv().await?;
             let mut reader = Reader(self.pake.open(MEMBER, &message)?);
             match reader.u8() {
-                Some(ADMITTED) if say == Say::Yes => {
-                    return admitted(reader, key).ok_or(PairError::Protocol)?;
+                Some(byte) if byte == last && say == Say::Yes => {
+                    return Ok(reader.0.to_vec());
                 }
                 Some(byte) if reader.0.is_empty() => {
                     theirs = Say::read(byte).ok_or(PairError::Protocol)?;

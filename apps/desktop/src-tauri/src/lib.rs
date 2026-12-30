@@ -3252,15 +3252,49 @@ struct SnapshotTrimRow {
 #[tauri::command]
 async fn trim_snapshots(
     session: tauri::State<'_, Session>,
+    retention: pkm_vault_fs::Retention,
 ) -> Result<SnapshotTrimRow, CommandError> {
     let open = session.current()?;
     let vault = Arc::clone(&open.vault);
     command_task(move || {
         let report = vault
-            .prune_snapshots(&pkm_vault_fs::Retention::default())
+            .prune_snapshots(&retention)
             .map_err(|_| failed("trim_failed", "Local versions could not be trimmed."))?;
         Ok(SnapshotTrimRow {
             removed: report.records_removed,
+        })
+    })
+    .await
+}
+
+/// What the open vault takes on this device, in and outside its folder.
+#[derive(serde::Serialize)]
+struct StorageUseRow {
+    #[serde(flatten)]
+    folder: pkm_vault_fs::storage_use::FolderUse,
+    versions: u64,
+    index: u64,
+    sync: u64,
+}
+
+#[tauri::command]
+async fn storage_use(
+    session: tauri::State<'_, Session>,
+    config: tauri::State<'_, AppConfig>,
+) -> Result<StorageUseRow, CommandError> {
+    use pkm_vault_fs::storage_use::{folder_bytes, folder_use};
+    let open = session.current()?;
+    let data = config.data.clone();
+    command_task(move || {
+        let kept = open.sync_files.as_ref();
+        let own_index =
+            kept.map(|files| folder_bytes(&pkm_vault_fs::index_root(&data, files.id())));
+        let search = pkm_vault_fs::default_index_dir(&open.path).map(|dir| folder_bytes(&dir));
+        Ok(StorageUseRow {
+            folder: folder_use(&open.path),
+            versions: open.vault.snapshot_storage_used(),
+            index: own_index.unwrap_or_default() + search.unwrap_or_default(),
+            sync: kept.map_or(0, |files| folder_bytes(files.folder())),
         })
     })
     .await
@@ -5744,6 +5778,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         backup_preview,
         backup_restore,
         trim_snapshots,
+        storage_use,
         create_vault,
         panic_worker,
         open_vault,
@@ -5772,6 +5807,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         pairing::mesh_join_answer,
         pairing::mesh_join_cancel,
         sync_setup::mesh_remove_devices,
+        sync_setup::mesh_end_guest,
         sync_setup::mesh_set_private,
         sync_setup::mesh_take_private,
         sync_setup::mesh_device_versions,
