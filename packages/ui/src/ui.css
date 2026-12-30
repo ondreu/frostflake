@@ -941,8 +941,6 @@ button.inbox-done:is(:hover, :focus-visible):not(:disabled) { background: var(--
 .inbox-types { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .inbox-types button { gap: var(--space-2); padding: 0 var(--space-4); border-radius: var(--radius-pill); background: var(--color-surface-2); color: var(--color-text-secondary); box-shadow: none; font-weight: 500; }
 .inbox-types button[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
-.inbox-extra { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; align-items: center; gap: var(--space-3); margin-bottom: var(--space-2); }
-.inbox-extra-add { justify-self: start; }
 .inbox-choice button { flex: none; width: auto; }
 .inbox-choices > .ghost { margin-top: var(--space-3); }
 .inbox-summary.inbox-summary { display: block; }

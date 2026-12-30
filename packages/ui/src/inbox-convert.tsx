@@ -4,14 +4,16 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import type { Json, NoteHost, ObjectType, PinnedEntry, PropertyEdit, VaultRules } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
-import { appendCapture, captureText, captureTags, convertCapture, createTitled, fillNote, typedValue, type Undo } from "./inbox-finish.ts";
+import { appendCapture, captureText, captureTags, convertCapture, createTitled, fillNote, type Undo } from "./inbox-finish.ts";
 import { recognise, saidOf } from "./inbox-recognise.ts";
 import { hasVariables } from "./template-variables.ts";
 import type { InboxActions } from "./inbox-actions.ts";
 import { useDailySettings } from "./ai-daily.ts";
 import { todayString } from "./daily-model.ts";
+import { pathOfDay } from "./daily-path.ts";
 import { textOfValue, valueFromText } from "./inbox-values.ts";
 import { ObjectProperties } from "./object-page";
+import { PropertiesCard } from "./properties";
 import { inboxOrder, objectFileTitle, type InboxItem } from "./object-shell-model.ts";
 import { captureExcerpt, shownTitle, type InboxNote } from "./inbox-model.ts";
 import { objectErrorMessage } from "./objects-model.ts";
@@ -27,8 +29,10 @@ import { foldersOfVault, NOTES, pathsOf } from "./vault-paths.ts";
 // The windows over the Inbox: make a note (or, in an object notebook, an
 // object) of a capture, and add one to a note. Loaded when first needed.
 
-function Window({ label, busy, onClose, onSubmit, children }: {
-  label: string; busy: boolean; onClose: () => void; onSubmit?: () => void; children: ReactNode;
+function Window({ label, busy, onClose, form, onSubmit, children }: {
+  label: string; busy: boolean; onClose: () => void; children: ReactNode;
+  /** The id its own controls name as their form. It holds nothing: a property's editor is a form too, and a browser sends one inside another away. */
+  form?: string; onSubmit?: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   usePhoneLayer(true, () => onClose());
@@ -40,13 +44,10 @@ function Window({ label, busy, onClose, onSubmit, children }: {
   }, []);
   return <dialog ref={dialog} className="task-dialog inbox-window" aria-label={label}
     onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
-    <form className="task-form" onSubmit={(event) => { event.preventDefault(); onSubmit?.(); }}>
-      <span className="sheet-grip" aria-hidden="true" />{children}
-    </form>
+    {form && <form id={form} hidden onSubmit={(event) => { event.preventDefault(); onSubmit?.(); }} />}
+    <div className="task-form"><span className="sheet-grip" aria-hidden="true" />{children}</div>
   </dialog>;
 }
-
-type Extra = { key: string; value: string };
 
 const same = (one: Json | undefined, other: Json | undefined) => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
 /** What the type fills in by itself, except what it works out when the object is made. */
@@ -68,7 +69,7 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
   const [name, setName] = useState(note.title);
   /** What is in the properties, as a note would have it. */
   const [values, setValues] = useState<Record<string, Json>>(() => usualOf(type));
-  const [extras, setExtras] = useState<Extra[]>([]);
+  const [propertyTypes, setPropertyTypes] = useState<Record<string, string>>({});
   const [folder, setFolder] = useState("");
   const [template, setTemplate] = useState("");
   const [folders, setFolders] = useState<string[]>([]);
@@ -99,6 +100,13 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
     }).catch(() => {});
     return () => { live = false; };
   }, [host, note.path, note.title]);
+
+  // The kinds this vault gave its properties, so that a date is a date here too.
+  useEffect(() => {
+    let live = true;
+    if (!types) host.listPropertyTypes?.().then((all) => { if (live) setPropertyTypes(all.types); }, () => {});
+    return () => { live = false; };
+  }, [host, types]);
 
   const rest = source === null ? "" : captureText(source, note.title, name);
   /** Another type: its own properties, filled with what the text says of them. What somebody typed stays. */
@@ -144,7 +152,7 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
             return fillNote(host, path, { body, set, tags });
           }
           const { path, set } = await createTitled(note.path, title, (name) => host.createNote!({ title: name, folder, templatePath: template || undefined }));
-          for (const { key, value } of extras) if (key.trim()) set[key.trim()] = typedValue(value);
+          Object.assign(set, values);
           return fillNote(host, path, { body, set, tags });
         });
         return { path: made.path, undo: made.undo, undoes: t("inbox.undoConvert", "Undo convert"), open: made.path,
@@ -159,7 +167,7 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
   }
 
   const label = types ? t("inbox.toObject", "Convert to an object") : t("inbox.toNote", "Convert to a note");
-  return <Window label={label} busy={busy} onClose={onClose} onSubmit={() => void make()}>
+  return <Window label={label} busy={busy} onClose={onClose} form={`${id}-form`} onSubmit={() => void make()}>
     <header>
       <textarea className="task-form-title" autoFocus rows={1} required aria-label={t("inbox.makeName", "Name")} value={name} disabled={busy}
         onChange={(event) => { touched.current = true; setName(event.currentTarget.value.replace(/\n/g, " ")); }}
@@ -174,8 +182,8 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
       </div>
     </fieldset>}
     {read && <p className="instruction" role="status" data-inbox-read>{t("inbox.readFrom", "Filled in from the text of the capture. Check it before you make it.")}</p>}
-    {/* The same rows as in a note. Their editors are forms of their own: saving one does not make the object. */}
-    {shownType && <div className="inbox-props" onSubmit={(event) => event.stopPropagation()}>
+    {/* The same rows as in a note. */}
+    {shownType && <div className="inbox-props">
       <ObjectProperties key={shownType.name} host={host} bare type={shownType} types={types!} properties={{ present: true, properties: Object.entries(values), error: null }}
         propertyTypes={{}} canWrite={!busy} relativeDates={settings.relativeDates} media={{ host, path: note.path }} onEdit={edit} onOpen={() => {}} />
     </div>}
@@ -188,26 +196,17 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
           </select></label>
         {!!templates?.templates.length && <div className="task-form-field inbox-template"><TemplatePicker list={templates} value={template} disabled={busy} onChange={setTemplate} /></div>}
       </div>
-      <fieldset disabled={busy}>
-        <legend>{t("inbox.makeProperties", "Properties")}</legend>
-        {extras.map((extra, index) => <div className="inbox-extra" key={index}>
-          <input aria-label={t("inbox.propertyName", "Property {number}", { number: index + 1 })} placeholder={t("rules.propertyHint", "name")} value={extra.key}
-            autoFocus onChange={(event) => { const key = event.currentTarget.value; setExtras((all) => all.map((one, at) => (at === index ? { ...one, key } : one))); }} />
-          <input aria-label={t("inbox.propertyValue", "Value {number}", { number: index + 1 })} placeholder={t("rules.valueHint", "value")} value={extra.value}
-            onChange={(event) => { const { value } = event.currentTarget; setExtras((all) => all.map((one, at) => (at === index ? { ...one, value } : one))); }} />
-          <button type="button" className="icobtn" aria-label={t("inbox.propertyRemove", "Remove property {number}", { number: index + 1 })}
-            onClick={() => setExtras((all) => all.filter((_, at) => at !== index))}><Icon name="x" /></button>
-        </div>)}
-        <button type="button" className="ghost inbox-extra-add" onClick={() => setExtras((all) => [...all, { key: "", value: "" }])}>
-          <Icon name="plus" />{t("inbox.propertyAdd", "Add a property")}</button>
-      </fieldset>
+      <div className="inbox-props" role="group" aria-label={t("inbox.makeProperties", "Properties")}>
+        <PropertiesCard host={host} pictures={!!host.importAttachment} properties={{ present: true, properties: Object.entries(values), error: null }} propertyTypes={propertyTypes}
+          canWrite={!busy} relativeDates={settings.relativeDates} media={{ host, path: note.path }} onEdit={edit} />
+      </div>
     </>}
     {rest && <CaptureText id={id} label={t("inbox.goesIntoNote", "Goes into the note")} text={rest} />}
     {problem && <p role="alert" className="tproblem">{problem}</p>}
     <footer>
       <span className="grow" />
       <button type="button" className="secondary" disabled={busy} onClick={onClose}>{t("common.cancel", "Cancel")}</button>
-      <button type="submit" disabled={busy || !name.trim() || (!!types && !type)}>{busy ? t("common.saving", "Saving…")
+      <button type="submit" form={`${id}-form`} disabled={busy || !name.trim() || (!!types && !type)}>{busy ? t("common.saving", "Saving…")
         : type ? t("inbox.makeObject", "Make the {type}", { type: type.name }) : t("inbox.makeNote", "Make the note")}</button>
     </footer>
   </Window>;
@@ -227,17 +226,23 @@ export function AppendWindow({ host, note, objects, actions, onClose }: {
   const found = usePaths(host, { ...NOTES, outside: "Templates" }, query).paths?.filter((path) => path !== note.path);
   const words = query.trim().toLowerCase();
   const daily = useDailySettings();
-  const [pins, setPins] = useState<PinnedEntry[] | null>(host.listPinned ? null : []);
+  const [pins, setPins] = useState<PinnedEntry[] | null>(null);
+  /** Today's note, where there is one: it has its own place, so it is not listed again. */
+  const [daysNote, setDaysNote] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    host.listPinned?.().then((all) => { if (live) setPins(all.filter((pin) => !pin.missing && /\.md$/i.test(pin.path) && pin.path !== note.path)); }, () => { if (live) setPins([]); });
+    void Promise.all([host.listPinned?.().catch(() => []) ?? [], pathOfDay(host, todayString(), daily).catch(() => null)]).then(([all, day]) => {
+      if (!live) return;
+      setDaysNote(day);
+      setPins(all.filter((pin) => !pin.missing && /\.md$/i.test(pin.path) && pin.path !== note.path && pin.path !== day));
+    });
     return () => { live = false; };
-  }, [host, note.path]);
+  }, [host, note.path, daily]);
   // Shown at once with the pinned ones, so that nothing moves under the finger.
   const paths = pins ? found : undefined;
-  const today = !!host.dailyNote && (!words || t("inbox.today", "Today’s daily note").toLowerCase().includes(words));
+  const today = !!host.dailyNote && (!words || `${t("inbox.today", "Today’s daily note")} ${daysNote ?? ""}`.toLowerCase().includes(words));
   const pinned = (pins ?? []).filter((pin) => !words || `${pin.path} ${shownName(pin.path)}`.toLowerCase().includes(words));
-  const shown = (paths ?? []).filter((path) => !words || `${path} ${shownName(path)}`.toLowerCase().includes(words)).filter((path) => !pinned.some((pin) => pin.path === path)).slice(0, 50);
+  const shown = (paths ?? []).filter((path) => !words || `${path} ${shownName(path)}`.toLowerCase().includes(words)).filter((path) => path !== daysNote && !pinned.some((pin) => pin.path === path)).slice(0, 50);
 
   /** Null is today's daily note, made now when there is none. */
   async function pick(chosen: string | null) {
