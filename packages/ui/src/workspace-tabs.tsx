@@ -1,8 +1,9 @@
 import { FileIcon } from "./file-icon";
-import { useEffect, useId, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
 import { Icon } from "./icons";
 import { useGlideList } from "./use-glide-list";
 import { t } from "./i18n";
+import { TabBin } from "./tab-bin";
 import { isUnsaved, unsavedFiles, watchFiles } from "./open-files";
 
 import type { Tab, Workspace } from "./workspace-navigation";
@@ -35,13 +36,14 @@ export function closeTab(workspace: Workspace, id: string, home: Tab = QUICK): W
   return { tabs, active: workspace.active === id ? tabs[Math.min(index, tabs.length - 1)].id : workspace.active };
 }
 
-export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, panelId, settingsOpen }: {
+export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, onClear, panelId, settingsOpen }: {
   workspace: Workspace; onActivate: (tab: Tab) => void; onClose: (id: string) => void;
-  onMove: (from: number, to: number) => void; onNew: () => void; panelId: string; settingsOpen?: boolean;
+  onMove: (from: number, to: number) => void; onNew: () => void; onClear: () => Promise<(() => void) | null>; panelId: string; settingsOpen?: boolean;
 }) {
   const id = useId();
   useSyncExternalStore(watchFiles, () => unsavedFiles().map(({ state }) => state.path).join("\n"));
   const list = useRef<HTMLDivElement>(null);
+  const bar = useRef<HTMLDivElement | null>(null);
   // In a narrow window the strip scrolls: the open tab, with its close button, stays in sight.
   useEffect(() => {
     list.current?.querySelector('.workspace-tab[data-active="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -67,9 +69,11 @@ export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, p
   }
 
   const glide = useGlideList(".workspace-tab, .workspace-new-tab");
+  const whole = useCallback((element: HTMLDivElement | null) => { bar.current = element; return glide(element); }, [glide]);
 
   return (
-    <div className="workspace-tabs" ref={glide}>
+    <div className="workspace-tabs" ref={whole}>
+      <TabBin bar={bar} count={workspace.tabs.filter((tab) => tab.path).length} onClear={onClear} />
       <div className="workspace-tablist" role="tablist" aria-label={t("workspace.tabs", "Document tabs")} ref={list}>
         {workspace.tabs.map((tab, index) => {
           const selected = workspace.active === tab.id;

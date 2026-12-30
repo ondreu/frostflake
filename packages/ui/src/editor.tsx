@@ -1458,6 +1458,19 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     return true;
   }
 
+  /** Asks what every open tab needs asked, and answers with the closing of them all; null when they stay. */
+  async function clearTabs(): Promise<(() => void) | null> {
+    if (busy || (activeTab.workbook && !await saveWorkbook())) return null;
+    const files = unsavedFiles().filter((file) => menuState.current.workspace.tabs.some((tab) => tab.path === file.state.path && !tab.workbook));
+    if (files.length && !await mayLeave(files)) return null;
+    return () => {
+      const { tabs } = menuState.current.workspace;
+      rememberClosed(tabs, tabs.map((tab) => tab.id));
+      request.current += 1;
+      setWorkspace({ tabs: [homeTab], active: homeTab.id });
+    };
+  }
+
   /** The phone's switcher: the same tabs, in a sheet. */
   const phoneTabs: PhoneTabs = {
     workspace,
@@ -2096,6 +2109,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         onNew={() => {
           settings.leave();
           selectView({ ...homeTab, id: `${homeTab.id}:${newId()}` });
+        }}
+        onClear={async () => {
+          const act = await clearTabs();
+          return act && (() => { settings.close(); act(); });
         }}
         onClose={(id) => id === SETTINGS_TAB.id ? settings.close() : void removeTab(id)}
         onMove={(from, to) => setWorkspace((current) => {
