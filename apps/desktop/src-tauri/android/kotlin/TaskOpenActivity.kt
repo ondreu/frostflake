@@ -7,7 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 
 /**
- * Stands between the tasks widget and the app for an instant: it leaves word
+ * Stands between the tasks widget or a reminder and the app for an instant: it leaves word
  * with the core what was tapped, and brings the app to the front, whose page
  * then asks. The main window takes no such request from outside, so no other
  * app can send one.

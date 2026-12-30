@@ -24,6 +24,7 @@ import {
 } from "./tasks-model";
 import { shownPath } from "./note-names.ts";
 
+const ReminderSettings = lazy(() => import("./reminder-settings").then((module) => ({ default: module.ReminderSettings })));
 const TaskRule = lazy(() => import("./rules-settings").then((module) => ({ default: module.TaskRule })));
 
 // The Tasks view: every task of the vault as a list, a board, or a matrix,
@@ -182,6 +183,7 @@ export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHos
       </SettingRow>
       <WidgetRow kind="tasks" />
     </SetCard>
+    {host.reminders && <Suspense fallback={null}><ReminderSettings host={host.reminders} /></Suspense>}
   </>;
 }
 

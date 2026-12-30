@@ -31,6 +31,7 @@ mod memory;
 mod outside;
 mod pairing;
 pub mod panic_log;
+mod reminders;
 mod sandbox;
 mod search_model;
 mod secret_store;
@@ -125,6 +126,8 @@ struct PlatformInfo {
     /// The locale the system writes dates in, as it names it; none where the
     /// webview's own is right.
     date_locale: Option<String>,
+    /// Whether this app can show notifications here (`reminders.rs`).
+    reminders: bool,
 }
 
 /// The locale for dates by the POSIX order: `LC_ALL`, `LC_TIME`, `LANG`; an
@@ -2410,6 +2413,7 @@ fn platform_info() -> PlatformInfo {
         folder_picker: cfg!(not(mobile)),
         native_window_chrome: NATIVE_WINDOW_CHROME.load(std::sync::atomic::Ordering::SeqCst),
         date_locale: date_locale(|name| std::env::var(name).ok()),
+        reminders: cfg!(any(target_os = "linux", target_os = "android", windows)),
     }
 }
 
@@ -5542,6 +5546,10 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         default_vault_folder,
         set_default_vault_folder,
         pick_folder,
+        reminders::reminders_load,
+        reminders::reminders_save,
+        reminders::reminders_try,
+        reminders::reminders_tick,
         backups::backup_status,
         backups::backup_configure,
         backups::backup_quiet,

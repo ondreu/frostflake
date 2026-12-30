@@ -10,6 +10,20 @@ import java.util.Locale
 fun dayOf(calendar: Calendar): String =
     String.format(Locale.ROOT, "%04d-%02d-%02d", calendar[Calendar.YEAR], calendar[Calendar.MONTH] + 1, calendar[Calendar.DAY_OF_MONTH])
 
+/** The phone's own day and time, as the core takes them: `2026-12-31 08:00`. */
+fun nowOf(calendar: Calendar): String =
+    dayOf(calendar) + String.format(Locale.ROOT, " %02d:%02d", calendar[Calendar.HOUR_OF_DAY], calendar[Calendar.MINUTE])
+
+/** That as the phone's clock counts; null for anything else. */
+fun momentOf(text: String): Long? {
+    val parts = text.split("-", " ", ":").map { it.toIntOrNull() ?: return null }
+    if (parts.size != 5) return null
+    return Calendar.getInstance().apply {
+        clear()
+        set(parts[0], parts[1] - 1, parts[2], parts[3], parts[4])
+    }.timeInMillis
+}
+
 /** How long until the next day has begun, by the wall clock. */
 fun untilTomorrow(now: Calendar): Long {
     val next = now.clone() as Calendar

@@ -1253,6 +1253,17 @@ it (`--safe-top`, `--safe-bottom`, `--keyboard-inset`).
   not ticked: the widget says so and shows the list as it is. What has no room is
   counted ("4 more"). The list is made again after a tick, after the app was in
   front, and after midnight. Settings → Tasks puts it on the home screen.
+- **Reminders** (desktop and Android; user, December 30): Settings → Tasks →
+  Reminders, off until switched on, each device for itself. The user picks the
+  dates that count (due, scheduled, start) and what comes: a daily summary, a
+  notification for each task on its day, or both, each at its own time. The
+  summary says how many tasks the day has and how many are overdue, and names
+  four; a day without any has none. More than six single ones at once end in
+  one for the rest. Each comes once a day; a device that was off tells it as
+  soon as it runs. A click opens the task, or the Tasks screen. They are for
+  the notebook opened last. On Android they come with the app closed, too,
+  within some minutes of the time; on a computer Frostflake has to run. "Show
+  one now" tries it. Tasks have days and no hours; the web app sends none.
 - **Photo** (Android): in the capture sheet the camera button takes a photo
   into the capture. In a note, Insert → Take a photo puts it at the caret, in
   Preview and in Source (second toolbar row). If the note cannot take it, it goes to the

@@ -168,6 +168,18 @@ fn save(data: &Path, mut list: List) -> List {
     list
 }
 
+/// The most important first.
+pub(crate) fn rank(task: &QueryTask) -> u8 {
+    match task.priority.as_deref() {
+        Some("highest") => 0,
+        Some("high") => 1,
+        Some("medium") => 2,
+        Some("low") => 4,
+        Some("lowest") => 5,
+        _ => 3,
+    }
+}
+
 /// Open tasks due by `today`, as "Today & overdue" in the app: by date,
 /// priority, note and place.
 fn due_by(vault: &Vault, today: &str) -> Result<Vec<SeenTask>, VaultError> {
@@ -185,14 +197,6 @@ fn due_by(vault: &Vault, today: &str) -> Result<Vec<SeenTask>, VaultError> {
             task: hit.task,
         })
         .collect();
-    let rank = |task: &QueryTask| match task.priority.as_deref() {
-        Some("highest") => 0,
-        Some("high") => 1,
-        Some("medium") => 2,
-        Some("low") => 4,
-        Some("lowest") => 5,
-        _ => 3,
-    };
     found.sort_by(|a, b| {
         let key = |seen: &SeenTask| (seen.task.due.clone(), rank(&seen.task));
         key(a)
@@ -323,7 +327,15 @@ fn settle(vault: &Vault, list: &mut List, written: usize, start_byte: usize) {
 }
 
 /// Remembers what to open once the page asks ([`news`]).
+pub fn ask_for(opening: Opening) {
+    *lock(&ASKED) = Some(opening);
+}
+
+/// [`ask_for`] a row of the widget, or the task of a notification.
 pub fn ask(data: &Path, kind: &str, id: u64) {
+    if kind == "reminder" {
+        return ask_for(crate::reminders::opening(data, id));
+    }
     let list = shown(data);
     let task = list.rows.iter().find(|row| row.id == id);
     let kind = match (kind, task) {
@@ -331,7 +343,7 @@ pub fn ask(data: &Path, kind: &str, id: u64) {
         // A row from an older list: the tasks themselves are the closest thing.
         _ => "list",
     };
-    *lock(&ASKED) = Some(Opening {
+    ask_for(Opening {
         kind: kind.to_owned(),
         vault: list.vault.clone(),
         task: task.filter(|_| kind == "task").map(|row| row.seen.clone()),
@@ -340,7 +352,7 @@ pub fn ask(data: &Path, kind: &str, id: u64) {
 
 /// A task's words for one line of plain text: no closing tags and block id, a
 /// link as its label (`plainTitle` in the app's `tasks-model.ts`).
-fn title(task: &QueryTask) -> String {
+pub(crate) fn title(task: &QueryTask) -> String {
     let mut words = task.text.trim();
     while !task.object
         && let Some(last) = words.split_whitespace().next_back()

@@ -15,7 +15,7 @@ function kept(vault: string): WidgetOpening | null {
 }
 
 /**
- * Tells `heard` what happened on the tasks widget, each time the page is in
+ * Tells `heard` what happened on the tasks widget or in a reminder, each time the page is in
  * front again. The widget can show another notebook than the page: a tap on it
  * opens that one first.
  */

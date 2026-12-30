@@ -17,7 +17,9 @@ export type VaultInfo = { id: string | null; name: string; path: string; kind: "
  * the app must not draw its own title bar. */
 export type PlatformInfo = { mobile: boolean; folder_picker: boolean; native_window_chrome: boolean;
   /** The locale the system writes dates in, as it names it (`cs_CZ.UTF-8`); null where the webview knows best. */
-  date_locale: string | null };
+  date_locale: string | null;
+  /** The app can show notifications here. */
+  reminders: boolean };
 
 export const setVaultWritable = (writable: boolean) => invoke<VaultInfo>("set_vault_writable", { writable });
 
