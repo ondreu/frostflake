@@ -33,7 +33,7 @@ const ALL_ON: AgentSwitch = { off: false, manual: false, gone: false };
 const HERE = 20 * 60_000;
 const OPEN: readonly AgentState[] = ["waiting", "working"];
 
-type Watch = { view: AgentsView; events: Map<string, AgentEvent | null>; listeners: Set<() => void>; timer?: ReturnType<typeof setTimeout>; reading?: Promise<void>; again?: boolean };
+type Watch = { view: AgentsView; events: Map<string, AgentEvent | null>; listeners: Set<() => void>; timer?: ReturnType<typeof setTimeout>; reading?: Promise<void>; again?: boolean; stop?: () => void };
 const watches = new WeakMap<NoteHost, Watch>();
 
 function watchOf(host: NoteHost): Watch {
@@ -108,7 +108,7 @@ export function refreshAgents(host: NoteHost): Promise<void> {
         }
       } while (watch.again);
     } catch { /* the vault is closing or busy: the next look tries again */ }
-    finally { watch.reading = undefined; }
+    finally { watch.reading = undefined; lookLater(host); }
   })();
   return watch.reading;
 }
@@ -118,25 +118,33 @@ export const agentsView = (host: NoteHost): AgentsView => watches.get(host)?.vie
 /** How soon to look again: often while an answer comes, now and then otherwise. */
 function pause(view: AgentsView): number {
   const open = view.chats.filter((chat) => OPEN.includes(chat.state));
-  if (!open.length) return 30_000;
+  // With an agent, another device may ask or write at any time.
+  if (!open.length) return view.cards.length ? 8_000 : 30_000;
   return open.some((chat) => Date.now() - chat.updated < 10 * 60_000) ? 1_500 : 5_000;
 }
+
+/** Every look sets the next one, so a message sent meanwhile does not wait out a quiet time. */
+function lookLater(host: NoteHost) {
+  const watch = watchOf(host);
+  clearTimeout(watch.timer);
+  if (watch.listeners.size) watch.timer = setTimeout(() => { if (hidden()) lookLater(host); else void refreshAgents(host); }, pause(watch.view));
+}
+const hidden = () => globalThis.document?.visibilityState === "hidden";
 
 /** Follows the agents while anyone looks. */
 export function subscribeAgents(host: NoteHost, listener: () => void): () => void {
   const watch = watchOf(host);
   watch.listeners.add(listener);
   if (watch.listeners.size === 1 && host.aiFiles) {
-    const look = () => {
-      void (globalThis.document?.visibilityState === "hidden" ? Promise.resolve() : refreshAgents(host)).then(() => {
-        if (watch.listeners.size) watch.timer = setTimeout(look, pause(watch.view));
-      });
-    };
-    look();
+    void refreshAgents(host);
+    // Coming back to the app shows what arrived meanwhile.
+    const back = () => { if (!hidden()) void refreshAgents(host); };
+    globalThis.document?.addEventListener("visibilitychange", back);
+    watch.stop = () => globalThis.document?.removeEventListener("visibilitychange", back);
   }
   return () => {
     watch.listeners.delete(listener);
-    if (!watch.listeners.size) clearTimeout(watch.timer);
+    if (!watch.listeners.size) { clearTimeout(watch.timer); watch.stop?.(); }
   };
 }
 

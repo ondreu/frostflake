@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { allowDevice, askToBeKnown, deviceCode, deviceId, deviceOf, newDevicePair, refuseDevice, setThisDevice, type Device } from "../src/agent-device.ts";
 import { connectCommand, connectInstruction, type ConnectChoice } from "../src/agent-instruction.ts";
-import { askAgent, agentsView, askingDevices, cutOff, holdOf, refreshAgents, switchAgent, type OutsideAgent } from "../src/ai-agents.ts";
+import { askAgent, agentsView, askingDevices, cutOff, holdOf, refreshAgents, subscribeAgents, switchAgent, type OutsideAgent } from "../src/ai-agents.ts";
 import { rowsOf } from "../src/ai-connected-list.ts";
 import { eventText, isAiPath, parseCard, parseDevice, parseLive, parseSwitch, signedMessage, signedVouch, type AgentEvent } from "../src/ai-files.ts";
 import type { AiFiles, LocalAgentList, NoteHost } from "../src/host.ts";
@@ -159,4 +159,18 @@ test("one instruction connects an agent, without sudo and without a word the she
     assert.doesNotMatch(text, /sudo/);
   }
   assert.match(connectInstruction(there), /vault "My notes"/);
+});
+
+test("after a message the answer is looked for soon, also when nothing was awaited before", async () => {
+  setThisDevice(null);
+  const { host, files } = vault(new Map([[".frostflake/agents/claude.json", card()]]));
+  const stop = subscribeAgents(host, () => {});
+  try {
+    await refreshAgents(host);
+    const chat = await askAgent(host, "claude", "Hello");
+    const { message } = agentsView(host).chats[0];
+    files.set(`.frostflake/chats/${chat}/9999999999999-x.json`, JSON.stringify({ v: 1, at: Date.now(), from: "agent", agent: "claude", re: message.id, state: "done", text: "Hi" }));
+    for (let turn = 0; turn < 40 && agentsView(host).chats[0].state !== "done"; turn += 1) await new Promise((done) => setTimeout(done, 100));
+    assert.equal(agentsView(host).chats[0].state, "done");
+  } finally { stop(); }
 });

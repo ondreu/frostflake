@@ -51,7 +51,7 @@ ${command}
 
 3. Do what it prints.
 
-pkm-mcp comes with Frostflake. Where the Frostflake app is installed, "frostflake mcp" does the same as "pkm-mcp". If neither is there, build it from Frostflake's source with: cargo build --release -p pkm-mcp
+If this computer has no pkm-mcp but has the Frostflake app, use the app's program with the word mcp in its place, for example: pkm-desktop mcp connect ..., or Frostflake.AppImage mcp connect ... If it has neither, build it from https://github.com/ondreu/frostflake with: cargo build --release -p pkm-mcp
 
 ${end}
 `;

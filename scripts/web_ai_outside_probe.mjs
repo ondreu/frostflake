@@ -57,13 +57,14 @@ const { appendFileSync, readFileSync } = require("node:fs");
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(at("starts.log"))}, JSON.stringify({ args, cwd: process.cwd() }) + "\\n");
 if (args[0] === "mcp") process.exit(args[1] === "remove" ? 1 : 0);
-const job = readFileSync(0, "utf8");
+// The earlier messages of the chat come along after the job.
+const job = /The job:\\n(.*)/.exec(readFileSync(0, "utf8"))[1];
 appendFileSync(${JSON.stringify(at("jobs.log"))}, JSON.stringify({ pid: process.pid, job }) + "\\n");
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const say = (line) => process.stdout.write(JSON.stringify(line) + "\\n");
 const word = (text) => say({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
 (async () => {
-  if (/Please fail/.test(job)) { process.stderr.write("You are not signed in. Run claude once and sign in.\\n"); process.exit(1); }
+  if (/Please fail/.test(job)) { process.stderr.write("made-up-secret-in-an-error\\n"); process.exit(1); }
   say({ type: "stream_event", event: { type: "message_start" } });
   const answer = /Take your time/.test(job) ? "I am still looking at your notes" : "The pump needs a **new filter** before Friday";
   for (const part of answer.split(/(?= )/)) { word(part); await sleep(250); }
@@ -74,7 +75,7 @@ const word = (text) => say({ type: "stream_event", event: { type: "content_block
 await chmod(at("bin", "claude"), 0o755);
 const env = { PATH: [at("bin"), bins, "/usr/bin", "/bin"].join(delimiter), HOME: at("home"), XDG_DATA_HOME: at("data"), PKM_SEARCH: "bm25" };
 const lines = async (file) => (await readFile(at(file), "utf8").catch(() => "")).split("\n").filter(Boolean).map((line) => JSON.parse(line));
-const runs = async (word) => (await lines("jobs.log")).filter((item) => item.job.includes(word)).length;
+const runs = async (word) => (await lines("jobs.log")).filter((item) => item.job === word).length;
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 const origin = `http://localhost:${web.address().port}`;
@@ -91,6 +92,7 @@ try {
     const context = await playwright.chromium.launchPersistentContext(at(name), { deviceScaleFactor: shots ? 2 : 1, ...options });
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
     opened.push(context);
+    context.setDefaultTimeout(15_000);
     const page = await context.newPage();
     page.on("pageerror", (error) => errors.push(`${name}: ${error.message}`));
     await page.goto(`${origin}/?store=opfs`);
@@ -124,7 +126,9 @@ try {
   await box.getByRole("button", { name: /Save to a file and finish/ }).click();
   await download;
   const offer = async () => {
-    await box.getByRole("button", { name: "Add a device", exact: true }).click();
+    const add = box.getByRole("button", { name: "Add a device", exact: true });
+    await add.or(box.locator(".server-join-link")).first().waitFor();
+    if (await add.count()) await add.click();
     return { link: await box.locator(".server-join-link").textContent(), code: (await box.locator(".pairing-code").textContent()).replace(/\s/g, "") };
   };
   const forPhone = await offer();
@@ -139,6 +143,9 @@ try {
   await phoneBox.getByRole("button", { name: "Join", exact: true }).click();
   await laptop.getByRole("button", { name: "Add Phone" }).click({ timeout: 60_000 });
   await phone.waitForFunction(() => window.pkmSpike.sync?.current()?.state === "idle", null, { timeout: 60_000 });
+  await section(box, "About");
+  await section(box, "Sync");
+  await box.getByRole("button", { name: "Self-hosted", exact: true }).or(box.getByRole("button", { name: "Add a device", exact: true })).first().click();
   const forNas = await offer();
   const joining = spawn(join(bins, "pkm-sync-client"), ["join", forNas.link, forNas.code, "NAS", "--state", at("nas.sync")], { stdio: ["ignore", "pipe", "inherit"] });
   let joined = "";
@@ -223,11 +230,11 @@ try {
   // ----- an agent that fails says why -----
   await say(phone, "Please fail");
   await log(phone).getByText(/did not finish this/).waitFor();
-  await log(phone).getByText(/You are not signed in/).waitFor();
+  await log(phone).getByText(/ended with an error/).waitFor();
   await both(phone, "phone-4-failed");
 
   // ----- slow, and cut off in the middle from another device -----
-  await say(phone, "Take your time");
+  await say(phone, "Take your time now");
   await log(phone).locator(".ai-live").getByText(/still looking/).waitFor();
   const slow = (await lines("jobs.log")).at(-1).pid;
   assert.ok(alive(slow));
@@ -301,7 +308,7 @@ try {
   console.log("a removed agent is gone from the list and refused");
 
   // No program, folder or key of the NAS came into the vault or the log.
-  const secrets = [(await readFile(at("nas.sync", "token"), "utf8")).trim(), (await readFile(at("nas.sync", "key"), "utf8")).trim(), at("bin"), at("home")];
+  const secrets = [(await readFile(at("nas.sync", "token"), "utf8")).trim(), (await readFile(at("nas.sync", "key"), "utf8")).trim(), at("bin"), at("home"), "made-up-secret-in-an-error"];
   for (const entry of await readdir(at("nas"), { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue;
     const text = await readFile(join(entry.parentPath, entry.name), "utf8");
@@ -312,6 +319,8 @@ try {
   console.log("the user's own agent on another device passed");
 } catch (error) {
   if (shots) for (const [index, context] of opened.entries()) for (const page of context.pages()) await page.screenshot({ path: join(shots, `FAIL-${index}.png`) }).catch(() => {});
+  console.error("starts:", await lines("starts.log"), "jobs:", (await lines("jobs.log")).length, "files on the NAS:", await readdir(at("nas"), { recursive: true }));
+  for (const name of await readdir(at("nas", ".frostflake", "agents")).catch(() => [])) console.error(name, await readFile(at("nas", ".frostflake", "agents", name), "utf8"));
   if (nasSaid) console.error(`the NAS said: ${nasSaid.slice(-1500)}`);
   throw error;
 } finally {

@@ -249,11 +249,12 @@ export function AgentThread({ chat, card, name, compact = false, ...to }: Shared
   const end = <div className="ai-agent-end" role="status">
     {trouble && <p className="ai-hold">{trouble}{hold?.kind === "ask" && <> {t("agents.yourCode", "This device’s code:")} <strong>{deviceCode(me)}</strong></>}</p>}
     <p className="ai-tick">
-      {chat.state === "waiting" && <><Icon name="clock" />{trouble ? t("agents.waits", "Your message to {name} waits. You can close the app.", { name: who })
-        : t("agents.waitingFor", "Waiting for {name}. You can close the app, the answer will be here.", { name: who })}</>}
-      {chat.state === "working" && <><Icon name="check" />{writing ? t("agents.writing", "{name} is writing", { name: who }) : t("agents.pickedUp", "Picked up by {name}, {time}", { name: who, time: clock(picked?.at ?? chat.updated) })}</>}
+      {open && <Icon name={chat.state === "waiting" ? "clock" : "check"} />}
+      <span>{chat.state === "waiting" && (trouble ? t("agents.waits", "Your message to {name} waits. You can close the app.", { name: who })
+        : t("agents.waitingFor", "Waiting for {name}. You can close the app, the answer will be here.", { name: who }))}
+      {chat.state === "working" && (writing ? t("agents.writing", "{name} is writing", { name: who }) : t("agents.pickedUp", "Picked up by {name}, {time}", { name: who, time: clock(picked?.at ?? chat.updated) }))}
       {chat.state === "stopped" && t("agents.stoppedNow", "Stopped.")}
-      {chat.state === "failed" && t("agents.failed", "{name} did not finish this.", { name: who })}
+      {chat.state === "failed" && t("agents.failed", "{name} did not finish this.", { name: who })}</span>
       {open && <button type="button" className="link" disabled={stopping === chat.message.id}
         onClick={() => { setStopping(chat.message.id); void stopAgent(to.host, chat).catch(() => setStopping("")); }}>
         {stopping === chat.message.id ? t("agents.stopping", "Stopping…") : t("ai.stop", "Stop")}</button>}
