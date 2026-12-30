@@ -603,12 +603,15 @@ impl Inner {
         for agent in &settings.agents {
             for (chat, events) in chats {
                 let events = mine.events(chat, events);
-                if let Some((message, State::Working)) = ai_files::state_of(&events)
+                let Some((message, state)) = ai_files::state_of(&events) else {
+                    continue;
+                };
+                let key = format!("{chat}/{}", message.id);
+                // Recorded, but closed before it could say that it works.
+                let begun = state == State::Waiting && mine.has_handled(&agent.name, &key);
+                if (begun || state == State::Working)
                     && message.event.agent == agent.name
-                    && !mine
-                        .memory
-                        .taken
-                        .contains(&format!("{chat}/{}", message.id))
+                    && !mine.memory.taken.contains(&key)
                 {
                     self.answer(
                         &agent.name,
@@ -649,11 +652,7 @@ impl Inner {
             let key = format!("{chat}/{}", message.id);
             (state == State::Waiting
                 && message.event.agent == agent.name
-                && !mine
-                    .memory
-                    .handled
-                    .get(&agent.name)
-                    .is_some_and(|done| done.contains(&key)))
+                && !mine.has_handled(&agent.name, &key))
             .then(|| (chat.clone(), message.clone(), events.clone(), key))
         });
         if let Some((chat, message, events, key)) = next {
@@ -818,13 +817,27 @@ impl Inner {
             else {
                 return;
             };
-            if let Err(Error::ReadOnly) = self.reply(
-                &owed.agent,
-                &owed.chat,
-                &owed.message,
-                owed.state,
-                &owed.text,
-            ) {
+            // Written just before the app closed: only the record is behind.
+            let written = self.vault.agent_chats().is_ok_and(|chats| {
+                chats.iter().any(|(id, events)| {
+                    *id == owed.chat
+                        && events.iter().any(|event| {
+                            event.event.from == ai_files::From::Agent
+                                && event.event.re.as_deref() == Some(&owed.message)
+                                && event.event.state == Some(owed.state)
+                                && event.event.text == owed.text
+                        })
+                })
+            });
+            if !written
+                && let Err(Error::ReadOnly) = self.reply(
+                    &owed.agent,
+                    &owed.chat,
+                    &owed.message,
+                    owed.state,
+                    &owed.text,
+                )
+            {
                 return;
             }
             let paid = self.registry.change_memory(|memory| {
@@ -888,6 +901,13 @@ struct Mine<'a> {
 }
 
 impl Mine<'_> {
+    fn has_handled(&self, agent: &str, key: &str) -> bool {
+        self.memory
+            .handled
+            .get(agent)
+            .is_some_and(|done| done.contains(key))
+    }
+
     /// The messages known devices sent to this installation, and the answers
     /// written here. Anything else in the conversation may be by anybody who
     /// syncs the vault: it starts nothing and is not told to the agent.

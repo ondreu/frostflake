@@ -331,8 +331,13 @@ fn frostflake_settings_stay_out_of_the_program_and_errors_are_plain() {
         .unwrap();
     fixture.send("one", "100-a", &message("go"));
     let said = fixture.wait("one", State::Failed);
-    assert!(said.contains("code 3") && said.contains("[]"), "{said}");
-    assert!(!said.contains("private"));
+    assert!(said.contains("code 3"), "{said}");
+    assert!(!said.contains("private") && !said.contains('['), "{said}");
+    service
+        .add(fixture.agent("echo \"[$PKM_AGENT_TEST_SECRET]\""), "laptop")
+        .unwrap();
+    fixture.send("two", "100-a", &message("go"));
+    assert_eq!(fixture.wait("two", State::Done), "[]");
 }
 
 #[test]
@@ -835,11 +840,105 @@ fn a_folder_in_the_vault_is_refused() {
 fn a_key_the_program_prints_does_not_sync() {
     let fixture = Fixture::new();
     let service = fixture.start();
-    let script = "echo 'Wrong key: sk-test-0123456789abcdefghij.'; exit 1";
+    let script = "echo 'My key: sk-test-0123456789abcdefghij.'";
     service.add(fixture.agent(script), "laptop").unwrap();
     fixture.send("one", "100-a", &message("go"));
+    let said = fixture.wait("one", State::Done);
+    assert!(said.contains("My key: [key left out]."), "{said}");
+}
+
+#[test]
+fn what_a_program_says_about_its_error_does_not_sync() {
+    let fixture = Fixture::new();
+    let service = fixture.start();
+    let plain = fixture.agent("echo 'Authorization: Bearer hunter2'; exit 1");
+    let mut told = fixture.agent(
+        r#"echo '{"type":"result","is_error":true,"result":"invalid token hunter2"}'; exit 0"#,
+    );
+    // After the script these are only names to the shell.
+    told.args.push("--output-format=stream-json".into());
+    let mut gone = fixture.agent("true");
+    gone.folder = fixture.path("project/gone");
+    fs::create_dir(&gone.folder).unwrap();
+    for (chat, agent) in [("one", plain), ("two", told), ("three", gone.clone())] {
+        service.add(agent, "laptop").unwrap();
+        if chat == "three" {
+            fs::remove_dir(&gone.folder).unwrap();
+        }
+        fixture.send(chat, "100-a", &message("go"));
+        let said = fixture.wait(chat, State::Failed);
+        assert!(!said.contains("hunter2") && !said.contains('/'), "{said}");
+    }
+}
+
+#[test]
+fn a_crash_just_before_the_start_is_said_and_starts_nothing() {
+    let fixture = Fixture::new();
+    let service = fixture.start();
+    service
+        .add(fixture.agent("echo run >> runs"), "laptop")
+        .unwrap();
+    std::thread::sleep(SETTLE);
+    drop(service);
+    // What is left when the power goes between the record and the first word.
+    fixture.send("one", "100-a", &message("go"));
+    let state = fixture.path("state/agents.state.json");
+    let mut memory: serde_json::Value = serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
+    memory["handled"]["claude"]
+        .as_array_mut()
+        .unwrap()
+        .push("one/100-a".into());
+    fs::write(&state, memory.to_string()).unwrap();
+    let _service = fixture.start();
     let said = fixture.wait("one", State::Failed);
-    assert!(said.contains("Wrong key: [key left out]."), "{said}");
+    assert!(said.contains("before the agent finished"), "{said}");
+    std::thread::sleep(SETTLE);
+    assert_eq!(runs(&fixture), 0);
+}
+
+#[test]
+fn an_answer_written_just_before_a_crash_is_not_written_twice() {
+    let fixture = Fixture::new();
+    let service = fixture.start();
+    service.add(fixture.agent("echo Built."), "laptop").unwrap();
+    fixture.send("one", "100-a", &message("go"));
+    fixture.wait("one", State::Done);
+    drop(service);
+    let state = fixture.path("state/agents.state.json");
+    let mut memory: serde_json::Value = serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
+    memory["owed"] = serde_json::json!([{"agent": "claude", "chat": "one", "message": "100-a", "state": "done", "text": "Built."}]);
+    fs::write(&state, memory.to_string()).unwrap();
+    let count = || fixture.vault.agent_chats().unwrap()[0].1.len();
+    let before = count();
+    let _service = fixture.start();
+    let end = Instant::now() + Duration::from_secs(20);
+    while fs::read_to_string(&state).unwrap().contains("Built.") {
+        assert!(Instant::now() < end, "still owed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(count(), before);
+}
+
+#[test]
+fn a_name_connected_on_two_computers_belongs_to_one() {
+    let fixture = Fixture::new();
+    let (first, second) = (
+        Registry::at(fixture.path("state/first.json")),
+        Registry::at(fixture.path("state/second.json")),
+    );
+    let agent = || fixture.agent("true");
+    for registry in [&first, &second] {
+        // Neither card is there yet.
+        pkm_agents::connect(&fixture.vault, registry, agent(), None, None).unwrap();
+    }
+    pkm_agents::publish(&fixture.vault, &first, pkm_agents::Publisher::Client).unwrap();
+    let may = |registry| pkm_agents::allowed(&fixture.vault, registry, "claude").unwrap();
+    assert_eq!(may(&first), Ok(()));
+    assert_eq!(may(&second), Err(Refusal::Taken));
+    let name = pkm_agents::connect(&fixture.vault, &second, agent(), None, None).unwrap();
+    assert_ne!(name, "claude");
+    assert_eq!(may(&second), Ok(()), "it answers to its old name here");
+    assert_eq!(second.read().unwrap().agents.len(), 1);
 }
 
 #[test]

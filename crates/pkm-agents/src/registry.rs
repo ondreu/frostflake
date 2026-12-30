@@ -57,6 +57,10 @@ pub struct Agent {
     /// Whether the server it uses may write.
     #[serde(default)]
     pub write: bool,
+    /// Connected to read only. Every server that uses this name keeps to it,
+    /// until the agent is connected again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
     /// When it last used a tool or was started, in ms.
     #[serde(default)]
     pub seen: i64,
@@ -80,6 +84,7 @@ impl Agent {
             on: true,
             auto: true,
             write: false,
+            read_only: false,
             seen: 0,
             published: false,
             client: String::new(),
@@ -153,6 +158,8 @@ pub(crate) struct Owed {
 pub enum Refusal {
     Off,
     Removed,
+    /// Another computer answers to the name.
+    Taken,
 }
 
 impl Refusal {
@@ -160,6 +167,7 @@ impl Refusal {
         match self {
             Self::Off => "agent_cut_off",
             Self::Removed => "agent_removed",
+            Self::Taken => "agent_name_taken",
         }
     }
 }
@@ -172,6 +180,9 @@ impl std::fmt::Display for Refusal {
             }
             Self::Removed => {
                 "The user removed this agent from the vault in Frostflake. Nothing was read or changed. Do not try again; the user can connect it again in Settings, AI."
+            }
+            Self::Taken => {
+                "An agent on another computer uses this name in the vault. Nothing was read or changed. Tell the user to connect this one again in Settings, AI; it gets a name of its own."
             }
         })
     }
@@ -200,7 +211,13 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     file.write_all(&serde_json::to_vec_pretty(value)?)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(&staged, path)
+    fs::rename(&staged, path)?;
+    // The rename itself has to last too: it says what was started already.
+    #[cfg(unix)]
+    if let Some(folder) = path.parent() {
+        fs::File::open(folder)?.sync_all()?;
+    }
+    Ok(())
 }
 
 fn private(path: &Path, empty: bool) -> io::Result<fs::File> {
@@ -366,6 +383,12 @@ pub(crate) fn switch(vault: &Vault, name: &str) -> Result<Option<(Switch, Revisi
     }))
 }
 
+/// Whether another computer answers to the name.
+fn is_taken(vault: &Vault, settings: &Settings, name: &str) -> Result<bool, Error> {
+    Ok(card(vault, name)?
+        .is_some_and(|(card, _)| !card.runner.is_empty() && card.runner != settings.runner))
+}
+
 /// A name nobody answers to: `wanted`, or that with the place, or a number.
 fn free_name(vault: &Vault, settings: &Settings, wanted: &str) -> Result<String, Error> {
     let base = name_from(wanted);
@@ -376,9 +399,7 @@ fn free_name(vault: &Vault, settings: &Settings, wanted: &str) -> Result<String,
     ));
     let numbered = (2..100).map(|number| format!("{base}-{number}"));
     for name in [base.clone(), placed].into_iter().chain(numbered) {
-        let free = settings.agent(&name).is_none()
-            && card(vault, &name)?
-                .is_none_or(|(card, _)| card.runner.is_empty() || card.runner == settings.runner);
+        let free = settings.agent(&name).is_none() && !is_taken(vault, settings, &name)?;
         if free && ai_files::is_agent_name(&name) {
             return Ok(name);
         }
@@ -403,8 +424,15 @@ pub fn connect(
             settings.place = place.to_owned();
         }
         let wanted = agent.name.clone();
-        let name = match settings.agent(&wanted) {
-            Some(known) => known.name.clone(),
+        let known = settings.agent(&wanted).map(|known| known.name.clone());
+        let name = match known {
+            Some(known) if !is_taken(vault, settings, &known)? => known,
+            // Connected here and elsewhere before either knew of the other.
+            Some(known) => {
+                let name = free_name(vault, settings, &wanted)?;
+                settings.agents.retain(|other| other.name != known);
+                name
+            }
             None => free_name(vault, settings, &wanted)?,
         };
         agent.client = if name == wanted {
@@ -452,14 +480,16 @@ pub fn contact(
         return Ok(Err(Refusal::Removed));
     }
     let name = match settings.agent(client) {
-        Some(agent) if agent.write == write && now_ms() - agent.seen < SEEN_HERE => {
+        Some(agent)
+            if agent.write == (write && !agent.read_only) && now_ms() - agent.seen < SEEN_HERE =>
+        {
             agent.name.clone()
         }
         _ => registry.change(|settings| {
             if let Some(agent) = settings.agents.iter_mut().find(|agent| agent.is(client)) {
                 if agent.on {
                     agent.seen = now_ms();
-                    agent.write = write;
+                    agent.write = write && !agent.read_only;
                 }
                 return Ok(agent.name.clone());
             }
@@ -493,6 +523,9 @@ pub fn allowed(
     };
     if !agent.on {
         return Ok(Err(Refusal::Off));
+    }
+    if is_taken(vault, &settings, &agent.name)? {
+        return Ok(Err(Refusal::Taken));
     }
     if agent.published {
         match switch(vault, &agent.name)? {

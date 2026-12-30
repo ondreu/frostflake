@@ -3568,6 +3568,8 @@ struct Server {
     /// The agents list this server's client is on. `None` where this
     /// computer keeps none.
     identity: Option<Arc<Identity>>,
+    /// Why this computer's list of agents cannot be used: nothing is done then.
+    no_list: Option<String>,
     /// The caller's name on that list, once it said who it is.
     name: Arc<std::sync::Mutex<Option<String>>>,
     tool_router: ToolRouter<Self>,
@@ -4518,6 +4520,7 @@ impl Server {
             allow_write,
             sync,
             identity: None,
+            no_list: None,
             name: Arc::default(),
             tool_router,
         }
@@ -9194,7 +9197,13 @@ impl ServerHandler for Server {
         {
             return Ok(CallToolResponse::Complete(refused));
         }
-        if let Some(refused) = self.not_allowed(&context.peer).await? {
+        // A tool that does not say that it only reads counts as one that writes.
+        let writes = !self
+            .tool_router
+            .get(&request.name)
+            .and_then(|tool| tool.annotations.as_ref())
+            .is_some_and(|told| told.read_only_hint == Some(true));
+        if let Some(refused) = self.not_allowed(&context.peer, writes).await? {
             return Ok(CallToolResponse::Complete(refused));
         }
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
@@ -9209,7 +9218,7 @@ impl ServerHandler for Server {
 
     /// A client is on the user's list as soon as it is there.
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
-        let _ = self.not_allowed(&context.peer).await;
+        let _ = self.not_allowed(&context.peer, false).await;
     }
 
     async fn list_resources(
@@ -9238,11 +9247,16 @@ impl Server {
             .clone()
     }
 
-    /// The refusal for a client that the user cut off or removed.
+    /// The refusal for a client that the user cut off or removed, or, for a
+    /// tool that writes, let read only.
     async fn not_allowed(
         &self,
         peer: &rmcp::Peer<RoleServer>,
+        writes: bool,
     ) -> Result<Option<CallToolResult>, ErrorData> {
+        if let Some(why) = &self.no_list {
+            return Ok(Some(identity::no_list(why)));
+        }
         let Some(identity) = self.identity.clone() else {
             return Ok(None);
         };
@@ -9270,7 +9284,7 @@ impl Server {
                     Some(Replica::Mesh(mesh)) if caller.wrote => mesh.round_soon(),
                     _ => {}
                 }
-                Ok(None)
+                Ok((writes && caller.read_only).then(identity::only_reads))
             }
             Err(refusal) => Ok(Some(refusal)),
         }
@@ -10874,11 +10888,7 @@ async fn serve(
         .await?;
         return Ok(());
     }
-    let list = identity::registry(&path)
-        .inspect_err(|error| {
-            eprintln!("pkm-mcp: this client is not on the list of agents: {error}");
-        })
-        .ok();
+    let list = identity::registry(&path);
     let mut server = Server::new(
         vault,
         allow_write,
@@ -10890,13 +10900,20 @@ async fn serve(
         (http.is_some() || env::var_os("PKM_CLIENT_ID").is_some())
             .then(|| pkm_agents::name_from(&client))
     });
-    if let Some(list) = &list {
-        server.identity = Some(Arc::new(Identity::new(
-            &server.vault,
-            list.clone(),
-            named,
-            server.allow_write,
-        )?));
+    match &list {
+        Ok(list) => {
+            server.identity = Some(Arc::new(Identity::new(
+                &server.vault,
+                list.clone(),
+                named,
+                server.allow_write,
+            )?));
+        }
+        // Nobody could tell then whether the client was cut off.
+        Err(error) => {
+            eprintln!("pkm-mcp: every call is refused, the list of agents cannot be used: {error}");
+            server.no_list = Some(error.to_string());
+        }
     }
     let warm = Arc::clone(&server.vault);
     // Embed the vault in the background so the first search does not wait for it.
@@ -10943,13 +10960,16 @@ async fn serve(
                         sync.clone(),
                         audit_log.as_ref().map(|log| log.path().to_path_buf()),
                     );
-                    if let Some(list) = &list {
-                        server.identity = Some(Arc::new(Identity::new(
-                            &server.vault,
-                            list.clone(),
-                            Some(pkm_agents::name_from(&config.id)),
-                            server.allow_write,
-                        )?));
+                    match &list {
+                        Ok(list) => {
+                            server.identity = Some(Arc::new(Identity::new(
+                                &server.vault,
+                                list.clone(),
+                                Some(pkm_agents::name_from(&config.id)),
+                                server.allow_write,
+                            )?));
+                        }
+                        Err(error) => server.no_list = Some(error.to_string()),
                     }
                     clients.push(http::Client {
                         id: config.id,

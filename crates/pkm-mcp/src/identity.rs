@@ -70,7 +70,27 @@ pub(crate) struct Identity {
 /// The agent behind a call, and whether its card was written just now.
 pub(crate) struct Caller {
     pub name: String,
+    /// Connected to read only, whatever this server was started with.
+    pub read_only: bool,
     pub wrote: bool,
+}
+
+/// Without the list nobody can tell whether the caller was cut off.
+pub(crate) fn no_list(error: &str) -> CallToolResult {
+    refused(
+        "agent_list_failed",
+        &format!(
+            "Frostflake cannot read which agents may use this vault, so nothing was done: {error}"
+        ),
+    )
+}
+
+/// The refusal of a tool that writes, for an agent that may only read.
+pub(crate) fn only_reads() -> CallToolResult {
+    refused(
+        "agent_read_only",
+        "The user connected this agent to read only. Nothing was changed. Tell the user; connecting it again in Settings, AI can allow changes.",
+    )
 }
 
 fn refused(code: &str, message: &str) -> CallToolResult {
@@ -104,16 +124,13 @@ impl Identity {
         {
             Ok(Ok(name)) => name,
             Ok(Err(refusal)) => return Err(refused(refusal.code(), &refusal.to_string())),
-            // Without the list nobody can tell whether it was cut off.
-            Err(error) => {
-                return Err(refused(
-                    "agent_list_failed",
-                    &format!(
-                        "Frostflake cannot read which agents may use this vault, so nothing was done: {error}"
-                    ),
-                ));
-            }
+            Err(error) => return Err(no_list(&error.to_string())),
         };
+        let settings = self
+            .registry
+            .read()
+            .map_err(|error| no_list(&error.to_string()))?;
+        let read_only = settings.agent(&name).is_none_or(|agent| agent.read_only);
         let mut looked = self.looked.lock().unwrap_or_else(PoisonError::into_inner);
         let due = looked.is_none_or(|at| at.elapsed() >= PUBLISH_EVERY);
         let mut wrote = false;
@@ -125,6 +142,10 @@ impl Identity {
                     false
                 });
         }
-        Ok(Caller { name, wrote })
+        Ok(Caller {
+            name,
+            read_only,
+            wrote,
+        })
     }
 }

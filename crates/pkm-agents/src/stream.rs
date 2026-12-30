@@ -35,7 +35,8 @@ pub struct Reader {
     done: Vec<String>,
     now: String,
     result: Option<String>,
-    error: Option<String>,
+    /// It said that it failed. Its words are not kept.
+    failed: bool,
     limit: usize,
 }
 
@@ -58,7 +59,7 @@ impl Reader {
             done: Vec::new(),
             now: String::new(),
             result: None,
-            error: None,
+            failed: false,
             limit,
         }
     }
@@ -121,12 +122,8 @@ impl Reader {
                 self.now.clear();
             }
             Some("result") => {
-                let text = value["result"].as_str().map(str::to_owned);
-                if value["is_error"] == true {
-                    self.error = Some(text.unwrap_or_default());
-                } else {
-                    self.result = text;
-                }
+                self.failed = value["is_error"] == true;
+                self.result = value["result"].as_str().map(str::to_owned);
             }
             _ => {}
         }
@@ -145,13 +142,9 @@ impl Reader {
                     self.now = text.to_owned();
                 }
             }
-            Some("turn.failed") => {
-                let said = value["error"]["message"].as_str().unwrap_or_default();
-                self.error = Some(said.to_owned());
-            }
-            Some("turn.completed") => self.error = None,
-            // One it may get over: `turn.failed` follows when it does not.
-            Some("error") => self.error = value["message"].as_str().map(str::to_owned),
+            Some("turn.completed") => self.failed = false,
+            // An `error` is one it may get over: `turn.completed` follows then.
+            Some("turn.failed" | "error") => self.failed = true,
             _ => {}
         }
     }
@@ -168,24 +161,23 @@ impl Reader {
         parts.join("\n\n")
     }
 
-    /// The answer once the program ended, or what it said went wrong.
-    pub fn answer(mut self) -> Result<String, String> {
+    /// The answer once the program ended. `None`: it said that it failed.
+    pub fn answer(mut self) -> Option<String> {
         if self.kind == Kind::Plain {
-            return Ok(self.so_far());
+            return Some(self.so_far());
         }
         self.line.push(b'\n');
         self.end_line();
-        if let Some(error) = self.error.take() {
-            return Err(error.trim().to_owned());
+        if self.failed {
+            return None;
         }
-        Ok(self
+        let whole = self
             .result
             .take()
             .filter(|text| !text.trim().is_empty())
             .or_else(|| self.done.pop())
-            .unwrap_or_else(|| self.so_far())
-            .trim()
-            .to_owned())
+            .unwrap_or_else(|| self.so_far());
+        Some(whole.trim().to_owned())
     }
 }
 
@@ -229,10 +221,7 @@ mod tests {
         let ended = format!("{whole}{}", r#"{"type":"result","result":"All done."}"#);
         assert_eq!(read(Kind::Claude, &ended).answer().unwrap(), "All done.");
         let failed = r#"{"type":"result","is_error":true,"result":"No credit"}"#;
-        assert_eq!(
-            read(Kind::Claude, failed).answer().unwrap_err(),
-            "No credit"
-        );
+        assert_eq!(read(Kind::Claude, failed).answer(), None);
     }
 
     #[test]
@@ -252,10 +241,7 @@ mod tests {
         assert_eq!(read(Kind::Codex, text).so_far(), "First.\n\nSecond.");
         assert_eq!(read(Kind::Codex, text).answer().unwrap(), "Second.");
         let failed = r#"{"type":"turn.failed","error":{"message":"Out of quota"}}"#;
-        assert_eq!(
-            read(Kind::Codex, failed).answer().unwrap_err(),
-            "Out of quota"
-        );
+        assert_eq!(read(Kind::Codex, failed).answer(), None);
     }
 
     #[test]

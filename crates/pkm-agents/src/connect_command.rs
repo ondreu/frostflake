@@ -202,6 +202,7 @@ pub fn run(
     let mut agent = Agent {
         label: known.map_or_else(|| asked.agent.trim().to_owned(), |known| known.label.into()),
         write: !asked.read_only,
+        read_only: asked.read_only,
         auto: !asked.no_start,
         ..Agent::new(&name)
     };

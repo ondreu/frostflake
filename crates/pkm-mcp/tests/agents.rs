@@ -192,6 +192,48 @@ fn a_read_only_client_is_listed_and_leaves_the_vault_as_it_is() {
 }
 
 #[test]
+fn one_connected_to_read_only_writes_through_no_server() {
+    let place = Place::new();
+    let vault = place.vault();
+    let connect = |more: &[&str]| {
+        let done = place
+            .command(&[&["connect", "helper", &vault], more].concat())
+            .output()
+            .unwrap();
+        assert!(done.status.success());
+    };
+    connect(&["--read-only"]);
+    // Started without --read-only, by mistake or on purpose.
+    let mut client = Client::new(&place, &[&vault, "--as", "helper"], "Helper");
+    let read = client.call("read_note", json!({"path": "Note.md"}));
+    assert!(read["error"].is_null(), "{read}");
+    let edit = json!({"path": "Note.md", "expected_revision": read["revision"],
+                      "start_byte": 0, "end_byte": 0, "replacement": "New. "});
+    let said = client.call("edit_note", edit.clone());
+    assert_eq!(said["error"], "agent_read_only", "{said}");
+    let note = || fs::read_to_string(place.path("vault/Note.md")).unwrap();
+    assert_eq!(note(), "# Note\n");
+    assert!(!place.registry().read().unwrap().agents[0].write);
+    connect(&[]);
+    let said = client.call("edit_note", edit);
+    assert!(said["error"].is_null(), "{said}");
+    assert_eq!(note(), "New. # Note\n");
+}
+
+#[test]
+fn without_the_list_nothing_is_done() {
+    let place = Place::new();
+    let vault = place.vault();
+    drop(Client::new(&place, &[&vault], "editor"));
+    let list = place.registry().path().to_owned();
+    until("the list", || list.is_file());
+    fs::write(&list, "{").unwrap();
+    let mut client = Client::new(&place, &[&vault], "editor");
+    let said = client.call("read_note", json!({"path": "Note.md"}));
+    assert_eq!(said["error"], "agent_list_failed", "{said}");
+}
+
+#[test]
 fn an_agent_answers_only_its_own_messages_and_each_once() {
     let place = Place::new();
     let vault = place.vault();

@@ -117,8 +117,11 @@ name, else under the token's `id` or what the client calls itself. A client
 that may write also gets a card in the vault, so Settings → AI shows it on
 every device. The list is asked before every call. A client that was switched
 off there gets the error `agent_cut_off`, a removed one `agent_removed`, until
-it is let in or connected again. When the list cannot be read nothing is done
-and the error is `agent_list_failed`.
+it is let in or connected again. One that was connected with `--read-only`
+gets `agent_read_only` from every tool that writes, also through a server that
+was started without it, and `agent_name_taken` means that an agent on another
+computer answers to the name. When the list cannot be read nothing is done and
+the error is `agent_list_failed`.
 
 This is the switch for a program that keeps to the server. An agent that runs
 under your own account can also open the files of the vault without it; only
@@ -126,8 +129,8 @@ the rights of that account keep it out.
 
 The list is in `$XDG_DATA_HOME/frostflake/agents/` (default
 `~/.local/share`), private to the account. In a container set `XDG_DATA_HOME`
-to a folder that is kept; without one the server works as before and lists
-nobody.
+to a folder that is kept; without one every call gets `agent_list_failed`,
+because nobody could cut the agent off.
 
 ## An agent on a NAS, started by a message
 
