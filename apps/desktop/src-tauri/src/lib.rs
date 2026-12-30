@@ -5820,6 +5820,9 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         ai::local_agents,
         ai::add_local_agent,
         ai::remove_local_agent,
+        ai::set_local_agent,
+        ai::know_device,
+        ai::forget_device,
         ai::fetch_page,
         web_page::page_card,
         web_page::video_frame,
@@ -6018,29 +6021,39 @@ fn mcp_program() -> Option<String> {
 /// `mcp VAULT …`: serves the vault to an AI client and opens no window.
 #[cfg(not(target_os = "android"))]
 pub fn run_mcp() -> Result<(), Box<dyn std::error::Error>> {
-    pkm_mcp::run(env::args_os().skip(2), Some(mcp_state))
-}
-
-/// The records behind an AI client's changes, in the user's data folder and
-/// apart from the app's own.
-#[cfg(not(target_os = "android"))]
-fn mcp_state(vault: &std::path::Path) -> io::Result<PathBuf> {
-    let base = data_base()
-        .ok_or_else(|| io::Error::other("no data folder; name one with PKM_BATCH_STATE"))?;
-    pkm_vault_fs::batch_state_dir(&base.join("mcp"), &pkm_vault_fs::vault_id(vault))
+    let sandboxed = sandbox::flatpak();
+    let command = if sandboxed {
+        ["flatpak", "run", "cz.frostflake.desktop", "mcp"]
+            .map(String::from)
+            .to_vec()
+    } else {
+        vec![
+            mcp_program().ok_or("this program has no path")?,
+            "mcp".into(),
+        ]
+    };
+    pkm_mcp::run(
+        env::args_os().skip(2),
+        pkm_mcp::Host {
+            state: Some(pkm_mcp::default_state),
+            connect: pkm_agents::connect_command::Host {
+                command,
+                app: true,
+                sandboxed,
+            },
+        },
+    )
 }
 
 /// The user's data folder for Frostflake, as far as the environment tells.
+#[cfg(not(target_os = "android"))]
 fn data_base() -> Option<PathBuf> {
-    let dir = |name: &str| {
-        env::var_os(name)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
-    dir("XDG_DATA_HOME")
-        .map(|dir| dir.join("frostflake"))
-        .or_else(|| dir("HOME").map(|dir| dir.join(".local/share/frostflake")))
-        .or_else(|| dir("LOCALAPPDATA").map(|dir| dir.join("frostflake")))
+    pkm_mcp::data_dir()
+}
+
+#[cfg(target_os = "android")]
+fn data_base() -> Option<PathBuf> {
+    None
 }
 
 /// Private snapshot root for a vault opened from the command line, before

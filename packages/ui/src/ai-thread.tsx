@@ -1,11 +1,13 @@
 // The conversation: messages, what the AI read, searched and drew, consent
 // questions and change cards; and the same for a conversation with an agent.
 import { FileIcon } from "./file-icon";
-import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Phase } from "./ai-agent";
 import { decideChange, decideSearch, decideShare, shareAbout, undoChange, type Entry } from "./ai-chat-store";
 import { isLocalServer } from "./ai-config";
-import { stopAgent, type AgentChat } from "./ai-agents";
+import { agentTitle, askAgent, cutOff, holdOf, stopAgent, type AgentChat, type OutsideAgent } from "./ai-agents";
+import { deviceCode } from "./agent-device";
+import { useAgents } from "./agent-lines";
 import { isMessage, type AgentEvent } from "./ai-files";
 import { resolvePath } from "./ai-change";
 import type { CardTo } from "./ai-chart";
@@ -228,23 +230,40 @@ export function Thread({ entries, phase, name, provider, compact = false, ...to 
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /** The conversation with an agent: its messages travel as files of the vault. */
-export function AgentThread({ chat, name, compact = false, ...to }: Shared & { chat: AgentChat; name: string; compact?: boolean }) {
+export function AgentThread({ chat, card, name, compact = false, ...to }: Shared & { chat: AgentChat; card?: OutsideAgent; name: string; compact?: boolean }) {
   const ctx = useMarkdown(to);
+  const { live, me, loaded } = useAgents(to.host);
   const [stopping, setStopping] = useState("");
+  const [again, setAgain] = useState("");
+  const [, tick] = useState(0);
   const rows = chat.events.filter((event) => isMessage(event) || (event.from === "agent" && event.text));
   const open = chat.state === "waiting" || chat.state === "working";
+  // How long it waits, and when the agent's computer was last here, change without a new file.
+  useEffect(() => { if (!open) return; const timer = setInterval(() => tick((count) => count + 1), 10_000); return () => clearInterval(timer); }, [open]);
   const picked = chat.events.find((event) => event.from === "agent" && event.re === chat.message.id);
-  const end = <p className="ai-tick" role="status">
-    {chat.state === "waiting" && <><Icon name="clock" />{t("agents.waitingFor", "Waiting for {name}. You can close the app, the answer will be here.", { name })}</>}
-    {chat.state === "working" && <><Icon name="check" />{t("agents.pickedUp", "Picked up by {name}, {time}", { name, time: clock(picked?.at ?? chat.updated) })}</>}
-    {chat.state === "stopped" && t("agents.stoppedNow", "Stopped.")}
-    {chat.state === "failed" && t("agents.failed", "{name} did not finish this.", { name })}
-    {open && <button type="button" className="link" disabled={stopping === chat.message.id}
-      onClick={() => { setStopping(chat.message.id); void stopAgent(to.host, chat).catch(() => setStopping("")); }}>
-      {stopping === chat.message.id ? t("agents.stopping", "Stopping…") : t("ai.stop", "Stop")}</button>}
-  </p>;
+  const writing = open ? live.find((item) => item.chat === chat.id && item.re === chat.message.id)?.text : undefined;
+  const who = agentTitle(card, name);
+  const hold = card && open ? holdOf(card, me, Date.now() - chat.message.at) : null;
+  const trouble = !open ? null : !card ? loaded ? t("agents.goneNow", "{name} is not connected to this vault any more.", { name }) : null
+    : cutOff(card) ?? (chat.state === "waiting" || hold?.kind === "away" ? hold?.text ?? null : null);
+  const end = <div className="ai-agent-end" role="status">
+    {trouble && <p className="ai-hold">{trouble}{hold?.kind === "ask" && <> {t("agents.yourCode", "This device’s code:")} <strong>{deviceCode(me)}</strong></>}</p>}
+    <p className="ai-tick">
+      {chat.state === "waiting" && <><Icon name="clock" />{trouble ? t("agents.waits", "Your message to {name} waits. You can close the app.", { name: who })
+        : t("agents.waitingFor", "Waiting for {name}. You can close the app, the answer will be here.", { name: who })}</>}
+      {chat.state === "working" && <><Icon name="check" />{writing ? t("agents.writing", "{name} is writing", { name: who }) : t("agents.pickedUp", "Picked up by {name}, {time}", { name: who, time: clock(picked?.at ?? chat.updated) })}</>}
+      {chat.state === "stopped" && t("agents.stoppedNow", "Stopped.")}
+      {chat.state === "failed" && t("agents.failed", "{name} did not finish this.", { name: who })}
+      {open && <button type="button" className="link" disabled={stopping === chat.message.id}
+        onClick={() => { setStopping(chat.message.id); void stopAgent(to.host, chat).catch(() => setStopping("")); }}>
+        {stopping === chat.message.id ? t("agents.stopping", "Stopping…") : t("ai.stop", "Stop")}</button>}
+      {(chat.state === "failed" || chat.state === "stopped") && card && !cutOff(card) && <button type="button" className="link" disabled={again === chat.message.id}
+        onClick={() => { setAgain(chat.message.id); void askAgent(to.host, chat.agent, chat.message.text, { chat: chat.id }).catch(() => setAgain("")); }}>{t("agents.again", "Try again")}</button>}
+    </p>
+  </div>;
   return <Log mine={rows.filter((event) => event.from === "user").at(-1)?.id ?? ""} compact={compact}>
     {foldEvents(rows).map((row) => "fold" in row ? <Fold key={row.id} text={foldText(row.fold)}>{() => row.fold.map(line)}</Fold> : line(row.one))}
+    {writing && <div className="ai-msg assistant ai-live" aria-live="off"><CardMarkdown text={writing} ctx={ctx} /></div>}
     {end}
   </Log>;
   function line(event: AgentEvent) {
@@ -252,6 +271,6 @@ export function AgentThread({ chat, name, compact = false, ...to }: Shared & { c
       {event.note && <button type="button" className="ai-attached" onClick={() => to.onOpen(event.note!.path)}><FileIcon path={event.note.path} />{noteName(event.note.path)}</button>}
       <p>{event.text}</p>
     </div> : <div key={event.id} className="ai-msg assistant"><CardMarkdown text={event.text} ctx={ctx} />
-      <small className="ai-tick">{name}, {clock(event.at)}</small></div>;
+      <small className="ai-tick">{who}, {clock(event.at)}</small></div>;
   }
 }

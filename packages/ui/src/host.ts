@@ -1137,14 +1137,31 @@ export type AiFiles = {
   trash(path: string, expected: string | null): Promise<string>;
 };
 
-/** A program this computer starts when a message comes for the agent's name. Kept on this computer only. */
-export type LocalAgent = { name: string; label: string; program: string; args: string[]; folder: string };
+/** An agent connected on this computer. Its program and folder are kept on this computer only. */
+export type LocalAgent = {
+  name: string; label: string; program: string; args: string[]; folder: string;
+  /** Whether it may use the vault, whether messages start it, and whether it may write. */
+  on: boolean; auto: boolean; write: boolean;
+  seen: number;
+};
+export type LocalAgentList = {
+  place: string; runner: string;
+  /** False in a sandbox that cannot start the computer's programs (Flatpak). */
+  starts: boolean;
+  agents: LocalAgent[];
+  /** The devices whose messages start agents here, by ID. */
+  devices: Record<string, { name: string }>;
+};
 
 export type LocalAgents = {
-  read(): Promise<{ place: string; agents: LocalAgent[] }>;
-  /** False when the user said no in the system's own question. */
-  add(agent: LocalAgent, place: string): Promise<boolean>;
+  read(): Promise<LocalAgentList>;
+  /** Changes what starts an agent and where. False when the user said no in the system's own question. */
+  add(agent: Pick<LocalAgent, "name" | "label" | "program" | "args" | "folder">, place: string): Promise<boolean>;
+  set(name: string, change: { on?: boolean; auto?: boolean }): Promise<void>;
   remove(name: string): Promise<void>;
+  /** Lets messages signed with this public key start agents here. */
+  knowDevice(key: string, name: string): Promise<string>;
+  forgetDevice(id: string): Promise<void>;
   pickFolder(title: string): Promise<string | null>;
 };
 

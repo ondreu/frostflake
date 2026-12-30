@@ -1,9 +1,11 @@
 //! The AI workspace's native side: its files in the vault, the agents this
 //! computer runs, and reading a web page for research.
 
-use std::{io::Read, net::IpAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{io::Read, net::IpAddr, sync::Arc, time::Duration};
 
-use pkm_agents::{Agent, AgentService, Hooks};
+use pkm_agents::{Agent, AgentService, Device};
+#[cfg(not(target_os = "android"))]
+use pkm_agents::{Hooks, Registry};
 use pkm_core::Revision;
 use serde::Serialize;
 use ureq::{
@@ -95,21 +97,15 @@ pub async fn ai_file_trash(
     Ok(trashed)
 }
 
-#[derive(Serialize)]
-pub struct LocalAgents {
-    place: String,
-    agents: Vec<Agent>,
-}
-
-/// Starts the open vault's agents. Only a vault in the app's own list has a
-/// private place for their settings, so one named on the command line has none.
+/// Starts the open vault's agents. Their list is shared with the MCP servers
+/// that agents start for themselves (`pkm_mcp::run`), so it is found from the
+/// vault's folder, not from this app's own settings.
+#[cfg(not(target_os = "android"))]
 pub fn start(open: &Arc<Open>) {
-    if cfg!(mobile) {
-        return;
-    }
-    let Some(settings) = open.agents_file() else {
+    let Some(data) = pkm_mcp::data_dir() else {
         return;
     };
+    let registry = Registry::of_vault(&data, open.vault.root_path());
     let (writable, wrote) = (Arc::downgrade(open), Arc::downgrade(open));
     let hooks = Hooks {
         writable: Box::new(move || writable.upgrade().is_some_and(|open| open.allow_write())),
@@ -118,32 +114,113 @@ pub fn start(open: &Arc<Open>) {
                 open.wrote();
             }
         }),
+        starts: !crate::sandbox::flatpak(),
         ..Hooks::default()
     };
-    match AgentService::start(Arc::clone(&open.vault), settings, hooks) {
+    match AgentService::start(Arc::clone(&open.vault), registry.path().to_owned(), hooks) {
         Ok(service) => open.set_agents(service),
         Err(error) => log_line!("agents: not started: {error}"),
     }
 }
 
+#[cfg(target_os = "android")]
+pub fn start(_: &Arc<Open>) {}
+
 fn unavailable() -> CommandError {
     failed(
         "agents_unavailable",
-        "Agents run from the desktop app, in a vault from its list.",
+        "The agents of this computer cannot be read.",
     )
 }
 
-/// The agents this computer runs for the open vault.
+/// What this computer knows of its agents, for the settings page.
+#[derive(Serialize)]
+pub struct LocalAgents {
+    place: String,
+    runner: String,
+    /// Whether this app can start programs of the computer.
+    starts: bool,
+    agents: Vec<Agent>,
+    devices: std::collections::BTreeMap<String, Device>,
+}
+
+/// The agents connected on this computer for the open vault.
 #[tauri::command]
-pub fn local_agents(session: tauri::State<'_, Session>) -> Result<LocalAgents, CommandError> {
+pub async fn local_agents(session: tauri::State<'_, Session>) -> Result<LocalAgents, CommandError> {
     let open = session.current()?;
-    let settings = open
-        .agents(AgentService::settings)
-        .ok_or_else(unavailable)?;
-    Ok(LocalAgents {
-        place: settings.place,
-        agents: settings.agents,
+    on_agents("local_agents", open, |service| {
+        let settings = service.settings();
+        Ok(LocalAgents {
+            place: if settings.place.is_empty() {
+                pkm_agents::host_name()
+            } else {
+                settings.place
+            },
+            runner: settings.runner,
+            starts: !crate::sandbox::flatpak(),
+            agents: settings.agents,
+            devices: service.devices()?,
+        })
     })
+    .await
+}
+
+/// Runs `with` on the open vault's agents, away from the window's thread.
+async fn on_agents<T: Send + 'static>(
+    what: &'static str,
+    open: Arc<Open>,
+    with: impl FnOnce(&AgentService) -> Result<T, pkm_agents::Error> + Send + 'static,
+) -> Result<T, CommandError> {
+    crate::busy::spawn_blocking(move || {
+        open.agents(with)
+            .ok_or_else(unavailable)?
+            .map_err(|error| failed(error.code(), error.to_string()))
+    })
+    .await
+    .map_err(|error| worker_failed(what, &error))?
+}
+
+/// Cuts an agent of this computer off or lets it back in, and whether
+/// messages start it. Works while editing is off, too.
+#[tauri::command]
+pub async fn set_local_agent(
+    session: tauri::State<'_, Session>,
+    name: String,
+    on: Option<bool>,
+    auto: Option<bool>,
+) -> Result<(), CommandError> {
+    let open = session.current()?;
+    on_agents("agent_set", open, move |service| {
+        service.set(&name, on, auto)
+    })
+    .await
+}
+
+/// Lets messages signed with this public key start agents here: the key of
+/// this app's own window, or of a device the user confirmed. Returns its ID.
+#[tauri::command]
+pub async fn know_device(
+    session: tauri::State<'_, Session>,
+    key: String,
+    name: String,
+) -> Result<String, CommandError> {
+    let open = session.current()?;
+    on_agents("device_add", open, move |service| {
+        service.know_device(&key, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn forget_device(
+    session: tauri::State<'_, Session>,
+    id: String,
+) -> Result<(), CommandError> {
+    let open = session.current()?;
+    on_agents("device_forget", open, move |service| {
+        service.forget_device(&id)
+    })
+    .await
 }
 
 /// Adds an agent, or changes one. The system asks outside the app's page, so
@@ -197,14 +274,7 @@ pub async fn remove_local_agent(
     name: String,
 ) -> Result<(), CommandError> {
     let open = session.current()?;
-    require_writable(&open)?;
-    crate::busy::spawn_blocking(move || {
-        open.agents(|service| service.remove(&name))
-            .ok_or_else(unavailable)?
-            .map_err(|error| failed(error.code(), error.to_string()))
-    })
-    .await
-    .map_err(|error| worker_failed("agent_remove", &error))?
+    on_agents("agent_remove", open, move |service| service.remove(&name)).await
 }
 
 /// Largest page read, and how many redirects are followed.
@@ -370,14 +440,6 @@ pub async fn fetch_page(url: String) -> Result<Page, CommandError> {
     tauri::async_runtime::spawn_blocking(move || fetch(&url))
         .await
         .map_err(|error| worker_failed("fetch_page", &error))?
-}
-
-impl Open {
-    fn agents_file(&self) -> Option<PathBuf> {
-        self.sync_files
-            .as_ref()
-            .map(crate::sync_setup::SyncFiles::agents)
-    }
 }
 
 /// Used by [`crate::run_desktop`] when the app closes.

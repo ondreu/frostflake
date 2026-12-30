@@ -10,7 +10,9 @@ use std::io;
 use cap_fs_ext::DirExt;
 use pkm_core::{
     Revision,
-    ai_files::{CHATS_FOLDER, Stored, is_ai_folder, is_ai_path, parse_event, split_event_path},
+    ai_files::{
+        CHATS_FOLDER, LIVE_FOLDER, Stored, is_ai_folder, is_ai_path, parse_event, split_event_path,
+    },
 };
 
 use crate::{Vault, VaultError, audit::PlannedWrite, durable};
@@ -107,6 +109,12 @@ impl Vault {
             });
         }
         let revision = Revision::of(text.as_bytes());
+        // The picture of an answer under way is written every few seconds and
+        // gone at its end; the answer itself is recorded.
+        if path.starts_with(LIVE_FOLDER) {
+            self.write_config(path, expected, text)?;
+            return Ok(revision);
+        }
         self.audited(
             PlannedWrite {
                 kind: "ai_file",

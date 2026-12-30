@@ -1,0 +1,31 @@
+/* The user's own agents: the list, connecting one, and devices that ask. */
+.ai-connected, .ai-connect, .ai-set-agents { display: grid; gap: var(--space-4); }
+.ai-set-agents h3 { margin: 0; font-size: var(--type-ui); }
+.ai-set-agents { margin-top: var(--space-4); }
+.ai-agent { display: grid; gap: var(--space-3); padding: var(--pad-tile); }
+.ai-agent + .ai-agent, .ai-agent + .ai-row { border-top: 1px solid var(--color-border); }
+.ai-agent-head, .ai-agent-line { display: flex; align-items: center; gap: var(--space-4); }
+.ai-agent-head > .icon { flex: none; width: 18px; height: 18px; color: var(--color-accent-ink); }
+.ai-agent-head > div { flex: 1; min-width: 0; display: grid; gap: var(--space-1); }
+.ai-agent-head b { font-size: var(--type-ui); overflow-wrap: anywhere; }
+.ai-agent-head span, .ai-agent-line, .ai-page-actions > span { color: var(--color-text-secondary); font-size: var(--type-meta); line-height: 1.45; }
+.ai-agent[data-off] .ai-agent-head > .icon { color: var(--color-text-muted); }
+.ai-agent-line > span { flex: 1; min-width: 0; display: grid; }
+.ai-agent-line small { color: var(--color-text-muted); }
+.ai-agent { --under: 30px; }
+.ai-agent > :not(.ai-agent-head) { margin: 0; margin-inline-start: var(--under); }
+.ai-agent .toggle, .ai-row .toggle { flex: none; }
+.ai-devices > summary { cursor: pointer; color: var(--color-text-secondary); font-size: var(--type-meta); }
+.ai-devices[open] > summary { margin-bottom: var(--space-3); }
+.ai-devices .ai-row { padding-inline: 0; }
+.set-card .ai-connect { padding: var(--pad-tile); }
+.ai-connect p { margin: 0; line-height: 1.5; }
+.ai-connect .seg { flex-wrap: wrap; }
+.ai-connect-wait { min-height: 1.5em; color: var(--color-text-secondary); font-size: var(--type-meta); }
+.ai-connect p.ai-warn { padding: var(--pad-notice); border-radius: var(--radius-control); background: var(--color-surface-2); font-size: var(--type-meta); }
+.ai-connect summary { cursor: pointer; color: var(--color-text-secondary); font-size: var(--type-meta); }
+.ai-connect pre { margin: var(--space-3) 0 0; padding: var(--space-3); max-height: 260px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-control);
+  background: var(--color-surface-2); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.ai-arrived { display: flex; align-items: center; gap: var(--space-3); }
+.ai-arrived .icon { width: 18px; height: 18px; color: var(--color-accent-ink); }
+.phone-shell .ai-agent { --under: 0px; }

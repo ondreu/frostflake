@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { agentTitle, agentsView, refreshAgents, seenText, type AgentChat } from "./ai-agents";
+import { agentTitle, agentsView, askingDevices, cutOff, refreshAgents, seenText, type AgentChat } from "./ai-agents";
+import { DeviceAsks } from "./agent-device-ask";
 import { chatsNotKept, currentConversation, deleteChat, olderChats, selectChat, takeOlderChats, sendMessage, type Conversation } from "./ai-chat-store";
 import { splitEventPath, CHATS_FOLDER } from "./ai-files";
 import { Composer } from "./ai-composer";
@@ -21,7 +22,7 @@ import { setArtifactChecker, setCardTrier } from "./ai-artifact-rules";
 import "./ai.css";
 
 const AiPages = lazy(() => import("./ai-pages"));
-const AddAgent = lazy(() => import("./ai-add-agent"));
+const AddAgent = lazy(() => import("./ai-connect"));
 
 // The test run of an artifact draws a page, so it is loaded with the first one.
 setArtifactChecker(async (source, signal) => (await import("./ai-artifact-check")).checkArtifact(source, signal));
@@ -88,7 +89,7 @@ function WhoPicker({ host, canWrite, onAddAgent, onNewAgent, onSetup }: { host: 
   }, [open]);
   const phone = !!document.querySelector(".phone-shell");
   const card = cards.find((item) => item.name === who.agent);
-  const status = who.agent ? `${agentTitle(card, who.agent)}, ${seenText(card).text.replace(/^Seen|^Not/, (word) => word.toLowerCase())}`
+  const status = who.agent ? `${agentTitle(card, who.agent)}, ${seenText(card).text.replace(/^\p{Lu}/u, (letter) => letter.toLowerCase())}`
     : `${assistant.name}, ${ready ? config.model : disconnected.toLowerCase()}`;
   if (!cards.length && !(host.aiFiles && canWrite)) return <small role="status">{status}</small>;
   const pick = (agent: string) => { setOpen(false); if (agent !== who.agent) setWho({ agent, chat: null }); };
@@ -97,16 +98,18 @@ function WhoPicker({ host, canWrite, onAddAgent, onNewAgent, onSetup }: { host: 
   const items = [
     ...list.map((item) => ({ id: item.id, label: item.name, hint: undefined, icon: "chat" as const, checked: !who.agent && item.id === assistant.id, onSelect: () => own(item.id) })),
     ...(ready ? [] : [{ id: "setup", label: t("ai.setup", "Set up AI"), hint: undefined, icon: "gear" as const, checked: false, onSelect: () => { setOpen(false); onSetup(); } }]),
-    ...cards.map((item) => ({ id: item.name, label: agentTitle(item, item.name), hint: seenText(item).text, icon: "server" as const, checked: who.agent === item.name, onSelect: () => pick(item.name) })),
+    ...cards.map((item) => ({ id: item.name, label: agentTitle(item, item.name), hint: cutOff(item) ? item.off || item.switch.off ? t("connected.off", "Cut off") : t("ai.mode.read", "Read only") : seenText(item).text, icon: "server" as const,
+      disabled: !!cutOff(item), checked: who.agent === item.name, onSelect: () => pick(item.name) })),
     ...(host.aiFiles && canWrite ? [
       { id: "new", label: t("assistants.newMenu", "New agent…"), hint: undefined, icon: "plus" as const, checked: false, onSelect: () => { setOpen(false); onNewAgent(); } },
-      { id: "add", label: t("agents.addMenu", "Connect an outside agent…"), hint: undefined, icon: "link" as const, checked: false, onSelect: () => { setOpen(false); onAddAgent(); } }] : []),
+      { id: "add", label: t("agents.addMenu", "Connect your agent…"), hint: undefined, icon: "link" as const, checked: false, onSelect: () => { setOpen(false); onAddAgent(); } }] : []),
   ];
+  const blocked = (item: { id: string; disabled?: boolean }) => !!item.disabled || (chat.running && list.some((own) => own.id === item.id) && item.id !== assistant.id);
   return <div className="ai-plus ai-who" ref={box} onKeyDown={(event) => { if (event.key === "Escape" && open) { event.stopPropagation(); setOpen(false); } }}>
     <button type="button" aria-haspopup="menu" aria-expanded={open} aria-label={t("ai.who", "Who answers: {name}", { name: status })} onClick={() => setOpen(!open)}><small role="status">{status}</small><Icon name="chevron" /></button>
     {open && !phone && <div className="ai-menu down start" role="menu" aria-label={t("connections.who", "Who answers")}>{items.map((item) =>
-      <button key={item.id} type="button" role="menuitemradio" aria-checked={item.checked} disabled={chat.running && list.some((own) => own.id === item.id) && item.id !== assistant.id} onClick={item.onSelect}><Icon name={item.checked ? "check" : item.icon} /><span>{item.label}</span>{item.hint && <small>{item.hint}</small>}</button>)}</div>}
-    {open && phone && <SheetMenu title={t("connections.who", "Who answers")} items={items.map((item) => ({ ...item, disabled: chat.running && list.some((own) => own.id === item.id) && item.id !== assistant.id }))} onClose={() => setOpen(false)} />}
+      <button key={item.id} type="button" role="menuitemradio" aria-checked={item.checked} disabled={blocked(item)} onClick={item.onSelect}><Icon name={item.checked ? "check" : item.icon} /><span>{item.label}</span>{item.hint && <small>{item.hint}</small>}</button>)}</div>}
+    {open && phone && <SheetMenu title={t("connections.who", "Who answers")} items={items.map((item) => ({ ...item, disabled: blocked(item) }))} onClose={() => setOpen(false)} />}
   </div>;
 }
 
@@ -114,7 +117,9 @@ function WhoPicker({ host, canWrite, onAddAgent, onNewAgent, onSetup }: { host: 
 function useAsk(host: NoteHost) {
   const { assistant, ready } = useAssistant(host);
   const who = useWho();
+  const view = useAgents(host);
   const own = useProposal(assistant.id), main = useProposal(null), search = useSearchProposal();
+  if (askingDevices(view).length) return <DeviceAsks host={host} />;
   if (who.agent) return null;
   if (own) return <ConnectionAsk agent={assistant.id} name={assistant.name} />;
   return main && !readAgentLink(assistant.id).own ? <ConnectionAsk agent={null} /> : ready && search ? <SearchAsk /> : null;
@@ -127,15 +132,15 @@ function useShown(host: NoteHost) {
   const { cards, chats } = useAgents(host);
   const agentChat = who.agent && who.chat ? chats.find((item) => item.id === who.chat) ?? null : null;
   const name = who.agent ? cards.find((card) => card.name === who.agent)?.label || who.agent : "";
-  return { who, name, agentChat, conversation: who.agent ? null : currentConversation() };
+  return { who, name, card: cards.find((card) => card.name === who.agent), agentChat, conversation: who.agent ? null : currentConversation() };
 }
 
 function Shown({ compact = false, ...props }: AgentProps & { compact?: boolean }) {
-  const { agentChat, name, conversation } = useShown(props.host);
+  const { agentChat, name, card, conversation } = useShown(props.host);
   const { assistant, config } = useAssistant(props.host);
   const { phase } = useChat();
   const shared = { host: props.host, notePath: props.notePath ?? "", onOpen: props.onOpen, onChanged: props.onChanged, onHearth: props.onHearth, canWrite: props.canWrite, compact };
-  if (agentChat) return <AgentThread key={agentChat.id} chat={agentChat} name={name} {...shared} />;
+  if (agentChat) return <AgentThread key={agentChat.id} chat={agentChat} card={card} name={name} {...shared} />;
   if (conversation?.entries.length) return <>
     <Thread key={conversation.id} entries={conversation.entries} phase={phase} name={assistant.name} provider={destinationOf(config.baseUrl)} {...shared} />
     {chatsNotKept() && <p className="ai-error ai-not-kept" role="alert">{t("ai.notKept", "There is no room to keep new messages on this device. They are gone when you close the app. Delete a few old chats to make room.")}</p>}
@@ -329,7 +334,7 @@ export function AgentWorkspace({ phone = false, ...props }: AgentProps & { phone
                   : ask ? t("ai.greetingAsk", "One question first.")
                   : t("ai.greetingSetup", "Connect a model to chat with your notes: a local server such as Ollama, or a provider with your key.")}</p>
                 {!canChat && !ask && <div className="ai-page-actions"><button type="button" className="primary" onClick={onSetup}>{t("ai.setup", "Set up AI")}</button>
-                  {host.aiFiles && canWrite && <button type="button" className="link" onClick={() => setAdding(true)}>{t("agents.addInstead", "Connect an outside agent instead")}</button>}</div>}
+                  {host.aiFiles && canWrite && <button type="button" className="link" onClick={() => setAdding(true)}>{t("agents.addInstead", "Connect your own agent instead")}</button>}</div>}
                 {ready && !who.agent && <Starters {...props} />}
               </div>}
             {ask}
@@ -392,7 +397,7 @@ export function useAiAnswers(host: NoteHost | undefined): boolean {
   const { ready } = useAssistant(host);
   const who = useWho();
   const { cards } = useAgents(host);
-  const only = !ready && !who.agent ? cards[0]?.name : undefined;
+  const only = !ready && !who.agent ? cards.find((card) => !cutOff(card))?.name : undefined;
   // Without a model, the first agent is the one to talk to.
   useEffect(() => { if (only) setWho({ agent: only, chat: null }); }, [only]);
   return !!host && (ready || !!who.agent);

@@ -1,5 +1,5 @@
 //! The AI workspace's files inside a vault: skills, agent conversations and
-//! the agents that answer them. They live in six folders under
+//! the agents that answer them. They live in nine folders under
 //! `.frostflake/`, so they sync with the notes and stay out of the Explorer.
 //!
 //! - `.frostflake/skills/<name>.md`: one saved instruction.
@@ -16,6 +16,12 @@
 //!   one file per event. An event is only ever created, never changed, so two
 //!   devices writing at once cannot conflict.
 //!
+//! - `.frostflake/switches/<name>.json`: an agent switched off from any device.
+//!   It can only take away what the agent's own computer allows.
+//! - `.frostflake/live/<name>.json`: the answer an agent is writing now.
+//! - `.frostflake/devices/<id>.json`: a device that wants to write to agents,
+//!   and which known device answered for it.
+//!
 //! Everything here is pure. Hosts pass only paths this module accepts.
 
 use serde::{Deserialize, Serialize};
@@ -26,6 +32,9 @@ pub const AGENTS_FOLDER: &str = ".frostflake/agents";
 pub const ASSISTANTS_FOLDER: &str = ".frostflake/assistants";
 pub const MEMORY_FOLDER: &str = ".frostflake/memory";
 pub const CONNECTIONS_FOLDER: &str = ".frostflake/connections";
+pub const SWITCHES_FOLDER: &str = ".frostflake/switches";
+pub const LIVE_FOLDER: &str = ".frostflake/live";
+pub const DEVICES_FOLDER: &str = ".frostflake/devices";
 
 /// Longest text one event keeps (a reply or a message), in bytes.
 pub const MAX_EVENT_TEXT: usize = 256 * 1024;
@@ -36,8 +45,13 @@ pub fn is_ai_path(path: &str) -> bool {
     if let Some(name) = in_folder(path, SKILLS_FOLDER) {
         return name.strip_suffix(".md").is_some_and(is_skill_name);
     }
-    if let Some(name) = in_folder(path, AGENTS_FOLDER) {
-        return name.strip_suffix(".json").is_some_and(is_agent_name);
+    for folder in [AGENTS_FOLDER, SWITCHES_FOLDER, LIVE_FOLDER] {
+        if let Some(name) = in_folder(path, folder) {
+            return name.strip_suffix(".json").is_some_and(is_agent_name);
+        }
+    }
+    if let Some(id) = in_folder(path, DEVICES_FOLDER) {
+        return id.strip_suffix(".json").is_some_and(is_device_id);
     }
     if let Some(name) = in_folder(path, CONNECTIONS_FOLDER) {
         return name.strip_suffix(".json").is_some_and(is_connection_name);
@@ -61,6 +75,9 @@ pub fn is_ai_folder(folder: &str) -> bool {
         ASSISTANTS_FOLDER,
         MEMORY_FOLDER,
         CONNECTIONS_FOLDER,
+        SWITCHES_FOLDER,
+        LIVE_FOLDER,
+        DEVICES_FOLDER,
     ]
     .contains(&folder)
 }
@@ -80,6 +97,14 @@ pub fn is_id(id: &str) -> bool {
 /// An agent's name as it is typed after a slash: `claude`, `nas-helper`.
 pub fn is_agent_name(name: &str) -> bool {
     name.len() <= 32 && is_id(name) && !name.starts_with('-') && !name.ends_with('-')
+}
+
+/// The first 16 hex digits of the SHA-256 of a device's public key.
+pub fn is_device_id(id: &str) -> bool {
+    id.len() == 16
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// `main`, or `agent-` and the ID of an agent of the app's own chat.
@@ -159,6 +184,54 @@ pub struct Event {
     pub stop: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<NoteCopy>,
+    /// User events: the installation asked (`AgentCard::runner`). Only that
+    /// one may start work for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// User events: the sending device's public key and its signature over
+    /// [`signed_message`], both in base64url. Only a message of a device that
+    /// the agent's computer knows starts work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sig: Option<String>,
+}
+
+/// Joins fields so that no two lists of fields give the same bytes: each one
+/// with its length in front, `-` for one that is not there.
+fn joined(kind: &str, fields: &[Option<&str>]) -> Vec<u8> {
+    let mut out = format!("{kind}\n");
+    for field in fields {
+        match field {
+            Some(text) => {
+                out.push_str(&text.len().to_string());
+                out.push(':');
+                out.push_str(text);
+                out.push('\n');
+            }
+            None => out.push_str("-\n"),
+        }
+    }
+    out.into_bytes()
+}
+
+/// What a device signs when its user sends a message to an agent. It names
+/// the place of the message, so it cannot be sent again as another one.
+pub fn signed_message(chat: &str, id: &str, event: &Event) -> Vec<u8> {
+    let at = event.at.to_string();
+    joined(
+        "frostflake-agent-message-1",
+        &[
+            Some(chat),
+            Some(id),
+            Some(&at),
+            Some(&event.agent),
+            event.to.as_deref(),
+            Some(&event.text),
+            event.note.as_ref().map(|note| note.path.as_str()),
+            event.note.as_ref().map(|note| note.source.as_str()),
+        ],
+    )
 }
 
 /// An event with its ID (the file name without `.json`).
@@ -254,6 +327,100 @@ pub struct AgentCard {
     /// When it last answered or was ready to, in ms; 0: never.
     #[serde(default)]
     pub seen: i64,
+    /// Whether that computer starts it when a message comes.
+    #[serde(default)]
+    pub starts: Starts,
+    /// Whether it may change the vault through Frostflake.
+    #[serde(default)]
+    pub write: bool,
+    /// Cut off on its own computer: only there it comes back.
+    #[serde(default)]
+    pub off: bool,
+    /// Frostflake was closed there, so nothing can start it now.
+    #[serde(default)]
+    pub closed: bool,
+    /// The IDs of the devices whose messages start it.
+    #[serde(default)]
+    pub knows: Vec<String>,
+}
+
+/// Whether a message starts the agent.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Starts {
+    /// Its computer has no program for it, or cannot start one.
+    #[default]
+    Never,
+    /// The user turned it off on that computer.
+    Off,
+    On,
+}
+
+/// What any device may take away from an agent. The agent's own computer
+/// allows no more because of it, so whoever writes this file gains nothing.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Switch {
+    pub v: u32,
+    /// Cut off.
+    #[serde(default)]
+    pub off: bool,
+    /// Not started by messages.
+    #[serde(default)]
+    pub manual: bool,
+    /// Removed. The agent's own computer then takes it off its list.
+    #[serde(default)]
+    pub gone: bool,
+}
+
+/// The answer an agent is writing. One file for each agent, written only by
+/// the computer that runs it; an empty text means that nothing is under way.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Live {
+    pub v: u32,
+    pub chat: String,
+    /// The message it answers.
+    pub re: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// A device that wants its messages to start agents.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct DeviceFile {
+    pub v: u32,
+    pub key: String,
+    #[serde(default)]
+    pub name: String,
+    /// The known device that said it belongs to the user, too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<Vouch>,
+    /// Taken back: no agent starts for it any more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Vouch {
+    pub key: String,
+    /// When it was said, in ms: one said after a device was taken back counts.
+    pub at: i64,
+    pub sig: String,
+}
+
+/// What a known device signs to answer for another one.
+pub fn signed_vouch(key: &str, name: &str, at: i64) -> Vec<u8> {
+    joined(
+        "frostflake-agent-device-1",
+        &[Some(key), Some(name), Some(&at.to_string())],
+    )
+}
+
+pub fn switch_path(name: &str) -> Option<String> {
+    is_agent_name(name).then(|| format!("{SWITCHES_FOLDER}/{name}.json"))
+}
+
+pub fn live_path(name: &str) -> Option<String> {
+    is_agent_name(name).then(|| format!("{LIVE_FOLDER}/{name}.json"))
 }
 
 #[cfg(test)]
@@ -273,8 +440,36 @@ mod tests {
                 state,
                 stop,
                 note: None,
+                to: None,
+                key: None,
+                sig: None,
             },
         }
+    }
+
+    #[test]
+    fn what_is_signed_is_the_same_in_the_app_and_here() {
+        // The same text is in packages/ui/tests/agent-device.test.ts.
+        let event = Event {
+            at: 5,
+            text: "Zkra\u{301}t\n1:x".into(),
+            to: Some("r1".into()),
+            note: Some(NoteCopy {
+                path: "A.md".into(),
+                source: "# A\n".into(),
+            }),
+            ..stored("5-m", From::User, None, None, false).event
+        };
+        assert_eq!(
+            String::from_utf8(signed_message("c", "5-m", &event)).unwrap(),
+            "frostflake-agent-message-1\n1:c\n3:5-m\n1:5\n6:claude\n2:r1\n11:Zkra\u{301}t\n1:x\n4:A.md\n4:# A\n\n"
+        );
+        let plain = Event {
+            to: None,
+            note: None,
+            ..event
+        };
+        assert!(signed_message("c", "5-m", &plain).ends_with(b"1:x\n-\n-\n"));
     }
 
     #[test]
@@ -288,6 +483,9 @@ mod tests {
             ".frostflake/connections/main.json",
             ".frostflake/connections/agent-frosty.json",
             ".frostflake/chats/abc-1/0001766400000-aa.json",
+            ".frostflake/switches/claude.json",
+            ".frostflake/live/claude.json",
+            ".frostflake/devices/0123456789abcdef.json",
         ] {
             assert!(is_ai_path(good), "{good}");
         }
@@ -315,6 +513,9 @@ mod tests {
             ".frostflake/chats/a.json",
             ".frostflake/chats/a/b/c.json",
             ".frostflake/chats/../agents/a.json",
+            ".frostflake/switches/Claude.json",
+            ".frostflake/live/a/b.json",
+            ".frostflake/devices/claude.json",
             "Notes/a.md",
         ] {
             assert!(!is_ai_path(bad), "{bad}");

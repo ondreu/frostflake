@@ -1,7 +1,7 @@
 // The message box: what goes along (the open note, notes, a folder, images),
 // a skill to run, and "/" for skills and agents.
 import { lazy, Suspense, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { askAgent } from "./ai-agents";
+import { agentTitle, cutOff, holdOf, askAgent } from "./ai-agents";
 import { attachmentKey, attachmentName, imageAttachment, type Attachment } from "./ai-attachments";
 import type { AttachKind } from "./ai-attach";
 import { chatVault, currentConversation, sendMessage, stopChat } from "./ai-chat-store";
@@ -32,7 +32,7 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
 }) {
   const { assistant, config } = useAssistant(host);
   const { running } = useChat();
-  const { cards, chats } = useAgents(host);
+  const { cards, chats, me, loaded: agentsLoaded } = useAgents(host);
   const skills = useSkills(host);
   const who = useWho();
   const conversation = currentConversation();
@@ -67,6 +67,10 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
   const agentName = who.agent ? agent?.label || who.agent : "";
   const job = agentLine(text, cards.map((card) => card.name));
   const forAgent = !!who.agent || !!job?.job;
+  const asked = who.agent ? agent : cards.find((card) => card.name === job?.name && job.job);
+  const no = who.agent && !agent && agentsLoaded ? t("agents.goneNow", "{name} is not connected to this vault any more.", { name: who.agent }) : asked ? cutOff(asked) : null;
+  // What stands in the way is said before the message is written, not after.
+  const hold = !no && asked && !(who.chat && chats.find((item) => item.id === who.chat)?.state === "waiting") ? holdOf(asked, me) : null;
   const attach = config.attachOpenNote && notePath && /\.md$/i.test(notePath) && skipNote !== notePath ? notePath : null;
   const chat = who.chat ? chats.find((item) => item.id === who.chat) : undefined;
 
@@ -82,7 +86,7 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
   const choices: { id: string; icon: IconName; label: string; hint: string; pick: () => void }[] = typed === undefined || closed === text || job ? [] : [
     ...skills.filter((item) => item.name.toLowerCase().includes(typed.toLowerCase())).map((item) => ({ id: `skill:${item.name}`, icon: "spark" as const, label: `/${item.name}`, hint: item.description,
       pick: () => setDraft({ text: "", skill: { name: item.name, instruction: item.instruction, ...(item.asks ? { asks: item.asks } : {}) } }) })),
-    ...cards.filter((card) => `${card.name} ${card.label}`.toLowerCase().includes(typed.toLowerCase())).map((card) => ({ id: `agent:${card.name}`, icon: "server" as const,
+    ...cards.filter((card) => !cutOff(card)).filter((card) => `${card.name} ${card.label}`.toLowerCase().includes(typed.toLowerCase())).map((card) => ({ id: `agent:${card.name}`, icon: "server" as const,
       label: `/${card.name}`, hint: [card.label, card.place].filter(Boolean).join(", "), pick: () => setDraft({ text: `/${card.name} ` }) })),
   ].slice(0, 12);
   useEffect(() => setActive(0), [typed]);
@@ -90,7 +94,7 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
 
   // `/translate Czech` runs the skill with what follows it, without picking it from the list first.
   const typedSkill = skill || job ? null : slashSkill(text, skills);
-  const can = (ready || forAgent) && (!!text.trim() || !!skill) && !sending;
+  const can = !(forAgent && no) && (ready || forAgent) && (!!text.trim() || !!skill) && !sending;
   async function send() {
     if (!can || (running && !forAgent)) return;
     setProblem("");
@@ -154,7 +158,7 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
     <button type="button" className="icobtn" aria-label={remove} onClick={onRemove}><Icon name="x" /></button></span>;
   const share = shareModeNow(config);
   const free = config.writeMode === "auto" && share === "never" && config.searchMode !== "ask";
-  const foot = forAgent ? t("agents.composerHint", "Goes to {name} through your vault", { name: agentName || job?.name || "" })
+  const foot = forAgent ? t("agents.composerHint", "Goes to {name} through your vault", { name: agentTitle(asked, who.agent ?? job?.name ?? "") })
     : config.writeMode === "read" ? t("ai.mode.readShort", "Read only")
     : free ? t("ai.mode.freeShort", "Works without asking") : config.writeMode === "auto" ? t("ai.mode.autoShort", "Writes at once, with Undo") : t("ai.mode.confirmShort", "Changes wait for you");
   const placeholder = who.agent ? t("agents.placeholder", "Message {name}…", { name: agentName })
@@ -181,6 +185,7 @@ export function Composer({ host, notePath, onChanged, ready, compact = false }: 
         onPaste={(event) => { const files = Array.from(event.clipboardData.files).filter((item) => item.type.startsWith("image/")); if (files.length && !forAgent) { event.preventDefault(); void fromDevice(files); } }}
         onChange={(event) => setDraft({ text: event.currentTarget.value })} onKeyDown={onKey} />
       {problem && <p className="ai-error" role="alert">{problem}</p>}
+      {forAgent && (no || hold) && <p className="ai-hold">{no ?? hold!.text}</p>}
       <div className="ai-composer-foot">
         {!forAgent && <div className="ai-plus" ref={plus} onKeyDown={(event) => { if (event.key === "Escape" && menu) { event.stopPropagation(); setMenu(false); } }}>
           <button type="button" className="icobtn" aria-label={t("ai.attach.open", "Attach")} title={t("ai.attach.open", "Attach")} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="plus" /></button>
