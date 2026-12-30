@@ -119,7 +119,7 @@ test("import never writes into, or deletes, a store that already holds notes", a
     },
   );
 
-  const source = await host.pickSource?.();
+  const source = await host.pickSource?.("");
   await host.preview(source!, "Imported notes");
   await assert.rejects(() => host.run(source!, "Imported notes"), /not empty/);
   assert.deepEqual(writes, [], "no file was written into the occupied store");

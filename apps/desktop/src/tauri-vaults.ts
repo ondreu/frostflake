@@ -92,6 +92,16 @@ export const mobileVaults: VaultHost = {
  *  through pkm-import into the one destination the user previewed. */
 export const tauriImportHost: ImportHost = {
   pickSource: (title) => invoke<string | null>("pick_folder", { title }),
+  async suggestDestination(source) {
+    const parent = await defaultVaultFolder();
+    if (!parent) return null;
+    const name = source.split(/[\\/]/).filter(Boolean).pop()?.replace(/\.zip$/i, "") || "Notes";
+    const taken = new Set((await tauriVaults.listVaults()).map((vault) => vault.location));
+    for (let number = 1; ; number++) {
+      const place = tauriVaults.join(parent, number === 1 ? name : `${name} ${number}`);
+      if (!taken.has(place)) return place;
+    }
+  },
   suggest: (source, destination) => invoke<Suggested>("suggest_import", { source, destination }),
   preview: (source, destination, choices) =>
     invoke<Preview>("preview_import", { source, destination, choices: choices ?? null }),

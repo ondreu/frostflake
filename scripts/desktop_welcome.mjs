@@ -398,7 +398,7 @@ try {
   assert.equal(previewAnswer.ok.plan.destination, importDestination);
   assert.equal(previewAnswer.ok.probe.counts.notes, 2);
   assert.equal(await stat(importDestination).then(() => true, () => false), false, "a preview never writes");
-  window = await launch(places);
+  window = await launch(importSource);
   // The most recent vault opens at launch; use the same Switch vault path as
   // the other welcome steps before opening the import wizard.
   await window.until("return document.querySelector('header .subtitle') !== null");
@@ -408,9 +408,12 @@ try {
   await window.until("return document.querySelector('.welcome h1')?.textContent === 'Frostflake'");
   await window.click(await window.css('button.welcome-choice[aria-label="Import notes…"]'));
   await window.until("return document.querySelector('[data-import-wizard]') !== null");
+  await window.click(await window.button("Choose folder…"));
+  await window.until("return document.querySelectorAll('[data-import-wizard] input')[1]?.value.endsWith('import-source')");
+  assert.equal(await window.run("return document.querySelector('[data-import-wizard] input').value"), importSource, "the chosen folder is taken");
+  assert.equal(await window.run("return document.querySelector('[data-import-wizard] [role=alert]')?.textContent ?? ''"), "");
   await window.run(`const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     const inputs = document.querySelectorAll('[data-import-wizard] input');
-    set.call(inputs[0], ${JSON.stringify(importSource)}); inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
     set.call(inputs[1], ${JSON.stringify(importDestination)}); inputs[1].dispatchEvent(new Event('input', { bubbles: true }));`);
   await window.until("return document.querySelector('[data-import-wizard] button[type=submit]')?.disabled === false");
   await window.click(await window.css('[data-import-wizard] input[type=radio][value=keep]'));

@@ -60,9 +60,11 @@ export type ObjectsPlan = {
 /** The only operations the UI is allowed to ask a host to perform. */
 export interface ImportHost {
   /** The system folder/zip picker, or null when cancelled. */
-  pickSource?(title?: string): Promise<string | null>;
+  pickSource?(title: string): Promise<string | null>;
   /** A Notion ZIP picker, offered by web hosts alongside the folder picker. */
-  pickZip?(title?: string): Promise<string | null>;
+  pickZip?(title: string): Promise<string | null>;
+  /** Where the notebook for these notes would go; the person can change it. */
+  suggestDestination?(source: string): Promise<string | null>;
   /** True when the source can only be set by a picker (web), so the field is read-only. */
   sourceNeedsPicker?: boolean;
   /** `vault` selects the browser-storage wording; `folder` (default) is desktop. */
