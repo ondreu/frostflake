@@ -2,9 +2,11 @@ package dev.frostflake.Frostflake
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
@@ -54,6 +56,33 @@ object ShellBridge {
         }.also { it.launch(LOCAL_NETWORK) }
     }
 
+    private var telling: ActivityResultLauncher<String>? = null
+
+    /** From Android 13 on, notifications need the user's word. */
+    private fun allowReminders(activity: Activity, answered: (Boolean) -> Unit) {
+        if (Build.VERSION.SDK_INT < 33 || Reminders.allowed(activity)) {
+            answered(Reminders.allowed(activity))
+            return
+        }
+        val registry = (activity as ComponentActivity).activityResultRegistry
+        telling?.unregister()
+        telling = registry.register("frostflake-reminders", ActivityResultContracts.RequestPermission()) {
+            telling?.unregister()
+            telling = null
+            answered(Reminders.allowed(activity))
+        }.also { it.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+    }
+
+    /** The system's own switch for alarms to the minute. */
+    private fun allowExact(activity: Activity) {
+        if (Build.VERSION.SDK_INT < 31) return
+        try {
+            activity.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${activity.packageName}")))
+        } catch (_: ActivityNotFoundException) {
+            // This phone has no such switch.
+        }
+    }
+
     private var choosing: ActivityResultLauncher<Uri?>? = null
 
     /** The system's folder dialog, for the daily backups. An empty answer: none was chosen. */
@@ -88,6 +117,8 @@ object ShellBridge {
         }
 
         page = null
+        // Android forgets the alarm when the app is stopped by force.
+        Reminders.arm(activity)
         if (talks) {
             val origins = setOf("http://tauri.localhost", "https://tauri.localhost")
             WebViewCompat.addWebMessageListener(webView, "FrostflakeShell", origins) { _, message, _, mainFrame, reply ->
@@ -97,6 +128,12 @@ object ShellBridge {
                     // As Android itself does with Back on the first screen: the app goes, its unsaved work stays alive.
                     "leave" -> activity.moveTaskToBack(true)
                     "network" -> allowNetwork(activity) { reply.postMessage(JSONObject().put("network", it).toString()) }
+                    // The choices changed: the alarm follows them. Asked for when they are switched on.
+                    "reminders" -> { Reminders.arm(activity); reply.postMessage(JSONObject().put("reminders", Reminders.allowed(activity)).toString()) }
+                    "allow-reminders" -> allowReminders(activity) { reply.postMessage(JSONObject().put("reminders", it).toString()) }
+                    "exact" -> reply.postMessage(JSONObject().put("exact", Reminders.exact(activity)).toString())
+                    "allow-exact" -> { allowExact(activity); reply.postMessage(JSONObject().put("exact", Reminders.exact(activity)).toString()) }
+                    "try-reminder" -> Reminders.sample(activity)
                     "folder" -> chooseFolder(activity) { reply.postMessage(JSONObject().put("folder", it).toString()) }
                     "awake" -> activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     "asleep" -> activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

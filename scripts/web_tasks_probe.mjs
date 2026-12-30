@@ -205,6 +205,18 @@ async function run({ name, width, height, dark = false }) {
       await files("the edit window");
       await dialog.waitFor({ state: "detached" });
     });
+    await step("a time is chosen in the edit window, which stays open for it", async () => {
+      await row("Write the first page").locator(".ttl").click();
+      const dialog = page.locator("dialog.task-dialog[open]");
+      await dialog.locator('button[data-field="time"]').click();
+      await page.locator('.task-pop input[type="time"]').fill("09:30");
+      await page.locator('.task-pop button[type="submit"]').click();
+      await dialog.locator('button[data-field="time"]').getByText("09:30").waitFor();
+      await dialog.getByRole("button", { name: "Save" }).click();
+      change(WEB, "#web #task [priority:: highest]", "#web #task [time:: 09:30] [priority:: highest]");
+      await files("a time");
+      await row("Write the first page").getByText("Tomorrow 09:30").waitFor();
+    });
     await step("typed words become a task in today's note", async () => {
       if (phone) await view.getByRole("button", { name: /^(New|Add) (a )?task$/ }).first().click();
       const quick = page.getByLabel("Add a task", { exact: true }).last();

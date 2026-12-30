@@ -19,11 +19,12 @@ import { FieldPopover, StatusButton, TaskChips, TaskDetail, TaskMenuButton, fiel
 import {
   FILTER_CHIPS, GLOBAL_FILTER, GROUPS, NO_FILTERS, PRIORITIES, SORTS, addDays, applyFilters, bareTag, boardColumns, columnOf, columnStatus, dateLabel, dayWords,
   daysFrom, doneFirst, filterCount, folderOf, isCancelled, isDone, isOpen, listGroups, localDate, matrixQuadrants, noteName, openCount, plainTitle,
-  priorityLabel, quadrantDrop, setVaultStatuses, taskKey, weekdayName,
+  priorityLabel, quadrantDrop, setVaultStatuses, taskKey, timedField, weekdayName,
   type ColumnKey, type FilterChip, type GroupBy, type QuadrantKey, type SortKey, type TaskFilters, type TaskGroup,
 } from "./tasks-model";
 import { shownPath } from "./note-names.ts";
 
+const ReminderSettings = lazy(() => import("./reminder-settings").then((module) => ({ default: module.ReminderSettings })));
 const TaskRule = lazy(() => import("./rules-settings").then((module) => ({ default: module.TaskRule })));
 
 // The Tasks view: every task of the vault as a list, a board, or a matrix,
@@ -182,6 +183,7 @@ export function TaskSettingsSection({ host, canWrite, onSaved }: { host: NoteHos
       </SettingRow>
       <WidgetRow kind="tasks" />
     </SetCard>
+    {host.reminders && <Suspense fallback={null}><ReminderSettings host={host.reminders} /></Suspense>}
   </>;
 }
 
@@ -252,11 +254,12 @@ export function QuickAdd({ start, autoFocus = false, roomy = false, onAdded }: {
     }
   }
   const all = () => { openTaskDialog({ draft }); clear(); onAdded?.(); };
+  const timed = timedField(draft), at = (field: string) => (field === timed ? ` ${draft.time}` : "");
   const chips: { id: TaskField; text: string | null }[] = [
-    { id: "due", text: draft.due ? dateLabel(draft.due, today) : null }, { id: "priority", text: draft.priority ? priorityLabel(draft.priority) : null },
+    { id: "due", text: draft.due ? dateLabel(draft.due, today) + at("due") : null }, { id: "priority", text: draft.priority ? priorityLabel(draft.priority) : null },
     { id: "repeat", text: draft.repeat ?? null }, { id: "tags", text: draft.tags.length ? draft.tags.join(", ") : null },
-    { id: "scheduled", text: draft.scheduled ? t("tasks.chipScheduled", "Scheduled {day}", { day: dayWords(draft.scheduled, today) }) : null },
-    { id: "start", text: draft.start ? t("tasks.chipStart", "Starts {day}", { day: dayWords(draft.start, today) }) : null },
+    { id: "scheduled", text: draft.scheduled ? t("tasks.chipScheduled", "Scheduled {day}", { day: dayWords(draft.scheduled, today) + at("scheduled") }) : null },
+    { id: "start", text: draft.start ? t("tasks.chipStart", "Starts {day}", { day: dayWords(draft.start, today) + at("start") }) : null },
   ];
   const offered = raw.trim() || roomy ? ["due", "priority", ...(roomy ? ["repeat", "tags"] : [])] : [];
   return <form className="task-quick" data-roomy={roomy || undefined} data-typing={!!raw || undefined} onSubmit={(event) => { event.preventDefault(); void add(); }}>

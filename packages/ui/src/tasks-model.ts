@@ -184,13 +184,14 @@ function priorityRank(task: VaultTask): number {
   return task.priority ? PRIORITY_RANK[task.priority] ?? 3 : 3;
 }
 
-/** Due date (no date last), then priority (highest first), then note path and line. */
+/** Due date (no date last), then time (none last), then priority (highest first), then note path and line. */
 export function compareTasks(a: VaultTask, b: VaultTask): number {
   if (a.due !== b.due) {
     if (!a.due) return 1;
     if (!b.due) return -1;
     if (a.due !== b.due) return a.due < b.due ? -1 : 1;
   }
+  if (a.due && a.time !== b.time) return (a.time ?? "~") < (b.time ?? "~") ? -1 : 1;
   const byPriority = priorityRank(a) - priorityRank(b);
   if (byPriority) return byPriority;
   if (a.path !== b.path) return a.path < b.path ? -1 : 1;
@@ -213,6 +214,11 @@ export function dateLabel(iso: string, today: string): string {
 }
 
 /** The same day after a word: "Done yesterday". */
+/** The one date of a task that its time is shown with. */
+export function timedField(task: { due?: string; scheduled?: string; start?: string; time?: string }): "due" | "scheduled" | "start" | null {
+  return !task.time ? null : task.due ? "due" : task.scheduled ? "scheduled" : task.start ? "start" : null;
+}
+
 export function dayWords(iso: string, today: string): string {
   const days = daysFrom(today, iso);
   return days !== null && Math.abs(days) <= 1 ? dateLabel(iso, today).toLowerCase() : dateLabel(iso, today);
@@ -533,7 +539,7 @@ export function withoutTaskTag(tree: VaultTags, filter: string): VaultTags {
  * tag and the fields that only the app reads. A piece may end inside a field.
  */
 export function withoutTaskWords(text: string, filter: string): string {
-  const bare = text.replace(/ ?[[(](?:due|scheduled|start|created|completion|cancelled|priority|repeat|id|dependsOn|onCompletion):: ?[^\])\n]*(?:[\])]|$)/g, "");
+  const bare = text.replace(/ ?[[(](?:(?:due|scheduled|start|created|completion|cancelled|priority|repeat|id|dependsOn|onCompletion):: ?[^\])\n]*|time:: ?\d{1,2}:\d\d ?)(?:[\])]|$)/g, "");
   const tag = filter.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return tag ? bare.replace(new RegExp(`(^|\\s)${tag}(?![\\p{L}\\p{N}_/-])`, "giu"), (_, before: string) => (before === "\n" ? before : "")) : bare;
 }

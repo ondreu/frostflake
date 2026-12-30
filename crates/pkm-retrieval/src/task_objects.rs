@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use pkm_core::task_dates::parse_clock;
 use pkm_objects::{ObjectTemplate, ObjectType, plan_object};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -107,6 +108,7 @@ pub fn object_task(source: &str, title: &str) -> Option<Task> {
         start,
         created,
         completion,
+        time: text(TaskField::Time).as_deref().and_then(parse_clock),
         priority: text(TaskField::Priority).as_deref().and_then(priority_of),
         repeat: text(TaskField::Repeat),
         cancelled,
@@ -391,6 +393,7 @@ pub fn plan_convert(
     put(TaskField::Due, &task.due);
     put(TaskField::Scheduled, &task.scheduled);
     put(TaskField::Start, &task.start);
+    put(TaskField::Time, &task.time);
     put(TaskField::Created, &task.created);
     put(TaskField::Completion, &task.completion);
     put(TaskField::Cancelled, &task.cancelled);
@@ -683,5 +686,25 @@ mod tests {
         let task = object_task("---\ntype: Task\ndue: soon\nstatus: Waiting\n---\n", "x").unwrap();
         assert_eq!(task.invalid_dates, ["due"]);
         assert_eq!(task.state, "Waiting");
+    }
+
+    #[test]
+    fn the_time_of_a_task_with_a_page_is_a_property() {
+        let source = "---\ntype: Task\ndue: 2026-12-24\ntime: 9:00\n---\n";
+        assert_eq!(
+            object_task(source, "Call").unwrap().time.as_deref(),
+            Some("09:00")
+        );
+        let changes = TaskChanges {
+            fields: vec![(TaskField::Time, Some("3pm".into()))],
+            ..TaskChanges::default()
+        };
+        let patch = plan_object_update(source, &changes).unwrap().unwrap();
+        let mut changed = source.to_owned();
+        changed.replace_range(patch.start_byte..patch.end_byte, &patch.replacement);
+        assert_eq!(
+            object_task(&changed, "Call").unwrap().time.as_deref(),
+            Some("15:00")
+        );
     }
 }

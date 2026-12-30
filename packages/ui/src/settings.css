@@ -69,6 +69,7 @@
 /* The chosen option is colored: a hover, which stays after a tap, never looks like the choice. */
 .settings .set-control .seg button[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .settings .set-control .seg button:not([aria-pressed="true"]):hover { background: none; color: var(--color-text); filter: none; }
+.set-control input.set-time { width: auto; margin-right: var(--space-3); font-variant-numeric: tabular-nums; }
 .set-control input[type="range"] { width: 100%; min-height: 0; padding: 0; background: none; accent-color: var(--color-accent-ink); }
 .set-control input[type="range"]:disabled { opacity: .4; }
 .set-width { display: grid; gap: var(--space-3); }

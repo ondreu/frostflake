@@ -7,7 +7,7 @@ import { taskWords } from "./tasks-model.ts";
 
 export type TaskDraft = {
   text: string; status: string;
-  due?: string; scheduled?: string; start?: string; priority?: VaultTask["priority"]; repeat?: string; on_completion?: string;
+  due?: string; scheduled?: string; start?: string; time?: string; priority?: VaultTask["priority"]; repeat?: string; on_completion?: string;
   tags: string[];
   depends_on: string[];
   /** Tasks chosen to wait for that have no id yet; saving gives them one. */
@@ -22,7 +22,7 @@ export const EMPTY_DRAFT: TaskDraft = { text: "", status: "open", tags: [], depe
 
 export function draftOf(task: VaultTask): TaskDraft {
   const { title, tags } = taskWords(task);
-  return { text: title, status: task.status, due: task.due, scheduled: task.scheduled, start: task.start, priority: task.priority,
+  return { text: title, status: task.status, due: task.due, scheduled: task.scheduled, start: task.start, time: task.time, priority: task.priority,
     repeat: task.repeat, on_completion: task.on_completion, tags, depends_on: task.depends_on ?? [], waits: [], target: "", detail: task.detail ?? "" };
 }
 
@@ -35,7 +35,7 @@ export function draftWith(draft: TaskDraft, change: TaskChange): TaskDraft {
   for (const [name, value] of Object.entries(change.fields ?? {})) {
     if (name === "dependsOn") next.depends_on = value ? value.split(",") : [];
     else if (name === "onCompletion") next.on_completion = value ?? undefined;
-    else if (name === "due" || name === "scheduled" || name === "start" || name === "repeat") next[name] = value ?? undefined;
+    else if (name === "due" || name === "scheduled" || name === "start" || name === "time" || name === "repeat") next[name] = value ?? undefined;
     else if (name === "priority") next.priority = (value ?? undefined) as TaskDraft["priority"];
   }
   return next;
@@ -53,7 +53,7 @@ export function draftChange(task: VaultTask, draft: TaskDraft): TaskChange | nul
   if (draft.status !== before.status) change.status = draft.status;
   if (!same(draft.tags, before.tags)) change.tags = draft.tags;
   const fields: TaskFields = {};
-  for (const name of ["due", "scheduled", "start", "priority", "repeat"] as const) {
+  for (const name of ["due", "scheduled", "start", "time", "priority", "repeat"] as const) {
     if (draft[name] !== before[name]) fields[name] = draft[name] ?? null;
   }
   if ((draft.on_completion ?? "keep") !== (before.on_completion ?? "keep")) fields.onCompletion = draft.on_completion ?? null;
@@ -67,7 +67,7 @@ export function draftChange(task: VaultTask, draft: TaskDraft): TaskChange | nul
 /** A new task's words and details. `ids` are those of the tasks it waits for. */
 export function draftDetails(draft: TaskDraft, ids: string[] = []): { text: string; details: NewTaskDetails } {
   const fields: TaskFields = {};
-  for (const name of ["due", "scheduled", "start", "priority", "repeat"] as const) if (draft[name]) fields[name] = draft[name];
+  for (const name of ["due", "scheduled", "start", "time", "priority", "repeat"] as const) if (draft[name]) fields[name] = draft[name];
   if (draft.on_completion && draft.on_completion !== "keep") fields.onCompletion = draft.on_completion;
   const depends = [...draft.depends_on, ...ids];
   if (depends.length) fields.dependsOn = depends.join(",");

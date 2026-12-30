@@ -167,6 +167,7 @@ export function TaskDialog({ quick }: {
       case "due": return day(draft.due);
       case "scheduled": return day(draft.scheduled);
       case "start": return day(draft.start);
+      case "time": return draft.time ?? null;
       case "repeat": return draft.repeat ?? null;
       case "onCompletion": return draft.on_completion === "delete" ? t("tasks.deleteDone", "Delete it from the note") : null;
       case "dependsOn": {
@@ -179,11 +180,11 @@ export function TaskDialog({ quick }: {
   };
   const empty: Partial<Record<TaskField, string>> = {
     due: t("tasks.pickDay", "Pick a day"), scheduled: t("tasks.pickDay", "Pick a day"), start: t("tasks.pickDay", "Pick a day"),
-    repeat: t("tasks.noRepeat", "Does not repeat"), dependsOn: t("tasks.waitsNothing", "Nothing"), onCompletion: t("tasks.keepDone", "Keep it in the note"),
+    time: t("tasks.noTime", "No time"), repeat: t("tasks.noRepeat", "Does not repeat"), dependsOn: t("tasks.waitsNothing", "Nothing"), onCompletion: t("tasks.keepDone", "Keep it in the note"),
   };
   const openField = (id: TaskField) => (event: MouseEvent<HTMLElement>) => setField({ id, at: boxOf(event.currentTarget) });
   const label = task ? t("tasks.editTask", "Edit task") : t("tasks.newDialog", "New task");
-  const rows: TaskField[] = ["due", "scheduled", "start", "repeat", "dependsOn", ...(task?.object ? [] : ["onCompletion" as const])];
+  const rows: TaskField[] = ["due", "time", "scheduled", "start", "repeat", "dependsOn", ...(task?.object ? [] : ["onCompletion" as const])];
   return <>
     {quickly && <PhoneSheet title={t("tasks.newDialog", "New task")} className="task-quick-sheet" onClose={() => setQuickly(false)}>{quick?.(() => setQuickly(false))}</PhoneSheet>}
     <dialog ref={dialog} className="task-dialog" aria-label={label} onClose={() => { setRequest(null); setField(null); }}

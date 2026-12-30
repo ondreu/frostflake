@@ -2984,6 +2984,8 @@ struct AddTask {
     scheduled: Option<String>,
     /// Start date, as for `due`.
     start: Option<String>,
+    /// Time of day on those dates, HH:MM.
+    time: Option<String>,
     /// Priority: highest, high, medium, low, or lowest.
     priority: Option<String>,
     /// Repeat rule text, e.g. "every week" or "every weekday when done".
@@ -3518,11 +3520,11 @@ struct EditTask {
     line: Option<usize>,
     /// A trailing block id (`^id` or bare id) addressing the task line.
     task_id: Option<String>,
-    /// due, scheduled, start, created, completion, cancelled, priority,
+    /// due, scheduled, start, time, created, completion, cancelled, priority,
     /// repeat, id, dependsOn, or onCompletion (keep or delete).
     field: Option<String>,
     /// New value for `field`: a date (YYYY-MM-DD or natural words like
-    /// tomorrow or next friday), a priority name, repeat rule text, or
+    /// tomorrow or next friday), a time (HH:MM), a priority name, repeat rule text, or
     /// comma-separated ids. Omit or null removes the field.
     value: Option<String>,
     /// open, in_progress, done, cancelled, or a custom one-character mark.
@@ -5518,6 +5520,7 @@ impl Server {
                 ("due", &input.due),
                 ("scheduled", &input.scheduled),
                 ("start", &input.start),
+                ("time", &input.time),
                 ("priority", &input.priority),
                 ("repeat", &input.repeat),
                 ("dependsOn", &input.depends_on),

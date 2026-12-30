@@ -14,10 +14,16 @@ let native: Bridge | undefined;
 /** Waiting for the answer to the system's question about the local network. */
 const asked: (() => void)[] = [];
 
+/** Waiting to hear whether notifications are allowed. */
+const telling: ((allowed: boolean) => void)[] = [];
+
+/** Waiting to hear whether alarms may be exact. */
+const timing: ((exact: boolean) => void)[] = [];
+
 /** Waiting for the folder chosen in the system's dialog. */
 let choosing: ((folder: string | null) => void) | null = null;
 
-const ask = (what: "folder" | "watch" | "tick" | "leave" | "network" | "awake" | "asleep") => native?.postMessage(JSON.stringify({ do: what }));
+const ask = (what: "folder" | "reminders" | "allow-reminders" | "exact" | "allow-exact" | "try-reminder" | "watch" | "tick" | "leave" | "network" | "awake" | "asleep") => native?.postMessage(JSON.stringify({ do: what }));
 
 /** Since Android 17 an app needs the user's word to reach devices on the local
  *  network. Settles once it is answered, either way; at once everywhere else. */
@@ -25,6 +31,18 @@ export function allowNetwork(): Promise<void> {
   if (!native) return Promise.resolve();
   return new Promise((resolve) => { asked.push(resolve); ask("network"); });
 }
+
+/** Sets the phone's alarm by the choices as they are now, and says whether notifications are allowed; `allow` asks for them first. */
+export function phoneReminders(allow: boolean): Promise<boolean> {
+  if (!native) return Promise.resolve(false);
+  return new Promise((resolve) => { telling.push(resolve); ask(allow ? "allow-reminders" : "reminders"); });
+}
+/** Whether the phone lets the app wake it to the minute; `allow` opens the system's settings for that. */
+export function phoneExact(allow: boolean): Promise<boolean> {
+  if (!native) return Promise.resolve(true);
+  return new Promise((resolve) => { timing.push(resolve); ask(allow ? "allow-exact" : "exact"); });
+}
+export const phoneReminderSample = (): void => ask("try-reminder");
 
 /** The system's dialog for a folder outside the app, which this app may write to from then on; null when none was chosen. */
 export function choosePhoneFolder(): Promise<string | null> {
@@ -42,8 +60,10 @@ export function startPhoneShell(): void {
   // An old WebView: the window itself then keeps clear of the system's bars and the keyboard.
   if (!native) return;
   native.onmessage = (event) => {
-    const message = JSON.parse(event.data) as PhoneInsets | { network: boolean } | { folder: string };
+    const message = JSON.parse(event.data) as PhoneInsets | { network: boolean } | { folder: string } | { reminders: boolean } | { exact: boolean };
     if ("network" in message) asked.splice(0).forEach((done) => done());
+    else if ("reminders" in message) telling.splice(0).forEach((done) => done(message.reminders));
+    else if ("exact" in message) timing.splice(0).forEach((done) => done(message.exact));
     else if ("folder" in message) { choosing?.(message.folder || null); choosing = null; }
     else setPhoneInsets(message);
   };

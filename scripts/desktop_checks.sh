@@ -88,6 +88,8 @@ rest1_scripts() {
   local desktop=$1
   step "desktop safety backup"
   strict node scripts/desktop_safety_backup.mjs "$desktop"
+  step "desktop reminders"
+  probe node scripts/desktop_reminders.mjs "$desktop"
   step "desktop attachments"
   probe node scripts/desktop_attachments.mjs "$desktop"
   step "desktop sound and video over 2 GB"

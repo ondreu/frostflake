@@ -9,6 +9,7 @@ import type { FileKind, FolderPage } from "./tree";
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import type { HearthLayout, HearthSnapshot } from "./hearth-types";
 import type { ExportReport, ExportRequest } from "./vault-export-model";
+import type { ReminderHost } from "./reminders";
 import type { BackupReportRow, BackupStatus, SafetySettings, SnapshotRetention } from "./safety-backup-model";
 import type { StorageUse } from "./storage-use";
 import type { Patch, Step, Unit } from "./units";
@@ -874,6 +875,8 @@ export type VaultTask = {
   tags: string[];
   /** YYYY-MM-DD. */
   due?: string; scheduled?: string; start?: string;
+  /** HH:MM on the day of those dates. */
+  time?: string;
   created?: string; completion?: string; cancelled?: string;
   priority?: TaskPriority;
   repeat?: string;
@@ -900,7 +903,7 @@ export type VaultTask = {
 export type TaskPlace = { start_byte: number; end_byte: number; object?: boolean };
 
 /** A field of a task, by the name it has in the note. */
-export type TaskFieldName = "due" | "scheduled" | "start" | "created" | "completion" | "cancelled"
+export type TaskFieldName = "due" | "scheduled" | "start" | "time" | "created" | "completion" | "cancelled"
   | "priority" | "repeat" | "id" | "dependsOn" | "onCompletion";
 
 /** Values by field; null removes the field. */
@@ -1865,6 +1868,8 @@ export interface NoteHost {
    * Null when the user chose no place. It never replaces a file by itself and never prunes a backup.
    */
   exportVault?(request: ExportRequest): Promise<ExportReport | null>;
+  /** Settings → Tasks → Reminders; absent where the app shows no notifications. */
+  reminders?: ReminderHost;
   /** Settings → Safety: choices, last outcome and our own backup files. */
   backupStatus?(): Promise<BackupStatus>;
   backupConfigure?(settings: SafetySettings): Promise<BackupStatus>;

@@ -103,6 +103,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "tasks", label: t("tasks.defaultSort", "Sort tasks by"), words: "tasks urgency order due priority" },
   { page: "tasks", label: t("tasks.showCompletedInList", "Show completed tasks in List"), words: "done finished" },
   { page: "tasks", label: t("tasks.urgentWithin", "Matrix urgency in days"), words: "eisenhower due" },
+  { page: "tasks", label: t("reminders.on", "Remind me of tasks"), words: "reminder notification alert daily morning summary due scheduled start time" },
   { page: "vault", label: t("import.settingsTitle", "Import notes…"), words: "notion obsidian folder migrate" },
   { page: "vault", label: t("vaultExport.row", "One ZIP with every file"), words: "export my vault download save copy backup everything" },
   { page: "vault", label: t("atRest.title", "Encryption at rest"), words: "security disk lost" },

@@ -74,8 +74,8 @@ A lost key means that everybody installs the Flatpak once more.
   `flatpak run dev.frostflake.Frostflake mcp FOLDER`. The instruction in Settings
   → AI → Your own agent holds that command. FOLDER
   has to be one that the sandbox may see.
-- **System notifications**: the desktop app sends none in any package yet, so
-  there was nothing to try.
+- **System notifications** (reminders of tasks) go through the notification
+  portal, which needs no permission of its own. Not tried in the sandbox yet.
 - Not tried: the camera for a pairing code (typing the code works), moving a
   whole vault to the system's Trash, a real GNOME or KDE session, and
   computers with an ARM processor (there is no build).

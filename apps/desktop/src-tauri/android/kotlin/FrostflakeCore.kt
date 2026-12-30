@@ -6,11 +6,11 @@ import org.json.JSONObject
 
 /** The tasks widget's list (task_widget.rs). [problem] is a code. */
 class TaskList(val today: String, val rows: List<Row>, val total: Int, val problem: String?) {
-    /** [id] names the task for a tick; [due] is a day as YYYY-MM-DD. */
-    class Row(val id: Long, val title: String, val due: String, val done: Boolean)
+    /** [id] names the task for a tick; [due] is a day as YYYY-MM-DD, [time] as HH:MM or empty. */
+    class Row(val id: Long, val title: String, val due: String, val time: String, val done: Boolean)
 }
 
-/** The app's Rust core, for screens that run without the app's own page (captures.rs, task_widget.rs). */
+/** The app's Rust core, for screens that run without the app's own page (captures.rs, task_widget.rs, reminders.rs). */
 object FrostflakeCore {
     private val ready: Boolean by lazy {
         try {
@@ -30,6 +30,7 @@ object FrostflakeCore {
     @JvmStatic private external fun tasksShown(dataDir: String): String?
     @JvmStatic private external fun tasksRefresh(dataDir: String, today: String): String?
     @JvmStatic private external fun taskTick(dataDir: String, today: String, id: Long, done: Boolean): String?
+    @JvmStatic private external fun remind(dataDir: String, now: String, look: Boolean): String?
     @JvmStatic private external fun taskAsk(dataDir: String, kind: String, id: Long)
 
     /** A file the notebook did not take; the note of its capture is saved without it. */
@@ -81,7 +82,20 @@ object FrostflakeCore {
     fun tickTask(context: Context, today: String, id: Long, done: Boolean): TaskList? =
         if (ready) tasks(taskTick(context.dataDir.path, today, id, done)) else null
 
-    /** Remembers what the page is to open: `task`, `add` or `list`. */
+    /** The reminders due at [now], which count as shown from then on; with [look] only when the next one is (reminders.rs). */
+    fun remind(context: Context, now: String, look: Boolean): Reminders.Due? {
+        if (!ready) return null
+        val due = JSONObject(remind(context.dataDir.path, now, look) ?: return null)
+        val notices = due.getJSONArray("notices")
+        return Reminders.Due(
+            (0 until notices.length()).map { notices.getJSONObject(it) }
+                .map { Reminders.Notice(it.getLong("id"), it.getString("title"), it.getString("body")) },
+            if (due.isNull("next")) null else due.getString("next"),
+            due.getBoolean("retry"),
+        )
+    }
+
+    /** Remembers what the page is to open: `task`, `add`, `list`, or the `reminder` tapped. */
     fun askForTask(context: Context, kind: String, id: Long) {
         if (ready) taskAsk(context.dataDir.path, kind, id)
     }
@@ -92,7 +106,7 @@ object FrostflakeCore {
         return TaskList(
             list.getString("today"),
             (0 until rows.length()).map { rows.getJSONObject(it) }
-                .map { TaskList.Row(it.getLong("id"), it.getString("title"), it.getString("due"), it.getBoolean("done")) },
+                .map { TaskList.Row(it.getLong("id"), it.getString("title"), it.getString("due"), it.optString("time"), it.getBoolean("done")) },
             list.getInt("total"),
             if (list.isNull("problem")) null else list.getString("problem"),
         )

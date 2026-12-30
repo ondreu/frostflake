@@ -32,8 +32,8 @@ const isConflict = (error: unknown) => (error as { kind?: string } | null)?.kind
 
 /** What a task says, without where it stands. */
 function wording(task: Omit<VaultTask, "revision">): string {
-  const { path, status, text, due, scheduled, start, priority, repeat, created, completion, cancelled, id, depends_on, on_completion, object } = task;
-  return JSON.stringify([path, status, text, due, scheduled, start, priority, repeat, created, completion, cancelled, id, depends_on, on_completion, !!object]);
+  const { path, status, text, due, scheduled, start, time, priority, repeat, created, completion, cancelled, id, depends_on, on_completion, object } = task;
+  return JSON.stringify([path, status, text, due, scheduled, start, time, priority, repeat, created, completion, cancelled, id, depends_on, on_completion, !!object]);
 }
 
 /**
@@ -373,7 +373,7 @@ export class TaskActions {
 export function copiedFields(task: VaultTask): TaskFields {
   return {
     ...(task.due ? { due: task.due } : {}), ...(task.scheduled ? { scheduled: task.scheduled } : {}),
-    ...(task.start ? { start: task.start } : {}), ...(task.priority ? { priority: task.priority } : {}),
+    ...(task.start ? { start: task.start } : {}), ...(task.time ? { time: task.time } : {}), ...(task.priority ? { priority: task.priority } : {}),
     ...(task.repeat ? { repeat: task.repeat } : {}), ...(task.depends_on?.length ? { dependsOn: task.depends_on.join(",") } : {}),
     ...(task.on_completion ? { onCompletion: task.on_completion } : {}),
   };

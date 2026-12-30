@@ -14,8 +14,8 @@ import { PopMenu, pointBox, type PopItem } from "./pop-menu";
 import type { TaskActions, TaskChange } from "./task-actions";
 import { NOTICE_EVENT, type TaskNotice } from "./task-actions";
 import {
-  GLOBAL_FILTER, PRIORITIES, addDays, bareTag, boxMark, dateLabel, dayWords, daysFrom, isCancelled, isDone, isOpen, monthDays, monthName, nextSaturday, noteName, plainDetail, plainTitle,
-  isStatusMark, priorityLabel, statusChoices, statusInfo, statusOf, taskKey, taskWords, toggledStatus, waitsFor, weekdayName, withoutTaskWords,
+  GLOBAL_FILTER, PRIORITIES, addDays, bareTag, boxMark, dateLabel, dayWords, daysFrom, localDate, isCancelled, isDone, isOpen, monthDays, monthName, nextSaturday, noteName, plainDetail, plainTitle,
+  isStatusMark, priorityLabel, statusChoices, statusInfo, statusOf, taskKey, taskWords, toggledStatus, waitsFor, weekdayName, withoutTaskWords, timedField,
 } from "./tasks-model";
 
 // The parts every task is made of, wherever it stands: its status box, its
@@ -162,11 +162,12 @@ export function CheckStatus({ mark, name, onMark }: { mark: string; name: string
 }
 
 /** The parts of a task a chip or a picker edits. */
-export type TaskField = "due" | "scheduled" | "start" | "priority" | "repeat" | "tags" | "dependsOn" | "onCompletion";
-export type TaskValue = Pick<VaultTask, "due" | "scheduled" | "start" | "priority" | "repeat" | "depends_on" | "on_completion"> & { tags: string[] };
+export type TaskField = "due" | "scheduled" | "start" | "time" | "priority" | "repeat" | "tags" | "dependsOn" | "onCompletion";
+export type TaskValue = Pick<VaultTask, "due" | "scheduled" | "start" | "time" | "priority" | "repeat" | "depends_on" | "on_completion"> & { tags: string[] };
 
 export const FIELDS: { id: TaskField; label: string; icon: IconName }[] = [
   { id: "due", label: t("tasks.field.due", "Due"), icon: "calendar" },
+  { id: "time", label: t("tasks.field.time", "Time"), icon: "clock" },
   { id: "priority", label: t("tasks.field.priority", "Priority"), icon: "flag" },
   { id: "repeat", label: t("tasks.field.repeat", "Repeat"), icon: "sync" },
   { id: "tags", label: t("tasks.field.tags", "Tags"), icon: "hash" },
@@ -201,17 +202,20 @@ export function taskChips(task: VaultTask, today: string, all: VaultTask[], crea
     chips.push({ field: "status", key: "status", icon: isDone(task) ? "check" : "minus",
       text: isDone(task) ? t("tasks.chipDone", "Done {day}", { day: when }).trim() : t("tasks.chipCancelled", "Cancelled {day}", { day: when }).trim() });
   }
-  if (task.due && !chips.length) {
+  const closed = chips.length > 0, timed = timedField(task);
+  const at = (field: string) => (field === timed ? ` ${task.time}` : "");
+  if (task.due && !closed) {
     const days = daysFrom(today, task.due);
-    chips.push({ field: "due", key: "due", icon: "calendar", text: dateLabel(task.due, today),
+    chips.push({ field: "due", key: "due", icon: "calendar", text: dateLabel(task.due, today) + at("due"),
       tone: days === null || !isOpen(task) ? undefined : days < 0 ? "late" : days === 0 ? "today" : undefined });
   }
+  if (task.time && !timed && !closed) chips.push({ field: "time", key: "time", icon: "clock", text: task.time });
   if (task.priority) chips.push({ field: "priority", key: "priority", icon: "flag", text: priorityLabel(task.priority),
     tone: task.priority === "high" || task.priority === "highest" ? "high" : undefined });
   if (task.repeat) chips.push({ field: "repeat", key: "repeat", icon: "sync", text: task.repeat });
   for (const tag of taskWords(task).tags) chips.push({ field: "tags", key: `tag:${tag}`, icon: "hash", text: tag, tone: "tag" });
-  if (task.scheduled) chips.push({ field: "scheduled", key: "scheduled", icon: "clock", text: t("tasks.chipScheduled", "Scheduled {day}", { day: dayWords(task.scheduled, today) }) });
-  if (task.start) chips.push({ field: "start", key: "start", icon: "start", text: t("tasks.chipStart", "Starts {day}", { day: dayWords(task.start, today) }) });
+  if (task.scheduled) chips.push({ field: "scheduled", key: "scheduled", icon: "clock", text: t("tasks.chipScheduled", "Scheduled {day}", { day: dayWords(task.scheduled, today) + at("scheduled") }) });
+  if (task.start) chips.push({ field: "start", key: "start", icon: "start", text: t("tasks.chipStart", "Starts {day}", { day: dayWords(task.start, today) + at("start") }) });
   if (task.depends_on?.length) {
     const open = waitsFor(task, all).filter(isOpen);
     if (open.length) chips.push({ field: "dependsOn", key: "waits", icon: "lock",
@@ -235,7 +239,7 @@ export function TaskDetail({ task, onOpen }: { task: VaultTask; onOpen: () => vo
 
 /** What an overview calls the chip it hides. */
 const HIDDEN_AS: Record<string, string> = {
-  due: "due date", scheduled: "scheduled date", start: "start date", created: "created date", priority: "priority", repeat: "recurrence rule",
+  due: "due date", time: "due date", scheduled: "scheduled date", start: "start date", created: "created date", priority: "priority", repeat: "recurrence rule",
   tags: "tags", dependsOn: "depends on", onCompletion: "on completion",
 };
 const hiddenAs = (chip: Chip, task: VaultTask) => (chip.field === "status" ? (isDone(task) ? "done date" : "cancelled date") : HIDDEN_AS[chip.field]);
@@ -286,6 +290,7 @@ export function FieldPopover({ field, at, value, task, object = false, onField, 
   onClose: () => void;
 }) {
   const phone = useIsMobile();
+  const store = useTaskStore();
   const set = (fields: TaskFields) => { onChange({ fields }); onClose(); };
   const label = field === "add" ? t("tasks.addDetail", "Add detail") : fieldInfo(field).label;
   let body: ReactNode;
@@ -294,6 +299,9 @@ export function FieldPopover({ field, at, value, task, object = false, onField, 
       .map(({ id, label: name, icon }) => <MenuItem key={id} icon={icon} label={name} onClick={() => onField(id)} />)}</div>; break;
     case "due": case "scheduled": case "start":
       body = <DatePicker value={value[field] ?? null} onPick={(day) => set({ [field]: day })} />; break;
+    case "time": body = <TimePicker value={value.time ?? ""}
+      // A time without a day would never come.
+      onPick={(time) => set({ time, ...(time && !value.due && !value.scheduled && !value.start ? { due: store?.today ?? localDate(new Date()) } : {}) })} />; break;
     case "priority": body = <div className="bv-menu">
       {PRIORITIES.map(({ id, label: name }) => <MenuItem key={id} icon="flag" label={name} pressed={value.priority === id} onClick={() => set({ priority: id })} />)}
       <MenuItem icon="x" label={t("tasks.noPriority", "No priority")} pressed={!value.priority} onClick={() => set({ priority: null })} />
@@ -307,7 +315,8 @@ export function FieldPopover({ field, at, value, task, object = false, onField, 
       <MenuItem icon="trash" label={t("tasks.deleteDone", "Delete it from the note")} pressed={value.on_completion === "delete"} onClick={() => set({ onCompletion: "delete" })} />
     </div>; break;
   }
-  return createPortal(<div className="task-pop" onClick={stop} onPointerDown={stop} onMouseDown={stop} onKeyDown={stop} onDoubleClick={stop}>
+  // A picker opened from a form is not a part of it: saving a time or a rule must not send that form.
+  return createPortal(<div className="task-pop" onSubmit={stop} onClick={stop} onPointerDown={stop} onMouseDown={stop} onKeyDown={stop} onDoubleClick={stop}>
     <Popover key={field} label={label} title={phone ? label : undefined} anchor={at} sheet={phone} onClose={onClose}>{body}</Popover>
   </div>, document.body);
 }
@@ -359,6 +368,16 @@ export function DatePicker({ value, onPick }: { value: string | null; onPick: (d
     {problem && <p role="alert" className="tproblem">{t("tasks.dateInvalid", "That is not a date. Try tomorrow, friday, or 2026-12-20.")}</p>}
     {value !== null && <button type="button" className="ghost danger" onClick={() => onPick(null)}><Icon name="x" />{t("tasks.noDate", "No date")}</button>}
   </div>;
+}
+
+/** The time on the day of the task's dates. */
+function TimePicker({ value, onPick }: { value: string; onPick: (time: string | null) => void }) {
+  const [time, setTime] = useState(value);
+  return <form className="trepeat" onSubmit={(event) => { event.preventDefault(); if (time) onPick(time.slice(0, 5)); }}>
+    <input type="time" data-autofocus aria-label={t("tasks.field.time", "Time")} value={time} required onChange={(event) => setTime(event.currentTarget.value)} />
+    <div className="actions"><button type="submit" disabled={!time}>{t("common.save", "Save")}</button>
+      {value && <button type="button" className="ghost danger" onClick={() => onPick(null)}>{t("tasks.noTime", "No time")}</button>}</div>
+  </form>;
 }
 
 const REPEATS = ["every day", "every weekday", "every week", "every 2 weeks", "every month", "every year"];
@@ -556,7 +575,7 @@ export function TaskInline({ task, label, canWrite, open }: { task: VaultTask; l
   return <span className="task-inline" contentEditable={false}>
     <StatusButton task={task} canWrite={canWrite} onStatus={(status) => void store.actions.setStatus(task, status)} />
     <button type="button" className={closed ? "done" : undefined} onClick={open}>{label}</button>
-    {task.due && !closed && <small>{dateLabel(task.due, store.today)}</small>}
+    {task.due && !closed && <small>{dateLabel(task.due, store.today)}{timedField(task) === "due" && ` ${task.time}`}</small>}
   </span>;
 }
 

@@ -21,6 +21,7 @@ import { setupStart, type SetupStart } from "../../../packages/ui/src/sync-setup
 import type { WidgetNews } from "../../../packages/ui/src/tasks-widget";
 import { tauriHost } from "./tauri-host";
 import { collectCaptures, startPhoneNative, watchCaptures } from "./capture";
+import { startReminders, tauriReminders } from "./reminders";
 import { watchTasksWidget } from "./tasks-widget";
 import { startUpdates } from "./tauri-updates";
 import { listenForFileDrop } from "./drop";
@@ -128,8 +129,7 @@ function App({ vault, mobile, setup, nativeChrome }: {
   const syncChanges = useSyncChanges();
   useEffect(() => mobile ? undefined : askBeforeClosing(), [mobile]);
   const { id } = vault;
-  const tasksWidget = useMemo(() => mobile && id !== null
-    ? (heard: (news: WidgetNews) => void) => watchTasksWidget(id, mobileVaults, heard) : undefined, [mobile, id]);
+  const tasksWidget = useMemo(() => (heard: (news: WidgetNews) => void) => watchTasksWidget(id ?? "", mobile ? mobileVaults : tauriVaults, heard), [mobile, id]);
   return (
   <Editor host={tauriHost} subtitle={vault.name} vaultKey={vault.id ?? vault.path} vaultLocation={vault.path}
     vaultSwitcher={mobile ? mobileVaults : tauriVaults} onVaultOpened={() => window.location.reload()}
@@ -183,6 +183,7 @@ addEventListener("pkm-canvas", (event) => void invoke("remember_canvas", { color
 void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform]) => {
   setSystemLocale(platform.date_locale);
   setRestoreHost(tauriRestore(platform.mobile));
+  tauriHost.reminders = tauriReminders(platform);
   let vault = current;
   if (platform.mobile) {
     // Android has no such command and keeps its own way to paste.
@@ -220,4 +221,5 @@ void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform
   requestAnimationFrame(() => requestAnimationFrame(() => bootDone(true)));
   // After the first picture: a new version is never worth a slower start.
   void startUpdates().catch(() => undefined);
+  startReminders(platform.mobile);
 }).catch(bootFailed);

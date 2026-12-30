@@ -34,10 +34,12 @@ text = re.sub(rf"\s*{re.escape(start)}.*?{re.escape(end)}", "", text, flags=re.S
 
 # The camera scans another device's code, the local network carries the sync
 # (asked for since Android 17), the network's state shows a VPN, and the
-# microphone is for dictation in quick capture.
+# microphone is for dictation in quick capture. Reminders are shown, set
+# again after a restart, and come to the minute when the user allows it.
 permissions = "".join(
     f'\n    <uses-permission android:name="android.permission.{name}" />'
-    for name in ("CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE", "RECORD_AUDIO")
+    for name in ("CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE", "RECORD_AUDIO",
+                 "POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED", "SCHEDULE_EXACT_ALARM")
 )
 text = re.sub(r"\s*<application\b", f'''
     {start}{permissions}
@@ -123,6 +125,17 @@ parts = f'''
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay" />
+        <receiver
+            android:name=".ReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".TaskWidgetJob"
             android:exported="false"

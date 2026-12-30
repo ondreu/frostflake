@@ -92,6 +92,11 @@ fun main() {
         same(untilTomorrow(day(2026, 12, 31, 23, 59)), 2 * 60_000L)
         same(untilTomorrow(day(2026, 12, 25, 0, 1)), 24 * 3_600_000L)
     }
+    test("a reminder's time there and back") {
+        same(nowOf(day(2026, 12, 31, 8, 5)), "2026-12-31 08:05")
+        same(momentOf("2026-12-31 08:05"), day(2026, 12, 31, 8, 5).timeInMillis)
+        same(momentOf("tomorrow"), null)
+    }
     test("how a task's day reads") {
         same(dueOn("2026-12-25", "2026-12-25"), Due.Today)
         same(dueOn("2026-12-31", "2027-01-01"), Due.Yesterday)

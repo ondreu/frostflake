@@ -6,6 +6,7 @@
 
 use std::ops::Range;
 
+use pkm_core::task_dates::parse_clock;
 use pkm_objects::{PropertyKindMismatch, TypeSet, property_value};
 use pkm_syntax::front;
 use pkm_syntax::parsed::with_parsed;
@@ -471,6 +472,9 @@ pub struct Task {
     pub scheduled: Option<String>,
     /// `[start:: ...]` / `(start:: ...)` or `🛫 YYYY-MM-DD`.
     pub start: Option<String>,
+    /// `[time:: HH:MM]`: the hour on the day of those dates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
     /// `[created:: ...]` / `(created:: ...)` or `➕ YYYY-MM-DD`.
     pub created: Option<String>,
     /// `[completion:: ...]` / `(completion:: ...)` or `✅ YYYY-MM-DD`.
@@ -611,6 +615,7 @@ enum FieldKey {
     Due,
     Scheduled,
     Start,
+    Time,
     Created,
     Completion,
     Priority,
@@ -627,6 +632,7 @@ impl FieldKey {
             Self::Due => "due",
             Self::Scheduled => "scheduled",
             Self::Start => "start",
+            Self::Time => "time",
             Self::Created => "created",
             Self::Completion => "completion",
             Self::Priority => "priority",
@@ -648,6 +654,7 @@ impl FieldKey {
             "due" => Some(Self::Due),
             "scheduled" => Some(Self::Scheduled),
             "start" => Some(Self::Start),
+            "time" => Some(Self::Time),
             "created" => Some(Self::Created),
             "completion" => Some(Self::Completion),
             "priority" => Some(Self::Priority),
@@ -665,6 +672,7 @@ impl FieldKey {
             Self::Created => "\u{2795}",       // ➕
             Self::Completion => "\u{2705}",    // ✅
             Self::Priority => "",              // one emoji per value, see below
+            Self::Time => "",                  // Dataview form only
             Self::Repeat => "\u{1f501}",       // 🔁
             Self::Cancelled => "\u{274c}",     // ❌
             Self::Id => "\u{1f194}",           // 🆔
@@ -766,6 +774,10 @@ fn bracket_field_at(text: &str, start: usize) -> Option<(FieldKey, Range<usize>,
     let colon = inner.find("::")?;
     let key = FieldKey::from_name(inner[..colon].trim().to_lowercase().as_str())?;
     let value_start = start + opener.len_utf8() + colon + 2;
+    // `[time:: 2 hours]` is somebody's own field, and stays in the words.
+    if key == FieldKey::Time && parse_clock(&text[value_start..close]).is_none() {
+        return None;
+    }
     Some((key, value_start..close, close + 1))
 }
 
@@ -1388,6 +1400,7 @@ pub fn tasks_filtered(source: &str, global_filter: Option<&str>) -> Vec<Task> {
                     due: field_date(&occurrences, FieldKey::Due),
                     scheduled: field_date(&occurrences, FieldKey::Scheduled),
                     start: field_date(&occurrences, FieldKey::Start),
+                    time: field_text(&occurrences, FieldKey::Time).and_then(parse_clock),
                     created: field_date(&occurrences, FieldKey::Created),
                     completion: field_date(&occurrences, FieldKey::Completion),
                     priority: occurrences
@@ -1444,6 +1457,7 @@ pub enum TaskField {
     Due,
     Scheduled,
     Start,
+    Time,
     Priority,
     Repeat,
     Created,
@@ -1460,6 +1474,7 @@ impl TaskField {
             Self::Due => FieldKey::Due,
             Self::Scheduled => FieldKey::Scheduled,
             Self::Start => FieldKey::Start,
+            Self::Time => FieldKey::Time,
             Self::Priority => FieldKey::Priority,
             Self::Repeat => FieldKey::Repeat,
             Self::Created => FieldKey::Created,
@@ -1487,6 +1502,7 @@ impl TaskField {
             "due" => Some(Self::Due),
             "scheduled" => Some(Self::Scheduled),
             "start" => Some(Self::Start),
+            "time" => Some(Self::Time),
             "priority" => Some(Self::Priority),
             "repeat" => Some(Self::Repeat),
             _ => None,
@@ -1665,6 +1681,7 @@ pub(crate) fn valid_field_value(field: TaskField, value: &str) -> Result<String,
         | TaskField::Cancelled => date_at(value)
             .filter(|date| date == value)
             .ok_or("invalid_value"),
+        TaskField::Time => parse_clock(value).ok_or("invalid_value"),
         TaskField::Id => valid_id(value)
             .then(|| value.to_owned())
             .ok_or("invalid_value"),
@@ -2333,10 +2350,18 @@ fn edit_line(line: &str, mark_at: usize, edit: &TaskEdit) -> Result<String, &'st
                 Some(value) => {
                     let value = valid_field_value(*field, value)?;
                     if present.is_empty() {
-                        ops.push(insert_field_op(
-                            line,
-                            &format!("[{}:: {value}]", field.key().name()),
-                        ));
+                        let field_text = format!("[{}:: {value}]", field.key().name());
+                        ops.push(match occurrences.first() {
+                            // Obsidian's Tasks plugin reads a line's fields from
+                            // the end up to one it does not know: this one goes
+                            // before all that it does.
+                            Some(first) if *field == TaskField::Time => LineOp {
+                                start: first.start,
+                                end: first.start,
+                                replacement: format!("{field_text} "),
+                            },
+                            _ => insert_field_op(line, &field_text),
+                        });
                     } else {
                         let first = present[0];
                         ops.push(LineOp {
@@ -4393,6 +4418,55 @@ mod tests {
         assert_eq!(
             update_under(weekly, "A", done(Some("two"))),
             format!("{next}  two\n")
+        );
+    }
+
+    #[test]
+    fn a_task_has_a_time_of_day() {
+        let line = "- [ ] Call Ada [time:: 9:00] [due:: 2026-12-24] [repeat:: every day] #task";
+        let task = &tasks(line)[0];
+        assert_eq!(
+            (task.text.as_str(), task.time.as_deref()),
+            ("Call Ada #task", Some("09:00"))
+        );
+        let edit = |line: &str, value: Option<&str>| {
+            let edit = TaskEdit::Field {
+                field: TaskField::Time,
+                value: value.map(str::to_owned),
+            };
+            plan_task_edit(line, 0, line.len(), &edit).map(|patch| patch.unwrap().replacement)
+        };
+        assert_eq!(
+            edit(line, Some("15:00")).unwrap(),
+            line.replace("9:00", "15:00")
+        );
+        assert_eq!(
+            edit(line, None).unwrap(),
+            line.replace(" [time:: 9:00]", "")
+        );
+        assert_eq!(edit(line, Some("soon")), Err("invalid_value"));
+        // A new one goes before the fields of the Tasks plugin, or to the end.
+        assert_eq!(
+            edit("- [ ] Call \u{1F4C5} 2026-12-24 ^a", Some("15:00")).unwrap(),
+            "- [ ] Call [time:: 15:00] [due:: 2026-12-24] ^a"
+        );
+        assert_eq!(
+            edit("- [ ] Call ^a", Some("15:00")).unwrap(),
+            "- [ ] Call [time:: 15:00] ^a"
+        );
+        // The next one of a repeated task has the same time.
+        let done = plan_task_completion(line, 0, line.len(), true, "2026-12-24")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            done.next_line.unwrap(),
+            "- [ ] Call Ada [time:: 9:00] [due:: 2026-12-25] [repeat:: every day] #task"
+        );
+        // Somebody's own field of that name stays in the words.
+        let own = &tasks("- [ ] Paint [time:: 2 hours]")[0];
+        assert_eq!(
+            (own.text.as_str(), &own.time),
+            ("Paint [time:: 2 hours]", &None)
         );
     }
 }
