@@ -173,7 +173,15 @@ jobs:
           npx tauri build -b appimage -b deb --config '{"bundle":{"active":true,"targets":["appimage","deb"],"icon":["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.png","icons/icon.ico"],"linux":{"appimage":{"bundleMediaFramework":true}}}}' --config "$FROSTFLAKE_CONFIG"
       # Frostflake's own Flatpak, from the same program. Not for Flathub.
       - name: Pack the Flatpak
-        run: packaging/flatpak/build.sh apps/desktop/src-tauri/target/release/pkm-desktop "$FROSTFLAKE_VERSION" "dist-nightly/${NAME}-x86_64.flatpak" "$FROSTFLAKE_CHANNEL"
+        env:
+          KEY: ${{ secrets.FLATPAK_GPG_KEY }}
+        run: |
+          set -euo pipefail
+          export GNUPGHOME=$RUNNER_TEMP/gpg
+          if [ -n "$KEY" ]; then FLATPAK_SIGN_KEY=$(packaging/flatpak/key.sh); export FLATPAK_SIGN_KEY; fi
+          unset KEY
+          packaging/flatpak/build.sh apps/desktop/src-tauri/target/release/pkm-desktop "$FROSTFLAKE_VERSION" "dist-nightly/${NAME}-x86_64.flatpak" "$FROSTFLAKE_CHANNEL"
+          rm -rf "$GNUPGHOME"
       - name: Stage Linux assets
         run: |
           set -euo pipefail
@@ -577,12 +585,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y flatpak ostree gnupg
           export GNUPGHOME=$RUNNER_TEMP/gpg
-          mkdir -m 700 "$GNUPGHOME"
-          printf '%s' "$KEY" | base64 -d | gpg --batch --quiet --import
-          FLATPAK_SIGN_KEY=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/ { print $10; exit }')
+          FLATPAK_SIGN_KEY=$(packaging/flatpak/key.sh)
           export FLATPAK_SIGN_KEY
-          gpg --show-keys --with-colons packaging/flatpak/repo.gpg | grep -q ":$FLATPAK_SIGN_KEY:" \
-            || { echo "::error::packaging/flatpak/repo.gpg is not the public half of FLATPAK_GPG_KEY"; exit 1; }
           files=()
           for channel in nightly beta stable; do
             if gh release download "$channel" -p '*.flatpak' -O "$channel.flatpak" 2>/dev/null; then files+=("$channel.flatpak"); fi

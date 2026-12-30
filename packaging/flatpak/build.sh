@@ -8,8 +8,10 @@
 #   packaging/flatpak/build.sh PROGRAM VERSION OUT.flatpak [CHANNEL]
 #
 # CHANNEL (nightly) is the branch it updates from, in the repository that
-# repo.sh makes. The file names that repository and its public key, so an app
-# installed from the file gets updates too.
+# repo.sh makes. With FLATPAK_SIGN_KEY (the fingerprint of the key in GNUPGHOME)
+# the file is signed and names that repository, so an app installed from it gets
+# updates too. Without, it installs and stays as it is: Flatpak refuses a file
+# that names a key and is not signed with it.
 #
 # Needs flatpak, desktop-file-validate and appstreamcli with its compose addon.
 # The program must be built against a system no newer than the runtime below;
@@ -65,11 +67,16 @@ flatpak build-finish "$app" --command=pkm-desktop \
   --share=network \
   --talk-name=org.freedesktop.secrets \
   --filesystem=xdg-documents/Frostflake:create
-flatpak build-export --disable-sandbox "$work/repo" "$app" "$channel"
+sign=() from=()
+if [[ -n "${FLATPAK_SIGN_KEY:-}" ]]; then
+  [[ -s "$FLATPAK_KEY" ]] || { echo "build.sh: no public key at $FLATPAK_KEY" >&2; exit 1; }
+  sign=(--gpg-sign="$FLATPAK_SIGN_KEY")
+  [[ -z "${GNUPGHOME:-}" ]] || sign+=(--gpg-homedir="$GNUPGHOME")
+  from=(--repo-url="$FLATPAK_SITE/repo" --gpg-keys="$FLATPAK_KEY")
+fi
+flatpak build-export --disable-sandbox "${sign[@]}" "$work/repo" "$app" "$channel"
 mkdir -p "$(dirname "$out")"
 # The file says where the runtime comes from, so that one command installs both.
-from=()
-if [[ -s "$FLATPAK_KEY" ]]; then from=(--repo-url="$FLATPAK_SITE/repo" --gpg-keys="$FLATPAK_KEY"); fi
 flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo "${from[@]}" \
   "$work/repo" "$out" "$id" "$channel"
 ls -l "$out"
