@@ -3631,7 +3631,7 @@ model was called.
   signed by an unknown device and one for another computer start nothing; a
   known device's word lets another in and is taken back; a message is noted
   before the program starts, so a kill does not run it twice; folder inside the
-  vault refused; a slow, a failing, a missing and a cut-off program.
+  vault refused; a failing and a cut-off program; two processes, one answer.
 - `crates/pkm-mcp/tests/agents.rs`: every client is listed; a cut-off or removed
   one is refused on its next call, also after a restart; one answer to a message.
 - `scripts/web_ai_outside_probe.mjs`: two browsers and a NAS over the real sync
