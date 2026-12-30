@@ -236,6 +236,8 @@ export function ImportWizard({ host, onClose, onDone, mayOpen }: {
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const started = useRef(false);
+  /** Not typed by the person: another folder of notes brings another one. */
+  const suggested = useRef("");
   const vault = host?.destinationKind === "vault";
   const target = safeDestination(destination);
 
@@ -254,6 +256,10 @@ export function ImportWizard({ host, onClose, onDone, mayOpen }: {
       setFound(null);
       setMessage("");
       if (vault && !destination) setDestination(picked.replace(/\.zip$/i, ""));
+      if (host?.suggestDestination && (!destination || destination === suggested.current)) {
+        const place = await host.suggestDestination(picked);
+        if (place) setDestination(suggested.current = place);
+      }
     } catch (error) {
       setMessage(errorMessage(error));
     }
@@ -358,9 +364,9 @@ export function ImportWizard({ host, onClose, onDone, mayOpen }: {
             {source && host?.sourceNeedsPicker && <output data-import-source>{source}</output>}
             {!host?.sourceNeedsPicker && <input value={source} aria-label={t("import.sourcePath", "Folder or Notion ZIP")}
               onChange={(event) => { setSource(event.currentTarget.value); setFound(null); }} />}
-            {host?.pickSource && <button type="button" className="secondary" disabled={!!working} onClick={() => void pick(() => host.pickSource!())}>
+            {host?.pickSource && <button type="button" className="secondary" disabled={!!working} onClick={() => void pick(() => host.pickSource!(t("import.source", "Your notes")))}>
               {t("import.chooseFolder", "Choose folder…")}</button>}
-            {host?.pickZip && <button type="button" className="secondary" disabled={!!working} onClick={() => void pick(() => host.pickZip!())}>
+            {host?.pickZip && <button type="button" className="secondary" disabled={!!working} onClick={() => void pick(() => host.pickZip!(t("import.source", "Your notes")))}>
               {t("import.chooseZip", "Choose ZIP…")}</button>}
           </div>
         </div>

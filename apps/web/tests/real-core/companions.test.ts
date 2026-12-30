@@ -256,7 +256,7 @@ for (const zip of [false, true]) for (const objects of [false, true]) test(`an e
     call: async (name, inputs) => (await loadImport("pkm_import.wasm")).call(name, inputs), pick: async () => ({ label: "Old", zip, files: picked }),
     openStore: async () => ({ store: to.store }), deleteStore: async () => {}, newId: () => "a".repeat(32), initializeHearth: () => {}, opfsUnavailable: () => null,
   } as never);
-  await (zip ? host.pickZip!() : host.pickSource!());
+  await (zip ? host.pickZip!("") : host.pickSource!(""));
   let choices: unknown;
   if (objects) {
     const { suggestions } = await host.suggest!("Old", "New");

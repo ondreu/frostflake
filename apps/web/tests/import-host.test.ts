@@ -164,7 +164,7 @@ function fixture(options: FixtureOptions = {}) {
 
 test("preview is read-only: no store writes and no listed vault", async () => {
   const f = fixture();
-  await f.host.pickSource?.();
+  await f.host.pickSource?.("");
   const result = await f.host.preview("MyVault", "Imported notes");
   assert.equal(result.plan?.destination, "Imported notes");
   assert.equal(f.writes.size, 0);
@@ -174,7 +174,7 @@ test("preview is read-only: no store writes and no listed vault", async () => {
 test("run writes only into the new vault store, byte-exact, and lists it last", async () => {
   let vaultsDuringWrite = -1;
   const f = fixture({ onWrite: () => { vaultsDuringWrite = f.vaults.list().length; } });
-  const source = await f.host.pickSource?.();
+  const source = await f.host.pickSource?.("");
   await f.host.preview(source!, "Imported notes");
   const run = await f.host.run(source!, "Imported notes");
   assert.equal(vaultsDuringWrite, 0);
@@ -189,7 +189,7 @@ test("run writes only into the new vault store, byte-exact, and lists it last", 
 test("a taken vault name is refused before any write", async () => {
   const f = fixture();
   f.vaults.create("Notebook", "opfs", { preset: "folders", nesting: 1, structure: 1 });
-  await f.host.pickSource?.();
+  await f.host.pickSource?.("");
   await assert.rejects(() => f.host.preview("MyVault", "Notebook"), /already used/);
   assert.equal(f.writes.size, 0);
   assert.equal(f.vaults.list().length, 1);
@@ -202,7 +202,7 @@ test("a commit collision deletes only this run's new store", async () => {
       f.vaults.create("Imported notes", collideStore, { preset: "folders", nesting: 1, structure: 1 }, "b".repeat(32));
     }
   } });
-  const source = await f.host.pickSource?.();
+  const source = await f.host.pickSource?.("");
   await f.host.preview(source!, "Imported notes");
   await assert.rejects(() => f.host.run(source!, "Imported notes"), /Could not add the new notebook/);
   assert.deepEqual(f.deleted, ["opfs:notes-" + "a".repeat(32)]);
@@ -210,7 +210,7 @@ test("a commit collision deletes only this run's new store", async () => {
 
 test("a stale plan refuses before any write", async () => {
   const f = fixture({ stale: true });
-  const source = await f.host.pickSource?.();
+  const source = await f.host.pickSource?.("");
   await f.host.preview(source!, "Imported notes");
   await assert.rejects(() => f.host.run(source!, "Imported notes"), /stale/);
   assert.equal(f.writes.size, 0);
@@ -219,7 +219,7 @@ test("a stale plan refuses before any write", async () => {
 
 test("a per-file write failure is named in skipped and in the report", async () => {
   const f = fixture({ failWrite: (path) => path === "pic.png" });
-  const source = await f.host.pickSource?.();
+  const source = await f.host.pickSource?.("");
   await f.host.preview(source!, "Imported notes");
   const run = await f.host.run(source!, "Imported notes");
   assert.ok(run.skipped.some((skip) => skip.path === "pic.png" && skip.reason.includes("write failed")));
@@ -228,7 +228,7 @@ test("a per-file write failure is named in skipped and in the report", async () 
 
 test("a report write failure throws plainly and leaves the vault unlisted", async () => {
   const f = fixture({ failWrite: (path) => path === "_Import report.md" });
-  const source = await f.host.pickSource?.();
+  const source = await f.host.pickSource?.("");
   await f.host.preview(source!, "Imported notes");
   await assert.rejects(() => f.host.run(source!, "Imported notes"), /Could not write the import report/);
   assert.equal(f.vaults.list().length, 0);
@@ -239,7 +239,7 @@ test("an unsafe relative path is refused before the wasm call", async () => {
     label: "Bad", zip: false,
     files: [{ name: "escape.md", path: "Bad/../escape.md", size: 1, arrayBuffer: async () => encoder.encode("x").buffer }],
   } });
-  await f.host.pickSource?.();
+  await f.host.pickSource?.("");
   await assert.rejects(() => f.host.preview("Bad", "Imported notes"), /Unsafe source path/);
   assert.equal(f.writes.size, 0);
 });
@@ -247,7 +247,7 @@ test("an unsafe relative path is refused before the wasm call", async () => {
 test("a missing source token gives a plain choose-again error", async () => {
   const f = fixture();
   await assert.rejects(() => f.host.preview("NotPicked", "Imported notes"), /Choose a folder or ZIP file again/);
-  await f.host.pickZip?.();
+  await f.host.pickZip?.("");
   await assert.rejects(() => f.host.preview("Missing", "Imported notes"), /Choose a folder or ZIP file again/);
 });
 
@@ -274,7 +274,7 @@ test("large notes and attachments are not read for a preview and are copied by t
       countedFile("ok.md", 4, "# Ok", reads),
     ],
   } });
-  const source = await f.host.pickSource?.();
+  const source = await f.host.pickSource?.("");
   await f.host.preview(source!, "Imported notes");
   assert.equal(reads.get("large.md") ?? 0, 0, "large note was read in preview");
   assert.equal(reads.get("large.png") ?? 0, 0, "large attachment was read in preview");
@@ -286,7 +286,7 @@ test("large notes and attachments are not read for a preview and are copied by t
 test("suggestions and previews share one reading, and a run reads again", async () => {
   const reads = new Map<string, number>();
   const f = fixture({ pick: { label: "MyVault", zip: false, files: [countedFile("Note.md", 6, "# Note", reads)] } });
-  const source = await f.host.pickSource?.();
+  const source = await f.host.pickSource?.("");
   await f.host.suggest(source!, "Imported notes");
   await f.host.preview(source!, "Imported notes", { types: [] });
   await f.host.preview(source!, "Imported notes", { types: [] });
@@ -298,7 +298,7 @@ test("suggestions and previews share one reading, and a run reads again", async 
 test("a run keeps the previewed choices and writes the table of changes before the report", async () => {
   const order: string[] = [];
   const f = fixture({ onWrite: (path) => order.push(path) });
-  const source = await f.host.pickSource?.();
+  const source = await f.host.pickSource?.("");
   const choices = { types: [{ name: "Book", from: [{ suggestion: "Book" }] }] };
   const preview = await f.host.preview(source!, "Imported notes", choices);
   assert.deepEqual(preview.plan?.choices, choices);
@@ -312,7 +312,7 @@ test("a taken name is refused before any note is read", async () => {
   const reads = new Map<string, number>();
   const f = fixture({ pick: { label: "MyVault", zip: false, files: [countedFile("Note.md", 6, "# Note", reads)] } });
   f.vaults.create("Notebook", "opfs", { preset: "folders", nesting: 1, structure: 1 });
-  const source = await f.host.pickSource?.();
+  const source = await f.host.pickSource?.("");
   await assert.rejects(() => f.host.suggest(source!, "Notebook"), /already used/);
   assert.equal(reads.size, 0);
 });
@@ -323,7 +323,7 @@ test("hidden picked files are skipped in preview and run and still detect obsidi
     countedFile(".git/HEAD", 4, "ref", new Map()),
     countedFile("Note.md", 6, "# Note", new Map()),
   ] } });
-  const source = await f.host.pickSource?.();
+  const source = await f.host.pickSource?.("");
   const preview = await f.host.preview(source!, "Imported notes");
   assert.equal(preview.probe.kind, "obsidian_vault");
   for (const path of [".obsidian/app.json", ".git/HEAD"]) {
@@ -354,7 +354,7 @@ test("a cancelled picker resolves null and removes the hidden input", async () =
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const f = fixture({ dom: true, pick: null });
-    const pending = f.host.pickSource?.() ?? Promise.resolve(null);
+    const pending = f.host.pickSource?.("") ?? Promise.resolve(null);
     assert.equal(clicked, true);
     for (const fn of listeners.get("cancel") ?? []) fn();
     const result = await Promise.race([
@@ -381,7 +381,7 @@ test("OPFS unavailable selects indexeddb and cleanup deletes that store on colli
       }
     },
   });
-  const source = await f.host.pickSource?.();
+  const source = await f.host.pickSource?.("");
   await f.host.preview(source!, "Imported notes");
   await assert.rejects(() => f.host.run(source!, "Imported notes"), /Could not add the new notebook/);
   assert.equal(f.vaults.list().find((vault) => vault.name === "Imported notes")?.store, "indexeddb");
