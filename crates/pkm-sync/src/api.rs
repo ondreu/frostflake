@@ -3,6 +3,8 @@
 //! Native clients and the web app share the paths, JSON bodies, and error
 //! mapping here; each supplies only an [`Http`] that sends one request.
 
+use std::collections::BTreeMap;
+
 use crate::{
     BlobId, ChainOp, Changes, Checkpoint, ConflictPublish, ConflictResolve, EpochPublish,
     EpochPublishResult, Epochs, FileId, FileVersions, GcReport, Heads, KeyEpoch, Push, PushResult,
@@ -236,30 +238,51 @@ fn json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, SyncError> {
 }
 
 impl<H: Http> Transport for ApiTransport<H> {
-    /// Every head as of the first page's sequence `S`. Pages are read by
-    /// sequence; a head above `S` was written after the first page and is
-    /// left out, so the result is the vault exactly at `S`: a file changed
-    /// meanwhile arrives with the changes after `S`, as for any device.
+    /// Every head, exactly as the vault was at the last page's sequence.
+    /// Pages are read by sequence, so a file that another device changes
+    /// meanwhile comes again, further on, with its new version: the later one
+    /// counts. A list that lacked such a file would not match what a device
+    /// signed for that sequence, and would look like a file the server lost.
+    /// A server that is set back to a backup meanwhile is read from the start.
     async fn heads(&self) -> Result<Heads, SyncError> {
-        let mut page: Heads = json(&self.get("/heads?after=0&limit=200").await?)?;
-        let sequence = page.sequence;
-        let mut heads = Vec::new();
+        let mut after = 0;
+        let mut reached = 0;
+        let mut restarts = 0;
+        let mut newest = BTreeMap::new();
         loop {
-            let last = page.heads.last().map(|head| head.seq);
-            let more = page.more;
-            heads.extend(page.heads.into_iter().filter(|head| head.seq <= sequence));
-            match last {
-                Some(last) if more && last < sequence => {
-                    page = json(&self.get(&format!("/heads?after={last}&limit=200")).await?)?;
+            let page: Heads = json(&self.get(&format!("/heads?after={after}&limit=200")).await?)?;
+            let sequence = page.sequence;
+            if sequence < reached {
+                restarts += 1;
+                if restarts > 3 {
+                    return Err(SyncError::Transport(
+                        "the server's history keeps going back".into(),
+                    ));
                 }
-                _ => break,
+                (after, reached) = (0, 0);
+                newest.clear();
+                continue;
+            }
+            reached = sequence;
+            let last = page.heads.last().map(|head| head.seq);
+            for head in page.heads {
+                if head.seq <= sequence {
+                    newest.insert(head.version.file_id, head);
+                }
+            }
+            match last {
+                Some(last) if page.more && last > after && last < sequence => after = last,
+                _ => {
+                    let mut heads: Vec<_> = newest.into_values().collect();
+                    heads.sort_by_key(|head| head.seq);
+                    return Ok(Heads {
+                        sequence,
+                        heads,
+                        more: false,
+                    });
+                }
             }
         }
-        Ok(Heads {
-            sequence,
-            heads,
-            more: false,
-        })
     }
 
     async fn changes(
