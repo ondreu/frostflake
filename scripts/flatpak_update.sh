@@ -37,8 +37,12 @@ python3 -m http.server 18461 --bind 127.0.0.1 --directory "$work/site" >/dev/nul
 pids+=($!)
 sleep 1
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-if [[ "${FROM_FILE:-}" = 1 ]]; then flatpak install --user -y --noninteractive "$work/901.flatpak"
-else flatpak install --user -y --noninteractive --from "$FLATPAK_SITE/frostflake-beta.flatpakref"; fi
+# The downloaded file has to install as well, and to know where updates are.
+flatpak install --user -y --noninteractive "$work/901.flatpak"
+origin=$(flatpak info --user --show-origin cz.frostflake.desktop)
+flatpak remotes --user --columns=name,url | grep -F "$origin" | grep -qF "$FLATPAK_SITE/repo" || { echo "The file names no repository" >&2; exit 1; }
+flatpak uninstall --user -y --noninteractive cz.frostflake.desktop
+flatpak install --user -y --noninteractive --from "$FLATPAK_SITE/frostflake-beta.flatpakref"
 # What the owner of the computer answers when the system asks about updates.
 export WORK=$work XDG_RUNTIME_DIR=$work/run DISPLAY=${DISPLAY:?needs a display}
 unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
