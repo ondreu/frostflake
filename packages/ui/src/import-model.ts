@@ -60,9 +60,11 @@ export type ObjectsPlan = {
 /** The only operations the UI is allowed to ask a host to perform. */
 export interface ImportHost {
   /** The system folder/zip picker, or null when cancelled. */
-  pickSource?(title: string): Promise<string | null>;
+  pickSource?(title: string, onFiles?: (count: number) => void): Promise<string | null>;
   /** A Notion ZIP picker, offered by web hosts alongside the folder picker. */
-  pickZip?(title: string): Promise<string | null>;
+  pickZip?(title: string, onFiles?: (count: number) => void): Promise<string | null>;
+  /** Ends a pick that is still bringing the files; it then answers null. */
+  stopPick?(): void;
   /** Where the notebook for these notes would go; the person can change it. */
   suggestDestination?(source: string): Promise<string | null>;
   /** True when the source can only be set by a picker (web), so the field is read-only. */
@@ -80,6 +82,58 @@ export interface ImportHost {
   open?(destination: string): Promise<void>;
   /** Starts the page over in the notebook `open` opened, where `open` does not do that itself. */
   startOver?(): void;
+}
+
+/** What a phone needs of itself for an import: the notes are copied into the app, and the app keeps the notebook. */
+export type PhoneSource = {
+  pick(kind: "folder" | "zip", onFiles: (count: number) => void): Promise<{ path: string; name: string; unread: string[] } | null>;
+  stop(): void;
+  /** The copy is not needed any more. */
+  done(): void;
+  /** The folder of a notebook with that name. */
+  place(name: string): Promise<string>;
+};
+
+/** The import of an app that works with folders, for a phone: only names are shown and asked for. */
+export function phoneImport(host: ImportHost, phone: PhoneSource): ImportHost {
+  let notes: { path: string; name: string; unread: string[] } | null = null;
+  const from = () => {
+    if (!notes) throw new Error(t("import.pickAgain", "Choose your notes again."));
+    return notes.path;
+  };
+  const place = (name: string) => {
+    if (/[/\\]|^\.+$/.test(name)) throw new Error(t("restore.badName", "A name cannot have / or \\ in it."));
+    return phone.place(name);
+  };
+  const pick = async (kind: "folder" | "zip", onFiles?: (count: number) => void) => {
+    const picked = await phone.pick(kind, onFiles ?? (() => undefined));
+    if (picked) notes = picked;
+    return picked?.name ?? null;
+  };
+  return {
+    ...host,
+    sourceNeedsPicker: true,
+    destinationKind: "vault",
+    pickSource: (_, onFiles) => pick("folder", onFiles),
+    pickZip: (_, onFiles) => pick("zip", onFiles),
+    stopPick: phone.stop,
+    async suggestDestination() {
+      const path = await host.suggestDestination?.(from());
+      return path?.split("/").pop() ?? null;
+    },
+    suggest: async (_, name) => host.suggest(from(), await place(name)),
+    async preview(_, name, choices) {
+      const { probe, plan } = await host.preview(from(), await place(name), choices);
+      const unread = notes!.unread.map((path) => ({ path, reason: "unreadable" }));
+      return { probe, plan: plan && { ...plan, destination: name, skipped: [...unread, ...plan.skipped] } };
+    },
+    async run(_, name, onProgress) {
+      const result = await host.run(from(), await place(name), onProgress);
+      notes = null;
+      phone.done();
+      return result;
+    },
+  };
 }
 
 /** A destination must be a new folder, never an existing one or a traversal. */

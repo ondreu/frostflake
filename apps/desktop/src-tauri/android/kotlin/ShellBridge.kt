@@ -21,6 +21,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.util.concurrent.Executors
 import org.json.JSONObject
 
 /**
@@ -106,6 +107,42 @@ object ShellBridge {
         }
     }
 
+    private var importing: ActivityResultLauncher<*>? = null
+    private val copying = Executors.newSingleThreadExecutor()
+    private var started = false
+
+    /** The system's dialog for notes to import, and the copy of them the import reads (ImportSource.kt). */
+    private fun chooseImport(activity: Activity, folder: Boolean, tell: (JSONObject) -> Unit) {
+        val registry = (activity as ComponentActivity).activityResultRegistry
+        importing?.unregister()
+        fun chosen(from: Uri?) {
+            importing?.unregister()
+            importing = null
+            if (from == null) return tell(JSONObject().put("imported", JSONObject()))
+            var last = 0L
+            copying.execute {
+                val copy = ImportSource.copy(activity.applicationContext, from, folder) { files ->
+                    val now = System.currentTimeMillis()
+                    if (now - last > 200) {
+                        last = now
+                        activity.runOnUiThread { tell(JSONObject().put("importing", files)) }
+                    }
+                }
+                activity.runOnUiThread { tell(JSONObject().put("imported", copy)) }
+            }
+        }
+        try {
+            if (folder) {
+                importing = registry.register("frostflake-import", ActivityResultContracts.OpenDocumentTree(), ::chosen).also { it.launch(null) }
+            } else {
+                // Some file apps do not know a ZIP by its kind and would hide it.
+                importing = registry.register("frostflake-import", ActivityResultContracts.OpenDocument(), ::chosen).also { it.launch(arrayOf("*/*")) }
+            }
+        } catch (_: ActivityNotFoundException) {
+            chosen(null)
+        }
+    }
+
     @JvmStatic
     fun attach(activity: Activity, webView: WebView) {
         val content = activity.findViewById<View>(android.R.id.content)
@@ -117,12 +154,15 @@ object ShellBridge {
         }
 
         page = null
+        // What an import left behind when the app was closed in the middle of it.
+        if (!started) copying.execute { ImportSource.clear(activity.applicationContext) }
+        started = true
         // Android forgets the alarm when the app is stopped by force.
         Reminders.arm(activity)
         if (talks) {
             val origins = setOf("http://tauri.localhost", "https://tauri.localhost")
             WebViewCompat.addWebMessageListener(webView, "FrostflakeShell", origins) { _, message, _, mainFrame, reply ->
-                if (mainFrame) when (JSONObject(message.data ?: "{}").optString("do")) {
+                if (mainFrame) when (val what = JSONObject(message.data ?: "{}").optString("do")) {
                     "watch" -> { page = reply; tell(0) }
                     "tick" -> webView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     // As Android itself does with Back on the first screen: the app goes, its unsaved work stays alive.
@@ -135,6 +175,9 @@ object ShellBridge {
                     "allow-exact" -> { allowExact(activity); reply.postMessage(JSONObject().put("exact", Reminders.exact(activity)).toString()) }
                     "try-reminder" -> Reminders.sample(activity)
                     "folder" -> chooseFolder(activity) { reply.postMessage(JSONObject().put("folder", it).toString()) }
+                    "import-folder", "import-zip" -> chooseImport(activity, what == "import-folder") { reply.postMessage(it.toString()) }
+                    "stop-import" -> ImportSource.stop()
+                    "import-over" -> copying.execute { ImportSource.clear(activity.applicationContext) }
                     "awake" -> activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     "asleep" -> activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }

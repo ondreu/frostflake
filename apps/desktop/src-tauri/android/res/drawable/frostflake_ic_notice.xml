@@ -1,0 +1,4 @@
+<!-- assets/brand/frostflake-symbolic.svg. Android draws only the shape of a notification's icon, in one colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="16" android:viewportHeight="16">
+    <path android:fillColor="#ffffff" android:pathData="M6.1787,4.0957 L5.1699,2.9019 L2.1543,4.6250 L3.7082,7.6251 L2.1699,7.9019 L2.1543,11.3750 L5.5294,11.5294 L5.0000,13.0000 L8.0000,14.7500 L9.8213,11.9043 L10.8301,13.0981 L13.8457,11.3750 L12.2918,8.3749 L13.8301,8.0981 L13.8457,4.6250 L10.4706,4.4706 L11.0000,3.0000 L8.0000,1.2500 Z" />
+</vector>

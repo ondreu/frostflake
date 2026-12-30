@@ -3,10 +3,11 @@ import { phoneJoin, tauriJoin } from "./tauri-sync-setup";
 import { initializeHearthOnDevice } from "../../../packages/ui/src/hearth-history";
 import type { AtRestStatus } from "../../../packages/ui/src/at-rest";
 import { setImportHost, type ImportHost } from "../../../packages/ui/src/import-host";
-import type { Preview, RunResult, Suggested } from "../../../packages/ui/src/import-model";
+import { phoneImport, type Preview, type RunResult, type Suggested } from "../../../packages/ui/src/import-model";
+import { t } from "../../../packages/ui/src/i18n";
 import type { FoundBackup, RestoredBackup, RestoreHost } from "../../../packages/ui/src/restore-model";
 import type { ExportProgress } from "../../../packages/ui/src/vault-export-model";
-import { keepAwake } from "./phone-shell";
+import { choosePhoneImport, endPhoneImport, keepAwake, stopPhoneImport } from "./phone-shell";
 import type { KnownVault, VaultHost } from "../../../packages/ui/src/welcome";
 
 /** The open vault, as the desktop reports it; null on the welcome screen. */
@@ -115,6 +116,16 @@ export const tauriImportHost: ImportHost = {
   open: (destination) => invoke<void>("open_imported", { folder: destination }),
   startOver: () => location.reload(),
 };
+
+/** On a phone. */
+export const phoneImportHost = (): ImportHost => phoneImport(tauriImportHost, {
+  pick: choosePhoneImport, stop: stopPhoneImport, done: endPhoneImport,
+  async place(name) {
+    const parent = await defaultVaultFolder();
+    if (!parent) throw new Error(t("import.noPlace", "This phone has no place for a new notebook."));
+    return tauriVaults.join(parent, name);
+  },
+});
 
 // Register once at module load so Welcome and Settings share one host.
 setImportHost(tauriImportHost);

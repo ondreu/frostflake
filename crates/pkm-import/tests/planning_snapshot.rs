@@ -439,3 +439,20 @@ fn files_that_were_not_read_are_planned_to_be_copied() {
         .collect();
     assert_eq!(copied, ["Huge.md", "film.mp4"]);
 }
+
+#[test]
+fn a_zip_with_entries_of_its_folders_is_read() {
+    let read = read_zip_bytes(&stored_zip(&[
+        ("People/", b""),
+        ("People/Ada.md", b"Ada"),
+        ("Projekty \u{17e}lut\u{e9}/", b""),
+    ]))
+    .unwrap();
+    assert_eq!(
+        read.entries,
+        [("People/Ada.md".to_owned(), b"Ada".to_vec())]
+    );
+    for bad in ["../", "a//", "/", "a/../", "./"] {
+        assert!(read_zip_bytes(&stored_zip(&[(bad, b"")])).is_err(), "{bad}");
+    }
+}

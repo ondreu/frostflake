@@ -2,6 +2,7 @@ import { onBackButtonPress } from "@tauri-apps/api/app";
 import { setLiftFeedback } from "../../../packages/ui/src/block-lift";
 import { phoneBack } from "../../../packages/ui/src/phone-back";
 import { revealCaret } from "../../../packages/ui/src/caret-view";
+import { t } from "../../../packages/ui/src/i18n";
 import { onKeyboard, setPhoneInsets, type PhoneInsets } from "../../../packages/ui/src/phone-insets";
 
 // The Android window as the page sees it (src-tauri/android/kotlin/ShellBridge.kt):
@@ -23,7 +24,7 @@ const timing: ((exact: boolean) => void)[] = [];
 /** Waiting for the folder chosen in the system's dialog. */
 let choosing: ((folder: string | null) => void) | null = null;
 
-const ask = (what: "folder" | "reminders" | "allow-reminders" | "exact" | "allow-exact" | "try-reminder" | "watch" | "tick" | "leave" | "network" | "awake" | "asleep") => native?.postMessage(JSON.stringify({ do: what }));
+const ask = (what: "folder" | "reminders" | "allow-reminders" | "exact" | "allow-exact" | "try-reminder" | "import-folder" | "import-zip" | "stop-import" | "import-over" | "watch" | "tick" | "leave" | "network" | "awake" | "asleep") => native?.postMessage(JSON.stringify({ do: what }));
 
 /** Since Android 17 an app needs the user's word to reach devices on the local
  *  network. Settles once it is answered, either way; at once everywhere else. */
@@ -44,6 +45,32 @@ export function phoneExact(allow: boolean): Promise<boolean> {
 }
 export const phoneReminderSample = (): void => ask("try-reminder");
 
+/** Notes copied into the app for an import; `unread` could not be read. */
+export type PhoneImport = { path: string; name: string; unread: string[] };
+let importing: { files: (count: number) => void; done: (answer: Partial<PhoneImport> & { problem?: string }) => void } | null = null;
+
+/** The system's dialog for a folder or ZIP of notes, which are then copied into the app; null when none was chosen or it was stopped. */
+export async function choosePhoneImport(kind: "folder" | "zip", files: (count: number) => void): Promise<PhoneImport | null> {
+  if (!native) throw new Error(t("import.phoneOld", "This phone's WebView is too old for this. Update Android System WebView in the Play Store."));
+  importing?.done({});
+  keepAwake(true);
+  try {
+    const { path, name, unread, problem } = await new Promise<Parameters<NonNullable<typeof importing>["done"]>[0]>((done) => {
+      importing = { files, done };
+      ask(kind === "zip" ? "import-zip" : "import-folder");
+    });
+    if (problem) throw new Error(problem === "full"
+      ? t("import.phoneFull", "There is not enough free space on this phone to copy these notes.")
+      : t("import.phoneUnreadable", "These notes could not be read. Try again, or copy them to the phone first."));
+    return path && name ? { path, name, unread: unread ?? [] } : null;
+  } finally {
+    keepAwake(false);
+  }
+}
+export const stopPhoneImport = (): void => ask("stop-import");
+/** The copy is not needed any more. */
+export const endPhoneImport = (): void => ask("import-over");
+
 /** The system's dialog for a folder outside the app, which this app may write to from then on; null when none was chosen. */
 export function choosePhoneFolder(): Promise<string | null> {
   choosing?.(null);
@@ -60,10 +87,12 @@ export function startPhoneShell(): void {
   // An old WebView: the window itself then keeps clear of the system's bars and the keyboard.
   if (!native) return;
   native.onmessage = (event) => {
-    const message = JSON.parse(event.data) as PhoneInsets | { network: boolean } | { folder: string } | { reminders: boolean } | { exact: boolean };
+    const message = JSON.parse(event.data) as PhoneInsets | { network: boolean } | { folder: string } | { reminders: boolean } | { exact: boolean } | { importing: number } | { imported: Partial<PhoneImport> };
     if ("network" in message) asked.splice(0).forEach((done) => done());
     else if ("reminders" in message) telling.splice(0).forEach((done) => done(message.reminders));
     else if ("exact" in message) timing.splice(0).forEach((done) => done(message.exact));
+    else if ("importing" in message) importing?.files(message.importing);
+    else if ("imported" in message) { const waits = importing; importing = null; waits?.done(message.imported); }
     else if ("folder" in message) { choosing?.(message.folder || null); choosing = null; }
     else setPhoneInsets(message);
   };

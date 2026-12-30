@@ -88,25 +88,35 @@ object Reminders {
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, context.getString(R.string.frostflake_reminders), NotificationManager.IMPORTANCE_DEFAULT),
         )
-        val open = PendingIntent.getActivity(
-            context, 0, TaskOpenActivity.intent(context, "reminder", notice.id),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
         manager.notify(
             "reminder", (notice.id % Int.MAX_VALUE).toInt(),
-            Notification.Builder(context, CHANNEL)
-                .setSmallIcon(R.drawable.frostflake_ic_task_done)
+            builder(context, notice.id)
                 .setContentTitle(notice.title)
                 .setContentText(notice.body.lineSequence().joinToString(", "))
                 .setStyle(Notification.BigTextStyle().bigText(notice.body))
-                .setCategory(Notification.CATEGORY_REMINDER)
-                // On a locked screen that hides private things, the words stay hidden.
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setContentIntent(open)
-                .setAutoCancel(true)
                 .build(),
         )
+        // Android puts several together by itself, and a tap on those would open the app's first screen.
+        if (manager.activeNotifications.count { it.tag == "reminder" } > 1) {
+            manager.notify("reminders", 0, builder(context, 0).setGroupSummary(true).build())
+        }
     }
+
+    /** What all have in common; a tap opens what the reminder with that id is about, and the tasks for 0. */
+    private fun builder(context: Context, id: Long): Notification.Builder = Notification.Builder(context, CHANNEL)
+        .setSmallIcon(R.drawable.frostflake_ic_notice)
+        .setCategory(Notification.CATEGORY_REMINDER)
+        // On a locked screen that hides private things, the words stay hidden.
+        .setVisibility(Notification.VISIBILITY_PRIVATE)
+        .setGroup("reminders")
+        .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+        .setContentIntent(
+            PendingIntent.getActivity(
+                context, 0, TaskOpenActivity.intent(context, "reminder", id),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            ),
+        )
+        .setAutoCancel(true)
 
     class Notice(val id: Long, val title: String, val body: String)
     /** [next] is a time as `2026-12-31 08:00`; null when none is wanted. */
