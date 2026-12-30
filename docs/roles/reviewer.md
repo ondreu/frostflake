@@ -12,7 +12,7 @@ A branch, a full SHA, the brief it answers, and the Dev's report.
 - Security: no secrets in logs, errors, UI, argv or screenshots; permission and consent paths unchanged unless the brief says so.
 - UI changes: i18n keys with English defaults, Glacier tokens, both themes and densities, phone and desktop evidence.
 - Size caps (`WEB_BROTLI_CAP` unchanged; lazy-module caps only with a stated reason).
-- CI: six jobs green on this exact SHA; any rerun has a reason.
+- CI: all jobs green on this exact SHA; any rerun has a reason.
 
 ## Gives
 ```

@@ -6,7 +6,7 @@
 One brief: goal, files, interfaces, tests, verification, deadline, report. Work only inside the brief's files; if the work needs others, stop and ask the orchestrator.
 
 ## Gives
-One branch (`dev/<topic>` or `iris/<topic>`) and a final SHA that contains current `origin/main` and has all six CI jobs green.
+One branch (`dev/<topic>` or `iris/<topic>`) and a final SHA that contains current `origin/main` and has all CI jobs green.
 
 ## Must
 - Start from current `origin/main`; merge `main` again before the final gate.
@@ -23,7 +23,7 @@ Pushes to `main`. Skips, disables or loosens a test to get green. Changes copy, 
 
 ## Report
 ```
-SHA: <full SHA>   CI run: <id>   Jobs: check, web, desktop, docker, windows, supply-chain = <results>
+SHA: <full SHA>   CI run: <id>   Jobs: <results>
 Per item: fixed / skipped (why); RED test -> GREEN test
 Scenarios run: <web, desktop, Android, byte preservation, external edits, recovery>
 Not run: <what and why>

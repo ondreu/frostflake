@@ -1,4 +1,10 @@
-# Nightly builds
+# Beta and nightly builds
+
+The **beta** is made by hand when a state is good enough for daily use, the
+**nightly** every night from the newest code. Both come with the same packages
+and [update themselves](updates.md#channels) within their channel.
+
+## The nightly
 
 A `nightly` pre-release is published at 02:17 UTC each night, but only when
 `main` has a green `check.yml` run on its head commit and that commit differs
@@ -11,11 +17,16 @@ Windows NSIS installer, aarch64 and x86_64 Android APKs, our own
 macOS and iOS are not part of this yet.
 Nightly only builds; the full checks stay in `check.yml`.
 
-Every build has a version that grows (`0.1.<number of commits>`). The AppImage,
-the Windows app, the APK and the Flatpak [update themselves](updates.md) once the owner has
-set up the signing key. An app installed before that is replaced by hand once.
+Every build has a version that grows (`0.1.<number of commits>`).
 
 ## Install
+
+The names below are those of a nightly; a beta has `beta` in its place.
+
+**An app from before December 30, 2026** had another ID (`cz.frostflake.desktop`).
+On Android and as a Flatpak the new one is an app of its own: sync or export
+first, remove the old one, install the new one. On Windows and as an AppImage or
+`.deb` the app takes its data over by itself.
 
 - Linux AppImage: download the `.AppImage`, run `chmod +x
   frostflake-nightly-<sha7>-x86_64.AppImage`, then start it. The `.deb` can be
@@ -31,12 +42,10 @@ set up the signing key. An app installed before that is replaced by hand once.
 
 ## Signing and trust
 
-The packages that update themselves are signed for the app with the key in
-[docs/updates.md](updates.md); without that secret the build goes on and
-updates nobody. They have no publisher's certificate. The Android APK is signed
-with the [lasting key](updates.md) once the owner has made it, and with a
-**test** key until then; the change needs one uninstall. No nightly is for real
-notes; use synthetic vaults only.
+The packages that update themselves are signed with the project's own key
+([updates](updates.md)), and the APK with the project's lasting Android key.
+They have no publisher's certificate, so Windows warns at the first start. This
+is alpha software: keep a backup of your notes.
 
 ## Manual run
 

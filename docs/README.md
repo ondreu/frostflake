@@ -7,7 +7,7 @@ if you are an agent, a script or a tool working on vault files, and with
 
 ## Start here
 
-- [Open issues](open-issues.md) — findings still open from earlier reports, each with its source and current status.
+- [Open issues](open-issues.md) — what is known and not done.
 - [Verification log](verification.md) — dated results for every check.
 - [Known limitations — template and current list](releases/known-limitations.md) — read before claiming a release behaviour is tested.
 - [Project plan and decisions](../plan.md) and [working rules](../AGENTS.md) — repository-side context, not vault files.
@@ -39,7 +39,7 @@ if you are an agent, a script or a tool working on vault files, and with
 
 - [Security at rest](security/at-rest.md), [cryptography](crypto.md), [crypto and mesh review](security/2026-12-12-crypto-mesh-review.md), [self-hosting](self-hosting.md).
 - [Sync](sync.md), [auto-merge](sync-auto-merge.md), [pairing](sync-pairing.md), [device-to-device sync](p2p.md).
-- [Windows status](windows.md), [nightly builds](nightly.md), [updates of installed apps](updates.md), [the Flatpak](flatpak.md).
+- [Windows status](windows.md), [beta and nightly builds](nightly.md), [updates of installed apps](updates.md), [the Flatpak](flatpak.md).
 
 ## Apps and reference
 
@@ -47,10 +47,9 @@ if you are an agent, a script or a tool working on vault files, and with
 - [RAG evaluation](rag-evaluation.md) and its [results](rag-results/).
 - [Performance notes](perf/).
 
-## Handover and process
+## Process
 
 - [Roles](roles/README.md) — orchestrator, architect, Dev, Reviewer and Dana: duties, hand-offs and report formats.
-- [Handover notes](handover/) — current handover notes; older inventories are in git history.
 - [History](history/) — dated archives of the plan and verification log.
 - [Testing evidence](testing/) — remaining evidence linked from the design docs and scripts: phone walkthrough, tasks, diagrams and note embeds.
 - [Bug reports kept for code references](bugs/) — reports still named by tests or code comments.

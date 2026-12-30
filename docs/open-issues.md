@@ -1,6 +1,6 @@
 # Open issues
 
-Findings still open after removing dated reports, handovers and briefs (checked against `origin/main` on December 23, 2026). Items already tracked in [known limitations](releases/known-limitations.md) are repeated here only when a removed report raised them; source and current evidence are given for each.
+What is known and not done, checked against the code on December 30, 2026. What is fixed is removed from here; git has it. Items already tracked in [known limitations](releases/known-limitations.md) are repeated here only when a removed report raised them; source and current evidence are given for each.
 
 ## Still open
 
@@ -9,20 +9,20 @@ Findings still open after removing dated reports, handovers and briefs (checked 
 - **Notes over 16 MiB cannot be read or edited through the vault API.** `MAX_NOTE_BYTES` caps reads at 16 MiB; the file is untouched; raising the cap is a product decision. Source: security hunt §Not fixed here; `crates/pkm-vault-fs/src/lib.rs:1313`.
 - **Lossless syntax tree not consumed by editing.** Phase B is still incomplete; editing uses byte-patch planners such as `packages/ui/src/block-writer.ts`, not the tree. Source: `docs/releases/known-limitations.md`, bug audit 2026-12-18 (KL-SYNTAX).
 - **Bases graph view and relations/rollups.** Graph-as-a-saved-Base is not built; relations, reverse columns and rollups have no on-disk contract. Source: known limitations, bug audit (KL-BASEGRAPH, KL-REL); `crates/pkm-retrieval/src/bases.rs` accepts table, list, cards, gallery, board, calendar and timeline.
-- **Automatic merge still prompts in 7 of 36 corpus cases** (same word/heading word/cell/frontmatter key, same-line inline code/math, delete-words versus edit). Source: `docs/sync-auto-merge.md`, plan December 19; merge algorithm 15.
+- **Automatic merge still prompts in 7 of 36 corpus cases** (same word/heading word/cell/frontmatter key, same-line inline code/math, delete-words versus edit). Source: `docs/sync-auto-merge.md`, `crates/pkm-core/src/merge.rs`.
 - **Windows manual checklist not run** on a real Windows machine. Source: `docs/windows.md`, known limitations, bug audit KL-WINDOWS.
 - **macOS/iOS builds and signing not verified locally** (no Mac or iPhone; signing needs an Apple Developer account). Source: known limitations, bug audit KL-MAC.
-- **Android folder picking not wired; no real-device run.** The 2026-12-23 emulator run could not confirm any phone fix (too slow to focus; no touch reached the app). Source: `docs/testing/android-phone-2026-12-23.md` (kept), known limitations, bug audit KL-ANDROID.
+- **Android opens no folder outside the app's own storage**, and pairing, camera, dictation, widgets and exports are little tried on a real phone. Source: [phone list](testing/android-phone-2026-12-25.md).
+- **Direct sync and the private session are not tried between two real networks**, and no power cut on real storage. Source: [p2p](p2p.md).
+- **`SECURITY.md` has no contact yet**, and private vulnerability reports are not switched on at GitHub.
+- **The web app holds the whole file list and all tasks in the page**, and a vault of 1,000,000 files was measured on Linux only. Source: [large vault](perf/2026-12-26-large-vault.md).
 - **Web server mode has no visual UI; WebKit OPFS unverified.** Source: known limitations, `docs/web-server-mode.md`, bug audit KL-WEBSERVER.
 - **Cryptography has no external audit**, and open issues in `docs/crypto.md` §7 remain. Source: known limitations, `docs/crypto.md`.
-- **MCP has no per-app folder grants and no read-only server-mode switch.** Source: known limitations, bug audit KL-MCP, `docs/design/mcp-connect.md`.
 - **Optional vault `AGENTS.md` is a manual template**; no Settings action writes it. Source: known limitations, `docs/format/AGENTS.md.template`.
 - **OKF-style provenance fields** have no convention and no badges. Source: known limitations, bug audit KL-PROV.
-- **No real vault has been used yet**; every verification ran on synthetic vaults. Source: known limitations.
 - **Object notebooks ignore a saved daily template path, and the Daily type's own template is not applied to new daily notes yet.** Source: plan decision December 23, 2026; `packages/ui/src/daily-model.ts` still blanks the template in an object vault.
 - **Mesh rename+edit concurrency keeps a second note.** A file moved and changed at once plus an edit elsewhere is not paired, so the edit stays in a second note at the old place. Source: plan open note December 22, 2026; no later fix found.
-- **Service worker `addAll([])` edge.** `apps/web/public/sw.js` calls `cache.addAll(urls)` without an empty-list guard. Source: Reviewer follow-up December 20, 2026.
-- **Sync panel device-graph slice 1 not finished.** The desktop shows the earlier star device map; the continuous-fade graph, node details panel and quiet sections of the approved design are not built; web has no mesh. Source: `docs/design/sync-mesh-graph.md`, handover 2026-12-19.
+- **The device map is the first, simple one.** The continuous fading of links and the node panel of the approved design are not built. Source: [sync graph](design/sync-mesh-graph.md).
 
 ## Accepted by design (not open work)
 
@@ -31,22 +31,3 @@ Findings still open after removing dated reports, handovers and briefs (checked 
 - V9R-04 pending-conflict resolve check-then-act across a sync round; V9R-05 generic grid planner errors; V9R-06 CSV export formula injection guidance; V9R-07 stale pending record path after rename; V9R-09 block-source drafts in memory. Source: `2026-12-12-v9-review.md`.
 - DEX-02 and DEX-03 recovery-mode gating and refusal messages behave as verified (no bug). Source: `2026-12-12-desktop-explore.md`.
 - Axum 422 bodies name missing JSON fields only; standard framework behaviour. Source: security hunt §Not fixed here.
-
-## Checked and closed (from the removed reports)
-
-- Clear-Site-Data wipe of `app.frostflake.dev` notebooks: repository fixes merged; live host checked December 23 and no longer sends the header.
-- AND-02 seeded/replacement draft kept across process kill: fixed by `8bef44f23a` (later re-check closed it).
-
-- V9R-02 (unload/hide flush) fixed in PR #89 (`a66f0476`): `pagehide`/`beforeunload` save a vault-scoped close copy.
-- V9R-08 (desktop window chrome) fixed in PR #90 (`8975fdc3`): falls back to native window chrome when borderless is refused.
-- B5 (double conflict-copy suffix) closed: conflict copies are retired; `crates/pkm-sync/src/naming.rs` only reads legacy names.
-- D2 (`to_sql(u64::MAX)` panic) fixed by `5e31d81144`: `to_sql` now uses `i64::try_from(value).unwrap_or(i64::MAX)`.
-- RUN9-07 (long Explorer titles) and RUN9-N1 (card-menu divider contrast) fixed in PR #88 (`2abaaa66`).
-- RUN9-EMPTY (empty notebook) and RUN9-REVOKE (revoked card) could not be reproduced; guards added in PR #98 (`56831e30`), and the Hearth "Run again" control is present (`packages/ui/src/hearth.tsx:849`).
-- ART-MAPS, ART-FRAME and ART-STATE design questions were decided December 12, 2026 in `docs/design/artifacts.md`: maps are later/not planned, plain HTML+JS with vendored Preact+htm profile, state stored inside the artifact.
-- Pictures and PDFs can now be renamed and deleted from the Explorer (PR #219).
-- Type rename moves its objects with the type (`crates/pkm-vault-fs/src/objects.rs`).
-- Bases timeline was kept (rendered by `packages/ui/src/bases.tsx` and documented in `docs/ui-spec.md`).
-- USER-16b plain "Create task" control is superseded by the Tasks redesign (PRs #183 and #223) with "New task"/"Add task" controls.
-- `apps/web/tests/object-notebook.browser.mjs` is wired into CI (PR #141).
-- Web `IndexedDbStore.read` and other later follow-ups are covered by merged PRs #69, #76, #137 and #140.

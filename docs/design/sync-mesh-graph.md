@@ -1,6 +1,6 @@
 # Sync panel as a device graph
 
-Status: approved direction (user, December 19); slice 1 not started. Supersedes the "settings form" layout of the Sync panel. Follows `docs/design/WORKFLOW.md`.
+Status: approved direction (user, December 19); not built; the app shows the simpler device map (`packages/ui/src/device-map.tsx`). Supersedes the "settings form" layout of the Sync panel. Follows `docs/design/WORKFLOW.md`.
 
 ## User goal
 
