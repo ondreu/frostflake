@@ -11,9 +11,11 @@ export type UpdateWay =
   | "system"
   /** A page: every reload gets the newest one. */
   | "web"
-  | "deb" | "flatpak" | "store" | "by_hand" | "own";
-export type UpdateChannel = "nightly" | "stable";
-export type UpdateTrouble = "unreachable" | "nothing" | "interrupted" | "signature" | "disk_full" | "no_access" | "busy" | "pairing" | "other_window" | "failed";
+  /** Flatpak installs the new version, from where the app came. */
+  | "flatpak"
+  | "deb" | "store" | "by_hand" | "own";
+export type UpdateChannel = "nightly" | "beta" | "stable";
+export type UpdateTrouble = "unreachable" | "nothing" | "interrupted" | "signature" | "disk_full" | "no_access" | "busy" | "pairing" | "other_window" | "flatpak" | "failed";
 export type NewVersion = { version: string; notes: string };
 
 export type UpdateView = {
@@ -49,11 +51,13 @@ export const updateHost = (): UpdateHost | null => host;
 export const RELEASES = "https://github.com/ondreu/frostflake/releases";
 export const CHANNELS: readonly { value: UpdateChannel; label: string }[] = [
   { value: "nightly", label: t("update.channel.nightly", "Nightly") },
-  { value: "stable", label: t("update.channel.stable", "Beta and stable") },
+  { value: "beta", label: t("update.channel.beta", "Beta") },
 ];
+/** The stable channel has no version yet: only an app that follows it already shows it. */
+export const channelsFor = (chosen: UpdateChannel) => chosen === "stable" ? [...CHANNELS, { value: chosen, label: t("update.channel.stable", "Stable") }] : CHANNELS;
 
 /** Whether the app itself looks for new versions here. */
-export const looksItself = (way: UpdateWay): boolean => way === "itself" || way === "system" || way === "web";
+export const looksItself = (way: UpdateWay): boolean => way === "itself" || way === "system" || way === "web" || way === "flatpak";
 
 /** `0.1.12` before `0.1.9`? No: numbers, not letters. */
 export function older(one: string, other: string): boolean {
@@ -75,6 +79,7 @@ export function troubleText(trouble: UpdateTrouble): string {
     busy: t("update.trouble.busy", "Frostflake is still writing files, so it did not restart. Try again in a moment."),
     pairing: t("update.trouble.pairing", "A device is being added right now, so Frostflake did not restart. Finish or cancel that first, then restart."),
     other_window: t("update.trouble.otherWindow", "Frostflake is open in another window, or an AI app is using it. Close that first, then restart."),
+    flatpak: t("update.trouble.flatpak", "Flatpak did not install the new version, or was not allowed to. Your software centre or \"flatpak update\" can do it too."),
     failed: t("update.trouble.failed", "The new version could not be put in place. The one you have goes on working."),
   }[trouble];
 }
@@ -82,8 +87,7 @@ export function troubleText(trouble: UpdateTrouble): string {
 /** The one line under "Updates" in Settings. */
 export function updateText(view: UpdateView): string {
   switch (view.way) {
-    case "deb": return t("update.way.deb", "This app was installed from a .deb file. Download the newer .deb from the releases page and install it over this one.");
-    case "flatpak": return t("update.way.flatpak", "This app is a Flatpak. Download the newer .flatpak from the releases page and install it over this one.");
+    case "deb": return t("update.way.deb", "This app was installed from a .deb file, which cannot update itself. Download the newer .deb from the releases page and install it over this one.");
     case "store": return t("update.way.store", "New versions come from the store you installed the app from.");
     case "by_hand": return t("update.way.byHand", "This version cannot update itself. Download a newer one from the releases page.");
     case "own": return t("update.way.own", "You built this app yourself, so it does not look for new versions.");

@@ -5102,6 +5102,7 @@ dependencies = [
  "webkit2gtk-sys",
  "windows",
  "windows-core",
+ "zbus",
 ]
 
 [[package]]

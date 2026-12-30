@@ -13,7 +13,7 @@ on:
       - apps/desktop/src-tauri/Cargo.lock
       - apps/desktop/src-tauri/tauri.conf.json
       - apps/desktop/src-tauri/android/updates/**
-      - apps/desktop/src-tauri/src/updates.rs
+      - apps/desktop/src-tauri/src/updates*.rs
       - apps/desktop/src-tauri/src/busy.rs
       - apps/desktop/src-tauri/src/sandbox.rs
       - packages/ui/src/app-update.ts
@@ -21,7 +21,7 @@ on:
       - packaging/flatpak/**
       - scripts/*update*
       - scripts/webview_page.mjs
-      - scripts/flatpak_checks.*
+      - scripts/flatpak_*
   workflow_dispatch:
 
 concurrency:
@@ -173,7 +173,7 @@ jobs:
           sudo bash scripts/ci_apt_prepare.sh
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb xdotool \
-            flatpak appstream appstream-compose desktop-file-utils gnome-keyring xdg-desktop-portal xdg-desktop-portal-gtk
+            flatpak ostree appstream appstream-compose desktop-file-utils gnome-keyring xdg-desktop-portal xdg-desktop-portal-gtk
           cargo install tauri-driver --locked
       - name: Build the app and the other device
         env:
@@ -203,6 +203,24 @@ jobs:
           fusermount3 -uz "/run/user/$(id -u)/doc" 2>/dev/null || true
           rmdir "/run/user/$(id -u)/doc" 2>/dev/null || true
           scripts/flatpak_checks.sh target/debug "$RUNNER_TEMP/shots"
+      - name: Update it through Flatpak
+        timeout-minutes: 25
+        env:
+          FROSTFLAKE_CHANNEL: beta
+          FROSTFLAKE_UPDATE_BASE: http://127.0.0.1:18461
+          FROSTFLAKE_UPDATE_FIRST: 1
+        run: |
+          set -euo pipefail
+          (cd apps/desktop && npx tauri signer generate --ci -f -p "" -w "$RUNNER_TEMP/test.key" >/dev/null)
+          FROSTFLAKE_UPDATE_PUBKEY=$(cat "$RUNNER_TEMP/test.key.pub")
+          export FROSTFLAKE_UPDATE_PUBKEY
+          for version in 0.0.901 0.0.902; do
+            export FROSTFLAKE_VERSION=$version
+            export TAURI_CONFIG="{\"version\":\"$version\",\"plugins\":{\"updater\":{\"dangerousInsecureTransportProtocol\":true}}}"
+            cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
+            strip apps/desktop/src-tauri/target/debug/pkm-desktop -o "$RUNNER_TEMP/pkm-$version"
+          done
+          xvfb-run -a scripts/flatpak_update.sh "$RUNNER_TEMP/pkm-0.0.901" "$RUNNER_TEMP/pkm-0.0.902"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -4,7 +4,7 @@
 // built, and Android's version code follows the same count. Needs the whole
 // history (`fetch-depth: 0`), and refuses to guess without it.
 //
-//   node scripts/build_version.mjs [nightly|stable]
+//   node scripts/build_version.mjs [nightly|beta|stable]
 //
 // Prints lines for $GITHUB_ENV or $GITHUB_OUTPUT: FROSTFLAKE_VERSION and
 // FROSTFLAKE_CHANNEL, which the build reads, and FROSTFLAKE_CONFIG for
@@ -27,7 +27,7 @@ export function versionFor(base, count) {
 
 function main() {
   const channel = process.argv[2] || "nightly";
-  if (channel !== "nightly" && channel !== "stable") throw new Error(`no such channel: ${channel}`);
+  if (!["nightly", "beta", "stable"].includes(channel)) throw new Error(`no such channel: ${channel}`);
   const cwd = fileURLToPath(new URL("..", import.meta.url));
   const git = (...args) => execFileSync("git", args, { cwd }).toString().trim();
   if (git("rev-parse", "--is-shallow-repository") !== "false") throw new Error("the history is not here: check out with fetch-depth: 0");

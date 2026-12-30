@@ -19,6 +19,10 @@ use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
 use crate::{busy, durable_file::write_file_durably};
 
+#[cfg(target_os = "linux")]
+#[path = "updates_flatpak.rs"]
+mod flatpak;
+
 /// The version this build was made as. Only release builds have one; a build
 /// of one's own must not replace itself with somebody else's.
 const VERSION: Option<&str> = option_env!("FROSTFLAKE_VERSION");
@@ -59,6 +63,7 @@ enum Way {
     /// It downloads the new version and the system installs it.
     System,
     Deb,
+    /// Flatpak replaces it, when the app or the system asks.
     Flatpak,
     /// From a store, or built without the installer.
     Store,
@@ -68,18 +73,27 @@ enum Way {
     Own,
 }
 
+impl Way {
+    /// Whether the app looks for new versions.
+    fn looks(self) -> bool {
+        matches!(self, Self::Itself | Self::System | Self::Flatpak)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Channel {
     #[default]
     Nightly,
-    /// Betas now, finished versions later.
+    Beta,
+    /// Finished versions; there is none yet.
     Stable,
 }
 
 impl Channel {
     fn built_for(name: Option<&str>) -> Self {
         match name {
+            Some("beta") => Self::Beta,
             Some("stable") => Self::Stable,
             _ => Self::Nightly,
         }
@@ -89,6 +103,7 @@ impl Channel {
     fn manifest(self) -> String {
         let release = match self {
             Self::Nightly => "nightly",
+            Self::Beta => "beta",
             Self::Stable => "stable",
         };
         format!("{RELEASES}/{release}/latest.json")
@@ -125,6 +140,8 @@ enum Trouble {
     Pairing,
     /// Another window, or an AI client, runs from the same file.
     OtherWindow,
+    /// Flatpak could not update the app, or was not allowed to.
+    Flatpak,
     Failed,
 }
 
@@ -201,6 +218,10 @@ impl Updates {
     }
 
     fn channel(&self) -> Channel {
+        // A Flatpak follows the branch it was installed from.
+        if self.way == Way::Flatpak {
+            return Channel::built_for(CHANNEL);
+        }
         self.state()
             .saved
             .channel
@@ -262,12 +283,12 @@ impl Updates {
 }
 
 fn way(app: &AppHandle) -> Way {
+    if VERSION.is_none() {
+        return Way::Own;
+    }
     #[cfg(target_os = "linux")]
     if Path::new("/.flatpak-info").exists() {
         return Way::Flatpak;
-    }
-    if VERSION.is_none() {
-        return Way::Own;
     }
     #[cfg(target_os = "android")]
     if !android::present() {
@@ -408,6 +429,13 @@ fn updater(
         });
     #[cfg(target_os = "android")]
     let builder = builder.target(format!("android-{}", std::env::consts::ARCH));
+    // A release announces no Flatpak: the version is that of its AppImage.
+    #[cfg(target_os = "linux")]
+    let builder = if app.state::<Updates>().way == Way::Flatpak {
+        builder.target(format!("linux-{}-appimage", std::env::consts::ARCH))
+    } else {
+        builder
+    };
     #[cfg(windows)]
     let builder = {
         let app = app.clone();
@@ -603,7 +631,7 @@ async fn find_kept(app: &AppHandle) {
 /// Looks for a newer version and downloads it. One at a time.
 async fn look(app: &AppHandle, asked: bool) {
     let updates = app.state::<Updates>();
-    if !matches!(updates.way, Way::Itself | Way::System) {
+    if !updates.way.looks() {
         return;
     }
     {
@@ -654,6 +682,10 @@ async fn search(app: &AppHandle, updates: &Updates) -> Result<Option<String>, Tr
         }
     };
     let next = version_of(&update);
+    #[cfg(target_os = "linux")]
+    if updates.way == Way::Flatpak {
+        return through_flatpak(app, updates, next).await;
+    }
     if updates.state().ready.as_ref() == Some(&next) && updates.package().exists() {
         return Ok(None);
     }
@@ -707,6 +739,39 @@ async fn search(app: &AppHandle, updates: &Updates) -> Result<Option<String>, Tr
     Ok(None)
 }
 
+/// Lets Flatpak install the version that the channel announces.
+#[cfg(target_os = "linux")]
+async fn through_flatpak(
+    app: &AppHandle,
+    updates: &Updates,
+    next: Version,
+) -> Result<Option<String>, Trouble> {
+    if updates.state().ready.as_ref() == Some(&next) {
+        return Ok(None);
+    }
+    updates.change(app, |state| {
+        state.phase = Phase::Downloading;
+        state.coming = Some((next.version.clone(), None));
+    });
+    let (telling, version) = (app.clone(), next.version.clone());
+    let there = tauri::async_runtime::spawn_blocking(move || {
+        flatpak::update(|percent| {
+            let coming = Some((version.clone(), percent));
+            telling
+                .state::<Updates>()
+                .change(&telling, |state| state.coming = coming);
+        })
+    })
+    .await
+    .map_err(|_| Trouble::Failed)??;
+    if !there {
+        // The repository is written a little after the release.
+        return Err(Trouble::Nothing);
+    }
+    updates.change(app, |state| state.ready = Some(next));
+    Ok(None)
+}
+
 /// Sync and the agents of the open vault, stopped for an update that then did
 /// not happen, go on.
 fn resume(app: &AppHandle) {
@@ -733,6 +798,10 @@ fn not_while_pairing(app: &AppHandle) -> Result<(), Trouble> {
 /// or on a phone, where the system's installer takes over.
 fn restart(app: &AppHandle) -> Result<(), Trouble> {
     let updates = app.state::<Updates>();
+    #[cfg(target_os = "linux")]
+    if updates.way == Way::Flatpak {
+        return restart_flatpak(app);
+    }
     let updater = updater(app, updates.channel(), Arc::default()).map_err(|_| Trouble::Failed)?;
     let Some((update, bytes)) = kept(&updater, &updates) else {
         updates.change(app, |state| state.ready = None);
@@ -778,6 +847,31 @@ fn restart(app: &AppHandle) -> Result<(), Trouble> {
             })
         });
         ended
+    } else {
+        Err(Trouble::Busy)
+    };
+    if ended.is_err() {
+        resume(app);
+    }
+    ended
+}
+
+/// The new version is installed already; this one saves, ends and starts it.
+#[cfg(target_os = "linux")]
+fn restart_flatpak(app: &AppHandle) -> Result<(), Trouble> {
+    not_while_pairing(app)?;
+    if !busy::wait(QUIET, PATIENCE) {
+        return Err(Trouble::Busy);
+    }
+    not_while_pairing(app)?;
+    stop_sync(app);
+    let ended = if busy::wait(QUIET, PATIENCE) {
+        on_main_thread(app, |app| {
+            last_words(app);
+            flatpak::start_again()?;
+            app.cleanup_before_exit();
+            std::process::exit(0)
+        })
     } else {
         Err(Trouble::Busy)
     };
@@ -945,7 +1039,7 @@ pub fn start(app: &AppHandle, config: &Path) {
             trouble: None,
         }),
     });
-    if !matches!(way, Way::Itself | Way::System) {
+    if !way.looks() {
         return;
     }
     let app = app.clone();
@@ -1168,6 +1262,8 @@ mod tests {
                 .manifest()
                 .ends_with("/nightly/latest.json")
         );
+        assert!(Channel::Beta.manifest().ends_with("/beta/latest.json"));
+        assert_eq!(Channel::built_for(Some("beta")), Channel::Beta);
         assert!(Channel::Stable.manifest().ends_with("/stable/latest.json"));
         assert_eq!(Channel::built_for(Some("stable")), Channel::Stable);
         assert_eq!(Channel::built_for(None), Channel::Nightly);

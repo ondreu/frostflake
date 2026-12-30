@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CHANNELS, changeLines, looksItself, RELEASES, startText, startUpdate, troubleText, updateHost, updateText, type UpdateHost } from "./app-update.ts";
+import { changeLines, channelsFor, looksItself, RELEASES, startText, startUpdate, troubleText, updateHost, updateText, type UpdateHost } from "./app-update.ts";
 import { t } from "./i18n";
 import { Choice, Row, SetCard, Toggle, useSettings } from "./settings";
 import { WelcomeScene, WelcomeSnow } from "./welcome-art";
@@ -40,8 +40,8 @@ function Updates({ on }: { on: UpdateHost }) {
     {itself && on.choose && <Row title={automatic} hint={t("update.automaticHint", "Looks for a new version now and then, downloads it in the background and tells you.")}>
       <Toggle label={automatic} on={view.automatic} onChange={(next) => void on.choose!({ automatic: next })} />
     </Row>}
-    {itself && on.choose && <Row title={channel} hint={t("update.channelHint", "Nightly brings every change the next day. Beta and stable brings fewer, better tested versions.")}>
-      <Choice label={channel} value={view.channel} options={CHANNELS} onChange={(next) => void on.choose!({ channel: next })} />
+    {itself && way !== "flatpak" && on.choose && <Row title={channel} hint={t("update.channelHint", "Nightly brings every change the next day. Beta brings fewer, better tested versions.")}>
+      <Choice label={channel} value={view.channel} options={channelsFor(view.channel)} onChange={(next) => void on.choose!({ channel: next })} />
     </Row>}
     <Row title={news.title} wide={news.lines.length > 0} hint={news.lines.length ? undefined : t("update.changesElsewhere", "The list of changes is on GitHub.")}>
       {news.lines.length > 0 && <ul className="about-changes">{news.lines.map((line, i) => <li key={i}>{line}</li>)}</ul>}
