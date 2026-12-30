@@ -265,9 +265,17 @@ async function guest(name, device, { path = "/?mode=private", allow, ...more } =
 }
 
 /** Everything a browser keeps for this address, seen from a page of it that is not the app. */
+/** A tab on the app's address where the app never starts: it would open the notebook, and note when. */
+async function emptyTab(context) {
+  const page = await context.newPage();
+  await page.addInitScript(() => window.stop());
+  await page.goto(`${origin}/nothing-here`, { waitUntil: "commit" });
+  assert.equal(await page.evaluate(() => [location.pathname, document.scripts.length].join()), "/nothing-here,0");
+  return page;
+}
+
 async function kept(web) {
-  const page = await web.context.newPage();
-  await page.goto(`${origin}/nothing-here`);
+  const page = await emptyTab(web.context);
   const found = await page.evaluate(async () => {
     const files = [];
     const walk = async (folder, path) => {
@@ -393,8 +401,7 @@ const parts = {
     await theirs.evaluate(() => window.pkmSpike.store.writeIf("Private.md", new TextEncoder().encode("their own words\n"), null));
     await theirs.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
     await theirs.waitForFunction(async () => (await caches.keys()).length > 1, null, { timeout: 60_000 });
-    const entries = () => web.context.newPage().then(async (page) => {
-      await page.goto(`${origin}/nothing-here`);
+    const entries = () => emptyTab(web.context).then(async (page) => {
       const all = await page.evaluate(async () => {
         const found = [];
         for (const name of await caches.keys()) for (const request of await (await caches.open(name)).keys()) found.push(`${name} ${request.url}`);

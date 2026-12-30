@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hasSettings } from "../src/settings-store.ts";
+import { hasSettings, keepsSettings } from "../src/settings-store.ts";
 import { saveEditors, savesOnLeave } from "../src/leave-safely.ts";
 
 test("a browser without settings is known, and reading them makes none", () => {
@@ -21,4 +21,12 @@ test("every open editor hands over its words, twice, and a failure is told", asy
   const broken = savesOnLeave(async () => { throw new Error("no"); });
   assert.equal(await saveEditors(page), false);
   broken(); off();
+});
+
+test("only the welcome screen of an unused browser writes no settings", () => {
+  const unused = () => ({ getItem: () => null }), used = () => ({ getItem: () => "{}" });
+  assert.equal(keepsSettings(undefined, {}, unused), false);
+  assert.equal(keepsSettings(undefined, {}, used), true);
+  assert.equal(keepsSettings("vault", {}, unused), true);
+  assert.equal(keepsSettings(undefined, { loadRemote: false }, unused), true, "a session's own rule, such as no remote content, counts everywhere in its tab");
 });

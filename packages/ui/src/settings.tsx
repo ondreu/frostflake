@@ -17,7 +17,7 @@ import { keepRingsWhole } from "./focus-rings.ts";
 import { keepPaint } from "./first-paint.ts";
 import { startThemedLists } from "./themed-lists.ts";
 import {
-  changeSettings, DEFAULT_SETTINGS, hasOwnDevices, hasSettings, ownSettingsHere, readLineMode, readPhoneHome, readSettings, saveSettings, setOwnSettingsHere, subscribeSettings, writePhoneHome,
+  changeSettings, DEFAULT_SETTINGS, hasOwnDevices, keepsSettings, ownSettingsHere, readLineMode, readPhoneHome, readSettings, saveSettings, setOwnSettingsHere, subscribeSettings, writePhoneHome,
   type HomeStart, type Settings,
 } from "./settings-store.ts";
 import "./settings.css";
@@ -118,13 +118,13 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
     if (settings.spellcheck) root.removeAttribute("spellcheck"); else root.setAttribute("spellcheck", "false");
     if (settings.reduceMotion) root.dataset.motion = "reduce"; else delete root.dataset.motion;
     applied.current = Object.keys(vars);
-    keepPaint(settings.mode, dark, vaultKey !== undefined || hasSettings());
+    keepPaint(settings.mode, dark, keepsSettings(vaultKey, start.current));
   }, [settings, dark, lineMode, vaultKey]);
 
   // What is changed elsewhere, in another window or on another of the user's devices, shows here at once.
   useEffect(() => {
     // Somebody who only passes the welcome screen, for a private session on a computer that is not theirs, leaves nothing.
-    if ((vaultKey !== undefined || hasSettings()) && !saveSettings({ lineMode: readLineMode(vaultKey) }, start.current, vaultKey)) return;
+    if (keepsSettings(vaultKey, start.current) && !saveSettings({ lineMode: readLineMode(vaultKey) }, start.current, vaultKey)) return;
     const again = () => {
       setSettings((current) => { const next = readSettings(start.current); return JSON.stringify(next) === JSON.stringify(current) ? current : next; });
       showLineMode(readLineMode(vaultKey));

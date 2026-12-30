@@ -18,9 +18,9 @@ use std::{
     time::Duration,
 };
 
+use pkm_mesh::guest::Terms;
 use pkm_mesh_native::{
     config::MeshConfig,
-    guests::Terms,
     pair::{
         Admitted, CallOptions, HostOptions, Invite, InviteError, JoinOptions, JoinProblem,
         JoinStatus, Joiner, LIFETIME, PairingHost, PairingStatus, RelayStanding, Settled,
