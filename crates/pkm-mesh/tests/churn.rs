@@ -506,3 +506,103 @@ proptest::proptest! {
         run_ops(&ops);
     }
 }
+
+/// Found by the test above on December 30: every second run left two devices
+/// that never synced again (the devices' keys decide whose changes go first).
+#[test]
+fn a_file_renamed_there_and_back_does_not_stop_the_sync() {
+    let ops = [
+        Op::Append(2, 0),
+        Op::RacedReconcile(2, 4),
+        Op::Meet(2, 0, None),
+        Op::Reconcile(0),
+        Op::Rename(0, 0, 4),
+        Op::Reconcile(0),
+        Op::Rename(0, 4, 0),
+        Op::Binary(2, 6),
+        Op::Binary(0, 1),
+        Op::Append(2, 5),
+        Op::RacedReconcile(0, 1),
+        Op::Meet(0, 1, None),
+        Op::Binary(1, 1),
+        Op::RacedReconcile(1, 4),
+        Op::SameLine(1, 1),
+    ];
+    for _ in 0..16 {
+        run_ops(&ops);
+    }
+}
+
+/// A note from another device, deleted here and put back as it was, is the
+/// version its own deletion descends from. A third device that has the note
+/// must get both, and what others built on them.
+#[test]
+fn a_deleted_note_put_back_as_it_was_reaches_every_device() {
+    let put = |node: &mut Node, path: &str, text: Option<&str>| {
+        // A new file is based on nothing, a deletion on what was there.
+        let base = match text {
+            Some(_) => Vec::new(),
+            None => node.device.replica.shows(path),
+        };
+        let bytes = text.map(|text| text.as_bytes().to_vec());
+        node.device.replica.write_based(path, bytes, &base);
+    };
+    for _ in 0..8 {
+        let mut nodes = nodes(3);
+        put(&mut nodes[2], "Plan.md", Some("plan\n"));
+        meet(&mut nodes, 1, 2, None);
+        put(&mut nodes[1], "Plan.md", None);
+        put(&mut nodes[1], "Plan.md", Some("plan\n"));
+        put(&mut nodes[1], "Daily.md", Some("day\n"));
+        meet(&mut nodes, 0, 1, None);
+        let later = Some(b"day two\n".to_vec());
+        nodes[0].device.replica.write("Daily.md", later);
+        for (left, right) in [(0, 2), (1, 2), (0, 1)] {
+            let (low, high) = nodes.split_at_mut(right);
+            connect(&mut low[left].device, &mut high[0].device, None).expect("they sync");
+        }
+        let views: Vec<_> = nodes
+            .iter()
+            .map(|node| node.device.replica.view())
+            .collect();
+        assert_eq!(views[0].get("Daily.md").unwrap(), b"day two\n");
+        assert!(views.iter().all(|view| *view == views[0]));
+        // What each of them saved opens again.
+        for node in &mut nodes {
+            node.device.sync();
+            node.saved = node.device.bytes().to_vec();
+            node.crash_restart(None);
+            assert_eq!(node.device.replica.view(), views[0]);
+        }
+    }
+}
+
+/// A log written before that was mended may have an entry before the one it
+/// builds on. It opens, with everything in it.
+#[test]
+fn a_log_in_the_wrong_order_still_opens() {
+    use pkm_mesh::store::{Record, frame};
+    let mut nodes = nodes(2);
+    let write = |node: &mut Node, text: &str| {
+        let bytes = Some(text.as_bytes().to_vec());
+        node.device.replica.write("Plan.md", bytes);
+    };
+    write(&mut nodes[0], "one\n");
+    meet(&mut nodes, 0, 1, None);
+    write(&mut nodes[1], "two\n");
+    write(&mut nodes[1], "three\n");
+    let device = &nodes[1].device;
+    let mut bytes = Vec::new();
+    for op in device.roster_ordered_ops() {
+        bytes.extend(frame(&Record::Op(op)));
+    }
+    let mut entries = device.replica.all_entries_in_order();
+    entries.reverse();
+    for entry in entries {
+        bytes.extend(frame(&Record::Entry(entry)));
+    }
+    let key = std::sync::Arc::clone(&device.key);
+    let (opened, kept) = Device::open(key, &bytes).expect("it opens");
+    assert_eq!(kept, bytes.len());
+    assert_eq!(opened.replica.view(), device.replica.view());
+}
