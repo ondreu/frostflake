@@ -3,6 +3,8 @@
 // saves a change of it; a base of that name in the vault is opened instead.
 import type { FileKind } from "./object-shell-model.ts";
 
+/** A template lies with the templates and is no canvas or table of its own. */
+const LISTED = '!file.inFolder("Templates")';
 const FILTERS: Record<FileKind, string> = {
   tables: 'file.ext == "csv" || file.ext == "tsv"',
   drawings: 'file.name.endsWith(".excalidraw.md") || file.name.endsWith(".excalidraw")',
@@ -23,7 +25,7 @@ export function fileViews(kind: FileKind): ("gallery" | "table" | "cards")[] {
 export function fileBaseSource(kind: FileKind): string {
   const views = fileViews(kind).map((type) => `  - type: ${type}\n    name: ${type[0].toUpperCase() + type.slice(1)}\n    order:\n      - file.name\n`
     + (type === "table" ? "      - file.folder\n      - file.mtime\n" : "") + "    sort:\n      - property: file.name\n        direction: ASC\n");
-  return `filters: '${FILTERS[kind]}'\nviews:\n${views.join("")}`;
+  return `filters: '${FILTERS[kind].includes("||") ? `(${FILTERS[kind]})` : FILTERS[kind]} && ${LISTED}'\nviews:\n${views.join("")}`;
 }
 
 const viewKey = (kind: FileKind) => `pkm-file-view:${kind}`;

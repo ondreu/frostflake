@@ -214,6 +214,7 @@ rest6() {
   probe node scripts/web_inbox_suggest_probe.mjs
   probe node scripts/web_vault_ways_probe.mjs
   probe node scripts/web_tab_bin_probe.mjs
+  probe node scripts/web_file_templates_probe.mjs
   # Objects made at once, template variables as chips, same names, captures read.
   probe node scripts/web_instant_objects_probe.mjs
   # A capture is a file named by its time, and people see its title.

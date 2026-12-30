@@ -365,7 +365,11 @@ impl Vault {
         }
         let notebook = self.notebook_kind()?;
         if notebook == pkm_objects::notebook::NotebookKind::Objects {
-            let path = notebook.file_path(name, None);
+            // Only a template of a file is put where it is asked for.
+            let path = match folder {
+                Some("Templates") => notebook.file_path(&format!("Templates/{name}"), None),
+                _ => notebook.file_path(name, None),
+            };
             let folder = path.rsplit_once('/').ok_or(VaultError::InvalidNotePath)?.0;
             self.check_write(Path::new(folder))?;
             let taken = self.attachment_taken_names(folder)?;

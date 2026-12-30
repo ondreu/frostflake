@@ -38,7 +38,7 @@ import { typeNameOf, typeWord } from "./object-props.ts";
 import { TypeChip } from "./object-chip";
 import { Popover } from "./base-popover";
 import { Toast, type Said } from "./said";
-import { isArtifactPath, newFileSeed, newMenuEntries, newFileEntries, objectTypeLabel, fileKindLabel, type FileKind as ListedKind, type NewEntry } from "./object-shell-model.ts";
+import { isArtifactPath, newFileSeed, newMenuEntries, newFileEntries, objectTypeLabel, fileKindLabel, objectFileTitle, type FileKind as ListedKind, type NewEntry } from "./object-shell-model.ts";
 import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { MediaAttachment, ExternalFile, FilePreview, TextView, baseName, type PdfPlace } from "./attachments";
@@ -57,6 +57,8 @@ import type { WorkbookLocation } from "./workbook-view";
 import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
 import { isDrawing } from "./excalidraw";
+import { useFound } from "./use-paths";
+import { FILE_TEMPLATES, fileFromTemplate, isTemplated, templatesOfKind, type TemplatedKind } from "./file-templates";
 import { createDrawing, isDrawingPath, setDrawingVault, withDrawingSaved } from "./drawing-model";
 import { saved } from "./note-saves";
 import { SideSection } from "./side-section";
@@ -566,6 +568,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const objectShell = notebook === "objects";
   /** The switcher names an object's type in an object notebook (and leaves templates out). */
   const arranging = useArrangement(host, objectShell, filesVersion, (problem) => setStatus(problem));
+  const fileTemplates = useFound(host, objectShell ? [FILE_TEMPLATES] : [], filesVersion);
   const known = useKnownObjects(host, objectShell ? objects.types : null, filesVersion, arranging);
   const switcherType = objectShell ? (path: string) => objectTypeLabel(path, objects.types, t) : undefined;
   /** Change type… for the open note (object notebooks). */
@@ -772,23 +775,30 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     { id: "merge-object", label: t("bulk.mergeCommand", "Merge with another object…"), icon: "link", run: () => setMerging(true) },
   );
   /** Creates a drawing in `folder` with the plugin's default name, and opens it. */
-  async function newDrawingIn(folder: string) {
+  async function newDrawingIn(folder: string, from?: string) {
+    const template = objectShell ? from ?? templatesFor("drawings")[0] : undefined;
     try {
-      const created = await createDrawing(host, folder);
+      const path = template ? await fileFromTemplate(host, "drawings", template) : (await createDrawing(host, folder)).path;
       setFilesVersion((version) => version + 1);
-      await objectCreated(created.path, "Drawing created.");
+      await objectCreated(path, "Drawing created.");
     } catch (error) {
       setStatus(errorMessage(error));
     }
   }
 
+  /** The templates of a kind of file, the default first; a folder notebook has none. */
+  const templatesFor = (kind: TemplatedKind) => templatesOfKind(kind, fileTemplates.found?.(FILE_TEMPLATES).paths ?? [], arranging.arrangement.looks[kind]?.template);
+
   /** A new table, canvas or artifact: created like a dropped file. An object notebook puts it in its own folder, a folder notebook beside its notes at the top. */
-  async function newFileObject(kind: "table" | "canvas" | "artifact") {
+  async function newFileObject(kind: "table" | "canvas" | "artifact", from?: string) {
     if (!host.importAttachment) return;
+    const listed = kind === "table" ? "tables" : kind === "canvas" ? "canvases" : "artifacts";
+    const template = objectShell ? from ?? templatesFor(listed)[0] : undefined;
     try {
       const seed = newFileSeed(kind);
-      const created = await host.importAttachment({ bytes: new TextEncoder().encode(seed.text), name: seed.name, ...(objectShell ? {} : { folder: "" }) });
-      await objectCreated(created.path, kind === "table" ? t("objects.tableCreated", "Table created.") : kind === "artifact" ? t("objects.artifactCreated", "Artifact created.") : t("objects.canvasCreated", "Canvas created."));
+      const path = template ? await fileFromTemplate(host, listed, template)
+        : (await host.importAttachment({ bytes: new TextEncoder().encode(seed.text), name: seed.name, ...(objectShell ? {} : { folder: "" }) })).path;
+      await objectCreated(path, kind === "table" ? t("objects.tableCreated", "Table created.") : kind === "artifact" ? t("objects.artifactCreated", "Artifact created.") : t("objects.canvasCreated", "Canvas created."));
     } catch (error) {
       setStatus(errorMessage(error));
     }
@@ -805,12 +815,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   /** What the button of a list of files makes. */
   function newFileOf(kind: ListedKind) {
+    const several = isTemplated(kind) && objectShell ? templatesFor(kind) : [];
+    /** Several templates: the button asks which. */
+    const from = (make: (template: string) => void) => several.length > 1 ? { from: several.map((path) => ({ path, label: objectFileTitle(path), run: () => make(path) })) } : {};
     if (kind === "views" ? !host.createBaseFile : kind === "drawings" ? !host.createDrawing : !host.importAttachment) return undefined;
     switch (kind) {
-      case "tables": return { label: t("objects.newTable", "New table"), run: () => void newFileObject("table") };
-      case "canvases": return { label: t("objects.newCanvas", "New canvas"), run: () => void newFileObject("canvas") };
-      case "artifacts": return { label: t("objects.newArtifact", "New artifact"), run: () => void newFileObject("artifact") };
-      case "drawings": return { label: t("objects.newDrawing", "New drawing"), run: () => void newDrawingIn("Drawings") };
+      case "tables": return { label: t("objects.newTable", "New table"), run: () => void newFileObject("table"), ...from((path) => void newFileObject("table", path)) };
+      case "canvases": return { label: t("objects.newCanvas", "New canvas"), run: () => void newFileObject("canvas"), ...from((path) => void newFileObject("canvas", path)) };
+      case "artifacts": return { label: t("objects.newArtifact", "New artifact"), run: () => void newFileObject("artifact"), ...from((path) => void newFileObject("artifact", path)) };
+      case "drawings": return { label: t("objects.newDrawing", "New drawing"), run: () => void newDrawingIn("Drawings"), ...from((path) => void newDrawingIn("Drawings", path)) };
       case "files": return { label: t("objects.newFile", "New file"), run: () => void uploadFiles() };
       case "views": return { label: t("bases.newView", "New view"), run: () => setAddingView(true) };
       default: return undefined;
@@ -821,8 +834,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   function newEntry(entry: NewEntry) {
     if (entry.kind === "type") { rememberObjectType(entry.type); setCreating({ type: entry.type, template: entry.template }); return; }
     if (entry.kind === "newType") { setAddingType(true); return; }
-    if (entry.kind === "drawing") { void newDrawingIn(objectShell ? "Drawings" : drawingFolder()); return; }
-    void newFileObject(entry.kind);
+    if (entry.kind === "drawing") { void newDrawingIn(objectShell ? "Drawings" : drawingFolder(), entry.template); return; }
+    void newFileObject(entry.kind, entry.template);
   }
 
   /** Creates an object with a placeholder title; the person fills it in later. */
@@ -1913,7 +1926,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const creationAvailable = canCreateNote || canCreateObject;
   // An object notebook: New <type> only (last used first, Note by default), then a table, a drawing and a canvas.
   const objectEntries = () => newMenuEntries(canCreateObject ? typesInOrder(objects.types, arranging.arrangement.order) : [], lastObjectType(),
-    { drawing: !!host.createDrawing, files: !!host.importAttachment, types: !!host.createObjectType }, t);
+    { drawing: !!host.createDrawing, files: !!host.importAttachment, types: !!host.createObjectType,
+      templates: { table: templatesFor("tables").slice(1), canvas: templatesFor("canvases").slice(1), drawing: templatesFor("drawings").slice(1), artifact: templatesFor("artifacts").slice(1) } }, t);
   /** What a folder notebook can make beside notes. */
   const fileEntries = () => newFileEntries({ drawing: !!host.createDrawing, files: !!host.importAttachment }, t);
   async function sourcePhoto(insert: (text: string) => Promise<boolean>) {

@@ -883,6 +883,12 @@ In an object notebook (user, December 22):
 - **Templates** (user, December 23): **Edit type** lists them with the default
   first and "Make default" beside the others. A type with more than one asks
   which to start from, with the default chosen.
+- **Templates of files** (user, December 30): Canvases, Drawings, Tables,
+  Artifacts and Files have settings like a type: properties, templates, a
+  default and further ones. A template opens as an ordinary file of its kind.
+- **All tabs at once** (user, December 30): with more than three open notes a
+  bin stands before the tabs. Its lid lifts and tilts, the tabs fall in, and
+  the home page is left. Reopen closed tab brings them back one by one.
 - **An object's page** has its type above the title (all of the type, edit the
   type, change the type) and its properties under it, one line each, edited in
   place: a date, options, stars, a link that finds or makes the other object.

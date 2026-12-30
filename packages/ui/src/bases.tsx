@@ -55,7 +55,7 @@ type Setting = "filter" | "sort" | "group" | "properties" | "layout";
 type Panel = { at?: Box } & (
   | { kind: Setting; back?: boolean } | { kind: "settings" | "more" | "view" | "add" | "find" | "bulk" | "save" | "newBase" | "changeType" | "splitType" | "mergeObjects" }
   | { kind: "column"; id: string; back?: boolean } | { kind: "summary"; id: string }
-  | { kind: "new"; preset: Record<string, Json> } | { kind: "rename" | "kind"; key: string; name: string }
+  | { kind: "newFile" } | { kind: "new"; preset: Record<string, Json> } | { kind: "rename" | "kind"; key: string; name: string }
   | { kind: "cell"; row: Row; id: string }
 );
 /** What an undo could not take back, and what is to be said beside "Undone." */
@@ -78,7 +78,7 @@ export type ObjectOverview = {
 };
 
 /** What one kind of file is called, for a list of them. */
-export type FileOverview = { kind: FileKind; label: string; icon: string; /** Makes one: its button and what it does. */ create?: { label: string; run: () => void } };
+export type FileOverview = { kind: FileKind; label: string; icon: string; /** Makes one: its button and what it does. */ create?: { label: string; run: () => void; /** The templates to choose from, when there are several. */ from?: { path: string; label: string; run: () => void }[] } };
 
 /** Properties the app or the format gives a meaning of their own. */
 const FIXED = /^(type|frostflake|tags|aliases|cssclasses)$/;
@@ -548,7 +548,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         <button type="button" className="icobtn" aria-label={t("bases.options", "Base options")} title={t("bases.options", "Base options")} onClick={(event) => setPanel({ kind: "more", at: at(event) })}><Icon name="dots" /></button>
         {object?.onEditType && <button type="button" className={mobile ? "icobtn" : "ghost bv-edit-type"} data-edit-type aria-pressed={object.editing} aria-label={t("objects.editType", "Edit type")} onClick={object.onEditType}><Icon name="gear" />{!mobile && t("objects.editType", "Edit type")}</button>}
         {canCreate && !(object && mobile) && <button type="button" className="primary bv-new" onClick={(event) => addNew(event)}><Icon name="plus" />{newLabel}</button>}
-        {files?.create && canWrite && !mobile && <button type="button" className="primary bv-new" data-new-file={files.kind} onClick={files.create.run}><Icon name="plus" />{files.create.label}</button>}
+        {files?.create && canWrite && !mobile && <button type="button" className="primary bv-new" data-new-file={files.kind} onClick={(event) => files.create!.from ? setPanel({ kind: "newFile", at: at(event) }) : files.create!.run()}><Icon name="plus" />{files.create.label}</button>}
       </header>}
       <div className="bv-tabs">
         <div className="bv-tablist" ref={strip} role="tablist" aria-label={t("bases.views", "Views")} onKeyDown={(event) => {
@@ -716,6 +716,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           return null;
         } catch (problem) { return errorMessage(problem); }
       }} />, { title: t("bases.saveAsBase", "Save as a base") });
+      case "newFile": return files?.create?.from ? pop(files.create.label, <div className="bv-menu" role="menu" aria-label={t("objects.templates", "Templates")}>
+        {files.create.from.map((from, index) => <button key={from.path} type="button" role="menuitem" className="row" data-start-from={from.path} autoFocus={index === 0} data-autofocus={index === 0 || undefined} onClick={() => { close(); from.run(); }}>
+          <Icon name={iconFor(files.icon)} /><span>{from.label}{index === 0 && <small> · {t("objects.defaultTemplate", "Default")}</small>}</span></button>)}
+      </div>, { title: files.create.label }) : null;
       case "new": return object ? pop(newLabel, <div className="bv-menu" role="menu" aria-label={t("objects.templates", "Templates")}>
         {templatesOf(object.type).map((path, index) => <button key={path} type="button" role="menuitem" className="row" data-start-from={path} autoFocus={index === 0} data-autofocus={index === 0 || undefined} onClick={() => void create(open.preset, path)}>
           <Icon name={iconFor(object.type.icon)} color={typeColor(object.type)} /><span>{objectName(path)}{index === 0 && <small> · {t("objects.defaultTemplate", "Default")}</small>}</span></button>)}

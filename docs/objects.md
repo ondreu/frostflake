@@ -340,6 +340,25 @@ in, for `.canvas`, `.csv` and `.excalidraw` files. A drawing kept as
 - Code: `crates/pkm-core/src/companion.rs` (the name),
   `crates/pkm-vault-fs/src/companions.rs`, `apps/web/src/companions.ts`.
 
+## Templates of canvases, drawings, tables and artifacts
+
+A template of one of these is an ordinary file in `Templates/`: `Canvas.canvas`,
+`Drawing.excalidraw.md`, `Table.csv`, `Artifact.artifact.html`. It is opened and
+edited like any other file of its kind, and has its properties the same way (the
+section above). It is made when somebody first opens it from the settings of the
+kind; until then a new file is empty as before.
+
+- A new file is a copy of the default template with its properties. `{{date}}`
+  and the other variables are filled in, except in an artifact, whose page may
+  use double braces itself, and where the value would break the file.
+- More templates are further files there. The New menu lists them after their
+  kind. Another default is kept in `objects.json` (`looks.canvases.template`).
+- Files use the template of the type `File`: its presets and its text go into
+  the object of every new attachment. A template that would hide the file from
+  its object is not used; the file is never refused for it.
+- Code: `packages/ui/src/file-templates.ts`, `file_object` in
+  `crates/pkm-objects/src/notebook.rs`.
+
 ## The object list
 
 `.frostflake/objects.json` holds the order of the list on the left and the

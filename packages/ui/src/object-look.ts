@@ -9,7 +9,7 @@ import { TYPE_COLORS, type TypeColor } from "./type-color.ts";
 
 export const OBJECTS_PATH = ".frostflake/objects.json";
 
-export type Look = { icon?: string; color?: TypeColor };
+export type Look = { icon?: string; color?: TypeColor; /** The template new files of the kind start from, when it is not the one called after the kind. */ template?: string };
 export type Arrangement = { order: string[]; looks: Partial<Record<FileKind, Look>> };
 export const PLAIN: Arrangement = { order: [], looks: {} };
 
@@ -24,9 +24,9 @@ export function readArrangement(text: string | null): Arrangement {
   const stored = record(JSON.parse(text));
   const looks: Arrangement["looks"] = {};
   for (const kind of FILE_KINDS) {
-    const { icon, color } = record(record(stored.looks)[kind]);
-    const look: Look = { ...(typeof icon === "string" ? { icon } : {}), ...((TYPE_COLORS as readonly unknown[]).includes(color) ? { color: color as TypeColor } : {}) };
-    if (look.icon || look.color) looks[kind] = look;
+    const { icon, color, template } = record(record(stored.looks)[kind]);
+    const look: Look = { ...(typeof icon === "string" ? { icon } : {}), ...((TYPE_COLORS as readonly unknown[]).includes(color) ? { color: color as TypeColor } : {}), ...(typeof template === "string" ? { template } : {}) };
+    if (look.icon || look.color || look.template) looks[kind] = look;
   }
   return { order: Array.isArray(stored.order) ? [...new Set(stored.order.filter((id): id is string => typeof id === "string"))] : [], looks };
 }
@@ -36,7 +36,7 @@ export function arrangementText(before: string | null, next: Arrangement): strin
   const stored = before === null ? {} : record(JSON.parse(before));
   const looks = { ...record(stored.looks) };
   for (const kind of FILE_KINDS) {
-    if (next.looks[kind]) looks[kind] = { ...record(looks[kind]), icon: undefined, color: undefined, ...next.looks[kind] };
+    if (next.looks[kind]) looks[kind] = { ...record(looks[kind]), icon: undefined, color: undefined, template: undefined, ...next.looks[kind] };
     else delete looks[kind];
   }
   return `${JSON.stringify({ version: 1, ...stored, order: next.order, looks }, null, 2)}\n`;
@@ -49,12 +49,14 @@ export function kindLook(kind: FileKind, looks: Arrangement["looks"]): { icon: s
 
 /** The look of the file at `path` when it is no note; null for a note and for a file of no kind of its own. */
 export function fileLook(path: string, looks: Arrangement["looks"]): { icon: string; color: TypeColor } | null {
-  const kind = fileKindOf(path);
+  // A template looks like what it makes.
+  const kind = fileKindOf(path.replace(/^Templates\//, ""));
   return kind && kind !== "attachment" ? kindLook(kind, looks) : null;
 }
 
-export function withLook(now: Arrangement, kind: FileKind, change: { icon?: string; color?: TypeColor | null }): Arrangement {
-  const look: Look = { ...now.looks[kind], ...(change.icon ? { icon: change.icon } : {}), ...(change.color ? { color: change.color } : {}) };
+export function withLook(now: Arrangement, kind: FileKind, change: { icon?: string; color?: TypeColor | null; template?: string | null }): Arrangement {
+  const look: Look = { ...now.looks[kind], ...(change.icon ? { icon: change.icon } : {}), ...(change.color ? { color: change.color } : {}), ...(change.template ? { template: change.template } : {}) };
+  if (change.template === null) delete look.template;
   if (change.color === null) delete look.color;
   if (look.icon === fileKindLabel(kind).icon) delete look.icon;
   const { [kind]: _gone, ...rest } = now.looks;

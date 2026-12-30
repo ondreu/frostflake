@@ -30,7 +30,7 @@ export const inversePatch = (source: string, patch: Patch, saved: string): Patch
 const isConflict = (error: unknown) => (error as { kind?: string } | null)?.kind === "conflict";
 const conflictError = () => ({ kind: "failed", code: "conflict", message: "The file keeps changing; try again." });
 
-const isMissing = (error: unknown) => ["note_missing", "note_not_found", "not_found"].includes((error as { code?: string } | null)?.code ?? "");
+export const isMissing = (error: unknown) => ["note_missing", "note_not_found", "not_found"].includes((error as { code?: string } | null)?.code ?? "");
 
 /** The text that holds the properties of the file at `path`: its own, or that of the note beside it. */
 export async function readProperties(host: NoteHost, path: string): Promise<string> {

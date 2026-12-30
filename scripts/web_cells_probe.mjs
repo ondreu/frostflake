@@ -153,6 +153,8 @@ async function walk(browser, view) {
       if (phone) {
         // Back leads to the list of objects, and the same row opens again.
         await page.goBack();
+        // A press while the list still leaves would be lost.
+        await page.locator(".bv-tile").waitFor({ state: "detached" });
         await target.click();
         await page.locator(".bv-tile").waitFor();
       }

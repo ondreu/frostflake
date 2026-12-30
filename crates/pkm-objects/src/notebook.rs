@@ -11,6 +11,24 @@ pub enum NotebookKind {
     Objects,
 }
 
+/// Where templates are, those of the kinds of files too.
+const TEMPLATES: &str = "Templates/";
+
+/// A canvas, a drawing, a table or an artifact.
+fn is_kind_file(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    [
+        ".canvas",
+        ".csv",
+        ".tsv",
+        ".excalidraw",
+        ".excalidraw.md",
+        ".artifact.html",
+    ]
+    .iter()
+    .any(|ending| name.ends_with(ending))
+}
+
 impl NotebookKind {
     /// An absent marker identifies a folder notebook. A present marker must
     /// be valid, so a damaged object notebook cannot silently change kind.
@@ -50,6 +68,10 @@ impl NotebookKind {
             return path.to_owned();
         }
         let name = path.rsplit('/').next().unwrap_or(path);
+        // The template of a kind of file lies with the templates of the types.
+        if path.strip_prefix(TEMPLATES) == Some(name) && is_kind_file(name) {
+            return path.to_owned();
+        }
         let lower = name.to_ascii_lowercase();
         let folder = if lower.ends_with(".excalidraw.md") || lower.ends_with(".excalidraw") {
             "Drawings"
@@ -84,6 +106,42 @@ pub fn file_wrapper(attachment: &str) -> Option<(String, String)> {
     let path = NotebookKind::Objects.file_path(&format!("{name}.md"), Some("Files"));
     let link = serde_json::Value::String(format!("[[{attachment}]]"));
     Some((path, format!("---\ntype: File\nfile: {link}\n---\n")))
+}
+
+/// The File object of an attachment as the type's template has it: its presets
+/// and its text. Whatever is wrong with the template, the file gets its object.
+pub fn file_object(
+    attachment: &str,
+    template: crate::ObjectTemplate<'_>,
+    now: crate::LocalTime,
+) -> Option<(String, String)> {
+    let (path, plain) = file_wrapper(attachment)?;
+    let name = attachment.rsplit('/').next()?;
+    let link = std::collections::BTreeMap::from([("file".to_owned(), format!("[[{attachment}]]"))]);
+    let written = crate::frontmatter_block(template.source)
+        .map_or(template.source, |(_, end, _)| &template.source[end..])
+        .trim();
+    // A heading alone would only repeat the file's name.
+    let bare = matches!(written, "" | "# {{title}}");
+    let made = crate::plan_object(template, name, now, &link)
+        .ok()
+        .map(|mut object| {
+            if bare && let Some((_, end, _)) = crate::frontmatter_block(&object.source) {
+                object.source.truncate(end);
+            }
+            object.source
+        })
+        .filter(|source| {
+            // The object is found by these two.
+            let fields = crate::frontmatter_block(source)
+                .and_then(|(_, _, inner)| yaml_rust2::YamlLoader::load_from_str(inner).ok())
+                .and_then(|documents| documents.into_iter().next());
+            fields.is_some_and(|fields| {
+                fields["type"].as_str() == Some("File")
+                    && fields["file"].as_str() == Some(&link["file"])
+            })
+        });
+    Some((path, made.unwrap_or(plain)))
 }
 
 /// The same Inbox fields for native and browser quick capture.
@@ -176,6 +234,62 @@ mod tests {
                 format!("{folder}/{name}")
             );
             assert_eq!(NotebookKind::Folders.file_path(&path, Some("People")), path);
+        }
+    }
+
+    #[test]
+    fn templates_of_files_stay_with_the_templates() {
+        let place = |path| NotebookKind::Objects.file_path(path, None);
+        for path in [
+            "Templates/Canvas.canvas",
+            "Templates/Table.csv",
+            "Templates/Drawing.excalidraw.md",
+        ] {
+            assert_eq!(place(path), path);
+        }
+        assert_eq!(place("Templates/Plans/Map.canvas"), "Canvases/Map.canvas");
+        assert_eq!(place("Templates/photo.png"), "Attachments/photo.png");
+    }
+
+    #[test]
+    fn a_file_object_has_what_its_template_gives() {
+        let set = crate::object_notebook_types();
+        let kind = set.get("File").unwrap();
+        let now = crate::LocalTime {
+            year: 2026,
+            month: 3,
+            day: 7,
+            hour: 9,
+            minute: 5,
+        };
+        let made = |source: &str| {
+            file_object(
+                "Attachments/Plan.pdf",
+                crate::ObjectTemplate { kind, source },
+                now,
+            )
+            .unwrap()
+        };
+        let (path, source) = made(&crate::generated_template(kind));
+        assert_eq!(path, "Files/Plan.pdf.md");
+        assert!(
+            source.contains("file: \"[[Attachments/Plan.pdf]]\"\n"),
+            "{source}"
+        );
+        assert!(!source.contains('#'), "no heading of its own: {source}");
+        let (_, source) =
+            made("---\ntype: File\nfile:\nseen: {{date}}\n---\n# {{title}}\n\n## What for\n");
+        assert!(source.contains("seen: 2026-03-07\n"), "{source}");
+        assert!(source.ends_with("# Plan.pdf\n\n## What for\n"), "{source}");
+        // A template that would hide the file from its object is not used.
+        for broken in [
+            "---\ntype: File\n---\n{{nothing}}\n",
+            "---\ntype: Book\n---\n",
+            "",
+        ] {
+            let (_, source) = made(broken);
+            assert!(source.starts_with("---\ntype: File\n"), "{source}");
+            assert!(source.contains("[[Attachments/Plan.pdf]]"), "{source}");
         }
     }
 }

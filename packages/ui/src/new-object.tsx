@@ -15,7 +15,7 @@ import { foldersOfVault } from "./vault-paths.ts";
 // "New object": a button with a type menu for the sidebar, and the dialog
 // that asks for a type, a title, and the type's properties.
 
-export const entryId = (entry: NewEntry): string => entry.kind === "type" ? `type:${entry.type}${entry.template ? `:${entry.template}` : ""}` : entry.kind;
+export const entryId = (entry: NewEntry): string => entry.kind === "type" ? `type:${entry.type}${entry.template ? `:${entry.template}` : ""}` : `${entry.kind}${"template" in entry && entry.template ? `:${entry.template}` : ""}`;
 
 /** The V9 type picker, anchored to the New object button on every surface. */
 export function NewObjectButton({ types, plain, disabled, floating = false, onPick, onNote, entries, onEntry, files = [] }: {
