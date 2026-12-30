@@ -937,8 +937,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         state: &mut SyncState,
         guard: &dyn HistoryGuard,
     ) -> Result<(), SyncError> {
-        let heads = self.transport.heads().await?;
+        // The signed checkpoints first: when another device saves in between,
+        // the list is newer than they are, never older. The other way round an
+        // honest server looked as if it held versions back.
         let served = self.transport.checkpoints().await?;
+        let heads = self.transport.heads().await?;
         let listing = HistoryListing {
             vault: self.vault,
             sequence: heads.sequence,
@@ -955,7 +958,28 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             return Err(restore_error(error, pin.as_ref(), offered));
         }
         if let Err(error) = guard.check_listing(self.vault, &listing, &served, pin.as_ref()) {
-            return Err(restore_error(error, pin.as_ref(), listing.sequence));
+            // The same versions, but signed under another key epoch: the vault's
+            // key was changed, and no version was saved under the new one yet.
+            let mut signed = served
+                .iter()
+                .chain(pin.iter())
+                .filter(|checkpoint| checkpoint.sequence == listing.sequence);
+            if error != SyncError::Untrusted("history_mismatch".into())
+                || signed
+                    .clone()
+                    .any(|checkpoint| checkpoint.head_digest != listing.head_digest)
+            {
+                return Err(restore_error(error, pin.as_ref(), listing.sequence));
+            }
+            // Under an epoch this device does not have, the signer is ahead:
+            // nothing is applied or sent, and the next round fetches the keys
+            // again. Under one it has and left behind, the signer is behind,
+            // and there is nothing to wait for.
+            if signed.any(|checkpoint| self.keys.get(checkpoint.epoch).is_none()) {
+                return Err(SyncError::Transport(
+                    "the vault's key is being changed; trying again".into(),
+                ));
+            }
         }
         for checkpoint in served {
             if state
