@@ -312,7 +312,10 @@ same bytes, and merging twice gives the same bytes (deterministic).
    large local file holds pends instead of taking a conflict copy. Mesh:
    same rules in `resolve`/`view` — rename lineages collapse
    rename+edit and rename+rename (winner by author device id, then version
-   id) into one file, history follows the lineage, binary `keep_both`
+   id) into one file (since December 30 a rename is known only by the versions
+   the new name goes on from, never by equal bytes; all names one note ever had
+   are judged together, over the nearest version all their texts share, and
+   without one each name stays a note of its own), history follows the lineage, binary `keep_both`
    appends the sibling version; `MERGE_ALGORITHM` bumped 7 -> 8. Tests:
    engine tests for both push orders of each row, mesh simulation tests
    for each row, and rename steps in the web/desktop sync harnesses.
