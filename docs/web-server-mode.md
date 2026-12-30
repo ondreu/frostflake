@@ -14,6 +14,13 @@ downloaded and decrypted into the tab's memory, every feature works as in the
 normal app, and closing or ending the session leaves no app-controlled vault
 data behind. A slower start is acceptable; missing features are not.
 
+A vault that syncs directly between devices needs none of this: see
+[Private session](private-session.md) (December 30, 2026). Its page leads here
+for a vault with an own server. On the app's own address (`&shared=1`) this mode
+leaves the service worker and the notebooks of that browser alone and never
+opens `signed-out.html`; on a session address of its own nothing changed. Both
+ask before the tab closes with words that are still on their way.
+
 This document records the product and security decisions, the parts that cannot
 be promised, and the work that must exist before the mode can be described as
 complete.
@@ -34,7 +41,8 @@ complete.
 - A web session is a **server-path device**, not a mesh member. A tab that keeps
   no state cannot safely carry the mesh's persistent signed log and incarnation
   state. Server mode therefore requires a vault that syncs through the server;
-  a mesh-only vault has no web server mode in this design.
+  a mesh-only vault has no web server mode in this design. It has a
+  [private session](private-session.md) instead, as a guest and not a member.
 - The token is revoked immediately on logout, expiry, or remote removal. The
   mesh needs no vault-key rotation, but the server path's rule does require
   rotation on removal. Rotation is not built yet. Until it is, server mode can

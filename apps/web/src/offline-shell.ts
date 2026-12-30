@@ -23,6 +23,11 @@ export function isMeshAsset(path: string): boolean {
   return /^assets\/(?:mesh-worker-[\w-]+\.js|pkm_mesh_web_bg-[\w-]+\.wasm)$/.test(path);
 }
 
+/** A private session needs the network, and leaves nothing: none of its files is ever kept. */
+export function isPrivateAsset(path: string): boolean {
+  return /^assets\/guest-[\w-]+\.js$/.test(path);
+}
+
 /** What enters the offline cache when it is first used, not with the app. */
 export function isOnDemand(path: string): boolean {
   return isOnDemandWorkbookAsset(path) || isMeshAsset(path);
@@ -43,7 +48,7 @@ const STATIC_FILE = /(\.html|\.m?js|\.css|\.wasm|\.woff2?|\.ttf|\.svg|\.png|\.we
 export function inOfflineShell(path: string): boolean {
   if (path === "sw.js" || path === "sw-manifest.json" || path.endsWith(".map")) return false;
   const name = path.slice(path.lastIndexOf("/") + 1);
-  if (NEVER_PRECACHE.includes(name) || isOnDemand(path) || isModelRuntime(path)) return false;
+  if (NEVER_PRECACHE.includes(name) || isOnDemand(path) || isPrivateAsset(path) || isModelRuntime(path)) return false;
   return STATIC_FILE.test(name);
 }
 

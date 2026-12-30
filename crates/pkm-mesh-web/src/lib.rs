@@ -11,6 +11,10 @@
 pub mod live;
 
 #[cfg(target_arch = "wasm32")]
+mod guest;
+#[cfg(target_arch = "wasm32")]
+mod guests;
+#[cfg(target_arch = "wasm32")]
 mod host;
 #[cfg(target_arch = "wasm32")]
 mod join;
@@ -29,6 +33,7 @@ mod pair;
 
 #[cfg(target_arch = "wasm32")]
 pub use {
+    guest::{Guest, GuestHost},
     host::{JoinStore, MeshHost},
     join::Join,
     kit::Kit,

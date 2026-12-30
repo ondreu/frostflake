@@ -105,7 +105,7 @@ async function install(urls, onDemand = []) {
   const self = {
     registration: { scope: "https://app.example/" },
     location: { origin: "https://app.example" },
-    clients: { async matchAll() { return []; } },
+    clients: { async matchAll() { return []; }, async get(id) { return { url: id }; } },
     addEventListener(type, handler) { handlers[type] = handler; },
   };
   vm.runInNewContext(source, { self, caches, fetch, URL, Response, console });
@@ -114,9 +114,10 @@ async function install(urls, onDemand = []) {
   await waited;
   return {
     requested,
-    getScript(path) {
+    getScript(path, page = "https://app.example/") {
       return new Promise((resolve) => {
         handlers.fetch({
+          clientId: page,
           request: { url: `https://app.example/${path}`, method: "GET", destination: "script" },
           respondWith: resolve,
         });
@@ -152,4 +153,15 @@ test("an optional workbook script is fetched on first use and available from the
   await getScript(optional);
   await getScript(optional);
   assert.equal(requested.filter((url) => url.endsWith(optional)).length, 2, "unlisted scripts stay out of the cache");
+});
+
+test("what a private session fetches is not kept: nobody can tell afterwards that there was one", async () => {
+  const script = "assets/exceljs.min-example.js";
+  const { requested, getScript } = await install(["index.html"], [script]);
+  const requests = () => requested.filter((url) => url.endsWith(script)).length;
+  assert.equal(await (await getScript(script, "https://app.example/?mode=private")).text(), "script");
+  await getScript(script);
+  assert.equal(requests(), 2, "the first one was not kept");
+  await getScript(script);
+  assert.equal(requests(), 2, "the owner's own use of it still is");
 });

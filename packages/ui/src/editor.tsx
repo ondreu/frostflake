@@ -149,6 +149,8 @@ export type EditorProps = {
   vaultSwitcher?: VaultHost;
   onVaultOpened?: () => void;
   titleBar?: ReactNode;
+  /** The title bar says what is saved: here "saved" would only mean this tab. */
+  titleBarSaysSaved?: boolean;
   nativeDesktop?: boolean;
   syncedVault?: boolean;
   initialSettings?: string;
@@ -384,7 +386,7 @@ function OnGone({ run }: { run: () => void }) {
   return null;
 }
 
-export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, nativeDesktop, syncedVault, initialSettings, externalVault,
+export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, titleBarSaysSaved, nativeDesktop, syncedVault, initialSettings, externalVault,
   sidebar, panels, attention, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onCaptures, onTasksWidget, onFileDrop, syncChanges }: EditorProps) {
   useAiVault(vaultKey ?? vaultLocation, nativeDesktop ? vaultLocation : null, host.mcpProgram, host);
   const mobile = useIsMobile();
@@ -2218,7 +2220,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {/* The status line keeps a single text child: a live region with a
               button inside reads poorly, and replacing its text must not
               strand a separate text node (the desktop sync check clears it). */}
-          {!base && <p className="status" role="status">{status}</p>}
+          {!base && <p className="status" role="status">{titleBarSaysSaved && status === t("editor.saved", "Saved.") ? "" : status}</p>}
           {!base && missingNote?.trashPath && host.restoreFromTrash && <button type="button" className="secondary trash-undo"
             disabled={busy} onClick={() => void restoreMissingNote()}>{t("note.restore", "Restore")}</button>}
           {!base && trashUndo && host.restoreFromTrash && (

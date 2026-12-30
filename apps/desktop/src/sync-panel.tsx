@@ -17,7 +17,7 @@ import {
 import { meshGlance, offGlance, serverGlance } from "../../../packages/ui/src/sync-view";
 import { SetCard, useSettings } from "../../../packages/ui/src/settings";
 import { tauriHost } from "./tauri-host";
-import { phoneSyncSetup, tauriMailbox, tauriRelay, tauriSyncSetup } from "./tauri-sync-setup";
+import { endGuest, phoneSyncSetup, tauriMailbox, tauriRelay, tauriSyncSetup } from "./tauri-sync-setup";
 
 /** Mirrors `pkm_sync_native::SyncStatus`. */
 export type SyncStatus = {
@@ -242,7 +242,8 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, set
   const meshPage = <>
     {mesh ? <>
       <SetCard title={t("sync.devices", "Devices")}>
-        <DeviceMapView map={mesh} onRemove={(fingerprints) => tauriSyncSetup.removeDevices(fingerprints).finally(() => store.refresh())} />
+        <DeviceMapView map={mesh} onRemove={(fingerprints) => tauriSyncSetup.removeDevices(fingerprints).finally(() => store.refresh())}
+          onEndGuest={(fingerprint) => endGuest(fingerprint).finally(() => store.refresh())} />
         {!mesh.this_removed && <AddDevice host={setupHost} />}
       </SetCard>
       {!mesh.this_removed && (

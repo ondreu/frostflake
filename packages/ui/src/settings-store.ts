@@ -204,6 +204,21 @@ export function readPhoneHome(store: Pick<Storage, "getItem"> = localStorage): H
   try { return store.getItem(PHONE_HOME) === "hearth" ? "hearth" : "quick"; } catch { return "quick"; }
 }
 
+/** Whether this browser or device has any settings yet. */
+export function hasSettings(store: () => Pick<Storage, "getItem"> = () => localStorage): boolean {
+  try { return store().getItem(KEY) !== null; } catch { return false; }
+}
+
+/**
+ * Whether the settings are written down when the page starts: not on the
+ * welcome screen of a browser that was never used. A page with defaults of its
+ * own (a session, which keeps nothing past the tab) always does: every other
+ * reader of the settings in that tab goes by what is stored.
+ */
+export function keepsSettings(vaultKey: string | null | undefined, defaults: Partial<Settings>, store?: () => Pick<Storage, "getItem">): boolean {
+  return vaultKey !== undefined || Object.keys(defaults).length > 0 || hasSettings(store);
+}
+
 /** Writes values without noting them as the user's change. False when this device keeps nothing. */
 export function saveSettings(change: Partial<AllSettings> & { phoneHome?: HomeStart }, defaults: Partial<Settings> = {}, vaultKey: string | null = vault): boolean {
   const { lineMode, phoneHome, ...rest } = change;

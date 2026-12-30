@@ -5772,6 +5772,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         pairing::mesh_join_answer,
         pairing::mesh_join_cancel,
         sync_setup::mesh_remove_devices,
+        sync_setup::mesh_end_guest,
         sync_setup::mesh_set_private,
         sync_setup::mesh_take_private,
         sync_setup::mesh_device_versions,

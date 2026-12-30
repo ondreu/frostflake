@@ -197,12 +197,20 @@ fn pair(args: &Args, state_dir: &Path) -> Result<(), String> {
     loop {
         match window.status() {
             PairingStatus::Approve {
-                name, fingerprint, ..
+                name,
+                fingerprint,
+                guest,
+                ..
             } if !asked => {
                 asked = true;
+                let who = if guest {
+                    "private session on"
+                } else {
+                    "device"
+                };
                 window.answer(agreed(
                     args,
-                    &format!("approve device \"{name}\" ({fingerprint})"),
+                    &format!("approve {who} \"{name}\" ({fingerprint})"),
                 ));
             }
             // The new device went away before both confirmed.

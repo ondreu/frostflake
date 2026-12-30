@@ -37,6 +37,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub mod ask;
 pub mod contacts;
 pub mod disk;
+pub mod guest;
 pub mod handshake;
 pub mod invite;
 mod keep;
@@ -721,6 +722,10 @@ impl Replica {
     fn dependency_order(&self, entries: Vec<Entry>) -> Vec<Entry> {
         // An entry waits for the one before it in its log and for the parents
         // of its version; parents carried by several entries, for the first.
+        // One of those entries may not be here, because the receiver has it: a
+        // note from another device, deleted and put back as it was, is a
+        // version its own deletion descends from. Such a parent is waited for
+        // only as long as something else can go first.
         let mut by_log: BTreeMap<&Author, BTreeMap<u64, usize>> = BTreeMap::new();
         let mut carrying: HashMap<VersionId, Vec<usize>> = HashMap::new();
         let ids: Vec<VersionId> = entries.iter().map(|entry| entry.version.id()).collect();
@@ -731,9 +736,19 @@ impl Replica {
                 .insert(entry.seq, index);
             carrying.entry(ids[index]).or_default().push(index);
         }
+        let elsewhere = |parent: &VersionId| {
+            self.carriers.get(parent).is_some_and(|carriers| {
+                carriers.iter().any(|(author, seq)| {
+                    by_log
+                        .get(author)
+                        .is_none_or(|entries| !entries.contains_key(seq))
+                })
+            })
+        };
         let mut waits = vec![0usize; entries.len()];
+        let mut may_wait = vec![0usize; entries.len()];
         let mut after_entry: Vec<Vec<usize>> = vec![Vec::new(); entries.len()];
-        let mut after_version: HashMap<VersionId, Vec<usize>> = HashMap::new();
+        let mut after_version: HashMap<VersionId, Vec<(usize, bool)>> = HashMap::new();
         for log in by_log.values() {
             for (before, next) in log.values().zip(log.values().skip(1)) {
                 after_entry[*before].push(*next);
@@ -743,20 +758,34 @@ impl Replica {
         for (index, entry) in entries.iter().enumerate() {
             for parent in &entry.version.parents {
                 if carrying.contains_key(parent) {
-                    after_version.entry(*parent).or_default().push(index);
-                    waits[index] += 1;
+                    let held = elsewhere(parent);
+                    after_version
+                        .entry(*parent)
+                        .or_default()
+                        .push((index, held));
+                    let count = if held { &mut may_wait } else { &mut waits };
+                    count[index] += 1;
                 }
             }
         }
-        let mut ready: BTreeSet<usize> = (0..entries.len()).filter(|i| waits[*i] == 0).collect();
+        // By what is still waited for: nothing, or only what the receiver has.
+        let mut ready: BTreeSet<(bool, usize)> = (0..entries.len())
+            .filter(|index| waits[*index] == 0)
+            .map(|index| (may_wait[index] > 0, index))
+            .collect();
         let mut order = Vec::with_capacity(entries.len());
-        while let Some(index) = ready.pop_first() {
+        while let Some((_, index)) = ready.pop_first() {
             order.push(index);
             let freed = after_version.remove(&ids[index]).unwrap_or_default();
-            for next in after_entry[index].iter().copied().chain(freed) {
-                waits[next] -= 1;
-                if waits[next] == 0 {
-                    ready.insert(next);
+            let next = after_entry[index].iter().map(|next| (*next, false));
+            for (next, held) in next.chain(freed) {
+                // What went first already needs nothing more.
+                let was = (may_wait[next] > 0, next);
+                let count = if held { &mut may_wait } else { &mut waits };
+                count[next] -= 1;
+                let waited = ready.remove(&was);
+                if waits[next] == 0 && (waited || !held) {
+                    ready.insert((may_wait[next] > 0, next));
                 }
             }
         }
@@ -2391,6 +2420,9 @@ impl Device {
         if let Some(cp) = pending_checkpoint {
             device.replica.adopt_checkpoint(&cp.frontier);
         }
+        // Until December 30 a log could be written with an entry before the one
+        // it builds on (see `dependency_order`): such entries wait here.
+        let mut late: Vec<Entry> = Vec::new();
         for record in records {
             match record {
                 store::Record::Op(op) => {
@@ -2402,8 +2434,31 @@ impl Device {
                     device.replica.adopt_checkpoint(&cp.frontier);
                 }
                 store::Record::Entry(entry) => {
-                    device.replica.receive(&[entry]).map_err(OpenError::Sync)?;
+                    match device.replica.receive(std::slice::from_ref(&entry)) {
+                        Ok(_) => {}
+                        Err(SyncError::UnknownParent { .. } | SyncError::Gap { .. }) => {
+                            late.push(entry);
+                        }
+                        Err(error) => return Err(OpenError::Sync(error)),
+                    }
                 }
+            }
+        }
+        while !late.is_empty() {
+            let before = late.len();
+            let mut waiting = None;
+            for entry in std::mem::take(&mut late) {
+                match device.replica.receive(std::slice::from_ref(&entry)) {
+                    Ok(_) => {}
+                    Err(error @ (SyncError::UnknownParent { .. } | SyncError::Gap { .. })) => {
+                        waiting = Some(error);
+                        late.push(entry);
+                    }
+                    Err(error) => return Err(OpenError::Sync(error)),
+                }
+            }
+            if let Some(error) = waiting.filter(|_| late.len() == before) {
+                return Err(OpenError::Sync(error));
             }
         }
         // Continue the newest incarnation this device has written in. When

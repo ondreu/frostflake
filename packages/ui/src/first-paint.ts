@@ -14,12 +14,12 @@ export function nextPaint(before: string | null, mode: Kept["mode"], dark: boole
   return JSON.stringify({ light: kept.light, dark: kept.dark, mode, [dark ? "dark" : "light"]: colors });
 }
 
-/** Called once the theme is on the page. */
-export function keepPaint(mode: Kept["mode"], dark: boolean): void {
+/** Called once the theme is on the page. `keep`: this device is in use, so its next start may know the colours. */
+export function keepPaint(mode: Kept["mode"], dark: boolean, keep: boolean): void {
   const style = getComputedStyle(document.documentElement);
   const color = (name: string) => style.getPropertyValue(name).trim();
   const colors: Paint = { canvas: color("--color-canvas"), text: color("--color-text"), muted: color("--color-text-muted"), line: color("--color-border"), accent: color("--color-accent-strong") };
   if (!HEX.test(colors.canvas)) return;
-  try { localStorage.setItem(PAINT_KEY, nextPaint(localStorage.getItem(PAINT_KEY), mode, dark, colors)); } catch { /* not kept: the usual colours next time */ }
+  if (keep) try { localStorage.setItem(PAINT_KEY, nextPaint(localStorage.getItem(PAINT_KEY), mode, dark, colors)); } catch { /* not kept: the usual colours next time */ }
   window.dispatchEvent(new CustomEvent("pkm-canvas", { detail: colors.canvas }));
 }

@@ -5,6 +5,7 @@
 pub mod config;
 pub mod contacts;
 pub mod discovery;
+pub mod guests;
 pub mod internet;
 pub mod mailbox;
 pub mod map;

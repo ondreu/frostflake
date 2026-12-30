@@ -11,6 +11,7 @@ use std::{
 use n0_future::time::Instant;
 use pkm_mesh::{
     MemberKey,
+    guest::{Pass, Terms},
     handshake::{self, Answer, Gift, Host, Info, Notice, PairError, Say},
     invite::{Invite, InviteError},
     membership::Op,
@@ -61,6 +62,8 @@ enum View {
         way: &'static str,
         relay_added: Option<String>,
         confirmed: bool,
+        /// It asks for a private session: some hours, and no device.
+        guest: bool,
     },
     Syncing {
         name: String,
@@ -68,6 +71,7 @@ enum View {
     Added {
         name: String,
         relay_added: Option<String>,
+        guest: bool,
     },
     Ended,
     Failed {
@@ -97,6 +101,8 @@ enum Stage {
         name: String,
         fingerprint: String,
         answer: Option<bool>,
+        /// For a guest: what the user chose.
+        guest: Option<Terms>,
     },
     Done(View),
 }
@@ -225,7 +231,9 @@ impl Window {
                 name,
                 fingerprint,
                 answer,
+                guest,
             } => View::Approve {
+                guest: guest.is_some(),
                 name: name.clone(),
                 fingerprint: fingerprint.clone(),
                 way: "relay",
@@ -237,10 +245,14 @@ impl Window {
         serde_json::to_string(&view).unwrap_or_default()
     }
 
-    /// The user confirms or declines the device on the screen.
-    pub fn answer(&self, approve: bool) {
-        if let Stage::Confirming { answer, .. } = &mut *self.stage.borrow_mut() {
+    /// The user confirms or declines the device on the screen. `terms` are
+    /// for a guest.
+    pub fn answer(&self, approve: bool, terms: Terms) {
+        if let Stage::Confirming { answer, guest, .. } = &mut *self.stage.borrow_mut() {
             *answer = Some(approve);
+            if let Some(chosen) = guest {
+                *chosen = terms;
+            }
         }
     }
 
@@ -398,8 +410,17 @@ impl Window {
             name: host.name.clone(),
             fingerprint: host.key.hex()[..16].to_owned(),
             answer: None,
+            guest: host.guest.then(Terms::default),
         };
         match self.confirm(&host, &mut conn).await {
+            Ok(()) if host.guest => {
+                conn.finish().await;
+                self.end(View::Added {
+                    name: host.name,
+                    relay_added: None,
+                    guest: true,
+                });
+            }
             Ok(()) => {
                 self.end(View::Syncing {
                     name: host.name.clone(),
@@ -409,6 +430,7 @@ impl Window {
                 self.end(View::Added {
                     name: host.name,
                     relay_added: None,
+                    guest: false,
                 });
             }
             Err(end) => {
@@ -429,20 +451,22 @@ impl Window {
         // Saving the approval waits for a sync in progress, so it runs aside
         // while the new device is still answered.
         let admitting: RefCell<Option<Admitting>> = RefCell::new(None);
-        let answer = || match &*self.stage.borrow() {
-            Stage::Confirming { answer, .. } => *answer,
-            _ => Some(false),
+        let stands = || match &*self.stage.borrow() {
+            Stage::Confirming { answer, guest, .. } => (*answer, *guest),
+            _ => (Some(false), None),
         };
+        let answer = || stands().0;
         host.confirm_async(conn, &info, &mut |theirs| {
             if self.cancelled.get() {
                 return Answer::Say(Say::No);
             }
-            match (answer(), theirs) {
+            let (answer, terms) = stands();
+            match (answer, theirs) {
                 (Some(false), _) => Answer::Say(Say::No),
                 (Some(true), Say::Yes) => {
                     let mut admitting = admitting.borrow_mut();
                     let running = admitting.get_or_insert_with(|| {
-                        Admitting::begin(&self.inner, host.key, host.name.clone())
+                        Admitting::begin(&self.inner, host.key, host.name.clone(), terms)
                     });
                     if running.0.borrow().is_some() {
                         Answer::Admit
@@ -463,19 +487,23 @@ impl Window {
             _ => End::Away,
         })?;
         let created = admitting.take().and_then(|running| running.0.take());
-        let create = match created {
-            Some(Ok(create)) => create,
+        let admission = match created {
+            Some(Ok(admission)) => admission,
             Some(Err(PairError::NotAMember)) => return Err(End::Problem(Problem::NotAMember)),
             _ => return Err(End::Problem(Problem::NotSaved)),
         };
-        let gift = Gift {
-            server_key: None,
-            relay: Some(self.place.link.text()),
-            port: 0,
-        };
-        host.admit_async(conn, &create, &gift)
-            .await
-            .map_err(|_| End::Away)
+        match admission {
+            Admission::Device(create) => {
+                let gift = Gift {
+                    server_key: None,
+                    relay: Some(self.place.link.text()),
+                    port: 0,
+                };
+                host.admit_async(conn, &create, &gift).await
+            }
+            Admission::Guest(pass) => host.grant_async(conn, &pass).await,
+        }
+        .map_err(|_| End::Away)
     }
 }
 
@@ -487,14 +515,26 @@ enum End {
 }
 
 /// An approval that is being saved.
-struct Admitting(Rc<RefCell<Option<Result<Op, PairError>>>>);
+struct Admitting(Rc<RefCell<Option<Result<Admission, PairError>>>>);
+
+/// What a confirmed pairing gives.
+enum Admission {
+    /// The operation that made the group.
+    Device(Op),
+    Guest(Pass),
+}
 
 impl Admitting {
-    fn begin(inner: &Rc<Inner>, key: MemberKey, name: String) -> Self {
+    fn begin(inner: &Rc<Inner>, key: MemberKey, name: String, terms: Option<Terms>) -> Self {
         let done = Rc::new(RefCell::new(None));
         let (inner, end) = (Rc::clone(inner), Rc::clone(&done));
         spawn_local(async move {
-            let admitted = inner.admit(key, &name).await;
+            // Never a member on the way of a guest: `terms` is there exactly
+            // when it asked to be one.
+            let admitted = match terms {
+                Some(terms) => inner.let_in(key, &name, terms).await.map(Admission::Guest),
+                None => inner.admit(key, &name).await.map(Admission::Device),
+            };
             *end.borrow_mut() = Some(admitted);
         });
         Self(done)

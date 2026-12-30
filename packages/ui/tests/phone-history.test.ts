@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PhoneHistory } from "../src/phone-history.ts";
+import { PhoneHistory, QuietHistory } from "../src/phone-history.ts";
 
 /** A browser history whose go() lands later, as in a real browser. */
 function browser() {
@@ -149,4 +149,17 @@ test("the app knows whether Back still leads somewhere", () => {
   release();
   b.settle();
   assert.equal(b.phone.canStep(), false);
+});
+
+test("a private session's screens are not in the browser's own history", () => {
+  const kept: unknown[] = [];
+  const quiet = new QuietHistory({ pushState: (state) => { kept.push(state); }, replaceState: (state) => { kept[kept.length - 1] = state; }, go: () => {} });
+  const phone = new PhoneHistory(quiet, (run) => run());
+  phone.attach({ doc: null });
+  phone.push({ doc: "Doctor.md" });
+  assert.doesNotMatch(JSON.stringify(kept), /Doctor/);
+  assert.deepEqual(quiet.read(kept.at(-1)), { doc: "Doctor.md" });
+  quiet.forget();
+  assert.equal(quiet.read(kept.at(-1)), null);
+  assert.equal(quiet.read(null), null);
 });

@@ -18,6 +18,7 @@ use std::{
     time::Duration,
 };
 
+use pkm_mesh::guest::Terms;
 use pkm_mesh_native::{
     config::MeshConfig,
     pair::{
@@ -330,15 +331,31 @@ pub async fn mesh_pairing(
     sync_setup::run_blocking(move || Ok(host.map(|host| view(host.status())))).await
 }
 
+/// How a private session is let in.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestTerms {
+    /// Seconds.
+    lasts: u64,
+    read_only: bool,
+}
+
 #[tauri::command]
 pub async fn mesh_pairing_answer(
     session: tauri::State<'_, Session>,
     approve: bool,
+    terms: Option<GuestTerms>,
 ) -> Result<(), CommandError> {
     let host = window(&session).and_then(|(_, host)| host);
     sync_setup::run_blocking(move || {
         if let Some(host) = host {
-            host.answer(approve);
+            match terms {
+                Some(terms) if approve => host.answer_guest(Terms {
+                    lasts: terms.lasts,
+                    read_only: terms.read_only,
+                }),
+                _ => host.answer(approve),
+            }
         }
         Ok(())
     })
@@ -940,6 +957,7 @@ mod tests {
             PairingStatus::Added {
                 name: name(),
                 relay_added: None,
+                guest: false,
             },
         ] {
             assert!(!adding(&status), "{status:?}");
