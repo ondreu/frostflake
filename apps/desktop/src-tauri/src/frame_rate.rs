@@ -20,6 +20,17 @@ pub fn follow_screen(window: &tauri::WebviewWindow) {
     });
 }
 
+/// Stops GTK from filling the whole window with its own background before each
+/// picture of the page, which then covers every bit of it. The processor did
+/// that, and on a large screen it took longer than all the rest: 45 pictures a
+/// second instead of 60, and far fewer on a small laptop.
+pub fn page_is_the_background(window: &tauri::WebviewWindow) {
+    use gtk::prelude::WidgetExt as _;
+    if let Ok(window) = window.gtk_window() {
+        window.set_app_paintable(true);
+    }
+}
+
 /// Switches the feature of this name.
 fn set_feature(settings: &Settings, name: &CStr, on: bool) {
     with_feature(name, |feature| {
