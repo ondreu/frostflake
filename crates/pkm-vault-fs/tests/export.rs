@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, fs, path::Path};
 
 use pkm_vault_fs::{
-    BackupOptions, ExportProgress, create_backup, export_vault, list_backups, prune_backups,
+    ExportProgress, Notebook, create_backup, export_vault, list_backups, prune_backups,
 };
 
 fn put(root: &Path, path: &str, bytes: &[u8]) {
@@ -95,23 +95,22 @@ fn an_export_replaces_nothing_and_prunes_no_backup() {
     let vault = dir.path().join("vault");
     put(&vault, "a.md", b"a");
     let folder = dir.path().join("backups");
-    let options = BackupOptions::default();
+    let notebook = Notebook {
+        name: "Vault",
+        id: "0123456789abcdef",
+    };
     for day in 0..3 {
-        create_backup(
-            &vault,
-            &folder,
-            &options,
-            1_797_336_000_000 + day * 86_400_000,
-        )
-        .unwrap();
+        let now = 1_797_336_000_000 + day * 86_400_000;
+        create_backup(&vault, &folder, notebook, false, 14, now, &mut quiet).unwrap();
     }
-    let before = list_backups(&folder).unwrap();
+    let before = list_backups(&folder, notebook.id).unwrap();
+    assert_eq!(before.len(), 3);
 
     let target = folder.join("Vault 2026-12-26.zip");
     export_vault(&vault, &target, false, &mut quiet).unwrap();
-    assert_eq!(list_backups(&folder).unwrap(), before);
+    assert_eq!(list_backups(&folder, notebook.id).unwrap(), before);
     // Nor does the daily backup ever count an export as one of its own.
-    prune_backups(&folder, 1).unwrap();
+    prune_backups(&folder, notebook, 1, "").unwrap();
     assert!(target.exists());
 
     let written = fs::read(&target).unwrap();

@@ -84,6 +84,7 @@ mod pinned;
 mod recovery;
 mod recovery_report;
 mod rename;
+mod restore;
 mod rules;
 pub mod sandbox;
 mod sealed;
@@ -120,9 +121,9 @@ pub use audit::{
     AuditPhase, AuditRecord, AuditSink, FileAuditLog, MAX_REASON_CHARS, read_audit_log, vault_id,
 };
 pub use backup::{
-    BACKUP_PREFIX, BACKUP_SCHEMA, BackupFile, BackupManifest, BackupOptions, BackupReport,
-    MANIFEST_NAME, ManifestEntry, RestorePreview, create_backup, list_backups, preview_backup,
-    prune_backups, restore_backup,
+    BACKUP_PREFIX, BACKUP_SCHEMA, BackupFile, BackupManifest, BackupReport, MANIFEST_NAME,
+    ManifestEntry, Notebook, backup_name, backups_of, create_backup, list_backups, prune_backups,
+    write_backup,
 };
 pub use batch::{
     BatchItem, BatchOperation, BatchOutcome, BatchPreview, BatchRequest, BatchResult,
@@ -169,6 +170,7 @@ pub use recovery_report::{
     PruneCandidate, PruneOptions, PruneReport, RecoveryReport, RecoveryStatus, RecoverySummary,
     RecoveryVersion,
 };
+pub use restore::{ArchiveInfo, Restored, check_archive, restore_archive};
 pub use search::{
     Citation, CitationResult, DenseState, IndexStatus, PropertyFilter, SearchCriteria, SearchHit,
     SearchMode, SearchPage, WarmedIndex,

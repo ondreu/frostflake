@@ -62,7 +62,11 @@ assert asked.count("android.speech.RecognitionService") == 1, asked
 for name in ("CaptureActivity", "PhotoActivity"):
     source = (code / f"{name}.kt").read_text()
     assert "cameraLocked(this)" in source and "onRequestPermissionsResult" in source, name
+# The Rust library calls it by name, so R8 must leave it alone.
+rules = (manifest.parents[2] / "frostflake-capture.pro").read_text()
+assert "-keep class dev.frostflake.Frostflake.BackupFolder { *; }" in rules and "object BackupFolder" in sources, rules
 shell = (code / "ShellBridge.kt").read_text()
+assert '"folder" -> chooseFolder(' in shell
 assert '"network" -> allowNetwork(' in shell and "android.permission.ACCESS_LOCAL_NETWORK" in shell
 main = (code / "MainActivity.kt").read_text()
 assert main.count("CaptureBridge.attach(") == 1 and main.count("override fun onWebViewCreate") == 1, main

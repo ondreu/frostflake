@@ -21,6 +21,27 @@ static STOP: AtomicBool = AtomicBool::new(false);
 /// Often enough to look alive, seldom enough to cost nothing.
 const EVERY: Duration = Duration::from_millis(150);
 
+/// Tells the page how far it is, until `stop`.
+pub fn teller(
+    progress: Channel<ProgressRow>,
+    stop: &'static AtomicBool,
+) -> impl FnMut(&ExportProgress) -> bool {
+    let mut last: Option<Instant> = None;
+    move |now| {
+        if last.is_none_or(|at| at.elapsed() >= EVERY) {
+            last = Some(Instant::now());
+            let _ = progress.send(ProgressRow {
+                files: now.files,
+                total_files: now.total_files,
+                bytes: now.bytes,
+                total_bytes: now.total_bytes,
+                checking: now.checking,
+            });
+        }
+        !stop.load(Ordering::SeqCst)
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgressRow {
@@ -76,20 +97,7 @@ pub async fn export_vault(
     };
     let report = command_task(move || {
         let _running = running;
-        let mut last: Option<Instant> = None;
-        let mut tell = |now: &ExportProgress| {
-            if last.is_none_or(|at| at.elapsed() >= EVERY) {
-                last = Some(Instant::now());
-                let _ = progress.send(ProgressRow {
-                    files: now.files,
-                    total_files: now.total_files,
-                    bytes: now.bytes,
-                    total_bytes: now.total_bytes,
-                    checking: now.checking,
-                });
-            }
-            !STOP.load(Ordering::SeqCst)
-        };
+        let mut tell = teller(progress, &STOP);
         write(&app, &root, target, include_trash, &mut tell).map_err(|error| explain(&error))
     })
     .await?;

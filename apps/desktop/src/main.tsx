@@ -24,7 +24,8 @@ import { collectCaptures, startPhoneNative, watchCaptures } from "./capture";
 import { watchTasksWidget } from "./tasks-widget";
 import { startUpdates } from "./tauri-updates";
 import { listenForFileDrop } from "./drop";
-import { appPlatform, currentVault, mobileVaults, setVaultWritable, tauriVaults, vaultAtRest, type VaultInfo } from "./tauri-vaults";
+import { appPlatform, currentVault, mobileVaults, setVaultWritable, tauriVaults, vaultAtRest, type VaultInfo, tauriRestore } from "./tauri-vaults";
+import { setRestoreHost } from "../../../packages/ui/src/restore-model.ts";
 import { openLinksWith } from "../../../packages/ui/src/external-links.ts";
 import { nativePaste } from "../../../packages/ui/src/menu-clipboard.ts";
 import { setSystemLocale } from "../../../packages/ui/src/date-format.ts";
@@ -148,7 +149,8 @@ function App({ vault, mobile, setup, nativeChrome }: {
         refreshFiles={context.refreshFiles} setup={setup} />,
     }, {
       id: "safety", name: t("safety.title", "Safety"), icon: "shield",
-      render: () => <SafetySettings host={tauriHost} native canPick={!mobile} onRecentlyDeleted={context.openTrash} />,
+      render: () => <SafetySettings host={tauriHost} native onRecentlyDeleted={context.openTrash} />,
+      notice: async () => Boolean((await tauriHost.backupStatus!()).notice),
     }]}
     attention={(context) => context.capabilities.recover && context.recoveryId && (
       <RecoveryPanel selected={context.recoveryId} select={context.setRecoveryId} />
@@ -180,6 +182,7 @@ nativePaste.current = () => invoke<boolean>("paste");
 addEventListener("pkm-canvas", (event) => void invoke("remember_canvas", { color: (event as CustomEvent<string>).detail }).catch(() => undefined));
 void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform]) => {
   setSystemLocale(platform.date_locale);
+  setRestoreHost(tauriRestore(platform.mobile));
   let vault = current;
   if (platform.mobile) {
     // Android has no such command and keeps its own way to paste.

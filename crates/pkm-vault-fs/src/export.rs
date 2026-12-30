@@ -1,9 +1,9 @@
 //! "Export my vault": the whole vault as one ordinary ZIP file.
 //!
-//! Unlike the daily backup (`backup.rs`) this takes every file, including
-//! folders such as `build` or `.git`, has no manifest of its own, never
-//! removes an older file, and goes through the vault file by file, so the
-//! size of the vault does not matter. What it leaves out is counted and
+//! This takes every file, including folders such as `.git`, never removes an
+//! older file, and goes through the vault file by file, so the size of the
+//! vault does not matter. The daily backup (`backup.rs`) is written the same
+//! way, without what other programs can make again. `restore.rs` reads both. What it leaves out is counted and
 //! told: temporary files, links (they can lead out of the vault), and the
 //! Trash unless it is asked for.
 //!
@@ -97,6 +97,9 @@ struct Listing {
     links: usize,
 }
 
+/// The name while it is written; `backup.rs` takes one that was cut off away.
+pub(crate) const STAGED_PREFIX: &str = ".frostflake-export-";
+
 type Progress<'a> = &'a mut dyn FnMut(&ExportProgress) -> bool;
 
 /// Exports the vault at `root` to the new file `target`, outside the vault.
@@ -106,6 +109,16 @@ pub fn export_vault(
     root: &Path,
     target: &Path,
     include_trash: bool,
+    progress: Progress<'_>,
+) -> io::Result<ExportReport> {
+    export_as(root, target, include_trash, false, progress)
+}
+
+pub(crate) fn export_as(
+    root: &Path,
+    target: &Path,
+    include_trash: bool,
+    daily: bool,
     progress: Progress<'_>,
 ) -> io::Result<ExportReport> {
     let folder = match target.parent().ok_or(io::ErrorKind::InvalidInput)? {
@@ -130,11 +143,11 @@ pub fn export_vault(
             std::time::SystemTime::now()
         ))[..8],
     );
-    let staged_name = format!(".frostflake-export-{:016x}.tmp", u64::from_le_bytes(random));
+    let staged_name = format!("{STAGED_PREFIX}{:016x}.tmp", u64::from_le_bytes(random));
     let staged = folder.join(&staged_name);
     let result = (|| {
         let mut file = File::create_new(&staged)?;
-        let record = write_export(root, include_trash, &mut file, progress)?;
+        let record = write_as(root, include_trash, daily, &mut file, progress)?;
         file.sync_all()?;
         drop(file);
         let report = check_export(&record, &mut File::open(&staged)?, progress)?;
@@ -171,12 +184,23 @@ pub fn write_export(
     out: &mut dyn Write,
     progress: Progress<'_>,
 ) -> io::Result<ExportRecord> {
-    write_with(root, include_trash, out, progress, ZIP64)
+    write_as(root, include_trash, false, out, progress)
+}
+
+pub(crate) fn write_as(
+    root: &Path,
+    include_trash: bool,
+    daily: bool,
+    out: &mut dyn Write,
+    progress: Progress<'_>,
+) -> io::Result<ExportRecord> {
+    write_with(root, include_trash, daily, out, progress, ZIP64)
 }
 
 fn write_with(
     root: &Path,
     include_trash: bool,
+    daily: bool,
     out: &mut dyn Write,
     progress: Progress<'_>,
     zip64: u64,
@@ -191,7 +215,7 @@ fn write_with(
     // Again until nothing is new: a file renamed meanwhile was perhaps
     // listed under neither name, and must not be missing.
     for round in 0.. {
-        let listing = list(root, include_trash)?;
+        let listing = list(root, include_trash, daily)?;
         record.report.temporary = listing.temporary;
         record.report.links = listing.links;
         let new: Vec<Found> = listing
@@ -331,7 +355,14 @@ pub(crate) fn is_temporary(name: &str) -> bool {
     name.starts_with(".tmp-") || name.ends_with(".tmp") || name.ends_with(".crswap")
 }
 
-fn list(root: &Path, include_trash: bool) -> io::Result<Listing> {
+/// What a daily backup leaves out, because it is no work of the user's: the
+/// history of Git, installed packages, and folders marked as a cache, such as
+/// Rust's `target`. A folder merely called `build` may hold notes.
+fn made_again(name: &str, path: &Path) -> bool {
+    matches!(name, ".git" | "node_modules" | ".cache") || path.join("CACHEDIR.TAG").is_file()
+}
+
+fn list(root: &Path, include_trash: bool, daily: bool) -> io::Result<Listing> {
     let mut listing = Listing::default();
     let mut folders = vec![(root.to_path_buf(), Vec::new())];
     while let Some((folder, prefix)) = folders.pop() {
@@ -363,6 +394,9 @@ fn list(root: &Path, include_trash: bool) -> io::Result<Listing> {
             }
             let mut stored = prefix.clone();
             stored.extend_from_slice(&name_bytes(&name));
+            if daily && meta.is_dir() && made_again(&shown, &path) {
+                continue;
+            }
             if meta.is_dir() {
                 stored.push(b'/');
                 folders.push((path, stored));
@@ -704,7 +738,8 @@ mod tests {
         let root = vault();
         for limit in [0, 1, 40] {
             let mut bytes = Vec::new();
-            let record = write_with(root.path(), false, &mut bytes, &mut quiet, limit).unwrap();
+            let record =
+                write_with(root.path(), false, false, &mut bytes, &mut quiet, limit).unwrap();
             let report = check_export(&record, &mut io::Cursor::new(&bytes), &mut quiet).unwrap();
             assert_eq!(report.files, 3);
         }

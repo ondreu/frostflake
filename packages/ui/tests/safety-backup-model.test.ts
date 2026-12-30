@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  DEFAULT_SAFETY, backupSummary, downloadName, previewNote,
+  DEFAULT_SAFETY, backupSummary, downloadName, nativeSummary, noticeText,
   retentionChoices, shouldRemind, snapshotRetentionText,
   type BackupStatus,
 } from "../src/safety-backup-model.ts";
@@ -54,10 +54,19 @@ test("snapshot retention is stated plainly without exposing paths", () => {
   assert.doesNotMatch(text, /\//);
 });
 
-test("a restore preview states exactly what would be written", () => {
-  const note = previewNote({ name: "frostflake-backup-2026-12-15.zip", totalBytes: 9,
-    entries: [{ path: "Poznámka.md", size: 9 }] });
-  assert.match(note, /1 file/);
-  assert.match(note, /Poznámka\.md/);
-  assert.match(note, /new folder/);
+test("the app says in one line that there is no backup, or that they stopped working", () => {
+  const now = Date.parse("2026-12-20T10:00:00Z");
+  assert.equal(noticeText(status, now), "");
+  assert.equal(noticeText({ ...status, notice: "" }, now), "");
+  assert.equal(noticeText({ ...status, notice: "off" }, now), "This notebook has no backup.");
+  assert.match(noticeText({ ...status, notice: "failing" }, now), /last good one: Dec 15/);
+  assert.match(noticeText({ ...status, notice: "failing", lastAt: "" }, now), /so far/);
+});
+
+test("the app's own line has the last backup and what is kept", () => {
+  const now = Date.parse("2026-12-20T10:00:00Z");
+  assert.equal(nativeSummary(status, now), "Last backup: Dec 15. 1 backup, 2 kB");
+  assert.equal(nativeSummary({ ...status, lastAt: "", files: [] }, now), "No backup yet");
+  assert.equal(nativeSummary({ ...status, enabled: false, lastAt: "", files: [] }, now), "");
+  assert.match(nativeSummary({ ...status, lastResult: "Failed" }, now), /did not succeed/);
 });

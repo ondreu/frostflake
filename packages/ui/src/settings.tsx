@@ -34,7 +34,8 @@ const BLOCK_SPACING: Record<string, string> = { tight: "var(--space-2)", loose: 
 const LINE_SPACING: Record<string, string> = { tight: "1.5", loose: "1.95" };
 
 /** A settings section an app adds, such as Sync. */
-export type SettingsSection = { id: string; name: string; icon: IconName; render: () => ReactNode; /** Titles of rows this app does not have. */ without?: readonly string[] };
+export type SettingsSection = { id: string; name: string; icon: IconName; render: () => ReactNode; /** Titles of rows this app does not have. */ without?: readonly string[];
+  /** Whether the page has something to say: a small dot beside its name. */ notice?: () => Promise<boolean> };
 
 type SettingsContext = {
   settings: Settings;
@@ -396,6 +397,9 @@ function useFoundRow(body: RefObject<HTMLElement | null>, found: SearchHit | nul
   }, [body, found]);
 }
 
+/** A page has more or less to say than before. */
+export const NOTICE_CHANGED = "frostflake-settings-notice";
+
 function SettingsContent({ initial, extra, onClose, phone = false }: SettingsViewProps & { onClose: () => void; phone?: boolean }) {
   const [section, setSection] = useState(pageFor(initial));
   const [importing, setImporting] = useState(false);
@@ -414,6 +418,17 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
   useEffect(() => { body.current?.scrollTo(0, 0); }, [section]);
   useFoundRow(body, found);
 
+  const [noticed, setNoticed] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    let live = true;
+    const look = () => void Promise.all(extra.map(async (item) => await item.notice?.().catch(() => false) ? [item.id] : []))
+      .then((found) => { if (live) setNoticed(new Set(found.flat())); });
+    look();
+    addEventListener(NOTICE_CHANGED, look);
+    return () => { live = false; removeEventListener(NOTICE_CHANGED, look); };
+    // What the pages say changes with their own event, not with each new list of them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const notebook = useNotebook();
   const pageScope = useScope(PAGE_SCOPE[section]);
   const sharing = useSharing();
@@ -485,7 +500,7 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
               <div>{group.pages.map((item) => (
                 <button key={item.id} type="button" aria-current={section === item.id} ref={lastCategory.current === item.id ? categoryButton : undefined}
                   onClick={() => show(item.id)}>
-                  <Icon name={item.icon} /><span>{item.name}</span>{phone && <Icon name="chevron" className="set-go" />}
+                  <Icon name={item.icon} /><span>{item.name}{noticed.has(item.id) && <i className="set-dot"><span className="sr-only">{t("settings.needsLook", "needs a look")}</span></i>}</span>{phone && <Icon name="chevron" className="set-go" />}
                 </button>
               ))}</div>
             </div>

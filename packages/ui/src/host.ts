@@ -9,7 +9,7 @@ import type { FileKind, FolderPage } from "./tree";
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import type { HearthLayout, HearthSnapshot } from "./hearth-types";
 import type { ExportReport, ExportRequest } from "./vault-export-model";
-import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings, SnapshotRetention } from "./safety-backup-model";
+import type { BackupReportRow, BackupStatus, SafetySettings, SnapshotRetention } from "./safety-backup-model";
 import type { StorageUse } from "./storage-use";
 import type { Patch, Step, Unit } from "./units";
 import type { ConflictExit } from "./conflict-exits";
@@ -1870,11 +1870,9 @@ export interface NoteHost {
   backupConfigure?(settings: SafetySettings): Promise<BackupStatus>;
   /** Writes (desktop/Android) or downloads (web) one verified backup ZIP. */
   backupNow?(): Promise<BackupReportRow>;
-  /** Preview without creating any folder; refuses a damaged ZIP. */
-  backupPreview?(name: string): Promise<BackupPreview>;
-  /** Restores into a fresh folder, never over the open vault. */
-  backupRestore?(name: string): Promise<{ path: string }>;
-  /** Native folder picker for backups; absent on web and Android. */
+  /** The user knows that this notebook has no backup and does not want to be told. */
+  backupQuiet?(): Promise<void>;
+  /** The system's folder picker for backups; absent on web. */
   pickBackupFolder?(): Promise<string | null>;
   /** Lets go of older versions kept on this device, as `retention` says; never of vault files. */
   trimSnapshots?(retention: SnapshotRetention): Promise<{ removed: number }>;

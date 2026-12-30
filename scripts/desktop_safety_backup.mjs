@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Native Safety backup journey on a synthetic vault: configure a folder
-// outside the vault, back up through Settings → Safety, preview and restore
-// into a new folder, and prove the source vault never changed.
+// The daily backup and the way back from it, on a synthetic vault: a backup is
+// made while no settings are open; Settings → Safety says when there is none
+// and sets one up; a backup becomes a new notebook from there and from the
+// start screen, byte for byte, and the vault itself never changes.
 import { ARRIVE } from "./desktop_still.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,6 +58,8 @@ class Window {
     });
   }
   async screenshot(path) {
+    // What moves in has arrived.
+    await new Promise((done) => setTimeout(done, 900));
     const png = await this.call("GET", "/screenshot");
     await writeFile(path, Buffer.from(png, "base64"));
   }
@@ -94,78 +97,112 @@ await writeFile(join(vault, ".git/config"), "remote origin\n");
 await writeFile(join(vault, ".trash/deleted.md"), "deleted\n");
 const before = await files(vault);
 
-const wrapper = join(workspace, "pkm-desktop-safety");
-await writeFile(wrapper, `#!/bin/sh\nexport PKM_CONFIG_DIR='${config}'\nexport PKM_TEST_PICK_FOLDER='${backups}'\nexec '${desktopBinary}' '${vault}' --allow-write\n`);
-await chmod(wrapper, 0o755);
+const evidence = join(root, "test-results");
+await mkdir(evidence, { recursive: true });
+const zips = async () => (await readdir(backups)).filter((name) => name.endsWith(".zip")).sort();
+const kept = (all, trash = false) => Object.fromEntries(Object.entries(all)
+  .filter(([path]) => !path.startsWith(".git/") && (trash || !path.startsWith(".trash/"))));
+/** What the user has: the app may add its own marker to a notebook it opens. */
+const written = (all) => Object.fromEntries(Object.entries(all).filter(([path]) => path in before));
+
 let session;
-try {
+async function launch(name, { open = "", file = "" } = {}) {
+  if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
+  const wrapper = join(workspace, `pkm-desktop-${name}`);
+  await writeFile(wrapper, `#!/bin/sh\nexport PKM_CONFIG_DIR='${config}' XDG_DATA_HOME='${join(workspace, "data")}'\n`
+    + `export PKM_TEST_PICK_FOLDER='${backups}' PKM_TEST_OPEN_FILE='${file}' PKM_TEST_BACKUP_AFTER=1\nexec '${desktopBinary}' ${open}\n`);
+  await chmod(wrapper, 0o755);
   session = (await webdriver("POST", "/session", {
     capabilities: { alwaysMatch: { "tauri:options": { application: wrapper } } },
   })).sessionId;
-  const window = new Window(session);
-  await window.until("document.querySelector('.brand small')?.textContent === 'Local vault'");
-
-  const configured = await window.invoke("backup_configure", {
-    settings: { enabled: true, folder: backups, keep: 7, includeTrash: false, lastAt: "", lastResult: "" },
-  });
-  assert.equal(configured.error, undefined, JSON.stringify(configured.error));
-  assert.equal(configured.ok.enabled, true);
-  assert.equal(configured.ok.keep, 7);
-  const refused = await window.invoke("backup_configure", {
-    settings: { enabled: true, folder: join(vault, "backups"), keep: 7, includeTrash: false, lastAt: "", lastResult: "" },
-  });
-  assert.equal(refused.error?.code, "invalid_backup_folder", "a backup inside the vault is refused");
-
+  return new Window(session);
+}
+async function safety(window) {
   await window.until("document.querySelector('[aria-label=\"Settings\"]') !== null");
   await window.click(await window.css('[aria-label="Settings"]'));
-  await window.click(await window.button("Safety"));
-  await window.until("Boolean(document.querySelector('.safety-settings'))");
-  await window.until("document.querySelector('.safety-status')?.textContent.length > 0");
+  await window.until("document.querySelector('.set-group') !== null");
+}
+/** From the found backup to the open notebook. */
+async function restore(window, name) {
+  await window.until("document.querySelector('[data-restore-found]')?.textContent.includes('1 note, 4 files in all')");
+  await window.click(await window.button("Choose another folder…").catch(() => window.button("Choose a folder…")));
+  await window.until("document.querySelector('[data-restore] .welcome-location')?.textContent === arguments[0]", join(backups, name));
+  await window.click(await window.button("Restore"));
+  await window.until("document.querySelector('[data-restore-done]')?.textContent.includes('4 files are back and checked.')");
+}
+
+try {
+  // One choice for all notebooks, as older versions kept it. Nobody opens Settings.
+  const settings = join(config, "backup-settings.json");
+  await writeFile(settings, JSON.stringify({ enabled: true, folder: backups, keep: 7, includeTrash: false, lastAt: "2026-12-15T12:00:00Z", lastResult: "Verified" }));
+  let window = await launch("quiet", { open: `'${vault}' --allow-write` });
+  for (let end = Date.now() + 30_000; !(await zips()).length || (await window.invoke("backup_status")).ok?.lastResult !== "Verified";) {
+    assert.ok(Date.now() < end, "a backup is made without anyone opening Settings");
+    await new Promise((done) => setTimeout(done, 200));
+  }
+  const [daily] = await zips();
+  assert.match(daily, /^frostflake-backup-vault-[0-9a-f]{8}-\d{4}-\d\d-\d\d\.zip$/);
+  await rm(settings);
+  await rm(join(backups, daily));
+
+  // None is set up: Settings say so, and one press is enough.
+  window = await launch("settings", { open: `'${vault}' --allow-write` });
+  const inside = await window.invoke("backup_configure", { settings: { enabled: true, folder: join(vault, "backups"), keep: 7, includeTrash: false } });
+  assert.equal(inside.error?.code, "invalid_backup_folder", "a backup inside the vault is refused");
+  await safety(window);
+  await window.until("document.querySelector('.set-dot') !== null");
+  await window.click(await window.find("xpath", "//nav//button[starts-with(normalize-space(), 'Safety')]"));
+  await window.until("document.querySelector('[data-backup-notice=off]')?.textContent.includes('This notebook has no backup.')");
+  await window.screenshot(join(evidence, "backup-none.png"));
+  await window.click(await window.button("Set up"));
+  await window.until("document.querySelector('.safety-status')?.textContent.startsWith('Last backup: Today')");
+  await window.until("!document.querySelector('[data-backup-notice]') && !document.querySelector('.set-dot')");
   assert.match(await window.run("return document.body.innerText"), /Older versions/);
   const trimmed = await window.invoke("trim_snapshots", { retention: { recentDays: 7, dailyDays: 90, monthly: true, maxBytes: 2 ** 31, deletedDays: 30 } });
-  assert.equal(trimmed.error, undefined, JSON.stringify(trimmed.error));
-  assert.equal(typeof trimmed.ok.removed, "number");
+  assert.equal(typeof trimmed.ok?.removed, "number", JSON.stringify(trimmed.error));
   await window.click(await window.button("Back up now"));
-  await window.until("document.querySelector('.safety-status')?.textContent.includes('Verified')");
+  for (let end = Date.now() + 20_000; (await zips()).length < 2;) {
+    assert.ok(Date.now() < end, "a second one the same day is another file");
+    await new Promise((done) => setTimeout(done, 200));
+  }
+  await window.until("document.querySelector('.safety-status')?.textContent.includes('2 backups')");
+  await window.screenshot(join(evidence, "backup-on.png"));
 
-  const names = (await readdir(backups)).filter((name) => name.startsWith("frostflake-backup-") && name.endsWith(".zip"));
-  assert.ok(names.length >= 1, "at least one verified daily ZIP");
-  const name = names.at(-1);
-  assert.doesNotMatch(name, /vault|token|secret/);
-  const zip = await readFile(join(backups, name));
-  assert.equal(zip[0], 0x50);
-  assert.equal(zip[1], 0x4b);
-  const status = await window.invoke("backup_status");
-  assert.ok(status.ok.files.length >= 1);
-  assert.equal(status.ok.lastResult, "Verified");
+  // Back from Settings, out of the list of this notebook's own.
+  await window.click(await window.css("[data-restore-open]"));
+  await window.until("document.querySelectorAll('.restore-files button').length === 2");
+  await window.screenshot(join(evidence, "restore-own.png"));
+  await window.click(await window.css(".restore-files button"));
+  await restore(window, "Vault");
+  assert.deepEqual(await files(join(backups, "Vault")), kept(before), "the restored notebook is byte-exact");
+  await window.screenshot(join(evidence, "restore-done.png"));
+  await window.click(await window.button("Stay here"));
+  await window.until("document.querySelector('[data-restore-open]') !== null");
+  assert.deepEqual(written(await files(vault)), before, "the vault itself never changed");
 
-  const preview = await window.invoke("backup_preview", { name });
-  assert.equal(preview.error, undefined, JSON.stringify(preview.error));
-  const paths = preview.ok.entries.map((row) => row.path);
-  assert.ok(paths.includes("Poznámka — červenec.md"));
-  assert.ok(!paths.some((path) => path.startsWith(".git/") || path.startsWith(".trash/")));
-  await window.run(`const el = document.querySelector('.safety-restore select'); el.value = arguments[1];
-    el.dispatchEvent(new Event('change', { bubbles: true })); return el.value === arguments[1];`,
-  await window.css(".safety-restore select"), name);
-  await window.click(await window.find("xpath",
-    "//div[contains(@class, 'safety-restore')]//button[normalize-space()='Preview']"));
-  await window.until("document.querySelector('.safety-restore p[role=status]')?.textContent.includes('new folder')");
-  // The day's own backup may still run after "Verified" came from the other
-  // one. Until it ends the button is off, and a click on it does nothing.
-  await window.until("[...document.querySelectorAll('.safety-restore button')].some((button) => button.textContent === 'Restore into a new folder' && !button.disabled)");
-  await window.click(await window.button("Restore into a new folder"));
-  await window.until("document.body.innerText.includes('A copy was restored into a new folder.')");
-
-  const restored = await files(join(backups, "restored-vault"));
-  const expected = Object.fromEntries(Object.entries(before)
-    .filter(([path]) => !path.startsWith(".git/") && !path.startsWith(".trash/")));
-  assert.deepEqual(restored, expected, "the restored copy is byte-exact");
-  assert.deepEqual(await files(vault), before, "the source vault was never modified");
-
-  const evidence = join(root, "test-results");
-  await mkdir(evidence, { recursive: true });
-  await window.screenshot(join(evidence, "safety-net-backup-desktop-native.png"));
-  console.log("desktop Safety backup: verified ZIP, preview, byte-exact restore into a new folder");
+  // And from the start screen, with a file; a damaged one is refused.
+  const good = join(backups, (await zips())[0]);
+  const bad = join(workspace, "damaged.zip");
+  await writeFile(bad, (await readFile(good)).subarray(0, -40));
+  window = await launch("damaged", { file: bad });
+  await window.until("document.querySelector('.welcome-choices') !== null");
+  await window.screenshot(join(evidence, "restore-welcome.png"));
+  await window.click(await window.css('[aria-label="Restore a backup"]'));
+  await window.click(await window.button("Choose a file…"));
+  await window.until("document.querySelector('[data-restore] [role=alert]')?.textContent.includes('damaged')");
+  window = await launch("start", { file: good });
+  await window.until("document.querySelector('.welcome-choices') !== null");
+  await window.click(await window.css('[aria-label="Restore a backup"]'));
+  await window.click(await window.button("Choose a file…"));
+  await restore(window, "Vault");
+  await window.click(await window.button("Open the notebook"));
+  await window.until("document.querySelector('.brand small') !== null && !document.querySelector('.welcome')");
+  const opened = await window.invoke("current_vault");
+  assert.equal(opened.ok?.path, join(backups, "Vault 2"), "the name was taken, so it got a number");
+  assert.equal(opened.ok.writable, true);
+  assert.deepEqual(written(await files(join(backups, "Vault 2"))), kept(before));
+  assert.equal((await window.invoke("backup_status")).ok.notice, "off", "a restored notebook has no backup of its own yet");
+  console.log("desktop backups: made in the background, set up in Settings, restored from there and from the start screen");
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
 }

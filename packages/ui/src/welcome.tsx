@@ -10,6 +10,8 @@ import { isArrow, nearest } from "./welcome-keys.ts";
 import { showMenuFor, thingMenus } from "./menu-targets";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
+import { getRestoreHost } from "./restore-model.ts";
+import { RestoreBackup } from "./restore-backup";
 import type { JoinHost } from "./pairing";
 import { ChoiceCards, type ChoiceCard } from "./choice-cards";
 import { useSettings } from "./settings";
@@ -254,7 +256,7 @@ const turn = (order: number) => ({ "--turn": order }) as CSSProperties;
 export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent?: VaultIntent) => void }) {
   const { settings, update } = useSettings();
   const [vaults, setVaults] = useState<KnownVault[] | null>(null);
-  const [step, setStep] = useState<NotebookStyle | "join" | "import" | null>(null);
+  const [step, setStep] = useState<NotebookStyle | "join" | "import" | "backup" | null>(null);
   /** Notes are being copied from the other device. */
   const [settled, setSettled] = useState(false);
   /** Why Snowbox could not be made without asking. */
@@ -475,6 +477,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
       </header>
       <div className="welcome-page">
         {step === "import" ? <ImportWizard host={getImportHost()} onClose={back} onDone={() => onOpened()} />
+          : step === "backup" ? <RestoreBackup host={getRestoreHost()!} onClose={back} onDone={() => onOpened()} />
           : step === "join" && host.joining ? <div className="welcome-card">
             {!settled && <button type="button" className="ghost welcome-back" onClick={back} disabled={working}><Icon name="chevron" />{t("common.back", "Back")}</button>}
             <Suspense fallback={null}><JoinDevice host={host.joining} here={false} onJoined={() => onOpened()} onSettled={setSettled}>
@@ -511,7 +514,8 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
         <WelcomeChoice icon="devices" label={joinLabel} description={WELCOME_COPY.joinDescription} order={4}
           disabled={working || vaults === null} onClick={() => { if (host.joining) go("join"); else void openEmpty("server-join"); }} />
         <WelcomeChoice icon="download" label={WELCOME_COPY.importNotes} description={WELCOME_COPY.importDescription} order={5} disabled={working} onClick={() => go("import")} />
-        {!first && <WelcomeChoice icon="spark" label={WELCOME_COPY.snowbox} description={WELCOME_COPY.snowboxDescription} order={6}
+        {getRestoreHost() && <WelcomeChoice icon="history" label={WELCOME_COPY.restore} description={WELCOME_COPY.restoreDescription} order={6} disabled={working} onClick={() => go("backup")} />}
+        {!first && <WelcomeChoice icon="spark" label={WELCOME_COPY.snowbox} description={WELCOME_COPY.snowboxDescription} order={7}
           disabled={working || vaults === null} onClick={() => void openSample()} />}
       </div>}
       {asked !== null && <FolderQuestion folder={host.folderName?.(asked) ?? asked} busy={working} onAnswer={(edit) => void open(asked, { edit })} onCancel={() => setAsked(null)} />}

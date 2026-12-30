@@ -1003,7 +1003,7 @@ with the line for an error in its code, and has **Run again** (December 24;
   Delete are red in the menu and in the confirmation in the same place, which
   names the vault. Delete says that it cannot be undone.
 - **Other ways in**: New notebook, Open a folder, Join a synced notebook,
-  Import notes…, Snowbox. With no notebook yet, the screen offers a notebook of
+  Import notes…, Restore a backup (apps only), Snowbox. With no notebook yet, the screen offers a notebook of
   objects, Snowbox and, smaller, My own way.
 - **Snowbox** is the sample notebook. It is made once and opened after that;
   one made under its earlier name, Guide, opens too.
@@ -1032,10 +1032,33 @@ with the line for an error in its code, and has **Run again** (December 24;
   Open the notebook goes to the imported one, Stay here goes on with the open
   one. The notes are always in a new notebook.
 
+### Backups and the way back
+
+- **Settings → Safety → Daily backup** (desktop and Android) makes one checked
+  ZIP a day while the notebook is open, whatever is on the screen, in a folder
+  outside the notebook. Each notebook has its own choice and its own files:
+  `frostflake-backup-<name>-<mark>-<day>.zip`. Only the oldest of the same
+  notebook are removed; other files, and ZIPs of older versions, never.
+- **Said quietly**: a notebook without a backup has a small dot beside Safety
+  and one line there, "This notebook has no backup", with Set up and That is
+  fine. The second one, or switching the backup off, ends it for good. The same
+  place says when no backup has succeeded for three days. Nothing pops up.
+- **Restore a backup**, on the start screen and in Safety, takes a daily backup
+  or an export. The whole ZIP is read and checked first; then the number of
+  notes, the size and the day of the last change are shown, with a name for the
+  notebook. It always becomes a new one: a name that is taken gets a number,
+  and nothing that is there is written to. What this device cannot hold is
+  named. Sync is not set up in it.
+- A half-written backup or restore never counts: it is removed, and the user
+  is told.
+- On Android the folder belongs to the phone, not to the app, so the backups
+  stay when the app is removed.
+- A browser cannot do either; it has Back up now, a download.
+
 ### Settings
 
 **Vault → Export my vault** saves everything as one ZIP: also folders the daily
-backup skips (`build`, `dist`) and hidden files, without temporary ones; "Include
+backup skips (`.git`, `node_modules`, caches) and hidden files, without temporary ones; "Include
 the Trash" is a choice. "Exported and checked" appears only after the finished
 ZIP was read back against what was put in. An older ZIP or a backup is never
 removed or written over. In server mode the vault is on the server and this is
