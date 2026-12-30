@@ -27,11 +27,12 @@ import { PrintContext } from "./print-context";
 import { Icon, iconFor } from "./icons";
 import type { Box } from "./menu-anchor.ts";
 import { useIsMobile } from "./mobile";
+import { firstTimeHere, firstViewEdit } from "./first-views.ts";
 import { fileBaseName, fileBaseSource } from "./file-bases.ts";
 import { tagBaseName, tagBaseSource } from "./tag-bases.ts";
 import { useNotebook } from "./notebook-kind";
 import { operationProblem, type FileKind } from "./object-shell-model.ts";
-import { countOf, templatesOf, objectName, pluralWord, typedChoices, objectListName, typeWord } from "./object-props.ts";
+import { countOf, templatesOf, objectName, pluralWord, typedChoices, objectListName, typePlural, typeWord } from "./object-props.ts";
 import { newBaseFolder } from "./new-base.ts";
 import { selectCreatedTitle } from "./objects-model.ts";
 import { useSettings } from "./settings";
@@ -88,7 +89,7 @@ const COPIED = 20_000;
 /** From this many files on, a change says how far it is and can be stopped. */
 const MANY = 25;
 
-export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, applyProperty, embedded = false, documentTitle, thisPath, object, files, onChanged }: {
+export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, applyProperty, embedded = false, documentTitle, thisPath, object, files, vault, onChanged }: {
   host: NoteHost;
   target: BaseTarget;
   canWrite: boolean;
@@ -106,6 +107,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   object?: ObjectOverview;
   /** A list of files, not of notes. */
   files?: FileOverview;
+  /** The vault's own key on this device. */
+  vault?: string;
   /** Many notes changed at once: whoever shows them reads them again. */
   onChanged?: () => void;
 }) {
@@ -232,6 +235,15 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       return errorMessage(problem);
     }
   }
+  // A type of an older vault opens as one of a new vault does: once, said, and with a way back.
+  useEffect(() => {
+    if (!object || embedded || print || !saves || !fresh || !vault || target.base !== object.type.base) return;
+    const edit = firstViewEdit(object.type, fresh.views);
+    if (!firstTimeHere(vault, target.base) || !edit) return;
+    const said = edit.op ? t("bases.galleryFirst", "{type} open as a gallery now.", { type: typePlural(object.type) }) : t("bases.tableFirst", "{type} opens as a table now.", { type: typePlural(object.type) });
+    // Whoever came for another view than the first stays on it.
+    void changeView(edit, () => { if (edit.op && target.view > 0) onTarget({ ...target, view: target.view === edit.view ? 0 : target.view < edit.view ? target.view + 1 : target.view }); }, said);
+  }, [fresh]);
   /** A change with no panel open to show a refusal in. */
   async function changeOrSay(edit: BaseViewEdit, after?: () => void, said?: string) {
     const refused = await changeView(edit, after, said);
@@ -581,7 +593,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       {!compact && canArrange && <div className="bv-tools" role="toolbar" aria-label={t("bases.settings", "View settings")}>
         {tools.map((tool) => <button key={tool.kind} type="button" className="ghost" data-tool={tool.kind} aria-expanded={panel?.kind === tool.kind}
           onClick={(event) => setPanel({ kind: tool.kind, at: at(event) })}><Icon name={tool.icon} />{tool.label}{tool.count > 0 && <span className="bv-count">{tool.count}</span>}</button>)}
-        <FilterChips result={fresh} choices={choices} change={async (edit) => { await changeOrSay({ view: target.view, ...edit }); return null; }}
+        <FilterChips result={fresh} choices={choices} plain={own !== null && !activeDraft} change={async (edit) => { await changeOrSay({ view: target.view, ...edit }); return null; }}
           onOpen={(event) => setPanel({ kind: "filter", at: at(event) })} />
       </div>}
       {finding && <div className="bv-find"><Icon name="search" /><input autoFocus data-autofocus aria-label={t("bases.find", "Find in this view")} placeholder={t("bases.findRow", "Find a note or a value…")}

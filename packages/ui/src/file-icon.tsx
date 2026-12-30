@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { NoteHost, ObjectType } from "./host";
 import { Icon, iconFor, type IconName } from "./icons";
-import { fileKindLabel, fileKindOf, linkKey, linkTypes, objectTypeOf } from "./object-shell-model.ts";
+import { fileKindLabel, fileKindOf, type FileKind, linkKey, linkTypes, objectTypeOf } from "./object-shell-model.ts";
 import { findPaths, listAt, MOST } from "./vault-paths.ts";
-import { fileLook } from "./object-look.ts";
+import { fileLook, kindLook } from "./object-look.ts";
 import type { Arranging } from "./use-arrangement.ts";
 import { typeColor } from "./type-color.ts";
 import { isShared, sharedNames } from "./link-name.ts";
@@ -54,9 +54,10 @@ export function useKnownObjects(host: Pick<NoteHost, "listPaths" | "findPaths" |
 }
 
 /** The icon beside the name of a note or a file: an object has its type's, in the type's colour. */
-export function FileIcon({ path, name = "file" }: { path?: string; name?: IconName }) {
+export function FileIcon({ path, name = "file", files }: { path?: string; name?: IconName; /** A list of this kind of file. */ files?: FileKind }) {
   const { types, arrangement } = useContext(KnownObjects);
   // Another icon says something else than what the file is: that it is chosen, for one.
+  if (files) { const { icon, color } = kindLook(files, arrangement?.looks ?? {}); return <Icon name={iconFor(icon)} color={color} />; }
   const own = !!path && ["file", "table", "drawing", "canvas", "artifact", "objects"].includes(name);
   const type = own ? objectTypeOf(path, types) : undefined;
   if (type) return <Icon name={iconFor(type.icon)} color={typeColor(type)} />;

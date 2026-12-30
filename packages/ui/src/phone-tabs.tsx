@@ -35,7 +35,7 @@ export function TabsSheet({ tabs, current, onChoose, onCloseTab, onAdd, onClose 
     <ul>
       {open.map((tab) => <li key={tab.id}>
         <button type="button" className="tab-choose" aria-current={tab.id === current || undefined} title={tab.path && shownPath(tab.path)} onClick={() => onChoose(tab)}>
-          <FileIcon path={tab.path} name={tab.icon} /><span>{tabLabel(tab)}</span>
+          <FileIcon path={tab.path} name={tab.icon} files={tab.files} /><span>{tabLabel(tab)}</span>
           {tab.path?.includes("/") && <small>{tab.path.split("/").slice(0, -1).join("/")}</small>}
         </button>
         <button type="button" className="icobtn" aria-label={t("workspace.closeTab", "Close {tab}", { tab: tabLabel(tab) })} onClick={() => onCloseTab(tab)}><Icon name="x" /></button>

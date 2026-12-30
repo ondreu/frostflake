@@ -883,6 +883,10 @@ In an object notebook (user, December 22):
 - **Templates** (user, December 23): **Edit type** lists them with the default
   first and "Make default" beside the others. A type with more than one asks
   which to start from, with the default chosen.
+- **Views of an older vault** (December 30): people, gifts, things and cars open
+  as a gallery and days as a table there too, once the list is opened. Only
+  where the views still stand as the app made them, once per device, with a
+  notice and Undo; an order that a person put back stays.
 - **Templates of files** (user, December 30): Canvases, Drawings, Tables,
   Artifacts and Files have settings like a type: properties, templates, a
   default and further ones. A template opens as an ordinary file of its kind.

@@ -204,7 +204,7 @@ function Suggest({ label, value, values, number, onChange }: { label: string; va
 }
 
 /** The conditions as chips; the ones of this view go with one click. */
-export function FilterChips({ result, choices, change, onOpen }: PanelProps & { onOpen: (event: React.MouseEvent<HTMLButtonElement>) => void }) {
+export function FilterChips({ result, choices, change, plain = false, onOpen }: PanelProps & { /** The app's own list says in its title what is in it. */ plain?: boolean; onOpen: (event: React.MouseEvent<HTMLButtonElement>) => void }) {
   const kind = (id: string) => kindOf(choices, id);
   const chips = (group: FilterGroup, remove?: (at: number) => void) => {
     const whole = group.match !== "and" && group.items.length > 0;
@@ -221,7 +221,7 @@ export function FilterChips({ result, choices, change, onOpen }: PanelProps & { 
   };
   const own = readFilter(result.definition.filters);
   return <>
-    {chips(readFilter(result.definition.baseFilters))}
+    {!plain && chips(readFilter(result.definition.baseFilters))}
     {chips(own, (at) => void change({ filters: at < 0 ? null : writeFilter({ ...own, items: own.items.filter((_, index) => index !== at) }, kind) }))}
   </>;
 }
