@@ -843,9 +843,8 @@ that the request is a web session (`MemberStatus::Approve { session: true }`).
     and try again."
 13. **`GET /heads` is paged** (200 per page, by sequence). A single heads
     response was capped at 8 MiB, which stopped every new device, native or
-    web, at about 1,500 files. The client keeps only heads at or below the
-    first page's sequence `S`; anything written while it pages arrives with
-    the changes after `S`, so the result is the vault exactly at `S`.
+    web, at about 1,500 files. The client keeps the newest version of each file over all pages,
+    so the result is the vault exactly at the last page's sequence.
     Alternative: raise the response cap (memory and abuse risk grow with the
     vault).
 14. **A pairing host that ends right after approving no longer deletes the
