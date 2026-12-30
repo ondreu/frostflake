@@ -316,6 +316,14 @@ try {
     for (const secret of secrets) assert.ok(!text.includes(secret), `${entry.name} holds what belongs only on the NAS`);
   }
   for (const secret of secrets.slice(0, 2)) assert.ok(!nasSaid.includes(secret), "a key is in the log");
+  // A script in the page may use the device's key, and never take it out.
+  const held = await phone.evaluate(async () => {
+    const db = await new Promise((done, fail) => { const open = indexedDB.open("pkm-agent-device"); open.onsuccess = () => done(open.result); open.onerror = fail; });
+    const stored = await new Promise((done) => { db.transaction("keys").objectStore("keys").get("device").onsuccess = (event) => done(event.target.result); });
+    db.close();
+    return Object.values(stored).filter((value) => value instanceof CryptoKey).map((key) => [key.type, key.extractable]);
+  });
+  assert.deepEqual(held, [["private", false]], "stored keys cannot be taken out");
   assert.deepEqual(errors, []);
   console.log("the user's own agent on another device passed");
 } catch (error) {

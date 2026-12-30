@@ -19,12 +19,14 @@ export async function deviceId(key: string): Promise<string> {
   return Array.from(hash.slice(0, 8), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** As it is stored: the public half as text, so that no key in the store can be taken out. */
+type Stored = { key: string; secret: CryptoKey };
+const storedOf = async (pair: CryptoKeyPair): Promise<Stored> =>
+  ({ key: base64(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))), secret: pair.privateKey });
+const deviceFrom = async ({ key, secret }: Stored): Promise<Device> => ({ key, id: await deviceId(key),
+  sign: async (bytes) => base64(new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, secret, bytes as BufferSource))) });
 /** A device of these keys. Exported for tests. */
-export async function deviceOf(pair: CryptoKeyPair): Promise<Device> {
-  const key = base64(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)));
-  return { key, id: await deviceId(key),
-    sign: async (bytes) => base64(new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, bytes as BufferSource))) };
-}
+export const deviceOf = async (pair: CryptoKeyPair) => deviceFrom(await storedOf(pair));
 export const newDevicePair = () => crypto.subtle.generateKey(EC, false, ["sign", "verify"]) as Promise<CryptoKeyPair>;
 
 async function kept(): Promise<Device | null> {
@@ -45,14 +47,14 @@ async function kept(): Promise<Device | null> {
       transaction.oncomplete = () => resolve(request.result as T);
       transaction.onerror = transaction.onabort = () => reject(transaction.error);
     });
-    const read = () => run<CryptoKeyPair | undefined>("readonly", (store) => store.get("device"));
+    const read = () => run<Stored | undefined>("readonly", (store) => store.get("device"));
     if (!await read()) {
-      const pair = await newDevicePair();
+      const made = await storedOf(await newDevicePair());
       // Another window may have made one meanwhile: the first one stays.
-      await run("readwrite", (store) => store.add(pair, "device")).catch(() => {});
+      await run("readwrite", (store) => store.add(made, "device")).catch(() => {});
     }
-    const pair = await read();
-    return pair ? await deviceOf(pair) : null;
+    const stored = await read();
+    return stored ? await deviceFrom(stored) : null;
   } finally { db.close(); }
 }
 
