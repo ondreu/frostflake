@@ -8,7 +8,7 @@ import { chmod, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 const [work, shots] = process.argv.slice(2);
-const home = join(work, "home"), ID = "cz.frostflake.desktop";
+const home = join(work, "home"), ID = "dev.frostflake.Frostflake";
 const driver = process.env.TAURI_DRIVER_URL ?? "http://127.0.0.1:4444";
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 

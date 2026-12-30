@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
-code="$root/app/src/main/java/cz/frostflake/desktop"
+code="$root/app/src/main/java/dev/frostflake/Frostflake"
 manifest="$root/app/src/main/AndroidManifest.xml"
 paths="$root/app/src/main/res/xml/frostflake_paths.xml"
 mkdir -p "$code"
@@ -21,7 +21,7 @@ cat > "$manifest" <<'XML'
 </manifest>
 XML
 cat > "$code/MainActivity.kt" <<'KT'
-package cz.frostflake.desktop
+package dev.frostflake.Frostflake
 
 import android.os.Bundle
 
@@ -39,11 +39,11 @@ once() { [[ $(grep -Fc -- "$2" "$1") == 1 ]] || { echo "FAIL - $1 should have on
 once "$manifest" 'android.permission.REQUEST_INSTALL_PACKAGES'
 once "$paths" '<cache-path name="updates" path="updates/" />'
 once "$paths" '<cache-path name="open" path="open/" />'
-once "$root/app/proguard-rules.pro" '-keep class cz.frostflake.desktop.UpdateInstaller { *; }'
+once "$root/app/proguard-rules.pro" '-keep class dev.frostflake.Frostflake.UpdateInstaller { *; }'
 once "$root/app/proguard-rules.pro" '-keep class other { *; }'
-once "$code/UpdateInstaller.kt" 'package cz.frostflake.desktop'
+once "$code/UpdateInstaller.kt" 'package dev.frostflake.Frostflake'
 python3 -c 'import sys, xml.dom.minidom as x; [x.parse(p) for p in sys.argv[1:]]' "$manifest" "$paths"
 # The names that updates.rs calls.
-once apps/desktop/src-tauri/src/updates.rs '"cz.frostflake.desktop.UpdateInstaller"'
+once apps/desktop/src-tauri/src/updates.rs '"dev.frostflake.Frostflake.UpdateInstaller"'
 once "$code/UpdateInstaller.kt" 'fun install(context: Context, path: String): String'
 echo "android updates fixture passed"

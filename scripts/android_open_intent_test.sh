@@ -5,7 +5,7 @@
 set -euo pipefail
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
-mkdir -p "$root/app/src/main/java/cz/frostflake/desktop"
+mkdir -p "$root/app/src/main/java/dev/frostflake/Frostflake"
 cat > "$root/app/src/main/AndroidManifest.xml" <<'XML'
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -22,8 +22,8 @@ cat > "$root/app/src/main/AndroidManifest.xml" <<'XML'
     </application>
 </manifest>
 XML
-cat > "$root/app/src/main/java/cz/frostflake/desktop/MainActivity.kt" <<'KT'
-package cz.frostflake.desktop
+cat > "$root/app/src/main/java/dev/frostflake/Frostflake/MainActivity.kt" <<'KT'
+package dev.frostflake.Frostflake
 
 import android.os.Bundle
 
@@ -34,12 +34,12 @@ scripts/android_open_intent.sh "$root" >/dev/null
 grep -q 'android:authorities="${applicationId}.open"' "$root/app/src/main/AndroidManifest.xml"
 grep -q 'android.support.FILE_PROVIDER_PATHS' "$root/app/src/main/AndroidManifest.xml"
 grep -q 'getUriForFile(activity, activity.packageName + ".open", copy)' \
-  "$root/app/src/main/java/cz/frostflake/desktop/FrostflakeOpener.kt"
+  "$root/app/src/main/java/dev/frostflake/Frostflake/FrostflakeOpener.kt"
 grep -q 'android:name=".FrostflakeOpenProvider"' "$root/app/src/main/AndroidManifest.xml"
 grep -q 'class FrostflakeOpenProvider : FileProvider()' \
-  "$root/app/src/main/java/cz/frostflake/desktop/FrostflakeOpenProvider.kt"
+  "$root/app/src/main/java/dev/frostflake/Frostflake/FrostflakeOpenProvider.kt"
 grep -q 'override fun onWebViewCreate' \
-  "$root/app/src/main/java/cz/frostflake/desktop/MainActivity.kt"
+  "$root/app/src/main/java/dev/frostflake/Frostflake/MainActivity.kt"
 # The bridge must be idempotent.
 before=$(grep -c 'android:authorities="${applicationId}.open"' "$root/app/src/main/AndroidManifest.xml")
 scripts/android_open_intent.sh "$root" >/dev/null

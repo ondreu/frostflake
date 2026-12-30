@@ -21,7 +21,7 @@ set -euo pipefail
 program=$(realpath "$1") version=$2 out=$(realpath -m "$3") channel=${4:-nightly}
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-id=cz.frostflake.desktop
+id=dev.frostflake.Frostflake
 source "$here/site.sh"
 # Another one only for a build of one's own, made against a newer system.
 runtime=${FLATPAK_RUNTIME:-50}

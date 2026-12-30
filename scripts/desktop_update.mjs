@@ -182,7 +182,7 @@ await scenario("update", async (place) => {
   assert.match(text, /You have the newest version|New versions come by themselves|Looking for/);
   const state = await after.settled();
   assert.deepEqual([state.version, state.ready, state.trouble, state.newest], ["0.0.902", null, null, "0.0.902"]);
-  assert.deepEqual(await readdir(join(place.space, "xdg-cache", "cz.frostflake.desktop", "updates")).catch(() => []), [], "the used download is gone");
+  assert.deepEqual(await readdir(join(place.space, "xdg-cache", "dev.frostflake.Frostflake", "updates")).catch(() => []), [], "the used download is gone");
   await after.shot("settings-new-version");
 });
 

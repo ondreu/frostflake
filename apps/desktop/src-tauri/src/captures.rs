@@ -912,7 +912,7 @@ mod android {
     /// Saves what waits; answers `Collected` as JSON, or null when it failed.
     /// The app's configuration and data share one folder on Android.
     #[unsafe(no_mangle)]
-    extern "system" fn Java_cz_frostflake_desktop_FrostflakeCore_collect(
+    extern "system" fn Java_dev_frostflake_Frostflake_FrostflakeCore_collect(
         mut env: JNIEnv<'_>,
         _class: JClass<'_>,
         data: JString<'_>,
@@ -923,7 +923,7 @@ mod android {
 
     /// [`super::claim`].
     #[unsafe(no_mangle)]
-    extern "system" fn Java_cz_frostflake_desktop_FrostflakeCore_claim(
+    extern "system" fn Java_dev_frostflake_Frostflake_FrostflakeCore_claim(
         mut env: JNIEnv<'_>,
         _class: JClass<'_>,
         data: JString<'_>,
@@ -935,7 +935,7 @@ mod android {
 
     /// [`super::retry_refused`], answered like `collect`.
     #[unsafe(no_mangle)]
-    extern "system" fn Java_cz_frostflake_desktop_FrostflakeCore_retry(
+    extern "system" fn Java_dev_frostflake_Frostflake_FrostflakeCore_retry(
         mut env: JNIEnv<'_>,
         _class: JClass<'_>,
         data: JString<'_>,
@@ -949,7 +949,7 @@ mod android {
 
     /// [`super::discard_refused`]; false when the file is still there.
     #[unsafe(no_mangle)]
-    extern "system" fn Java_cz_frostflake_desktop_FrostflakeCore_drop(
+    extern "system" fn Java_dev_frostflake_Frostflake_FrostflakeCore_drop(
         mut env: JNIEnv<'_>,
         _class: JClass<'_>,
         data: JString<'_>,
@@ -975,7 +975,7 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_cz_frostflake_desktop_FrostflakeCore_live(
+    extern "system" fn Java_dev_frostflake_Frostflake_FrostflakeCore_live(
         mut env: JNIEnv<'_>,
         _class: JClass<'_>,
         id: JString<'_>,

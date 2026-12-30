@@ -15,5 +15,5 @@ build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
 code=apps/desktop/src-tauri/android/kotlin
 "$kotlinc" -nowarn -include-runtime -d "$build/test.jar" "$code/Dictation.kt" "$code/TaskRows.kt" scripts/tests/android/PlainTest.kt
-java -cp "$build/test.jar" cz.frostflake.desktop.PlainTestKt
+java -cp "$build/test.jar" dev.frostflake.Frostflake.PlainTestKt
 echo "Android logic check passed"

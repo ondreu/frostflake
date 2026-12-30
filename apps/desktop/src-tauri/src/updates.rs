@@ -971,7 +971,7 @@ mod android {
     use jni::objects::{JClass, JString, JValue};
     use std::path::Path;
 
-    const CLASS: &str = "cz.frostflake.desktop.UpdateInstaller";
+    const CLASS: &str = "dev.frostflake.Frostflake.UpdateInstaller";
 
     pub fn present() -> bool {
         with_env(|env, context| load_class(env, context, CLASS)).is_ok()

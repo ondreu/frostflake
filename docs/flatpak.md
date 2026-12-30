@@ -71,7 +71,7 @@ A lost key means that everybody installs the Flatpak once more.
   that, connect it from the AppImage or a package of the same release, or from
   `pkm-mcp` on any computer that has the vault.
 - **AI apps that use the vault (MCP)** have to start
-  `flatpak run cz.frostflake.desktop mcp FOLDER`. The instruction in Settings
+  `flatpak run dev.frostflake.Frostflake mcp FOLDER`. The instruction in Settings
   → AI → Your own agent holds that command. FOLDER
   has to be one that the sandbox may see.
 - **System notifications**: the desktop app sends none in any package yet, so
@@ -90,9 +90,9 @@ again before starting; this list is from December 29, 2026.
   with AI, and AI tools must not open the pull request or write its text,
   commits or replies. Say in it that the app's code was written with AI, and
   how much.
-- **Another app ID.** An ID must not end in `.desktop`, so
-  `cz.frostflake.desktop` cannot be used. Its domain must be yours and answer
-  over HTTPS, or use `io.github.ondreu.<name>`. The ID is hard to change later.
+- **The app ID** is `dev.frostflake.Frostflake` (since December 30, 2026; before
+  it was `cz.frostflake.desktop`, which Flathub refuses). The domain must be
+  ours and `https://frostflake.dev` must answer. The ID is hard to change later.
 - Built from source on their servers, without network during the build: every
   Rust and npm dependency listed as a source with its hash (their
   `flatpak-builder-tools` make these lists). No ready-made programs.

@@ -39,9 +39,9 @@ sleep 1
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 # The downloaded file has to install as well, and to know where updates are.
 flatpak install --user -y --noninteractive "$work/901.flatpak"
-origin=$(flatpak info --user --show-origin cz.frostflake.desktop)
+origin=$(flatpak info --user --show-origin dev.frostflake.Frostflake)
 flatpak remotes --user --columns=name,url | grep -F "$origin" | grep -qF "$FLATPAK_SITE/repo" || { echo "The file names no repository" >&2; exit 1; }
-flatpak uninstall --user -y --noninteractive cz.frostflake.desktop
+flatpak uninstall --user -y --noninteractive dev.frostflake.Frostflake
 flatpak install --user -y --noninteractive --from "$FLATPAK_SITE/frostflake-beta.flatpakref"
 # What the owner of the computer answers when the system asks about updates.
 export WORK=$work XDG_RUNTIME_DIR=$work/run DISPLAY=${DISPLAY:?needs a display}
@@ -53,9 +53,9 @@ export work
 dbus-run-session -- bash -c '
   unset LD_LIBRARY_PATH
   set -euo pipefail
-  flatpak permission-set flatpak updates cz.frostflake.desktop yes
+  flatpak permission-set flatpak updates dev.frostflake.Frostflake yes
   tauri-driver --port 4474 --native-port 4475 >/dev/null 2>&1 &
   driver=$!
-  trap "kill $driver 2>/dev/null || true; flatpak kill cz.frostflake.desktop 2>/dev/null || true" EXIT
+  trap "kill $driver 2>/dev/null || true; flatpak kill dev.frostflake.Frostflake 2>/dev/null || true" EXIT
   sleep 1
   node scripts/flatpak_update.mjs "$WORK"'

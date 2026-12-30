@@ -24,7 +24,7 @@ export const FOLDER = "VAULT_FOLDER";
 
 /** The command alone, for a terminal. */
 export function connectCommand({ kind, name, command, write, here, device }: ConnectChoice): string {
-  const start = !here ? ["pkm-mcp"] : here.app === "flatpak" ? ["flatpak", "run", "cz.frostflake.desktop", "mcp"] : [here.app, "mcp"];
+  const start = !here ? ["pkm-mcp"] : here.app === "flatpak" ? ["flatpak", "run", "dev.frostflake.Frostflake", "mcp"] : [here.app, "mcp"];
   const agent = kind === "other" ? name?.trim() || "my-agent" : kind;
   const words = [...start, "connect", agent, here ? here.folder : FOLDER, ...write ? [] : ["--read-only"],
     ...device ? ["--for", device] : [], ...here ? [] : ["--keep-running"]].map(word).join(" ");

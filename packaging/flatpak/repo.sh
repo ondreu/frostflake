@@ -12,7 +12,7 @@ set -euo pipefail
 out=$(realpath -m "$1")
 shift
 here=$(cd "$(dirname "$0")" && pwd)
-id=cz.frostflake.desktop
+id=dev.frostflake.Frostflake
 source "$here/site.sh"
 [[ -s "$FLATPAK_KEY" ]] || { echo "repo.sh: no public key at $FLATPAK_KEY" >&2; exit 1; }
 [[ ! -e "$out/repo" ]] || { echo "repo.sh: $out/repo is there already" >&2; exit 1; }
