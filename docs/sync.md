@@ -212,7 +212,8 @@ the scan is a safety net there.
     written meanwhile comes again on a later page, so the result is the vault
     exactly at the last page's sequence. It is read after the signed
     checkpoints: another device's save in between is then newer than they are
-    and not mistaken for a server that holds versions back (December 30). One
+    and not mistaken for a server that holds versions back (December 30). A
+    server set back to a backup between two pages is read from the start. One
     response used to carry every head and stopped at the 8 MiB response cap,
     about 1,500 files (December 9).
   - `GET  /changes?after=SEQ&at_seq=CHECK&at=VERSION&limit=N` returns

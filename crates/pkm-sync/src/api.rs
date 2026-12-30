@@ -243,12 +243,27 @@ impl<H: Http> Transport for ApiTransport<H> {
     /// meanwhile comes again, further on, with its new version: the later one
     /// counts. A list that lacked such a file would not match what a device
     /// signed for that sequence, and would look like a file the server lost.
+    /// A server that is set back to a backup meanwhile is read from the start.
     async fn heads(&self) -> Result<Heads, SyncError> {
         let mut after = 0;
+        let mut reached = 0;
+        let mut restarts = 0;
         let mut newest = BTreeMap::new();
         loop {
             let page: Heads = json(&self.get(&format!("/heads?after={after}&limit=200")).await?)?;
             let sequence = page.sequence;
+            if sequence < reached {
+                restarts += 1;
+                if restarts > 3 {
+                    return Err(SyncError::Transport(
+                        "the server's history keeps going back".into(),
+                    ));
+                }
+                (after, reached) = (0, 0);
+                newest.clear();
+                continue;
+            }
+            reached = sequence;
             let last = page.heads.last().map(|head| head.seq);
             for head in page.heads {
                 if head.seq <= sequence {

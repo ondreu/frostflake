@@ -17,9 +17,9 @@ use std::{
 
 use futures_executor::block_on;
 use pkm_sync::{
-    BlobId, Checkpoint, DeviceId, KeyEpoch, KeyRing, VaultId, VaultKey,
+    BlobId, Checkpoint, DeviceId, Heads, KeyEpoch, KeyRing, VaultId, VaultKey,
     api::{ApiTransport, Http},
-    engine::{Engine, Replica, Report, StateStore, SyncError, SyncState, revision_of},
+    engine::{Engine, Replica, Report, StateStore, SyncError, SyncState, Transport, revision_of},
 };
 use pkm_sync_keys::{
     chain_trust::PinnedTrust, history_guard::DeviceHistory, signing::DeviceSigningKey,
@@ -657,23 +657,91 @@ async fn a_save_between_two_pages_is_not_taken_for_an_attack() {
     assert_eq!(phone.replica.snapshot(), laptop.replica.snapshot());
 }
 
-/// A device that has not fetched the vault's new key yet waits for it. Nothing
-/// is applied, and it is no reason to stop for good.
+/// The vault's key was changed, and nothing was saved under the new one yet.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_key_change_under_way_is_tried_again() {
+async fn a_key_change_stops_neither_the_device_ahead_nor_the_one_behind() {
     let h = Harness::new().await;
+    let epoch = KeyEpoch::from_bytes([9; 16]);
+    let mut newer = h.keys.clone();
+    newer.insert(epoch, VaultKey::generate().unwrap());
+    newer.set_current(epoch).unwrap();
+
+    // Signed under the old key: a device with the new one goes on.
     let laptop = h.honest(0);
     laptop.replica.put(NOTE, FIRST);
     laptop.sync();
-    let mut newer = h.keys.clone();
-    let epoch = KeyEpoch::from_bytes([9; 16]);
-    newer.insert(epoch, VaultKey::generate().unwrap());
-    newer.set_current(epoch).unwrap();
     let mut phone = h.honest(1);
     phone.keys = &newer;
-    assert!(matches!(phone.round(), Err(SyncError::Transport(_))));
-    assert!(phone.replica.snapshot().is_empty());
-    phone.keys = &h.keys;
     phone.sync();
     assert_eq!(phone.replica.snapshot(), laptop.replica.snapshot());
+
+    // Signed under the new key: a device without it applies and sends
+    // nothing, and goes on once it has the key.
+    let heads = h.server.store().heads(h.vault).unwrap();
+    let digest = pkm_sync::chain::heads_digest_of(h.vault, &heads);
+    let ahead = signer(0).sign_checkpoint(h.vault, heads.sequence, &digest, epoch);
+    let behind = h.honest(1);
+    let signed = serde_json::to_vec(&json!({ "checkpoints": [ahead] })).unwrap();
+    behind.transport.http().attack(None, None, Some(signed));
+    behind.replica.put("Mine.md", FIRST);
+    let before = behind.replica.snapshot();
+    assert!(matches!(behind.round(), Err(SyncError::Transport(_))));
+    assert_eq!(behind.replica.snapshot(), before);
+    assert_eq!(h.server.store().heads(h.vault).unwrap(), heads);
+    behind.replica.files.borrow_mut().remove("Mine.md");
+    let behind = Device {
+        keys: &newer,
+        ..behind
+    };
+    behind.sync();
+    assert_eq!(behind.replica.snapshot(), phone.replica.snapshot());
+}
+
+/// Answers `/heads` like a server set back to a backup after the first page.
+struct SetBack {
+    page: Heads,
+    backup: Heads,
+    again: bool,
+    asked: Cell<usize>,
+}
+
+impl Http for SetBack {
+    async fn request(
+        &self,
+        _method: &str,
+        _url: &str,
+        _headers: &[(&str, &str)],
+        _body: Option<&[u8]>,
+    ) -> Result<(u16, Vec<u8>), SyncError> {
+        let asked = self.asked.replace(self.asked.get() + 1);
+        let first = asked == 0 || (self.again && asked.is_multiple_of(2));
+        let answer = if first { &self.page } else { &self.backup };
+        Ok((200, serde_json::to_vec(answer).unwrap()))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_set_back_between_two_pages_is_read_from_the_start() {
+    let h = Harness::new().await;
+    let laptop = h.honest(0);
+    for index in 0..30 {
+        laptop.replica.put(&format!("Notes/{index}.md"), FIRST);
+    }
+    laptop.sync();
+    let all = h.server.store().heads(h.vault).unwrap();
+    let part = |sequence: usize, count: usize, more| Heads {
+        sequence: sequence as u64,
+        heads: all.heads[..count].to_vec(),
+        more,
+    };
+    let server = |again| SetBack {
+        page: part(30, 20, true),
+        backup: part(10, 10, false),
+        again,
+        asked: Cell::new(0),
+    };
+    let read = |http| block_on(ApiTransport::new(http, &h.base, h.vault, &h.tokens[0]).heads());
+    assert_eq!(read(server(false)).unwrap(), part(10, 10, false));
+    // One that goes back every time does not keep a device reading for ever.
+    assert!(matches!(read(server(true)), Err(SyncError::Transport(_))));
 }
