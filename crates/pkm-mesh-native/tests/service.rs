@@ -434,3 +434,47 @@ fn the_answer_to_a_conflict_is_what_the_file_holds_now() {
     );
     assert_eq!(a.resolve_pending("Map.canvas", keep), Ok(false));
 }
+
+/// The answer may be neither side. Here it is the text both started from,
+/// which as an ordinary save would give way to the other side.
+#[test]
+fn an_answer_in_the_users_own_words_stands() {
+    let (state_a, state_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (folder_a, folder_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (vault_a, vault_b) = (
+        Vault::open(folder_a.path()).unwrap(),
+        Vault::open(folder_b.path()).unwrap(),
+    );
+    let root = RecoveryKit::generate().root_key("pass");
+    let mut a = MeshState::create_first(state_a.path(), &root, "NAS").unwrap();
+    let mut b =
+        MeshState::create_joining(state_b.path(), a.device.roster.create_op().clone()).unwrap();
+    a.device.approve(b.device.member_key(), "Laptop").unwrap();
+    let (note_a, note_b) = (
+        folder_a.path().join("Plan.md"),
+        folder_b.path().join("Plan.md"),
+    );
+    fs::write(&note_a, "budget: 10\n").unwrap();
+    for (mine, theirs) in [
+        ("budget: 10\n", "budget: 10\n"),
+        ("budget: 12\n", "budget: 15\n"),
+    ] {
+        fs::write(&note_a, mine).unwrap();
+        fs::write(&note_b, theirs).unwrap();
+        a.reconcile(&vault_a).unwrap();
+        b.reconcile(&vault_b).unwrap();
+        connect(&mut a.device, &mut b.device, None).unwrap();
+        a.reconcile(&vault_a).unwrap();
+        b.reconcile(&vault_b).unwrap();
+    }
+    a.flush().unwrap();
+
+    let a = MeshService::start(a, vault_a, settings(Vec::new()), Box::new(|_| {})).unwrap();
+    assert_eq!(a.pending_conflicts().len(), 1);
+    fs::write(&note_a, "budget: 10\n").unwrap();
+    let keep = pkm_core::merge::ConflictChoice::KeepShown;
+    assert_eq!(a.resolve_pending("Plan.md", keep), Ok(true));
+    a.run(Some(1));
+    assert!(a.pending_conflicts().is_empty());
+    assert_eq!(fs::read_to_string(&note_a).unwrap(), "budget: 10\n");
+}
