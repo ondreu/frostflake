@@ -6195,6 +6195,7 @@ pub fn run_desktop() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "linux")]
                 frame_rate::follow_screen(&window);
+                #[cfg(target_os = "linux")]
                 frame_rate::page_is_the_background(&window);
                 // Test-only refusal switch for the desktop window harness.
                 // Debug builds can simulate a refusing WM; release builds do
