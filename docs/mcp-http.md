@@ -129,8 +129,13 @@ the rights of that account keep it out.
 
 The list is in `$XDG_DATA_HOME/frostflake/agents/` (default
 `~/.local/share`), private to the account. In a container set `XDG_DATA_HOME`
-to a folder that is kept; without one every call gets `agent_list_failed`,
-because nobody could cut the agent off.
+to a folder that is kept and the server may write to; without one every call
+gets `agent_list_failed`, because nobody could cut the agent off:
+
+```sh
+docker run --rm -i -v /srv/notes:/vault -v pkm-agents:/data \
+  -e XDG_DATA_HOME=/data IMAGE /vault
+```
 
 ## An agent on a NAS, started by a message
 

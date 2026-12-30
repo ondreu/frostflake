@@ -39,7 +39,7 @@ def create_request():
 def run(binary, point):
     with tempfile.TemporaryDirectory(prefix=f"pkm-sync-{point}-") as workspace:
         workspace = Path(workspace)
-        vault, _state, env = setup(workspace, "batch")
+        vault, _state, env = setup(binary, workspace, "batch")
         before = snapshot(vault)
         injected = "note_directory" if point == "note_directory_batch" else point
         faulty = Client(binary, vault, {**env, "PKM_TEST_FAIL_SYNC": injected})

@@ -3647,6 +3647,11 @@ model was called.
 - The MCP smoke, crash and sync scripts keep their list of agents out of the
   user's data folder.
 
+After the review the MCP server refuses every call without a list of agents. The
+crash, sync-fault, full-disk, power-cut, web and window checks ran it without a
+data folder and failed for that; they now give it one of their own, and the
+client's card is written before a fault is injected.
+
 Not tried: the real Claude Code, Codex and Hermes programs (their options are
 from their documentation), a real NAS with systemd, a real phone, the Linux
 window and the Flatpak.
