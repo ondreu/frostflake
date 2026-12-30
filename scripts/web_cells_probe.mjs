@@ -322,7 +322,7 @@ async function walk(browser, view) {
       await page.locator(phone ? ".phone-line .phone-title" : ".bv-top h1", { hasText: name }).waitFor();
       if (id === "canvases") { await page.locator('.bv-card[data-path="Canvases/Map.canvas"] svg.canvas-mini').waitFor(); await shot("canvases"); }
       if (id === "drawings") await page.getByText("Nothing here yet.").waitFor();
-      if (id === "tables") await page.locator('.bv-card[data-path="Tables/Stock.csv"]').waitFor();
+      if (id === "tables") await page.locator('.bv-table tr[data-path="Tables/Stock.csv"]').waitFor();
     }
     assert.equal(JSON.stringify(await snapshot()), before, `${label}: opening a list writes nothing`);
     if (!phone) {
@@ -356,7 +356,7 @@ async function walk(browser, view) {
       for (const type of types) out[type.name] = (await host.askBase(type.base, { only: "views" })).views[0].layout;
       return out;
     });
-    assert.deepEqual([layouts.Daily, layouts.File, layouts.Book], ["cards", "gallery", "gallery"], JSON.stringify(layouts));
+    assert.deepEqual([layouts.Daily, layouts.Person, layouts.File, layouts.Book], ["table", "gallery", "gallery", "gallery"], JSON.stringify(layouts));
 
     // 5. The tables of a note: Markdown, then CSV.
     await page.evaluate(() => window.pkmSpike.openNote?.("Notes/Tables.md"));

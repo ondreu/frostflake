@@ -212,6 +212,7 @@ rest6() {
   strict node scripts/web_canvas_conflict_probe.mjs --browser chromium "$@"
   probe node scripts/web_inbox_look_probe.mjs
   probe node scripts/web_inbox_suggest_probe.mjs
+  probe node scripts/web_vault_ways_probe.mjs
   # Objects made at once, template variables as chips, same names, captures read.
   probe node scripts/web_instant_objects_probe.mjs
   # A capture is a file named by its time, and people see its title.

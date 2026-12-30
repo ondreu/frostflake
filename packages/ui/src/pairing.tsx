@@ -460,11 +460,15 @@ function Scanner({ read, where, onCode, onClose }: { read: ReadCode; /** The dev
 }
 
 /** A new device: a code, a confirmation, and the notes come. */
-export function JoinDevice({ host, here, onJoined, onBack, children }: {
+export function JoinDevice({ host, here, onJoined, onBack, onSettled, children }: {
   host: JoinHost;
   /** The open vault joins; otherwise the notebook gets a folder of its own. */
   here: boolean;
-  onJoined: () => void; onBack: () => void;
+  onJoined: () => void;
+  /** Left out where the screen around it has the way back, in one place for every step. */
+  onBack?: () => void;
+  /** Told whether the notes are on their way: from then on there is no way back. */
+  onSettled?: (settled: boolean) => void;
   /** Other ways in, under the code. */
   children?: ReactNode;
 }) {
@@ -498,6 +502,8 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
     host.awake?.(true);
     return () => host.awake?.(false);
   }, [host, busy, scanning]);
+  const settled = running && (status?.state === "copying" || status?.state === "joined");
+  useEffect(() => { onSettled?.(settled); }, [settled]); // eslint-disable-line react-hooks/exhaustive-deps
   // A new version waits: a restart would cut the first copy short.
   const joining = busy || waiting || (status?.state === "joined" && !status.synced);
   useEffect(() => joining ? holdsLeave(() => t("pair.leave", "This device is joining your notebook. Restart when that is done.")) : undefined, [joining]);
@@ -636,7 +642,7 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
           <div className="sync-setup-actions">
             {mine ? <button type="button" className="primary" onClick={() => void start(null)}>{t("pair.newCode", "New code")}</button>
               : <button type="button" className="primary" onClick={again}>{t("common.tryAgain", "Try again")}</button>}
-            <button type="button" className="ghost" onClick={onBack}>{t("common.back", "Back")}</button>
+            {onBack && <button type="button" className="ghost" onClick={onBack}>{t("common.back", "Back")}</button>}
           </div>
         </section>
       );
@@ -670,7 +676,7 @@ export function JoinDevice({ host, here, onJoined, onBack, children }: {
       {!scanning && <div className="sync-setup-actions">
         <button type="submit" className={readCode ? "secondary" : "primary"} disabled={waiting || code.length < 11 || !name.trim()}>
           {waiting ? t("pair.connecting", "Connecting…") : t("pair.continue", "Continue")}</button>
-        <button type="button" className="ghost" onClick={onBack}>{t("common.back", "Back")}</button>
+        {onBack && <button type="button" className="ghost" onClick={onBack}>{t("common.back", "Back")}</button>}
       </div>}
       {!scanning && (host.ownRelay || needsRelay) && <SyncFold title={t("pair.ownRelay", "My devices use my own relay")} open={needsRelay}>
         <label>

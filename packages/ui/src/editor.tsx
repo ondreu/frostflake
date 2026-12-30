@@ -86,7 +86,7 @@ import { loadSkills, withReady } from "./ai-skills";
 import { runSkill, useAiVault, useAiVisible } from "./ai-view";
 import { sendToHearth } from "./hearth-pending";
 import { DeepSearch } from "./deep-search";
-import { VaultSwitcher } from "./vault-switcher";
+import { VaultSheet, VaultSwitcher } from "./vault-switcher";
 import type { PhoneTabs } from "./phone-tabs";
 import { blankTab, nextOpen } from "./phone-tabs-model.ts";
 import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, navigateTab, QUICK, readWorkspace, SEARCH, tabLabel, WorkspaceTabs, type Tab, type Workspace } from "./workspace-tabs";
@@ -581,6 +581,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [addingView, setAddingView] = useState(false);
   /** The New object dialog: open with the type chosen (null: the first), or closed. */
   const [creatingNote, setCreatingNote] = useState(false);
+  const [vaultSheet, setVaultSheet] = useState(false);
   /** The Insert template dialog (quick-switcher command), or closed. */
   const [insertingTemplate, setInsertingTemplate] = useState(false);
   /** A `{{cursor}}` byte to jump to once the just-created note is drawn. */
@@ -2029,6 +2030,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     links: phoneNote ? { open: () => setNoteSheet(true), count: <BacklinkCount host={host} path={note.path} revision={note.revision} refresh={filesVersion} /> }
       : shownAttachment && !remotePicture ? { open: () => setNoteSheet(true), count: null } : undefined,
     sourcePhoto: phoneNote && canWrite && phoneNative() ? (insert) => void sourcePhoto(insert) : undefined,
+    vaults: vaultSwitcher && (() => setVaultSheet(true)),
     explorerMenu: canWrite && !objectShell ? ([
       ["newNote", t("explorer.newNote", "New note"), "file", true], ["newNoteFromTemplate", t("explorer.newNoteFromTemplate", "New note from template"), "file", true],
       ["newBase", t("bases.newBase", "New base"), "table", !!host.createBaseFile], ["newFolder", t("files.newFolder", "New folder"), "folder", true],
@@ -2443,6 +2445,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 window.dispatchEvent(new CustomEvent("pkm-insert-template", { detail: { path: note.path, templatePath } }));
               }} />
           )}
+          {vaultSheet && mobile && vaultSwitcher && <VaultSheet current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened}
+            canOfferEditing={externalVault && !canWrite} onClose={() => setVaultSheet(false)} />}
           {creating && canCreateObject && (
             <NewObjectDialog host={host} types={objects.types} initialType={creating.type} template={creating.template} ask={creating.ask} canWrite={canWrite}
               onClose={() => setCreating(null)}

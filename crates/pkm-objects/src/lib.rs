@@ -1482,10 +1482,13 @@ fn yaml_line(key: &str, value: &Json, eol: &str) -> String {
 struct Extras {
     gallery: bool,
     calendar: bool,
+    /// As written until 30 December 2026: a photo was not how one looks for a
+    /// person, a gift or a car, and days were cards.
+    old_order: bool,
 }
 
 /// The property that holds an object's picture, and whether the picture is
-/// how one looks for it: a cover is, the photo of a person is not.
+/// how one looks for it: a cover or a photo is, a logo is not.
 fn picture_of(kind: &ObjectType) -> Option<(&str, bool)> {
     let named = |names: &[&str]| {
         kind.properties
@@ -1495,9 +1498,9 @@ fn picture_of(kind: &ObjectType) -> Option<(&str, bool)> {
             })
             .map(|property| property.key.as_str())
     };
-    named(&["cover", "poster", "picture"])
+    named(&["cover", "poster", "picture", "photo"])
         .map(|key| (key, true))
-        .or_else(|| named(&["photo", "logo", "image"]).map(|key| (key, false)))
+        .or_else(|| named(&["logo", "image"]).map(|key| (key, false)))
 }
 
 /// The day an object is about; the dates the app keeps are not.
@@ -1523,6 +1526,7 @@ pub fn plan_type_base(kind: &ObjectType) -> String {
         Extras {
             gallery: true,
             calendar: true,
+            old_order: false,
         },
     )
 }
@@ -1532,15 +1536,22 @@ pub fn plan_type_base(kind: &ObjectType) -> String {
 /// the ones it has: a type that gets a picture later keeps opening as it did.
 pub fn replan_type_base(current: &str, before: &ObjectType, next: &ObjectType) -> Option<String> {
     let every = [(true, true), (true, false), (false, true), (false, false)];
-    let found = every
+    let found = [false, true]
         .into_iter()
-        .map(|(gallery, calendar)| Extras { gallery, calendar })
+        .flat_map(|old_order| {
+            every.map(|(gallery, calendar)| Extras {
+                gallery,
+                calendar,
+                old_order,
+            })
+        })
         .find(|extras| type_base(before, *extras) == current)?;
     Some(type_base(
         next,
         Extras {
             gallery: found.gallery && picture_of(before).is_some(),
             calendar: found.calendar && day_of(before).is_some(),
+            old_order: found.old_order,
         },
     ))
 }
@@ -1584,11 +1595,14 @@ fn type_base(kind: &ObjectType, extras: Extras) -> String {
     // the objects show as cards.
     // A day is already named after its date.
     let bare = kind.view.kind == ViewKind::Table
+        && (kind.name != dates::DAILY || extras.old_order)
         && columns.iter().all(|column| {
             matches!(*column, "tags" | "aliases")
                 || kind.name == dates::DAILY && *column == dates::DAY
         });
-    let picture = picture_of(kind).filter(|_| extras.gallery);
+    let picture = picture_of(kind)
+        .filter(|_| extras.gallery)
+        .map(|(key, first)| (key, first && !(extras.old_order && key == "photo")));
     let gallery = |out: &mut String, name: &str| {
         let cover = picture.map(|(key, _)| key);
         let rest: Vec<&str> = columns

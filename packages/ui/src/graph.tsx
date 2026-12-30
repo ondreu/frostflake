@@ -116,6 +116,7 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
   const pannedRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const pointersRef = useRef(new Map<number, Point>());
   const pinchRef = useRef<{ distance: number; at: Point; camera: Camera } | null>(null);
+  /** The note the picture is of. Among all notes none stands out. */
   const centre = scope === "local" ? current : null;
 
   function change(next: Partial<GraphLook>) {
@@ -343,7 +344,7 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
         const areas = found === "unfinished" ? null : found;
         if (found === "unfinished" || areas?.gliding) dirtyRef.current = true;
         drawGraph(canvas, {
-          graph: { nodes: graph.nodes, edges: view.links }, at: sim.nodes, similar: view.similar, look: view.look, camera, current, beside: view.beside,
+          graph: { nodes: graph.nodes, edges: view.links }, at: sim.nodes, similar: view.similar, look: view.look, camera, current: centre, beside: view.beside,
           slots: view.groups.map((group) => group === null ? -1 : view.slots.get(group) ?? -1),
           lit: view.lights.lit, active: view.lights.one, over: overRef.current, motion,
           areas,
@@ -608,7 +609,7 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
             {shownStops.map((index) => {
               const node = graph.nodes[index];
               const dim = hover !== null && hover !== index && !neighbours.has(index);
-              const classes = ["graph-node", node.ghost ? "ghost" : "", node.id === current ? "current" : "", node.id === beside ? "beside" : "", dim ? "dim" : ""]
+              const classes = ["graph-node", node.ghost ? "ghost" : "", node.id === centre ? "current" : "", node.id === beside ? "beside" : "", dim ? "dim" : ""]
                 .filter(Boolean).join(" ");
               return <circle key={node.id} ref={(element) => { hitsRef.current[index] = element; }}
                 className={classes} data-id={node.id} data-note-path={node.ghost ? undefined : node.id}

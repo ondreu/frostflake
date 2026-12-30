@@ -43,7 +43,7 @@ export const READY_TYPES: readonly ReadyType[] = [
   { name: "Person", plural: "People", icon: "user", group: "work", properties: [text("organization"), list("roles"), text("email"), text("phone"), date("birthday"), photo], sections: ["Notes"] },
   { name: "Organization", plural: "Organizations", icon: "briefcase", group: "work", properties: [text("url"), text("address"), link("contact", "Person"), list("tags"), logo], sections: ["Notes"] },
   { name: "Project", plural: "Projects", icon: "folder", group: "work", properties: [choice("status", "Todo", "In progress", "On hold", "Done"), date("due"), link("lead", "Person")], sections: ["Goal", "Tasks"] },
-  { name: "Meeting", plural: "Meetings", icon: "calendar", group: "work", properties: [today("held_on"), links("attendees", "Person"), text("location")], sections: ["Agenda", "Notes", "Actions"], end: "- [ ] ", file_name: "{{date}} {{title}}", latest: "held_on" },
+  { name: "Meeting", plural: "Meetings", icon: "calendar", group: "work", properties: [today("held_on"), links("attendees", "Person"), text("location")], sections: ["Agenda", "Notes", "Actions"], end: "- [ ] ", latest: "held_on" },
   { name: "Goal", plural: "Goals", icon: "star", group: "work", properties: [choice("status", "Planned", "In progress", "Reached"), date("due"), text("measure")], sections: ["Why", "Steps"] },
   { name: "Decision", plural: "Decisions", icon: "spark", group: "work", properties: [choice("status", "Open", "Decided", "Changed"), date("decided_on"), link("decided_by", "Person")], sections: ["Options", "What we chose and why"] },
   { name: "Idea", plural: "Ideas", icon: "lightbulb", group: "work", properties: [choice("status", "New", "Exploring", "Done"), list("tags")], sections: ["What it is", "Why it matters"] },

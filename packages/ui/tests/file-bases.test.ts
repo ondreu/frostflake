@@ -10,7 +10,7 @@ test("every kind of file in the left panel has a list of its own; those one know
     const types = [...source.matchAll(/\n {2}- type: (\w+)\n/g)].map((match) => match[1]);
     assert.match(source, /^filters: '.+'\nviews:\n/, row.id);
     // Table keeps its place: a tab that was left on it opens on it.
-    assert.deepEqual(types, ["canvases", "drawings", "files"].includes(row.id) ? ["gallery", "table", "cards"] : ["cards", "table"], row.id);
+    assert.deepEqual(types, ["canvases", "drawings", "files"].includes(row.id) ? ["gallery", "table", "cards"] : row.id === "tables" ? ["table", "cards"] : ["cards", "table"], row.id);
   }
 });
 

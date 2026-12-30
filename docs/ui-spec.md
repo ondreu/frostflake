@@ -923,7 +923,8 @@ In an object notebook (user, December 22):
   its place there says. Only a type with more than one template asks, for the
   template.
 - **An object is called what it is named** (user, December 30, 2026): no type
-  comes with a name pattern. A meeting's day is its property. The pattern that
+  comes with a pattern around the title; a Workout, which has no title, is
+  named by its day. A meeting's day is its property. The pattern that
   the app wrote into older Meeting templates counts as none; one somebody
   chooses is kept.
 - **Same names** (user, December 28, 2026): allowed in different folders. A

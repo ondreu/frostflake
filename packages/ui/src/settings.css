@@ -345,12 +345,14 @@ dialog.phone-settings {
 .phone-settings .rule-done .set-control .rule-values { flex: 1 1 100%; }
 
 /* ---------- about ---------- */
-.about-hero { position: relative; isolation: isolate; display: grid; justify-items: center; gap: var(--space-3); padding: var(--space-7) var(--space-5) 148px; border-radius: var(--radius-card); overflow: clip; text-align: center; }
-/* The welcome screen's winter, as a picture behind the name. The words stand in the sky. */
-.about-hero > :is(.welcome-scene, .welcome-snow) { position: absolute; z-index: -1; inset: 0; grid-area: auto; height: auto; }
-.about-hero .welcome-moon { top: var(--space-6); inset-inline-end: 7%; width: 36px; height: 36px; }
-.about-hero .welcome-land { height: 142px; }
-.about-hero .welcome-snow { --pace: .45; }
+.about-hero { position: relative; isolation: isolate; display: grid; justify-items: center; gap: var(--space-3); padding: var(--space-6) var(--space-5) var(--space-5); text-align: center; }
+/* The welcome screen's winter behind the whole page. The words stand in the sky, the cards over the mountains. */
+.set-body:has(.about-scene) { position: relative; isolation: isolate; }
+.about-scene { position: absolute; z-index: -1; inset: 0; overflow: clip; }
+.about-scene > :is(.welcome-scene, .welcome-snow) { position: absolute; inset: 0; grid-area: auto; height: auto; }
+.about-scene .welcome-moon { top: 88px; inset-inline-end: 9%; width: 48px; height: 48px; }
+.about-scene .welcome-land { height: 42%; }
+.about-scene .welcome-snow { --pace: .8; }
 .about-mark { display: block; width: 88px; height: 88px; }
 .about-mark svg { display: block; width: 100%; height: 100%; }
 .about-hero h3 { margin: 0; font: 650 var(--type-heading, 22px)/1.2 var(--font-ui); letter-spacing: -.01em; }
@@ -358,7 +360,7 @@ dialog.phone-settings {
 .about-motto { max-width: 34ch; margin: 0; color: var(--color-text-secondary); font-size: var(--type-subheading); line-height: 1.5; text-wrap: balance; }
 .about-source-link { color: var(--color-accent-ink); font-weight: 550; }
 .about-changes { flex: 1 1 100%; margin: 0; padding-inline-start: var(--space-5); color: var(--color-text-secondary); font-size: var(--type-small); line-height: 1.5; }
-.about-foot { display: grid; justify-items: center; gap: var(--space-2); padding-block: var(--space-4); color: var(--color-text-secondary); font-size: var(--type-meta); text-align: center; }
+.about-foot { display: grid; justify-items: center; justify-self: center; gap: var(--space-2); padding: var(--space-4) var(--space-6); border-radius: var(--radius-card); background: var(--color-surface); color: var(--color-text-secondary); font-size: var(--type-meta); text-align: center; }
 .about-foot p { margin: 0; padding: 0; }
 .about-license { color: var(--color-text-muted); }
 /* A page's choices (settings-parts.tsx): what cannot be chosen is grey. */

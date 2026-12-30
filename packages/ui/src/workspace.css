@@ -1731,3 +1731,7 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 [data-type-color="teal"] { --type-color: var(--graph-7); }
 [data-type-color="gray"] { --type-color: var(--graph-plain); }
 svg.icon[data-type-color][data-type-color], [data-type-color]:is(.bv-tile, .type-chip, .phone-chip, .type-icon) > .icon:first-child { color: var(--type-color); }
+/* The other vaults in a sheet of the phone. */
+.vault-sheet { display: grid; gap: var(--space-1); padding: 0 var(--space-3) var(--space-4); }
+.vault-sheet .row { width: 100%; min-height: 48px; }
+.vault-sheet .row[aria-current="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); opacity: 1; }

@@ -4,7 +4,7 @@
    Loaded before ui.css: what a plain button would say is outweighed here. */
 /* Tones of the landscape: s snow, r rock, f the snow in front, t the trees; 0 is
    turned to the light. All come from the theme. Farther ranges mix with the air. */
-:is(.quiet-welcome, .about-hero) {
+:is(.quiet-welcome, .about-scene) {
   --land-sky: var(--color-accent-soft); --land-low: var(--color-surface); --land-moon: var(--color-surface); --cover-snow: var(--color-surface);
   --land-air: color-mix(in oklab, var(--color-accent-soft), var(--color-surface) 35%);
   --s0: var(--color-surface); --s1: color-mix(in oklab, var(--color-surface), var(--color-surface-4) 34%); --s2: color-mix(in oklab, var(--color-surface-4), var(--color-surface) 12%);
@@ -23,7 +23,7 @@
   overflow: clip;
   background: var(--color-surface);
 }
-:root[data-theme="dark"] :is(.quiet-welcome, .about-hero) {
+:root[data-theme="dark"] :is(.quiet-welcome, .about-scene) {
   --land-sky: var(--color-sky); --land-low: color-mix(in oklab, var(--color-sky), var(--color-accent-soft) 85%); --land-moon: var(--color-frost); --cover-snow: var(--color-surface-3);
   --land-air: color-mix(in oklab, var(--color-sky), var(--color-accent-soft) 60%);
   --lit: color-mix(in oklab, var(--color-frost), var(--color-slate) 55%); --night: color-mix(in oklab, var(--color-canvas-deep), var(--color-slate) 7%);
@@ -102,7 +102,7 @@
 .welcome-snow i:nth-child(3n + 2) { width: 5px; height: 5px; background: radial-gradient(closest-side, var(--flake) 40%, transparent); }
 .welcome-snow i:nth-child(3n) { width: 9px; height: 9px; background: radial-gradient(closest-side, var(--flake) 25%, transparent); }
 .welcome-snow[data-resting] i { animation-play-state: paused; }
-:is(.quiet-welcome, .about-hero)[data-snow="false"] .welcome-snow { display: none; }
+:is(.quiet-welcome, .about-scene)[data-snow="false"] .welcome-snow { display: none; }
 /* From above the edge down to the snow on the ground, where a flake is lost. */
 @keyframes welcome-fall { from { opacity: var(--seen); transform: none; } 90% { opacity: var(--seen); } to { opacity: 0; transform: translate(var(--drift), calc(100cqh + 10px)); } }
 
