@@ -4,7 +4,6 @@ Findings still open after removing dated reports, handovers and briefs (checked 
 
 ## Still open
 
-- **Sync between devices: deleting one of several files with the same bytes removes others (data loss, open for the user's decision).** Of four empty or identical notes, deleting one leaves one on every device; an edit made to another in the same pass ends up in the one that is left. Every file with the deleted one's bytes counts as a target of a rename, and all but one are hidden as rivals (`Replica::rename_links`, `crates/pkm-mesh/src/lib.rs`). The texts stay in the history. Two rivals can only come from two devices renaming the same file, so targets made by one device should not hide each other. Found December 26, 2026, reproduced with two devices in memory; also on `main`. Not changed there because it is a merge rule.
 - **Remaining UI jargon (partly).** Vault, object, Hearth, artifact, recovery words and similar terms remain in places. User triaged remaining jargon LATER; no fresh wording audit since Dana run 9, which listed 15 terms. Source: plan triage, Dana run 9 §(f); later wording fixes landed in PRs #65, #92 and #101.
 - **Web console/network noise on load and Excalidraw open (minor, by design).** Excalidraw asks esm.sh for fonts; the CSP blocks the requests, so the browser logs refusals; nothing leaves the app. Accepted cosmetic noise. Source: bug report `2026-12-11-web.md` §WEB-11, `docs/excalidraw.md`.
 - **Notes over 16 MiB cannot be read or edited through the vault API.** `MAX_NOTE_BYTES` caps reads at 16 MiB; the file is untouched; raising the cap is a product decision. Source: security hunt §Not fixed here; `crates/pkm-vault-fs/src/lib.rs:1313`.
@@ -24,7 +23,6 @@ Findings still open after removing dated reports, handovers and briefs (checked 
 - **Mesh rename+edit concurrency keeps a second note.** A file moved and changed at once plus an edit elsewhere is not paired, so the edit stays in a second note at the old place. Source: plan open note December 22, 2026; no later fix found.
 - **Service worker `addAll([])` edge.** `apps/web/public/sw.js` calls `cache.addAll(urls)` without an empty-list guard. Source: Reviewer follow-up December 20, 2026.
 - **Sync panel device-graph slice 1 not finished.** The desktop shows the earlier star device map; the continuous-fade graph, node details panel and quiet sections of the approved design are not built; web has no mesh. Source: `docs/design/sync-mesh-graph.md`, handover 2026-12-19.
-- **Typing on answers a conflict between devices.** In the mesh, a save anywhere in a note with a pending conflict settles it with the shown side; the other side is only in the history, which thins out. The server path keeps the question open. Needs a decision ([sync-auto-merge](sync-auto-merge.md), "Usable meanwhile").
 
 ## Accepted by design (not open work)
 

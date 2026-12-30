@@ -1190,9 +1190,12 @@ impl MeshService {
         {
             // What is shown is what the file holds now. The app writes the
             // chosen text there first; taken in, that write is the answer.
+            state.device.replica.answering(Some(path));
             let report = running::report(&mut state, &self.vault, "before an answer", &|m| {
                 self.log(m)
-            })?;
+            });
+            state.device.replica.answering(None);
+            let report = report?;
             self.wrote(std::slice::from_ref(&report));
             done = state.device.replica.pending_conflict(path).is_none();
         }

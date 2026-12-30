@@ -15,7 +15,8 @@
 //! whatever order the entries arrived in. For each path, the versions that
 //! no later version replaces (its heads) are merged with the three-way
 //! merge when they share one common ancestor and the merge is clean;
-//! otherwise the head with the lowest version ID keeps the path, and the
+//! otherwise the head whose line begins with the lowest version ID keeps
+//! the path however often it is written on, and the
 //! conflict pends as a [`PendingConflict`] record (both versions in
 //! history; no copy file is ever shown).
 //!
@@ -62,7 +63,7 @@ use sha2::{Digest, Sha256};
 
 /// Bumped whenever [`pkm_core::merge::merge3`] or the view rules change;
 /// peers with different values must not sync.
-pub const MERGE_ALGORITHM: u16 = 17;
+pub const MERGE_ALGORITHM: u16 = 18;
 
 /// A SHA-256 digest.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -423,6 +424,8 @@ pub struct Replica {
     /// are missing here. Not saved: after a restart they are asked again.
     peers: BTreeSet<MemberKey>,
     asked: HashMap<VersionId, BTreeSet<MemberKey>>,
+    /// The path whose conflict the user is answering ([`Replica::answering`]).
+    answering: Option<String>,
 }
 
 impl Replica {
@@ -453,6 +456,7 @@ impl Replica {
             tips: BTreeMap::new(),
             peers: BTreeSet::new(),
             asked: HashMap::new(),
+            answering: None,
         }
     }
 
@@ -1292,9 +1296,9 @@ impl Replica {
         if !keep::merges(path) {
             return None;
         }
-        let mut ordered: Vec<VersionId> = live.to_vec();
-        self.sort_heads(&mut ordered);
-        ordered.dedup();
+        // In the order they came in, that of `live`: [`Replica::sides`] counts
+        // in it.
+        let ordered = live;
         let text = |id: &VersionId| -> Option<String> {
             let bytes = self.versions[id].content_bytes()?;
             std::str::from_utf8(&bytes).ok().map(str::to_owned)
@@ -1303,7 +1307,7 @@ impl Replica {
         // Each head over what it shares with the ones merged before it: over
         // one base for all of them, what two of three devices already had
         // from each other would look like changes to the same words.
-        for (index, bases) in self.fold_bases(&ordered).into_iter().enumerate() {
+        for (index, bases) in self.fold_bases(ordered).into_iter().enumerate() {
             let head = ordered[index + 1];
             let base = self.base_text(path, &bases);
             let outcome = match (&base, text(&head)) {
@@ -1465,6 +1469,7 @@ impl Replica {
                     targets.push(other_key.clone());
                 }
             }
+            let mut targets = self.renamed_by_a_deleter(&tombstones, &base_digest, targets);
             if !targets.is_empty() {
                 targets.sort();
                 candidates.insert(key.clone(), (base, targets));
@@ -1533,6 +1538,51 @@ impl Replica {
         links
     }
 
+    /// Of the `targets` with the deleted file's bytes, those that a rename
+    /// made. Equal files are common (empty notes, one template), and hiding
+    /// one as a rename that never happened removes it from every device. So a
+    /// target counts only if a device that deleted the file made it, and only
+    /// if that device made no other: a file goes to one place. When it cannot
+    /// be told, all files stay, which costs a second copy at worst.
+    fn renamed_by_a_deleter(
+        &self,
+        tombstones: &[VersionId],
+        bytes: &[u8; 32],
+        targets: Vec<String>,
+    ) -> Vec<String> {
+        let devices = |ids: &mut dyn Iterator<Item = VersionId>| -> BTreeSet<String> {
+            ids.flat_map(|id| self.carriers.get(&id).into_iter().flatten())
+                .map(|(author, _)| author.device.clone())
+                .collect()
+        };
+        let deleters = devices(&mut tombstones.iter().copied());
+        // Per device: its files that are there, and those deleted since (a
+        // file renamed twice leaves one behind).
+        let mut made: BTreeMap<String, [Vec<String>; 2]> = BTreeMap::new();
+        for target in targets {
+            let mut creates = self.by_path[&target]
+                .iter()
+                .copied()
+                .filter(|id| self.versions[id].content.content_digest().as_ref() == Some(bytes));
+            let makers = devices(&mut creates);
+            let live = self
+                .heads(&target)
+                .iter()
+                .any(|id| self.versions[id].has_content());
+            for device in makers.intersection(&deleters) {
+                made.entry(device.clone()).or_default()[usize::from(!live)].push(target.clone());
+            }
+        }
+        let one_each: BTreeSet<String> = made
+            .into_values()
+            .filter_map(|[live, gone]| match (live.as_slice(), gone.as_slice()) {
+                ([one], _) | ([], [one]) => Some(one.clone()),
+                _ => None,
+            })
+            .collect();
+        one_each.into_iter().collect()
+    }
+
     /// The bytes a collapse shows at the winner, when the lineage collapses
     /// cleanly: the source's resolved edit over the base bytes, the winner
     /// group's own bytes when they already descend from the source edits,
@@ -1548,7 +1598,24 @@ impl Replica {
             .filter(|id| self.versions[id].has_content())
             .collect();
         if winner_live.is_empty() && !self.heads(&link.winner).is_empty() {
-            return Some(None);
+            // The delete stands for what it was made on. An edit it did not
+            // know wins over it, as it does over any deletion.
+            let known: BTreeSet<VersionId> = self
+                .heads(&link.winner)
+                .into_iter()
+                .flat_map(|head| self.ancestors(head))
+                .collect();
+            let unknown = std::iter::once(&link.source)
+                .chain(&link.losers)
+                .flat_map(|key| self.heads(key))
+                .any(|id| {
+                    let version = &self.versions[&id];
+                    version.has_content()
+                        && version.content.content_digest()
+                            != self.versions[&link.base].content.content_digest()
+                        && !known.contains(&id)
+                });
+            return if unknown { None } else { Some(None) };
         }
         if self.conflict_live(&link.source).is_some()
             || self.conflict_live(&link.winner).is_some()
@@ -1571,6 +1638,16 @@ impl Replica {
         // session re-fetches the base (fetch-on-demand) and the next
         // reconcile collapses then.
         let base_arc = self.versions[&link.base].content_bytes()?;
+        // What is left at the old path goes along only if it was made from
+        // what was moved. The other side of a conflict was not: over that base
+        // it would replace the moved text without a word.
+        let left: Vec<VersionId> = self.heads(&link.source);
+        if left
+            .iter()
+            .any(|id| self.versions[id].has_content() && !self.ancestors(*id).contains(&link.base))
+        {
+            return None;
+        }
         let base_bytes: &[u8] = &base_arc;
         let winner_content = self.resolve(&link.winner)?.1;
         let source_live: Vec<VersionId> = self
@@ -1775,8 +1852,7 @@ impl Replica {
     /// parents are the heads it was about: the shown side again for `KeepShown`, the
     /// other side for `KeepOther`/`KeepBoth`. The answer reaches every device
     /// and the side not kept stays reachable in history. Without a version of
-    /// its own the shown side would pend again at the next look. Writing the
-    /// path any other way settles it the same way (the normal write path).
+    /// its own the shown side would pend again at the next look.
     pub fn resolve_pending(&mut self, path: &str, choice: pkm_core::merge::ConflictChoice) -> bool {
         use pkm_core::merge::ConflictChoice;
         let Some((shown, live)) = self.conflict_live(path) else {
@@ -1848,7 +1924,7 @@ impl Replica {
 
     /// Records the user's write of `path` (`None` deletes it). A write
     /// that leaves the view unchanged records nothing. Writing a
-    /// conflicted path settles it with the written bytes.
+    /// conflicted path goes on from the shown side; the conflict stays open.
     pub fn write(&mut self, path: &str, content: Option<Vec<u8>>) {
         // Only this path is looked at, so a write costs the same in a vault
         // of ten notes or ten thousand.
@@ -1865,17 +1941,27 @@ impl Replica {
         }
     }
 
+    /// While `path` is given, what is written there from the vault folder
+    /// answers its conflict: the user was shown both sides and chose that
+    /// text. Any other save leaves the conflict open.
+    pub fn answering(&mut self, path: Option<&str>) {
+        self.answering = path.map(path_key);
+    }
+
     /// The versions the view of `path` shows: its heads (after hiding),
     /// or for a conflict copy the version it shows. The base of an edit
     /// later made to that file on disk.
     pub fn shows(&self, path: &str) -> Vec<VersionId> {
         let key = path_key(path);
         let mut shown = self.heads(path);
-        // Of several heads in conflict, those the user was not shown yet.
+        // Of several heads in conflict, those the user was not shown: what is
+        // written here goes on from the shown side and leaves the question
+        // open. A side nobody can read any more is no question.
         if let Some((spelling, live)) = self.conflict_live(path)
             && let Some((_, index, _)) = self.sides(&spelling, &live)
         {
-            shown.retain(|id| !live[index + 1..].contains(id));
+            let from = index + usize::from(!self.versions[&live[index]].content_loaded());
+            shown.retain(|id| !live[from..].contains(id));
         }
         // A collapsed rename winner is edited on disk from both groups'
         // heads: the next write then descends from the source edit too,
@@ -1923,6 +2009,13 @@ impl Replica {
             .copied()
             .filter(|id| self.versions.contains_key(id))
             .collect();
+        if self.answering.as_deref() == Some(&*path_key(path))
+            && let Some((spelling, live)) = self.conflict_live(path)
+            && let Some((_, index, _)) = self.sides(&spelling, &live)
+        {
+            let heads = self.heads(path);
+            parents.extend(live[..=index].iter().filter(|id| heads.contains(id)));
+        }
         parents.sort();
         parents.dedup();
         if content.is_none() && parents.is_empty() {

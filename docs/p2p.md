@@ -204,7 +204,9 @@ Decisions taken in the first model (`crates/pkm-mesh`, December 6):
 - A clean merge is a view computed from the heads, not a stored version:
   every device holding the same entries shows the same bytes, and the
   merge becomes a version when a device next writes the file.
-- Writing a conflicted note settles it with the written bytes; a legacy
+- Writing a conflicted note goes on from the shown side and leaves the
+  conflict open (December 30; before, any save settled it). Deleting it takes
+  the shown side away, so the other one comes back. A legacy
   on-disk conflict copy written by an older version keeps working as a note
   of its own (writing it settles the original in favor of the shown
   winner). No new copies are written: conflicts pend as records.
