@@ -178,11 +178,21 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist-nightly
-          find apps/desktop/src-tauri/target/release/bundle -type f -name '*.AppImage' \
-            -exec cp {} "dist-nightly/${NAME}-x86_64.AppImage" \;
-          find apps/desktop/src-tauri/target/release/bundle -type f -name '*.deb' \
-            -exec cp {} "dist-nightly/${NAME}-x86_64.deb" \;
+          # By their whole names: the tools that pack them are AppImages in these
+          # folders too, and one was once published in the app's place.
+          bundle=apps/desktop/src-tauri/target/release/bundle
+          cp "$bundle/appimage/Frostflake_${FROSTFLAKE_VERSION}_amd64.AppImage" "dist-nightly/${NAME}-x86_64.AppImage"
+          cp "$bundle/deb/Frostflake_${FROSTFLAKE_VERSION}_amd64.deb" "dist-nightly/${NAME}-x86_64.deb"
           ls -l dist-nightly
+      - name: Look into the packages
+        run: |
+          set -euo pipefail
+          chmod +x dist-nightly/*.AppImage
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/dist-nightly/${NAME}-x86_64.AppImage" --appimage-extract 'usr/bin/*' >/dev/null)
+          for program in "$RUNNER_TEMP"/squashfs-root/usr/bin/pkm-desktop <(dpkg-deb --fsys-tarfile "dist-nightly/${NAME}-x86_64.deb" | tar -xO --wildcards '*/usr/bin/pkm-desktop'); do
+            grep -qaF "$FROSTFLAKE_VERSION" "$program" || { echo "::error::a package does not hold version $FROSTFLAKE_VERSION"; exit 1; }
+          done
+          echo "Both packages hold $FROSTFLAKE_VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -225,8 +235,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist-nightly
-          find apps/desktop/src-tauri/target/release/bundle/nsis -type f -name '*setup*.exe' \
-            -exec cp {} "dist-nightly/${NAME}-x86_64-setup.exe" \;
+          cp "apps/desktop/src-tauri/target/release/bundle/nsis/Frostflake_${FROSTFLAKE_VERSION}_x64-setup.exe" "dist-nightly/${NAME}-x86_64-setup.exe"
           ls -l dist-nightly
       - uses: actions/upload-artifact@v4
         with:
