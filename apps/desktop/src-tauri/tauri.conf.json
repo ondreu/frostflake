@@ -1,7 +1,7 @@
 {
   "productName": "Frostflake",
   "version": "0.1.0",
-  "identifier": "cz.frostflake.desktop",
+  "identifier": "dev.frostflake.Frostflake",
   "build": {
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"

@@ -1,4 +1,4 @@
-package cz.frostflake.desktop
+package dev.frostflake.Frostflake
 
 import android.content.Context
 import android.util.Log

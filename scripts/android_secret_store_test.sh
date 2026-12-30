@@ -7,12 +7,12 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 gen="$tmp/gen/android"
-activity_dir="$gen/app/src/main/java/cz/frostflake/desktop"
+activity_dir="$gen/app/src/main/java/dev/frostflake/Frostflake"
 mkdir -p "$activity_dir"
 printf '%s\n' '<manifest xmlns:android="http://schemas.android.com/apk/res/android">' \
   '  <application android:label="synthetic"></application>' '</manifest>' \
   > "$gen/app/src/main/AndroidManifest.xml"
-printf '%s\n' 'package cz.frostflake.desktop' 'class MainActivity' \
+printf '%s\n' 'package dev.frostflake.Frostflake' 'class MainActivity' \
   > "$activity_dir/MainActivity.kt"
 : > "$gen/app/proguard-rules.pro"
 
@@ -30,9 +30,9 @@ has_text() { grep -Fq -- "$2" "$1"; }
 helper="$activity_dir/FrostflakeSecretStore.kt"
 manifest="$gen/app/src/main/AndroidManifest.xml"
 rules="$gen/app/proguard-rules.pro"
-keep='-keep class cz.frostflake.desktop.FrostflakeSecretStore { *; }'
+keep='-keep class dev.frostflake.Frostflake.FrostflakeSecretStore { *; }'
 
-check "helper keeps the generated package" has_line "$helper" 'package cz.frostflake.desktop'
+check "helper keeps the generated package" has_line "$helper" 'package dev.frostflake.Frostflake'
 check "helper exposes static JNI methods" has_text "$helper" '@JvmStatic'
 check "manifest disables backup" has_text "$manifest" 'android:allowBackup="false"'
 # The helper is reached only by name from JNI (loadClass), so R8 sees no

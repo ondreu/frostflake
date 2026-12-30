@@ -1,4 +1,4 @@
-package cz.frostflake.desktop
+package dev.frostflake.Frostflake
 
 // What dictation does with the words it hears and with what goes wrong. Plain
 // Kotlin, tested by scripts/android_kotlin_test.sh; Dictating.kt talks to Android.

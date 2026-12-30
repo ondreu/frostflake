@@ -419,7 +419,7 @@ mod android {
 
     /// [`super::shown`].
     #[unsafe(no_mangle)]
-    extern "system" fn Java_cz_frostflake_desktop_FrostflakeCore_tasksShown(
+    extern "system" fn Java_dev_frostflake_Frostflake_FrostflakeCore_tasksShown(
         mut env: JNIEnv<'_>,
         _class: JClass<'_>,
         data: JString<'_>,
@@ -430,7 +430,7 @@ mod android {
 
     /// [`super::refresh`]. The app's configuration and data share one folder on Android.
     #[unsafe(no_mangle)]
-    extern "system" fn Java_cz_frostflake_desktop_FrostflakeCore_tasksRefresh(
+    extern "system" fn Java_dev_frostflake_Frostflake_FrostflakeCore_tasksRefresh(
         mut env: JNIEnv<'_>,
         _class: JClass<'_>,
         data: JString<'_>,
@@ -443,7 +443,7 @@ mod android {
 
     /// [`super::tick`].
     #[unsafe(no_mangle)]
-    extern "system" fn Java_cz_frostflake_desktop_FrostflakeCore_taskTick(
+    extern "system" fn Java_dev_frostflake_Frostflake_FrostflakeCore_taskTick(
         mut env: JNIEnv<'_>,
         _class: JClass<'_>,
         data: JString<'_>,
@@ -460,7 +460,7 @@ mod android {
 
     /// [`super::ask`].
     #[unsafe(no_mangle)]
-    extern "system" fn Java_cz_frostflake_desktop_FrostflakeCore_taskAsk(
+    extern "system" fn Java_dev_frostflake_Frostflake_FrostflakeCore_taskAsk(
         mut env: JNIEnv<'_>,
         _class: JClass<'_>,
         data: JString<'_>,

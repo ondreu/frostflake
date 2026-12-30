@@ -1,4 +1,4 @@
-package cz.frostflake.desktop
+package dev.frostflake.Frostflake
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -57,7 +57,7 @@ class TaskWidget : AppWidgetProvider() {
     }
 
     companion object {
-        private const val ACTION_TICK = "cz.frostflake.desktop.TASK_TICK"
+        private const val ACTION_TICK = "dev.frostflake.Frostflake.TASK_TICK"
         /** Ticks and lists one after the other, in the order of the taps. */
         val work = Executors.newSingleThreadExecutor()
 

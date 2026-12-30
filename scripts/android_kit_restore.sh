@@ -40,7 +40,7 @@ fi
 ADB=${ADB:-$ANDROID_HOME/platform-tools/adb}
 EMULATOR=${EMULATOR:-$ANDROID_HOME/emulator/emulator}
 AVD=${ANDROID_AVD:-pkm_test}
-PACKAGE=cz.frostflake.desktop
+PACKAGE=dev.frostflake.Frostflake
 DATA=/data/data/$PACKAGE
 DEVPORT=9222
 WORK=${KIT_WORK:-${FROSTFLAKE_DATA_ROOT:-$HOME/iris-android-kit-restore}/android-kit-restore-run}

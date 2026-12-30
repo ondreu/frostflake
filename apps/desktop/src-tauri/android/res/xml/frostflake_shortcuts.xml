@@ -5,9 +5,9 @@
         android:shortcutId="capture"
         android:shortcutShortLabel="@string/frostflake_capture_name">
         <intent
-            android:action="cz.frostflake.desktop.CAPTURE"
-            android:targetClass="cz.frostflake.desktop.CaptureActivity"
-            android:targetPackage="cz.frostflake.desktop" />
+            android:action="dev.frostflake.Frostflake.CAPTURE"
+            android:targetClass="dev.frostflake.Frostflake.CaptureActivity"
+            android:targetPackage="dev.frostflake.Frostflake" />
     </shortcut>
     <shortcut
         android:icon="@drawable/frostflake_ic_camera"
@@ -15,8 +15,8 @@
         android:shortcutShortLabel="@string/frostflake_capture_photo"
         android:shortcutLongLabel="@string/frostflake_capture_photo_name">
         <intent
-            android:action="cz.frostflake.desktop.CAPTURE_PHOTO"
-            android:targetClass="cz.frostflake.desktop.CaptureActivity"
-            android:targetPackage="cz.frostflake.desktop" />
+            android:action="dev.frostflake.Frostflake.CAPTURE_PHOTO"
+            android:targetClass="dev.frostflake.Frostflake.CaptureActivity"
+            android:targetPackage="dev.frostflake.Frostflake" />
     </shortcut>
 </shortcuts>
