@@ -1,26 +1,28 @@
 import { FileIcon } from "./file-icon";
-import { someRows } from "./base-rows.ts";
 import { typeColor } from "./type-color.ts";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { Json, NoteHost, ObjectProperty, ObjectType, VaultRules } from "./host";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import type { Json, NoteHost, ObjectType, PinnedEntry, PropertyEdit, VaultRules } from "./host";
 import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { appendCapture, captureText, captureTags, convertCapture, createTitled, fillNote, typedValue, type Undo } from "./inbox-finish.ts";
 import { recognise, saidOf } from "./inbox-recognise.ts";
 import { hasVariables } from "./template-variables.ts";
 import type { InboxActions } from "./inbox-actions.ts";
-import { inboxOrder, objectFileTitle, wikilink, type InboxItem } from "./object-shell-model.ts";
-import { propertyLabel } from "./object-props.ts";
+import { useDailySettings } from "./ai-daily.ts";
+import { todayString } from "./daily-model.ts";
+import { textOfValue, valueFromText } from "./inbox-values.ts";
+import { ObjectProperties } from "./object-page";
+import { inboxOrder, objectFileTitle, type InboxItem } from "./object-shell-model.ts";
 import { captureExcerpt, shownTitle, type InboxNote } from "./inbox-model.ts";
 import { objectErrorMessage } from "./objects-model.ts";
 import { InboxDays, InboxRow } from "./inbox-parts";
 import { usePhoneLayer } from "./phone-sheet";
-import { Toggle } from "./settings";
+import { useSettings } from "./settings";
 import { TemplatePicker, useTemplates } from "./templates";
 import { withDrawingSaved } from "./drawing-model";
 import { shownName } from "./note-names.ts";
 import { usePaths } from "./use-paths.ts";
-import { foldersOfVault, noteLink, NOTES, pathsOf, pathsThere } from "./vault-paths.ts";
+import { foldersOfVault, NOTES, pathsOf } from "./vault-paths.ts";
 
 // The windows over the Inbox: make a note (or, in an object notebook, an
 // object) of a capture, and add one to a note. Loaded when first needed.
@@ -44,10 +46,15 @@ function Window({ label, busy, onClose, onSubmit, children }: {
   </dialog>;
 }
 
-/** Every object of a type, as a base asks for them. */
-const objectsOf = (type: string) => `filters: ${JSON.stringify(`type == ${JSON.stringify(type)}`)}\nviews:\n  - type: table\n    name: All\n    order:\n      - file.name\n`;
-
 type Extra = { key: string; value: string };
+
+const same = (one: Json | undefined, other: Json | undefined) => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
+/** What the type fills in by itself, except what it works out when the object is made. */
+const usualOf = (type?: ObjectType): Record<string, Json> => Object.fromEntries((type?.properties ?? []).flatMap(({ key, auto, default: usual }) =>
+  auto || usual == null || (typeof usual === "string" && hasVariables(usual)) ? [] : [[key, usual]]));
+/** The same, with what the text of the capture says. */
+const saidValues = (type: ObjectType | undefined, said: Record<string, string>): Record<string, Json> => ({ ...usualOf(type),
+  ...Object.fromEntries((type?.properties ?? []).flatMap((property) => said[property.key]?.trim() ? [[property.key, valueFromText(property, said[property.key])]] : [])) });
 
 /** Names a note or an object, fills in its properties, and makes it. The capture's text becomes its text. */
 export function MakeWindow({ host, note, types, rules, actions, onClose }: {
@@ -59,30 +66,21 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
   const [typeName, setTypeName] = useState(usable.find(({ name }) => name === "Note")?.name ?? usable[0]?.name ?? "");
   const type = types ? usable.find(({ name }) => name === typeName) : undefined;
   const [name, setName] = useState(note.title);
-  const [values, setValues] = useState<Record<string, string>>({});
+  /** What is in the properties, as a note would have it. */
+  const [values, setValues] = useState<Record<string, Json>>(() => usualOf(type));
   const [extras, setExtras] = useState<Extra[]>([]);
   const [folder, setFolder] = useState("");
   const [template, setTemplate] = useState("");
   const [folders, setFolders] = useState<string[]>([]);
   const [source, setSource] = useState<string | null>(null);
   /** What the window read from the capture; null until it did, or when somebody typed first. */
-  const [read, setRead] = useState<Record<string, string> | null>(null);
+  const [read, setRead] = useState<Record<string, Json> | null>(null);
   const touched = useRef(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const templates = useTemplates(host);
+  const { settings } = useSettings();
   const id = useId();
-  /** What the type's other objects have in each property, offered while it is typed. */
-  const [used, setUsed] = useState<{ type: string; values: Record<string, string[]> }>({ type: "", values: {} });
-  const chosen = type?.name;
-  useEffect(() => {
-    if (!chosen) return;
-    const stop = new AbortController();
-    someRows(host, null, 1, { properties: true }, { source: objectsOf(chosen), signal: stop.signal }).then((result) => {
-      if (!stop.signal.aborted) setUsed({ type: chosen, values: Object.fromEntries(result.properties.map((one) => [one.id.replace(/^note\./, ""), one.values])) });
-    }, () => {});
-    return () => stop.abort();
-  }, [host, chosen]);
   useEffect(() => {
     let live = true;
     foldersOfVault(host).then((all) => { if (live) setFolders(all.filter((path) => !path.startsWith("."))); }, () => {});
@@ -93,10 +91,11 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
       if (!types || touched.current) return;
       const found = recognise(captureText(source, note.title, ""), usable, { made: note.created || null, title: note.title, tags });
       if (!found.type) return;
+      const said = saidValues(usable.find(({ name }) => name === found.type), found.properties);
       setTypeName(found.type);
       setName(found.title);
-      setValues(found.properties);
-      setRead(found.properties);
+      setValues(said);
+      setRead(Object.keys(found.properties).length ? said : null);
     }).catch(() => {});
     return () => { live = false; };
   }, [host, note.path, note.title]);
@@ -107,10 +106,20 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
     touched.current = true;
     setTypeName(next.name);
     if (source === null) return;
-    const said = saidOf(captureText(source, note.title, ""), next, note.created || null);
-    const typed = Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== (read?.[key] ?? "")));
+    const found = saidOf(captureText(source, note.title, ""), next, note.created || null);
+    const said = saidValues(next, found);
+    const before = read ?? usualOf(type);
+    const typed = Object.fromEntries(Object.entries(values).filter(([key, value]) => !same(value, before[key])));
     setValues({ ...said, ...typed });
-    setRead(said);
+    setRead(Object.keys(found).length ? said : null);
+  }
+
+  /** The type as this window shows it: what the app fills in by itself is not asked. */
+  const shownType = useMemo(() => type && { ...type, properties: type.properties.filter(({ auto }) => !auto) }, [type]);
+  function edit({ set = {}, remove = [] }: PropertyEdit) {
+    touched.current = true;
+    setValues((all) => ({ ...Object.fromEntries(Object.entries(all).filter(([key]) => !remove.includes(key))), ...set }));
+    return Promise.resolve(true);
   }
 
   async function make() {
@@ -125,10 +134,13 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
         const body = captureText(capture.source, note.title, title);
         const made = await convertCapture(host, note.path, capture.source, async () => {
           if (type) {
-            const properties = Object.fromEntries(type.properties.flatMap(({ key, auto }) => (!auto && values[key]?.trim() ? [[key, values[key].trim()]] : [])));
+            const own = type.properties.filter(({ auto }) => !auto);
+            // The template may use them in its text; they are then saved exactly as they are here.
+            const properties = Object.fromEntries(own.flatMap(({ key }) => { const text = textOfValue(values[key]); return text ? [[key, text]] : []; }));
             const { path, set } = await createTitled(note.path, title, (name) => host.createObject!({ type: type.name, title: name, properties }));
-            // A day nobody named is not today's: the type fills in the day only for what is new.
-            for (const { key, auto, default: usual } of type.properties) if (!auto && !values[key]?.trim() && typeof usual === "string" && hasVariables(usual)) set[key] = null;
+            for (const [key, value] of Object.entries(values)) if (textOfValue(value)) set[key] = value;
+            // What was emptied here stays empty. A day nobody named is not today's: the type fills in the day only for what is new.
+            for (const { key, default: usual } of own) if (!textOfValue(values[key]) && textOfValue(usual)) set[key] = null;
             return fillNote(host, path, { body, set, tags });
           }
           const { path, set } = await createTitled(note.path, title, (name) => host.createNote!({ title: name, folder, templatePath: template || undefined }));
@@ -161,11 +173,11 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
           onClick={() => choose(one)}><Icon name={iconFor(one.icon)} color={typeColor(one)} />{one.name}</button>)}
       </div>
     </fieldset>}
-    {read && Object.keys(read).length > 0 && <p className="instruction" role="status" data-inbox-read>{t("inbox.readFrom", "Filled in from the text of the capture. Check it before you make it.")}</p>}
-    {type && type.properties.some(({ auto }) => !auto) && <div className="task-form-grid">
-      {type.properties.filter(({ auto }) => !auto).map((property) => <PropertyField key={`${type.name} ${property.key}`} property={property} busy={busy}
-        value={values[property.key] ?? ""} onChange={(value) => { touched.current = true; setValues((all) => ({ ...all, [property.key]: value })); }}
-        used={used.type === type.name ? used.values[property.key] : undefined} host={host} target={types?.find(({ name: other }) => other === property.target)} />)}
+    {read && <p className="instruction" role="status" data-inbox-read>{t("inbox.readFrom", "Filled in from the text of the capture. Check it before you make it.")}</p>}
+    {/* The same rows as in a note. Their editors are forms of their own: saving one does not make the object. */}
+    {shownType && <div className="inbox-props" onSubmit={(event) => event.stopPropagation()}>
+      <ObjectProperties key={shownType.name} host={host} bare type={shownType} types={types!} properties={{ present: true, properties: Object.entries(values), error: null }}
+        propertyTypes={{}} canWrite={!busy} relativeDates={settings.relativeDates} media={{ host, path: note.path }} onEdit={edit} onOpen={() => {}} />
     </div>}
     {!types && <>
       <div className="task-form-grid">
@@ -205,49 +217,6 @@ export function CaptureText({ id, label, text }: { id?: string; label: string; t
   return <div className="inbox-rest" id={id}><b>{label}</b><p>{text}</p></div>;
 }
 
-/** What a list "One, tw" may become: the items before stay, the last one is completed by one not in it yet. */
-export function listCompletions(typed: string, used: readonly string[]): string[] {
-  const before = typed.slice(0, typed.lastIndexOf(",") + 1).trim();
-  const has = new Set(before.split(",").map((item) => item.trim().toLowerCase()));
-  return used.filter((one) => !has.has(one.toLowerCase())).map((one) => (before ? `${before} ${one}` : one));
-}
-
-/** One property of the new object, asked for in its own kind. */
-function PropertyField({ property: { key, kind, many, choices, stars, default: usual }, value, busy, host, target, used = [], onChange }: {
-  property: ObjectProperty; value: string; busy: boolean; host: NoteHost; target?: ObjectType; onChange: (value: string) => void;
-  /** Values other objects have here. */
-  used?: readonly string[];
-}) {
-  const id = useId();
-  const picked = useRef("");
-  const [names, setNames] = useState("");
-  const links = usePaths(host, kind === "link" ? { endings: [".md"], outside: "Templates", folder: target?.folder } : null, (many ? value.split(",").at(-1)! : value).trim().replace(/^\[\[|\]\]$/g, "")).paths ?? [];
-  if (kind === "checkbox") return <div className="task-form-field"><span>{propertyLabel(key)}</span>
-    <div className="inbox-toggle"><Toggle label={key} on={value === "true"} onChange={(on) => onChange(String(on))} /></div></div>;
-  return <label className="task-form-field"><span>{propertyLabel(key)}</span>
-    {choices?.length && kind === "text" ? <select value={value} disabled={busy} onChange={(event) => onChange(event.currentTarget.value)}>
-      <option value="">{typeof usual === "string" && usual && !hasVariables(usual) ? t("inbox.usual", "{value} (usual)", { value: usual }) : t("inbox.empty", "Empty")}</option>{choices.map((choice) => <option key={choice}>{choice}</option>)}</select>
-    : kind === "link" && many ? <><input list={id} disabled={busy} defaultValue={value.replace(/\[\[|\]\]/g, "")} placeholder={t("inbox.pickNotes", "Pick notes, with commas between them")}
-      onInput={(event) => setNames(event.currentTarget.value)}
-      onChange={(event) => { const typed = event.currentTarget.value; picked.current = typed; const all = typed.split(",").map((one) => one.trim()).filter(Boolean);
-        const links = all.map((one) => one.startsWith("[[") ? one : wikilink(one)); onChange(links.join(", "));
-        // Notes of the vault: written by their name, with the folder only when another has that name.
-        void pathsThere(host, all.map((one) => `${one}.md`)).then((there) => there.size ? Promise.all(all.map((one, at) => there.has(`${one}.md`) ? noteLink(host, `${one}.md`) : links[at])) : null)
-          .then((named) => { if (named && picked.current === typed) onChange(named.join(", ")); }, () => undefined); }} />
-      <datalist id={id}>{listCompletions(names, links.map((path) => path.replace(/\.md$/i, ""))).slice(0, 50).map((one) => <option key={one} value={one} />)}</datalist></>
-    : kind === "link" ? <><input list={id} disabled={busy} key={value === "" || document.activeElement?.id !== `${id}-link` ? value : "typing"} id={`${id}-link`} defaultValue={value.replace(/^\[\[|\]\]$/g, "")} placeholder={t("inbox.pickNote", "Pick a note")}
-      onChange={(event) => { const typed = event.currentTarget.value.trim(); picked.current = typed; onChange(!typed || typed.startsWith("[[") ? typed : wikilink(typed));
-        // One of the notes offered: written by its name, with the folder only when another has that name.
-        if (links.includes(`${typed}.md`)) void noteLink(host, `${typed}.md`).then((link) => { if (picked.current === typed) onChange(link); }); }} />
-      <datalist id={id}>{links.map((path) => <option key={path} value={path.replace(/\.md$/i, "")} />)}</datalist></>
-    : kind === "text" || kind === "list" ? <><input list={id} type="text" disabled={busy} value={value}
-      placeholder={kind === "list" ? t("inbox.listHint", "One, two, three") : t("inbox.empty", "Empty")} onChange={(event) => onChange(event.currentTarget.value)} />
-      <datalist id={id}>{(kind === "list" ? listCompletions(value, used) : used).slice(0, 50).map((one) => <option key={one} value={one} />)}</datalist></>
-    : <input type={kind === "date" ? "date" : kind === "number" ? "number" : "text"} step="any" min={stars ? 0 : undefined} max={stars} disabled={busy} value={value}
-      placeholder={t("inbox.empty", "Empty")} onChange={(event) => onChange(event.currentTarget.value)} />}
-  </label>;
-}
-
 /** Finds the note a capture is added to. */
 export function AppendWindow({ host, note, objects, actions, onClose }: {
   host: NoteHost; note: InboxNote; objects: boolean; actions: InboxActions; onClose: () => void;
@@ -255,17 +224,30 @@ export function AppendWindow({ host, note, objects, actions, onClose }: {
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  const paths = usePaths(host, { ...NOTES, outside: "Templates" }, query).paths?.filter((path) => path !== note.path);
+  const found = usePaths(host, { ...NOTES, outside: "Templates" }, query).paths?.filter((path) => path !== note.path);
   const words = query.trim().toLowerCase();
-  const shown = (paths ?? []).filter((path) => !words || `${path} ${shownName(path)}`.toLowerCase().includes(words)).slice(0, 50);
+  const daily = useDailySettings();
+  const [pins, setPins] = useState<PinnedEntry[] | null>(host.listPinned ? null : []);
+  useEffect(() => {
+    let live = true;
+    host.listPinned?.().then((all) => { if (live) setPins(all.filter((pin) => !pin.missing && /\.md$/i.test(pin.path) && pin.path !== note.path)); }, () => { if (live) setPins([]); });
+    return () => { live = false; };
+  }, [host, note.path]);
+  // Shown at once with the pinned ones, so that nothing moves under the finger.
+  const paths = pins ? found : undefined;
+  const today = !!host.dailyNote && (!words || t("inbox.today", "Today’s daily note").toLowerCase().includes(words));
+  const pinned = (pins ?? []).filter((pin) => !words || `${pin.path} ${shownName(pin.path)}`.toLowerCase().includes(words));
+  const shown = (paths ?? []).filter((path) => !words || `${path} ${shownName(path)}`.toLowerCase().includes(words)).filter((path) => !pinned.some((pin) => pin.path === path)).slice(0, 50);
 
-  async function pick(target: string) {
+  /** Null is today's daily note, made now when there is none. */
+  async function pick(chosen: string | null) {
     if (busy) return;
     setBusy(true);
     setProblem("");
     try {
       await actions.run(note.path, () => withDrawingSaved(note.path, async () => {
         const { source } = await host.readNote(note.path);
+        const target = chosen ?? (await host.dailyNote!(todayString(), daily)).path;
         const made = await convertCapture(host, note.path, source, () => appendCapture(host, source, target, objects ? new Date() : null));
         return { path: target, undo: made.undo, undoes: t("inbox.undoAppend", "Undo append"), open: target,
           text: t("inbox.appended", "Added {title} to {target}. The capture is in Trash.", { title: note.title, target: objectFileTitle(target) }) };
@@ -282,10 +264,16 @@ export function AppendWindow({ host, note, objects, actions, onClose }: {
     <header><h2>{t("inbox.appendName", "Add {title} to…", { title: note.title })}</h2>
       <button type="button" className="icobtn" aria-label={t("common.close", "Close")} disabled={busy} onClick={onClose}><Icon name="x" /></button></header>
     <input type="search" autoFocus aria-label={find} placeholder={find} value={query} onChange={(event) => setQuery(event.currentTarget.value)}
-      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); if (words && shown[0]) void pick(shown[0]); } }} />
+      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); if (!words) return; const first = shown[0] ?? pinned[0]?.path; if (first) void pick(first); else if (today) void pick(null); } }} />
+    {paths && (today || pinned.length > 0) && <ul className="inbox-targets inbox-quick" aria-label={t("inbox.quickTargets", "Today and pinned")}>
+      {today && <li><button type="button" className="row" data-pick-today disabled={busy} onClick={() => void pick(null)}>
+        <Icon name="calendar" /><span>{t("inbox.today", "Today’s daily note")}</span></button></li>}
+      {pinned.map(({ path }) => <li key={path}><button type="button" className="row" data-pick-pinned={path} disabled={busy} onClick={() => void pick(path)}>
+        <FileIcon path={path} /><span>{objectFileTitle(path)}</span><small><Icon name="pin" />{t("inbox.pinned", "Pinned")}</small></button></li>)}
+    </ul>}
     <ul className="inbox-targets" aria-label={find}>
       {!paths && <li role="status">{t("inbox.loading", "Loading…")}</li>}
-      {paths && shown.length === 0 && <li role="status">{t("inbox.appendNone", "No note has this name.")}</li>}
+      {paths && shown.length === 0 && !today && pinned.length === 0 && <li role="status">{t("inbox.appendNone", "No note has this name.")}</li>}
       {shown.map((path) => <li key={path}>
         <button type="button" className="row" data-pick-path={path} disabled={busy} onClick={() => void pick(path)}>
           <FileIcon path={path} /><span>{objectFileTitle(path)}</span><small>{path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""}</small>

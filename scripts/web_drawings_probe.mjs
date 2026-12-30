@@ -515,10 +515,13 @@ async function moving() {
     await line();
     await page.getByRole("button", { name: /^Inbox/ }).first().click();
     await page.getByText(/Switch to EXCALIDRAW/).click();
-    await page.getByLabel("File into folder").fill("Hotovo");
-    await page.getByRole("button", { name: "Move", exact: true }).click();
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
+    path = `Inbox/Processed/${file}`;
+    await holds();
+    await page.evaluate(async ([from, to]) => { const { host } = window.pkmSpike; await host.moveNote(from, (await host.readNote(from)).revision, to); }, [path, `Hotovo/${file}`]);
     path = `Hotovo/${file}`;
     await holds();
+    await page.reload();
   });
   await step("a copy of a drawing that is not open follows it, and goes when it is deleted", async () => {
     const vault = await page.evaluate(() => Object.keys(localStorage).find((key) => key.startsWith("frostflake.workspace.")).slice("frostflake.workspace.".length));

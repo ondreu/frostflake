@@ -32,20 +32,56 @@ try {
     await page.getByRole("dialog", { name: /^Convert “/ }).getByRole("button", { name: /^Object/ }).click();
     const dialog = page.getByRole("dialog", { name: "Convert to an object" });
     await dialog.getByRole("radio", { name: "Book" }).click();
-    const box = (key) => dialog.locator("label.task-form-field").filter({ has: page.locator("span", { hasText: new RegExp(`^${key}$`, "i") }) });
-    const offered = (key) => box(key).locator("datalist option").evaluateAll((all) => all.map((one) => one.value));
-    await box("author").locator("option").first().waitFor({ state: "attached" });
-    assert.deepEqual((await offered("author")).sort(), ["Le Guin", "Lem"], "a film's author is not a book's");
-    await box("genres").locator("input").fill("Classic, F");
-    assert.deepEqual(await offered("genres"), ["Classic, Fantasy"]);
-    await box("genres").locator("input").fill("Classic, Fantasy");
-    await box("author").locator("input").fill("Lem");
+    // The same rows and the same editors as in a note.
+    const value = (key) => dialog.locator(`.obj-row[data-key="${key}"] .obj-value`);
+    const pop = page.locator("dialog.bv-pop[open]");
+    const close = async () => { await page.mouse.click(4, 4); await pop.waitFor({ state: "detached" }); };
+    await value("author").click();
+    await pop.getByText("Le Guin").waitFor();
+    assert.equal(await pop.getByText("Tarkovsky").count(), 0, "a film's author is not a book's");
+    await page.screenshot({ path: join(evidence, `inbox-suggest-${shell}-open.png`) });
+    await pop.locator("input, textarea").first().fill("Lem");
+    await page.keyboard.press("Enter");
+    if (await pop.count()) await close();
+    assert.equal((await value("author").innerText()).trim(), "Lem");
+    assert.equal(await dialog.count(), 1, "saving a value does not make the object");
+    await value("genres").click();
+    for (const genre of ["Classic", "Fantasy"]) { await pop.locator("input").first().fill(genre); await page.keyboard.press("Enter"); }
+    if (await pop.count()) await close();
+    assert.match(await value("genres").innerText(), /Classic[\s\S]*Fantasy/);
+    // Escape closes the editor alone.
+    await value("author").click(); await pop.waitFor(); await page.keyboard.press("Escape"); await pop.waitFor({ state: "detached" });
+    assert.equal(await dialog.count(), 1, "the window stays");
+    if (phone) { // So does the phone's Back.
+      await value("author").click(); await pop.waitFor(); await page.goBack(); await pop.waitFor({ state: "detached" });
+      assert.equal(await dialog.count(), 1, "Back leaves the window");
+    }
     await page.screenshot({ path: join(evidence, `inbox-suggest-${shell}.png`) });
     await dialog.locator("button[type=submit]").click();
     await dialog.waitFor({ state: "detached" });
     const made = await page.evaluate(async () => { for (const path of ["Books/Solaris.md", "Solaris.md"]) { try { const bytes = await window.pkmSpike.store.readBytes(path); if (bytes) return new TextDecoder().decode(bytes); } catch { /* the other */ } } return ""; });
     assert.match(made, /author: "?Lem/);
     assert.match(made, /Classic[\s\S]*Fantasy/);
+
+    // Append to: today's daily note, made when there is none, and the pinned ones come first.
+    await page.evaluate(() => window.pkmSpike.host.pin("Books/A.md"));
+    for (const [text, choose, holds] of [["To today", "[data-pick-today]", (path) => /^Daily\/.*\.md$/.test(path)], ["To a pinned one", '[data-pick-pinned="Books/A.md"]', (path) => path === "Books/A.md"]]) {
+      await inbox.locator(".inbox-capture textarea").fill(text);
+      await inbox.getByRole("button", { name: "Save to Inbox" }).click();
+      const row = inbox.locator('ul[aria-label^="To process"] li[data-path]', { hasText: text });
+      const append = row.locator("[data-inbox-append]");
+      if (await append.isVisible()) await append.click(); else { await row.locator("[data-inbox-more]").click(); await page.getByRole("menuitem", { name: /Append/ }).click(); }
+      const window_ = page.getByRole("dialog", { name: "Append to…" });
+      await window_.locator(choose).waitFor();
+      await window_.locator('[data-pick-path]').first().waitFor();
+      assert.equal(await window_.locator('[data-pick-path="Books/A.md"]').count(), 0, "a pinned note is offered once");
+      await page.screenshot({ path: join(evidence, `inbox-append-${shell}.png`) });
+      await window_.locator(choose).click();
+      await window_.waitFor({ state: "detached" });
+      const got = await page.evaluate(async (words) => { const { store } = window.pkmSpike; const out = []; for (const path of await store.list()) if (/\.md$/.test(path) && new TextDecoder().decode(await store.readBytes(path)).includes(words)) out.push(path); return out; }, text);
+      assert.ok(got.some(holds), `${text}: ${got}`);
+    }
+    assert.equal(await page.getByText("Put it in a folder").count(), 0);
     assert.deepEqual(r.errors, []);
     console.log(`PASS ${shell}`);
     await r.close();

@@ -1,6 +1,7 @@
 import { FileIcon } from "./file-icon";
 import { typeColor } from "./type-color.ts";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { someRows } from "./base-rows.ts";
 import "./bases.css";
 import "./object-page.css";
 import { isBlank, kindOfValue, type PropertyChoice, type ValueKind } from "./base-model.ts";
@@ -13,7 +14,7 @@ import { Icon, iconFor } from "./icons";
 import type { Box } from "./menu-anchor.ts";
 import { useIsMobile } from "./mobile";
 import { isTagsKey } from "./open-tag";
-import { incoming, objectName, linksTo, linkTo, moreLinks, pluralWord, propertyChoice, propertyLabel, typePlural, typeWord, type Linked, type Mention, type Relation } from "./object-props.ts";
+import { incoming, objectName, linksTo, linkTo, lookOf, moreLinks, pluralWord, propertyChoice, propertyLabel, typePlural, typeWord, type Linked, type Mention, type Relation } from "./object-props.ts";
 import { declaredRows, selectCreatedTitle } from "./objects-model";
 import type { MediaChoice } from "./add-property";
 import type { Said } from "./said";
@@ -32,6 +33,23 @@ const folded = () => { try { return localStorage.getItem(FOLD_KEY) === "closed";
 
 /** Names the app keeps for itself; they are not details of the object. */
 const OWN = new Set(["type", "frostflake"]);
+
+const NONE: Record<string, string[]> = {};
+/** What the type's other objects have in each property, asked for once somebody edits one. */
+function useUsedValues(host: NoteHost, type: string, wanted: boolean): Record<string, string[]> {
+  const [used, setUsed] = useState<{ type: string; values: Record<string, string[]> } | null>(null);
+  const there = used?.type === type;
+  useEffect(() => {
+    if (!wanted || there) return;
+    const stop = new AbortController();
+    const source = `filters: ${JSON.stringify(`type == ${JSON.stringify(type)}`)}\nviews:\n  - type: table\n    name: All\n    order:\n      - file.name\n`;
+    someRows(host, null, 1, { properties: true }, { source, signal: stop.signal }).then((result) => {
+      if (!stop.signal.aborted) setUsed({ type, values: Object.fromEntries(result.properties.map((one) => [one.id.replace(/^note\./, ""), one.values])) });
+    }, () => {});
+    return () => stop.abort();
+  }, [host, type, wanted, there]);
+  return there ? used!.values : NONE;
+}
 
 type Open = { at: Box } & ({ kind: "value" | "menu"; id: string } | { kind: "property"; key: string } | { kind: "add" });
 
@@ -58,9 +76,10 @@ export function ObjectProperties({ host, type, types, properties, shownAbove, pr
   const [fold, setClosed] = useState(folded);
   const closed = fold && !bare;
   const [open, setOpen] = useState<Open | null>(null);
+  const used = useUsedValues(host, type.name, open?.kind === "value");
   const all = declaredRows(type, properties.properties ?? []).filter((row) => !OWN.has(row.key) && !shownAbove?.has(row.key) && (!only || only(row.key, row.value)));
   const rows = all.map((row) => {
-    const choice: PropertyChoice = row.declared ? propertyChoice(row.declared, types)
+    const choice: PropertyChoice = row.declared ? propertyChoice(row.declared, types, ["text", "list"].includes(lookOf(row.declared)) ? used[row.key] : undefined)
       : { id: `note.${row.key}`, name: propertyLabel(row.key), kind: (registered(propertyTypes[row.key]) ?? kindOfValue(row.value) ?? "text"), values: [] };
     return { ...row, choice, icon: choice.icon ? iconFor(choice.icon) : KIND_ICONS[choice.kind] };
   });

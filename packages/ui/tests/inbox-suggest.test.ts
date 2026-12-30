@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import test from "node:test";
+import { test } from "node:test";
+import { textOfValue, valueFromText } from "../src/inbox-values.ts";
 
-// The window is a component, so its one pure step is read out of it.
-const source = readFileSync(new URL("../src/inbox-convert.tsx", import.meta.url), "utf8");
-const body = /export function listCompletions\([^)]*\): string\[\] \{\n([\s\S]*?)\n\}/.exec(source)![1];
-const listCompletions = new Function("typed", "used", body) as (typed: string, used: string[]) => string[];
+test("what was read from a capture becomes the value its property keeps", () => {
+  assert.equal(valueFromText({ kind: "number" }, " 4 "), 4);
+  assert.equal(valueFromText({ kind: "checkbox" }, "true"), true);
+  assert.deepEqual(valueFromText({ kind: "list" }, "Fantasy, Classic,"), ["Fantasy", "Classic"]);
+  assert.equal(valueFromText({ kind: "link" }, "[[Ada]]"), "[[Ada]]");
+  assert.deepEqual(valueFromText({ kind: "link", many: true }, "[[Doe, Ada]], [[Grace]]"), ["[[Doe, Ada]]", "[[Grace]]"]);
+  assert.equal(valueFromText({ kind: "date" }, "2026-12-30"), "2026-12-30");
+});
 
-test("a list is completed item by item, without what it has", () => {
-  const used = ["Fantasy", "Science fiction", "Classic"];
-  assert.deepEqual(listCompletions("", used), used);
-  assert.deepEqual(listCompletions("Fan", used), used);
-  assert.deepEqual(listCompletions("fantasy, Cl", used), ["fantasy, Science fiction", "fantasy, Classic"]);
+test("an emptied value says nothing", () => {
+  for (const value of [undefined, null, "", "  ", [], [""]]) assert.equal(textOfValue(value), "");
+  assert.equal(textOfValue(["[[Ada]]", "[[Grace]]"]), "[[Ada]], [[Grace]]");
+  assert.equal(textOfValue(false), "false");
+  assert.equal(textOfValue(0), "0");
 });
