@@ -3,8 +3,9 @@ name: nightly
 # A nightly pre-release is replaced only when main has a green check.yml run
 # and its head differs from the commit the release tag points to. Builds only;
 # the full checks stay in check.yml. Installed apps update themselves from the
-# `nightly` and the `stable` release (docs/updates.md); `stable` is made by hand
-# with the `channel` input and is replaced in the same way.
+# release that is named after their channel (docs/updates.md). `beta` and
+# `stable` are made by hand with the `channel` input and replaced in the same
+# way; each of their versions also gets a release of its own, which stays.
 on:
   schedule:
     - cron: '17 2 * * *'
@@ -17,7 +18,7 @@ on:
       channel:
         description: What installed apps follow these builds as
         type: choice
-        options: [nightly, stable]
+        options: [nightly, beta, stable]
         default: nightly
       release_tag:
         description: Tag/release to replace; empty for the channel's own (use nightly-test for a test run)
@@ -172,7 +173,7 @@ jobs:
           npx tauri build -b appimage -b deb --config '{"bundle":{"active":true,"targets":["appimage","deb"],"icon":["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.png","icons/icon.ico"],"linux":{"appimage":{"bundleMediaFramework":true}}}}' --config "$FROSTFLAKE_CONFIG"
       # Frostflake's own Flatpak, from the same program. Not for Flathub.
       - name: Pack the Flatpak
-        run: packaging/flatpak/build.sh apps/desktop/src-tauri/target/release/pkm-desktop "$FROSTFLAKE_VERSION" "dist-nightly/${NAME}-x86_64.flatpak"
+        run: packaging/flatpak/build.sh apps/desktop/src-tauri/target/release/pkm-desktop "$FROSTFLAKE_VERSION" "dist-nightly/${NAME}-x86_64.flatpak" "$FROSTFLAKE_CHANNEL"
       - name: Stage Linux assets
         run: |
           set -euo pipefail
@@ -295,14 +296,20 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('apps/desktop/src-tauri/gen/android/**/*.gradle*', 'apps/desktop/src-tauri/gen/android/**/gradle-wrapper.properties') }}
           restore-keys: |
             gradle-${{ runner.os }}-
-      - name: Set up the dedicated Android nightly test key
+      # The lasting key (docs/updates.md) signs every channel once it is there:
+      # a phone takes an update only by the key of the installed app.
+      - name: Set up the Android signing key
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_TEST_KEYSTORE_B64 }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_TEST_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_TEST_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_TEST_KEY_PASSWORD }}
+          LASTING: ${{ secrets.ANDROID_KEYSTORE_B64 != '' }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 || secrets.ANDROID_TEST_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_B64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD || secrets.ANDROID_TEST_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEYSTORE_B64 != '' && 'frostflake' || secrets.ANDROID_TEST_KEY_ALIAS }}
         run: |
           set -euo pipefail
+          if [ "$LASTING" != true ]; then
+            if [ "$FROSTFLAKE_CHANNEL" != nightly ]; then echo "::error::A $FROSTFLAKE_CHANNEL needs the lasting Android key (docs/updates.md)."; exit 1; fi
+            echo "::warning::Signed with the test key: ANDROID_KEYSTORE_B64 is not set (docs/updates.md)."
+          fi
           keystore="$RUNNER_TEMP/frostflake-nightly.jks"
           printf '%s' "$KEYSTORE_B64" | base64 -d > "$keystore"
           chmod 600 "$keystore"
@@ -430,18 +437,19 @@ jobs:
           DATE: ${{ needs.decide.outputs.date }}
           LAST: ${{ needs.decide.outputs.last }}
           VERSION: ${{ needs.decide.outputs.version }}
+          CHANNEL: ${{ needs.decide.outputs.channel }}
         run: |
           set -euo pipefail
           # The first line of each change since the release that is replaced.
           subjects='.commit.message | split("\n")[0] | "- " + .'
           { [ -n "$LAST" ] && gh api "repos/${GITHUB_REPOSITORY}/compare/${LAST}...${SHA}" --jq "[.commits[] | $subjects] | reverse | .[]" > changes.md 2>/dev/null; } || : > changes.md
           [ -s changes.md ] || gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}" --jq "$subjects" > changes.md
+          about="This pre-release is replaced by each new one, and these builds are not for real notes yet."
+          if [ "$CHANNEL" != nightly ]; then about="Installed apps on the $CHANNEL channel update to it by themselves."; fi
           cat > notes.md <<EOF
           Version ${VERSION}, built from \`${SHORT}\` (${SHA}), ${DATE}.
 
-          This pre-release is replaced by each new one. The Android APK is
-          signed with a dedicated test key, and the Windows installer has no
-          publisher's certificate. These builds are not for real notes yet.
+          ${about} The Windows installer has no publisher's certificate.
           How each app gets its updates is in docs/updates.md.
 
           What changed:
@@ -495,8 +503,7 @@ jobs:
           DATE: ${{ needs.decide.outputs.date }}
         run: |
           set -euo pipefail
-          title="Nightly ${VERSION}, ${SHORT} (${DATE})"
-          if [ "$CHANNEL" = stable ]; then title="Beta ${VERSION} (${DATE})"; fi
+          title="${CHANNEL^} ${VERSION}, ${SHORT} (${DATE})"
           gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
           gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" >/dev/null 2>&1 || true
           # The tag goes on the commit that was built, not on main's head now.
@@ -506,3 +513,76 @@ jobs:
           gh release create "$TAG" "${args[@]}" "${assets[@]}"
           gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets --jq \
             '{tag: .tagName, draft: .isDraft, prerelease: .isPrerelease, assets: [.assets[].name]}'
+      # What people and Obtainium find: the version by its number, for good. One
+      # APK, so that nobody has to choose; the other one is in the channel's release.
+      - name: Publish the version under its own number
+        if: needs.decide.outputs.channel != 'nightly' && needs.decide.outputs.draft != 'true' && inputs.release_tag == ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHANNEL: ${{ needs.decide.outputs.channel }}
+          VERSION: ${{ needs.decide.outputs.version }}
+          SHA: ${{ needs.decide.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if gh release view "v$VERSION" >/dev/null 2>&1; then echo "v$VERSION is published already"; exit 0; fi
+          title="Frostflake $VERSION"
+          if [ "$CHANNEL" = beta ]; then title="$title (beta)"; fi
+          mapfile -t assets < <(find nightly-assets -type f ! -name latest.json ! -name '*-x86_64.apk' | sort)
+          gh release create "v$VERSION" --target "$SHA" --title "$title" --notes-file notes.md --latest "${assets[@]}"
+
+  # The repository that installed Flatpaks update from (docs/flatpak.md), made
+  # anew from the .flatpak of each channel's release.
+  flatpak:
+    needs: [decide, publish]
+    if: needs.decide.outputs.draft != 'true' && inputs.release_tag == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: flatpak-site
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+      - name: Look for the signing key
+        id: key
+        env:
+          KEY: ${{ secrets.FLATPAK_GPG_KEY }}
+        run: |
+          if [ -z "$KEY" ] || [ ! -s packaging/flatpak/repo.gpg ]; then
+            echo "::warning::No key for the Flatpak repository: installed Flatpaks get no updates (docs/flatpak.md)."
+          else echo "there=yes" >> "$GITHUB_OUTPUT"; fi
+      - name: Make the repository
+        if: steps.key.outputs.there == 'yes'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KEY: ${{ secrets.FLATPAK_GPG_KEY }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y flatpak ostree gnupg
+          export GNUPGHOME=$RUNNER_TEMP/gpg
+          mkdir -m 700 "$GNUPGHOME"
+          printf '%s' "$KEY" | base64 -d | gpg --batch --quiet --import
+          FLATPAK_SIGN_KEY=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/ { print $10; exit }')
+          export FLATPAK_SIGN_KEY
+          gpg --show-keys --with-colons packaging/flatpak/repo.gpg | grep -q ":$FLATPAK_SIGN_KEY:" \
+            || { echo "::error::packaging/flatpak/repo.gpg is not the public half of FLATPAK_GPG_KEY"; exit 1; }
+          files=()
+          for channel in nightly beta stable; do
+            if gh release download "$channel" -p '*.flatpak' -O "$channel.flatpak" 2>/dev/null; then files+=("$channel.flatpak"); fi
+          done
+          packaging/flatpak/repo.sh site/flatpak "${files[@]}"
+          rm -rf "$GNUPGHOME"
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.key.outputs.there == 'yes'
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        if: steps.key.outputs.there == 'yes'

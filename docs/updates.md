@@ -6,7 +6,8 @@
 | Windows installer | The same |
 | Android APK | Downloads and checks it, then opens the system's installer, which asks |
 | Web | By itself, on the next load; the same notice and the same place in Settings |
-| Flatpak, `.deb` | Not by itself: from where it was installed. Settings, About says so |
+| Flatpak | By itself, through Flatpak, when it was installed from [our repository](flatpak.md); the same notice. `flatpak update` and a software centre do it too |
+| `.deb` | Not by itself: a newer `.deb` has to be installed. Settings, About says so |
 | A build for Google Play | From the store only (`scripts/android_updates.sh` is left out of it) |
 
 Settings, About has "Check for updates", the channel, the switch for automatic
@@ -45,12 +46,20 @@ An installed app reads one small file, `latest.json`, from a release with a
 fixed name, never from GitHub's "latest" link:
 
 - **Nightly**: the release `nightly`, replaced each night.
-- **Beta and stable**: the release `stable`, made by hand (`gh workflow run
-  nightly.yml --ref main -f channel=stable`). Nothing is there yet; an app that
-  chooses it says that the channel has no version.
+- **Beta**: the release `beta`, made by hand (`gh workflow run nightly.yml
+  --ref main -f channel=beta`) and replaced by the next beta.
+- **Stable**: the same with `channel=stable`. There is none yet, so Settings
+  does not offer it.
 
-Both are built from the same history. Going from Nightly to the other channel
-therefore changes nothing until that channel has a newer version.
+A build follows the channel it was made for, until somebody chooses another.
+All are built from the same history. Going from Nightly to Beta therefore
+changes nothing until there is a newer beta. The channel of a Flatpak is the
+one it was [installed from](flatpak.md).
+
+Each beta and each stable version also gets a release of its own, `v0.1.3800`,
+which stays. That is the one to link to, and the one Obtainium finds: add
+`https://github.com/ondreu/frostflake` there and nothing else has to be set. It
+holds one APK, for phones; the one for x86_64 is in the channel's release.
 
 ## The signing key (once, by the owner)
 
@@ -81,15 +90,42 @@ its holder sign versions; they would still need to change the release on
 GitHub. Make a new pair, publish it, and tell people to install by hand.
 
 The key is seen by one step of the workflow, which signs finished files. No
-build and no pull request has it. The Android APK also needs the same Android
-signing key as before, or the phone refuses the new version.
+build and no pull request has it.
+
+## The Android key (once, by the owner)
+
+A phone takes an update only when it is signed with the key of the installed
+app. Until the lasting key is there, nightlies are signed with a test key and a
+beta is refused. All channels use the same key, so one can change between them.
+
+1. Make the key. It asks for a password; use a long one from the password
+   manager, with letters and digits only.
+
+   ```bash
+   keytool -genkeypair -v -storetype PKCS12 -keystore ~/frostflake-android.p12 \
+     -alias frostflake -keyalg RSA -keysize 4096 -validity 20000 -dname "CN=Frostflake"
+   ```
+2. Give it to GitHub. The second command asks for the password.
+
+   ```bash
+   base64 -w0 ~/frostflake-android.p12 | gh secret set ANDROID_KEYSTORE_B64 -R ondreu/frostflake
+   gh secret set ANDROID_KEYSTORE_PASSWORD -R ondreu/frostflake
+   ```
+3. Back up the file and the password like the key above, then delete the file
+   from the computer.
+4. Uninstall the app on the phone once, after its notes have synced: the phone
+   refuses the first build with the new key as an update.
+
+**A lost key** means that everybody has to uninstall the app once more.
 
 ## Checks
 
 - `scripts/desktop_checks.sh --ci-part=update` (in `check.yml`): a real update
   of the AppImage, a wrong signature, a changed file, a cut download, an older
   version, a folder without write access and a full disk.
-- `.github/workflows/updates.yml`: the same on Windows and in an Android
+- `scripts/flatpak_update.sh`: a real update of an installed Flatpak through
+  Flatpak itself, from a repository on the same computer.
+- `.github/workflows/updates.yml`: that, and the same as above on Windows and in an Android
   emulator, as far as they apply, when a file of the updater changes.
 - `scripts/update_test_builds.sh` builds the two versions for them, with a key
   that is thrown away.

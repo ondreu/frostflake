@@ -2,7 +2,7 @@
 // a restart. The real update is tried in scripts/desktop_update.mjs.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changeLines, older, startUpdate, updateText, type UpdateHost, type UpdateTrouble, type UpdateView } from "../src/app-update.ts";
+import { changeLines, channelsFor, older, startUpdate, updateText, type UpdateHost, type UpdateTrouble, type UpdateView } from "../src/app-update.ts";
 import { holdsLeave, readyToLeave, savesOnLeave, watchTyping } from "../src/leave-safely.ts";
 import { noticeOf } from "../src/update-notice.ts";
 
@@ -36,7 +36,10 @@ test("the notice shows once for a version, and only for what the person should k
 
 test("Settings says where the updates of each app come from", () => {
   assert.match(updateText(view({ way: "deb" })), /newer \.deb/);
-  assert.match(updateText(view({ way: "flatpak" })), /newer \.flatpak/);
+  assert.match(updateText(view({ way: "flatpak", ready: NEXT })), /Restart to use it/);
+  assert.match(updateText(view({ way: "flatpak", trouble: "flatpak" })), /flatpak update/);
+  assert.deepEqual(channelsFor("beta").map(({ value }) => value), ["nightly", "beta"]);
+  assert.deepEqual(channelsFor("stable").map(({ value }) => value), ["nightly", "beta", "stable"]);
   assert.match(updateText(view({ way: "store" })), /store/);
   assert.match(updateText(view({ newest: "0.1.10" })), /newest version/);
   assert.match(updateText(view({ newest: "0.1.4" })), /older than yours.*keep yours/);

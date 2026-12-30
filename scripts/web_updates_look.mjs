@@ -31,7 +31,8 @@ const states = {
   no_access: [{ trouble: "no_access" }, "may not write"],
   signature: [{ trouble: "signature" }, "not a genuine"],
   offline: [{ trouble: "unreachable" }, null],
-  flatpak: [{ way: "flatpak", changes }, null],
+  flatpak: [{ way: "flatpak", channel: "beta", newest: "0.1.3733", changes }, null],
+  flatpak_ready: [{ way: "flatpak", channel: "beta", ready }, "Update ready"],
 };
 
 const server = await createServer({ root: webRoot, configFile: join(webRoot, "vite.config.ts"), server: { host: "127.0.0.1", port: 0 }, logLevel: "error" });

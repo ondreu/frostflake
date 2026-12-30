@@ -1,13 +1,18 @@
 # The Flatpak
 
-Each nightly release has our own `frostflake-nightly-<sha7>-x86_64.flatpak`:
-
 ```bash
-flatpak install --user ./frostflake-nightly-<sha7>-x86_64.flatpak
+flatpak install --user https://ondreu.github.io/frostflake/flatpak/frostflake-beta.flatpakref
 ```
 
-It needs the GNOME runtime, which comes from Flathub. It does not update
-itself: install the newer file the same way. Notes and settings stay.
+`frostflake-nightly.flatpakref` is the nightly build. A software centre opens
+the same file. The GNOME runtime comes from Flathub. From then on the app says
+when a new version is ready, and `flatpak update` or the software centre brings
+it as well. The channel is the one it was installed from; to change it, install
+the other one. Notes and settings stay.
+
+The `.flatpak` file in a release is the same app and gets its updates from the
+same place. One installed before December 30, 2026 knows no repository: install
+it again once with the command above.
 
 **This package is not for Flathub.** `packaging/flatpak/build.sh` packs a
 finished program; it and the files beside it were written with AI, which
@@ -31,6 +36,28 @@ dialog, and the app may then use that one folder, also after a restart.
 new notebook, a folder from the dialog edited to the byte, changes from
 outside, a saved file, a key in the keyring, a restart, a link in the browser,
 video, and sync with another device.
+
+## The repository (once, by the owner)
+
+The `flatpak` job of `nightly.yml` makes it from the `.flatpak` of each
+channel's release and puts it on GitHub Pages. It is signed with a key of its
+own; without it the job says so and does nothing.
+
+1. Make the key (no password: a job uses it, and GitHub keeps it closed).
+
+   ```bash
+   export GNUPGHOME=$(mktemp -d)
+   gpg --batch --passphrase '' --quick-gen-key 'Frostflake Flatpak' ed25519 sign never
+   gpg --export-secret-keys | base64 -w0 > ~/frostflake-flatpak.key
+   gh secret set FLATPAK_GPG_KEY -R ondreu/frostflake < ~/frostflake-flatpak.key
+   gpg --export > repo.gpg
+   ```
+2. Commit `repo.gpg` as `packaging/flatpak/repo.gpg`. That half is public.
+3. GitHub, Settings, Pages: Source is "GitHub Actions".
+4. Back up `~/frostflake-flatpak.key` like the other keys, then delete it from
+   the computer.
+
+A lost key means that everybody installs the Flatpak once more.
 
 ## What does not work
 

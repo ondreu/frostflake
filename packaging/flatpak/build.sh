@@ -5,18 +5,24 @@
 # manifest that a person has written (docs/flatpak.md lists what it asks for).
 # This script is no such manifest and must not be turned into one.
 #
-#   packaging/flatpak/build.sh PROGRAM VERSION OUT.flatpak
+#   packaging/flatpak/build.sh PROGRAM VERSION OUT.flatpak [CHANNEL]
+#
+# CHANNEL (nightly) is the branch it updates from, in the repository that
+# repo.sh makes. The file names that repository and its public key, so an app
+# installed from the file gets updates too.
 #
 # Needs flatpak, desktop-file-validate and appstreamcli with its compose addon.
 # The program must be built against a system no newer than the runtime below;
 # the runtime itself is not needed here.
 set -euo pipefail
-[[ $# -eq 3 ]] || { echo "usage: build.sh PROGRAM VERSION OUT.flatpak" >&2; exit 2; }
-program=$(realpath "$1") version=$2 out=$(realpath -m "$3")
+[[ $# -eq 3 || $# -eq 4 ]] || { echo "usage: build.sh PROGRAM VERSION OUT.flatpak [CHANNEL]" >&2; exit 2; }
+program=$(realpath "$1") version=$2 out=$(realpath -m "$3") channel=${4:-nightly}
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 id=cz.frostflake.desktop
-runtime=50
+source "$here/site.sh"
+# Another one only for a build of one's own, made against a newer system.
+runtime=${FLATPAK_RUNTIME:-50}
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -43,10 +49,13 @@ install -d "$files/share/metainfo"
 sed "s/@VERSION@/$version/; s/@DATE@/$(date -u +%F)/" "$here/$id.metainfo.xml" > "$files/share/metainfo/$id.metainfo.xml"
 desktop-file-validate "$files/share/applications/$id.desktop"
 appstreamcli validate --no-net "$files/share/metainfo/$id.metainfo.xml"
-# What a software centre shows. The screenshots stay links.
-appstreamcli compose --prefix=/ --origin="$id" --result-root="$files" --data-dir="$files/share/app-info/xmls" \
-  --icons-dir="$files/share/app-info/icons/flatpak" --components="$id" --no-net "$files" >"$work/compose.log" 2>&1 \
-  || { cat "$work/compose.log" >&2; exit 1; }
+# What a software centre shows. The screenshots stay links. Only the check of an
+# update does without (FLATPAK_NO_CATALOG).
+if [[ -z "${FLATPAK_NO_CATALOG:-}" ]]; then
+  appstreamcli compose --prefix=/ --origin="$id" --result-root="$files" --data-dir="$files/share/app-info/xmls" \
+    --icons-dir="$files/share/app-info/icons/flatpak" --components="$id" --no-net "$files" >"$work/compose.log" 2>&1 \
+    || { cat "$work/compose.log" >&2; exit 1; }
+fi
 
 # Each permission has its reason in docs/flatpak.md. None opens the home
 # folder: other folders come in through the system's file dialog.
@@ -56,8 +65,11 @@ flatpak build-finish "$app" --command=pkm-desktop \
   --share=network \
   --talk-name=org.freedesktop.secrets \
   --filesystem=xdg-documents/Frostflake:create
-flatpak build-export --disable-sandbox "$work/repo" "$app" nightly
+flatpak build-export --disable-sandbox "$work/repo" "$app" "$channel"
 mkdir -p "$(dirname "$out")"
 # The file says where the runtime comes from, so that one command installs both.
-flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo "$work/repo" "$out" "$id" nightly
+from=()
+if [[ -s "$FLATPAK_KEY" ]]; then from=(--repo-url="$FLATPAK_SITE/repo" --gpg-keys="$FLATPAK_KEY"); fi
+flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo "${from[@]}" \
+  "$work/repo" "$out" "$id" "$channel"
 ls -l "$out"

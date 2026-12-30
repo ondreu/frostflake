@@ -163,8 +163,8 @@ try {
   const view = await invoke("update_state");
   assert.equal(view.way, "flatpak");
   await until("Settings", () => run("const b = document.querySelector('.side-foot button[aria-label=\"Settings\"]'); b?.click(); return !!b"));
-  await until("About", () => run("const b = [...document.querySelectorAll('nav[aria-label=\"Settings sections\"] button')].find((b) => b.textContent.trim() === 'About'); b?.click(); return !!b && document.querySelector('.settings').innerText.includes('newer .flatpak')"));
-  await run("[...document.querySelectorAll('.settings *')].find((e) => !e.children.length && e.textContent.includes('newer .flatpak'))?.scrollIntoView({ block: 'center' })");
+  await until("About", () => run("const b = [...document.querySelectorAll('nav[aria-label=\"Settings sections\"] button')].find((b) => b.textContent.trim() === 'About'); b?.click(); return !!b && document.querySelector('.settings').innerText.includes('Check for updates')"));
+  await run("[...document.querySelectorAll('.settings *')].find((e) => !e.children.length && e.textContent.trim() === 'Check for updates')?.scrollIntoView({ block: 'center' })");
   await shot("settings-flatpak");
   assert.equal(await invoke("mcp_program"), "flatpak");
   step("Settings says where the updates come from");
