@@ -1,5 +1,6 @@
 // Tasks, the daily note, the Inbox, templates and object types, through the
 // same host calls their views use.
+import { pathOfDay } from "./daily-path.ts";
 import { bytes, changeId, list, needs, problem, record, removeCreated, rewriteChange, str, type ProposedChange } from "./ai-change.ts";
 import { changedLines, noteNamed, oneFile, type AreaContext, type AreaModule } from "./ai-tool-kit.ts";
 import { companionOwner } from "./companion.ts";
@@ -25,18 +26,6 @@ const dayAsked = (value: unknown) => {
   needs(isDay(day), `“${day}” is not a day. Write it as YYYY-MM-DD.`);
   return day;
 };
-
-async function dailyPath(host: NoteHost, day: string, settings: AreaContext["daily"]): Promise<string | null> {
-  let cursor: string | undefined;
-  do {
-    const page = await core(host.listDailyNotes!(cursor, 200, settings));
-    const found = page.notes.find((note) => note.date === day);
-    if (found) return found.path;
-    // Newest first: past the day, it is not there.
-    cursor = page.notes.length && page.notes[page.notes.length - 1].date >= day ? page.next : undefined;
-  } while (cursor);
-  return null;
-}
 
 /** `text` put at the end of a note, after an empty line when there is none. */
 const atEnd = (source: string, text: string) => {
@@ -202,7 +191,7 @@ export const read: AreaModule["read"] = async (call, { host, daily, report, whol
   switch (call.name) {
     case "read_daily_note": {
       const day = dayAsked(call.args.date);
-      const path = await dailyPath(host, day, daily);
+      const path = await core(pathOfDay(host, day, daily));
       if (!path) return `There is no daily note for ${day}. create_daily_note makes it.`;
       const { source } = await host.readNote(path);
       report?.({ kind: "read", label: "Read the daily note", paths: [path] });
@@ -256,7 +245,7 @@ export const propose: AreaModule["propose"] = async (call, context) => {
     }
     case "create_daily_note": {
       const day = dayAsked(args.date);
-      const there = await dailyPath(host, day, daily);
+      const there = await core(pathOfDay(host, day, daily));
       needs(!there, `The daily note for ${day} already exists: ${there}. Write in it with append_to_note or replace_in_note.`);
       const preview = { path: `the daily note for ${day}`, before: "", after: `A new daily note for ${day}` };
       return {
