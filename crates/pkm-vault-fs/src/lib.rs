@@ -92,6 +92,7 @@ mod seed;
 mod sheets;
 pub mod snapshots;
 mod staging;
+pub mod storage_use;
 mod sync_replica;
 mod tag_rename;
 mod tag_tree;

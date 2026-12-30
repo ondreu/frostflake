@@ -1236,6 +1236,7 @@ mod tests {
         let retention = crate::Retention {
             recent_days: -1,
             daily_days: -1,
+            monthly: false,
             max_bytes: 0,
             deleted_days: 0,
         };

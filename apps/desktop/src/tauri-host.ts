@@ -3,6 +3,7 @@ import { otherMembers, type DeviceMap } from "../../../packages/ui/src/devices";
 import type { DeletedEntry, LocalVersion, RestoreResult, FolderAction, FolderPlan, FolderReceipt } from "../../../packages/ui/src/host";
 import { attachmentFolder } from "../../../packages/ui/src/settings-store.ts";
 import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
+import type { StorageUse } from "../../../packages/ui/src/storage-use.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { ExportProgress, ExportReport } from "../../../packages/ui/src/vault-export-model.ts";
@@ -609,7 +610,8 @@ export const tauriHost: NoteHost = {
   backupPreview: (name: string) => invoke<BackupPreview>("backup_preview", { name }),
   backupRestore: (name: string) => invoke<{ path: string }>("backup_restore", { name }),
   pickBackupFolder: () => invoke<string | null>("pick_folder", { title: "Choose a backup folder" }),
-  trimSnapshots: () => invoke<{ removed: number }>("trim_snapshots"),
+  trimSnapshots: (retention) => invoke<{ removed: number }>("trim_snapshots", { retention }),
+  storageUse: () => invoke<StorageUse>("storage_use"),
   listRecentlyDeleted: () => invoke<DeletedEntry[]>("recently_deleted"),
   restoreDeleted: (path, id) => invoke<RestoreResult>("restore_deleted", { path, id }),
   async compareConflict(copy) {
