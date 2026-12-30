@@ -13,6 +13,7 @@ import { bootChoice, lastFolder, WELCOME_URL, type LastFolder } from "./boot-cho
 import { folderAnswer, restoreDirectory } from "./directory-fs.ts";
 import { VaultList } from "./vaults.ts";
 import { webVaultHost } from "./vault-host.ts";
+import { registerAppServiceWorker } from "./service-worker.ts";
 import { bootDone, bootReady, bootStage } from "../../../packages/ui/src/boot-ui.ts";
 import type { Core } from "./core.ts";
 import "../../../packages/ui/src/tokens.css";
@@ -44,6 +45,7 @@ let mountedVault = false;
 async function mountVault(): Promise<void> {
   if (mountedVault) return;
   mountedVault = true;
+  registerAppServiceWorker();
   // Keep the step shown by the create flow ("Almost ready") instead of
   // replacing it with the generic loading label.
   if (document.getElementById("boot-shell")?.dataset.stage !== "ready") bootStage("loading");
@@ -80,6 +82,7 @@ function go(url: string): void {
 
 const host: VaultHost = {
   ...webVaultHost(vaults, go, lazyCore),
+  privateSession: () => location.assign("?mode=private"),
   onProgress: (stage) => { if (stage === "error") bootDone(); else bootStage("creating"); },
 };
 

@@ -547,8 +547,10 @@ impl Inner {
                 } => {
                     open.left.set((left, Instant::now()));
                     if whole || !files.is_empty() || !gone.is_empty() {
-                        let news =
-                            serde_json::json!({ "whole": whole, "files": files, "gone": gone });
+                        let host = open.host.get().map(|key| key.hex()[..16].to_owned());
+                        let news = serde_json::json!({
+                            "host": host, "whole": whole, "files": files, "gone": gone,
+                        });
                         self.page.files(&news.to_string());
                     }
                     true

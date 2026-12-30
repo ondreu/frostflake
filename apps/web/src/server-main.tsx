@@ -8,6 +8,7 @@ import { createRoot } from "react-dom/client";
 import { Editor } from "../../../packages/ui/src/editor.tsx";
 import { AtRestSection, webAtRest } from "../../../packages/ui/src/at-rest.tsx";
 import { keepAiKeyInMemory } from "../../../packages/ui/src/ai-config.ts";
+import { closeCopiesEndWithTab } from "../../../packages/ui/src/draft-store.ts";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
 import { SettingsProvider } from "../../../packages/ui/src/settings.tsx";
 import "../../../packages/ui/src/tokens.css";
@@ -16,6 +17,7 @@ import "../../../packages/ui/src/workspace.css";
 import "../../../packages/ui/src/phone.css";
 import "../../../packages/ui/src/highlight.css";
 import "katex/dist/katex.min.css";
+import { askBeforeClose } from "./ask-before-close.ts";
 import { browserHost } from "./browser-host.ts";
 import { loadCore, type Core } from "./core.ts";
 import { COPY, ServerSession, type ServerState } from "./server-session.ts";
@@ -24,10 +26,13 @@ import { TIMING } from "./sync.ts";
 
 // No-trace mode: the AI key stays in this tab's memory; IndexedDB is never tried.
 keepAiKeyInMemory();
+closeCopiesEndWithTab();
 
 const params = new URLSearchParams(location.search);
 // Test hooks that can only make things stricter or faster: a lower memory
 // budget, and a shorter retry backoff for the connection-loss check.
+// From the private session of the app itself, so on an address that is not only for sessions.
+const shared = params.get("shared") === "1";
 const budget = Number(params.get("budget")) || null;
 const fast = params.get("fast") === "1";
 const core = await loadCore();
@@ -47,14 +52,12 @@ async function holdTabLock(): Promise<boolean> {
   });
 }
 
-const problem = (await storageProblem()) ?? ((await holdTabLock()) ? null : COPY.privateProblem);
+const problem = (await storageProblem(undefined, shared)) ?? ((await holdTabLock()) ? null : COPY.privateProblem);
 if (problem) session.problem(problem);
 
 // Leaving the page ends the session in this tab: a page restored from the
 // back/forward cache must not show the vault again.
-addEventListener("beforeunload", (event) => {
-  if (session.hasUnsent()) event.preventDefault();
-});
+askBeforeClose(() => session.hasUnsent());
 addEventListener("pagehide", () => void session.wipe());
 addEventListener("pageshow", (event) => {
   if (event.persisted) location.replace(location.href);
@@ -85,6 +88,7 @@ function Login({ problemText }: { problemText: string | null }) {
       <button type="submit">{COPY.loginAction}</button>
       {problemText && <p role="alert" data-testid="server-problem">{problemText}</p>}
       <p>{COPY.loginHelp}</p>
+      {shared && <p><a href="?mode=private">Back to private session</a></p>}
     </form>
   );
 }
@@ -205,7 +209,7 @@ function App() {
   }, [state.kind]);
   useEffect(() => {
     // The signed-out page carries Clear-Site-Data from the session origin.
-    if (state.kind === "logged_out") location.replace(new URL("signed-out.html", location.href).href);
+    if (state.kind === "logged_out" && !shared) location.replace(new URL("signed-out.html", location.href).href);
   }, [state.kind]);
   switch (state.kind) {
     case "login": return <Login problemText={state.problem} />;

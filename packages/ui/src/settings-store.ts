@@ -204,6 +204,11 @@ export function readPhoneHome(store: Pick<Storage, "getItem"> = localStorage): H
   try { return store.getItem(PHONE_HOME) === "hearth" ? "hearth" : "quick"; } catch { return "quick"; }
 }
 
+/** Whether this browser or device has any settings yet. */
+export function hasSettings(store: () => Pick<Storage, "getItem"> = () => localStorage): boolean {
+  try { return store().getItem(KEY) !== null; } catch { return false; }
+}
+
 /** Writes values without noting them as the user's change. False when this device keeps nothing. */
 export function saveSettings(change: Partial<AllSettings> & { phoneHome?: HomeStart }, defaults: Partial<Settings> = {}, vaultKey: string | null = vault): boolean {
   const { lineMode, phoneHome, ...rest } = change;

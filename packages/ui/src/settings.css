@@ -147,6 +147,15 @@
 .settings .sync-setup-note { font-size: var(--type-meta); }
 .sync-mark { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .sync-mark .icon { width: 18px; height: 18px; }
+/* Letting a private session in, and the sessions that are open. */
+.private-terms { display: grid; justify-items: start; gap: var(--space-3); }
+.private-terms b { font-size: var(--type-ui); font-weight: 600; }
+.private-terms .seg { max-width: 100%; }
+.private-terms .seg button { white-space: nowrap; }
+.settings .sync-setup .private-only-read { display: flex; flex-direction: row; align-items: center; gap: var(--space-3); min-height: var(--target-touch); }
+.settings .sync-setup .private-only-read > input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; accent-color: var(--color-accent-ink); }
+.device-guests { display: grid; gap: var(--space-2); padding-block-start: var(--space-4); }
+.settings .device-guests h4 { font-size: var(--type-ui); font-weight: 600; }
 /* The state card: one mark, one sentence, then why. */
 .sync-glance-head { display: flex; align-items: flex-start; gap: var(--space-4); }
 .sync-glance-head > div { display: grid; flex: 1; gap: var(--space-1); min-width: 0; }

@@ -17,6 +17,15 @@ export function savesOnLeave(saver: Saver): () => void {
   return () => { savers.delete(saver); };
 }
 
+/** Has each open editor save what is typed there. False when one could not. */
+export async function saveEditors(page: Document = document): Promise<boolean> {
+  // A title, a cell or a property is taken over when its field loses the focus.
+  (page.activeElement as HTMLElement | null)?.blur?.();
+  const all = () => Promise.all([...savers].map(async (save) => { await save(); }));
+  // Twice: a card's editor hands its text to the canvas, which then writes it.
+  return all().then(all).then(() => true, () => false);
+}
+
 /** Says why the app must not restart now, or null. */
 export function holdsLeave(hold: Hold): () => void {
   holds.add(hold);
@@ -85,12 +94,8 @@ export async function readyToLeave(page: Document = document, window: EventTarge
   // The page takes no answer any more: the marks were made during the first save.
   if (page.documentElement.inert && unsavedFiles().length) return NOT_SAVED();
   if (!await mayLeave()) return "";
-  // A title, a cell or a property is taken over when its field loses the focus.
-  (page.activeElement as HTMLElement | null)?.blur?.();
-  const all = () => Promise.all([...savers].map(async (save) => { await save(); }));
   const saved = await Promise.race([
-    // Twice: a card's editor hands its text to the canvas, which then writes it.
-    all().then(all).then(() => true, () => false),
+    saveEditors(page),
     pause(SAVE_PATIENCE).then(() => false),
   ]);
   if (!saved) return NOT_SAVED();

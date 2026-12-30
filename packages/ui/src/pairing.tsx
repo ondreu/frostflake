@@ -4,12 +4,13 @@ import { Icon } from "./icons";
 import { t } from "./i18n";
 import { holdsLeave } from "./leave-safely";
 import {
-  NeedsRelay, PUBLIC_RELAY, hostFailure, hostNotFound, joinFailure, joinSteps, preparingText, reachText, timeLeft, typedCode,
+  NeedsRelay, PUBLIC_RELAY, guestNotFound, hostFailure, hostNotFound, joinFailure, joinSteps, preparingText, reachText, timeLeft, typedCode,
   type Failure, type HostProblem, type JoinProblem, type NotFound, type RelayStanding, type Way,
 } from "./pairing-copy";
 import { OwnChoice } from "./own-choice";
 import { sayOwn } from "./own-devices";
 import { hasCamera, startCodeScanner, type ScanResult } from "./code-scanner";
+import { PRIVATE_HOURS, PRIVATE_USUAL } from "./private-copy.ts";
 import { SyncFold, SyncSteps } from "./sync-page";
 
 // Adding a device: one screen shows a QR code and a short code to type, the
@@ -30,9 +31,9 @@ export type PairingStatus =
   /** Looking for the new device whose code was scanned or typed here. */
   | { state: "searching"; seconds: number }
   | ({ state: "not_found" } & NotFound)
-  | { state: "approve"; name: string; fingerprint: string; way: Way; relay_added: string | null; confirmed: boolean }
+  | { state: "approve"; name: string; fingerprint: string; way: Way; relay_added: string | null; confirmed: boolean; /** It asks for a private session, not to become a device. */ guest: boolean }
   | { state: "syncing"; name: string }
-  | { state: "added"; name: string; relay_added: string | null }
+  | { state: "added"; name: string; relay_added: string | null; guest: boolean }
   | { state: "failed"; problem: HostProblem }
   | { state: "ended" };
 
@@ -45,6 +46,9 @@ export type JoinStatus =
   | { state: "joined"; location: string | null; synced: boolean; relay: string | null; /** The other device, when its user was not asked for yet: an earlier app tells its key only now. */ unasked?: { name: string; fingerprint: string } | null }
   | ({ state: "failed" } & JoinProblem)
   | { state: "not_saved"; message: string };
+
+/** For how long a private session is let in, in seconds, and whether it may only read. */
+export type GuestTerms = { lasts: number; readOnly: boolean };
 
 /** Reads a code in one grey picture. */
 export type ReadCode = (width: number, grey: Uint8Array) => Promise<ScanResult>;
@@ -60,7 +64,8 @@ export interface ShowCodeHost {
   /** Turns the Frostflake relay on. A code on the screen is replaced by one that it can carry. */
   useSharedRelay?(): Promise<void>;
   pairing(): Promise<PairingStatus | null>;
-  answerPairing(approve: boolean): Promise<void>;
+  /** `terms` for a private session. */
+  answerPairing(approve: boolean, terms?: GuestTerms): Promise<void>;
   cancelPairing(): Promise<void>;
   /** Keeps a phone's screen on, so the device does not fall asleep meanwhile. */
   awake?(on: boolean): void;
@@ -218,6 +223,10 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
   const [now, setNow] = useState(() => Date.now() / 1000);
   /** The new device shows the code, and it is entered here. */
   const [entering, setEntering] = useState(false);
+  /** The code is that of a private session. */
+  const [visitor, setVisitor] = useState(false);
+  const [hours, setHours] = useState<number>(PRIVATE_USUAL);
+  const [readOnly, setReadOnly] = useState(false);
   const [code, setCode] = useState("");
   const [scanning, setScanning] = useState(false);
   const [working, setWorking] = useState(false);
@@ -266,6 +275,7 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
     }
   };
   const start = () => act(async () => {
+    setVisitor(false);
     setEntering(false);
     setScanning(false);
     setStatus(await host.addDevice());
@@ -275,7 +285,8 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
     leaving.current = true;
     try { await host.cancelPairing(); } finally { leaving.current = false; }
   };
-  const enter = () => act(async () => {
+  const enter = (guest = visitor) => act(async () => {
+    setVisitor(guest);
     setEntering(true);
     setCode("");
     await takeBack();
@@ -291,8 +302,9 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
     await takeBack();
   });
   const answer = (approve: boolean) => act(async () => {
-    if (approve && own) sayOwn(own.device, own.own);
-    await host.answerPairing(approve);
+    const guest = status?.state === "approve" && status.guest;
+    if (approve && own && !guest) sayOwn(own.device, own.own);
+    await host.answerPairing(approve, guest ? { lasts: hours * 3600, readOnly } : undefined);
     setStatus(await host.pairing());
   });
   const useRelay = host.useSharedRelay && (() => act(async () => {
@@ -317,18 +329,25 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
     }
     if (!status || status.state === "ended") {
       if (!entering) {
-        return <button type="button" className="secondary add-device-start" disabled={working} onClick={() => void start()}>
-          <Icon name="plus" />{t("sync.addDevice", "Add a device")}</button>;
+        return <div className="sync-setup-actions add-device-ways">
+          <button type="button" className="secondary add-device-start" disabled={working} onClick={() => void start()}>
+            <Icon name="plus" />{t("sync.addDevice", "Add a device")}</button>
+          <button type="button" className="secondary" disabled={working} onClick={() => void enter(true)}>
+            <Icon name="shield" />{t("private.title", "Private session")}</button>
+        </div>;
       }
       return (
-        <form className="pair-enter" aria-label={t("pair.enter", "Use the new device's code")}
+        <form className="pair-enter" aria-label={visitor ? t("private.title", "Private session") : t("pair.enter", "Use the new device's code")}
           onSubmit={(event: FormEvent) => { event.preventDefault(); void find(code); }}>
-          {way(false)}
+          {visitor ? <>
+            <h3>{t("private.title", "Private session")}</h3>
+            <p className="instruction">{t("private.host.lead", "Use your notes for a while on a computer that is not yours. Nothing stays on it.")}</p>
+          </> : way(false)}
           <ol className="pair-guide">
-            <li>{t("pair.enter.open", "On the new device, open Frostflake, choose Join a synced notebook, then Show a code.")}</li>
+            <li>{visitor ? t("private.host.open", "On that computer, open app.frostflake.dev and choose Private session.") : t("pair.enter.open", "On the new device, open Frostflake, choose Join a synced notebook, then Show a code.")}</li>
             <li>{readCode ? t("pair.enter.scan", "Scan that code with this device's camera, or type it here.") : t("pair.enter.type", "Type that code here.")}</li>
           </ol>
-          <EnterCode readCode={readCode} where={t("pair.scan.new", "the new device")} code={code} onCode={setCode}
+          <EnterCode readCode={readCode} where={visitor ? t("private.host.where", "the other computer") : t("pair.scan.new", "the new device")} code={code} onCode={setCode}
             onScanned={(text) => void find(text)} scanning={scanning} onScanning={(on) => { setMessage(""); setScanning(on); }} />
           {!scanning && <div className="sync-setup-actions">
             <button type="submit" className={readCode ? "secondary" : "primary"} disabled={working || code.length < 11}>
@@ -375,20 +394,43 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
       case "not_found":
         return (
           <>
-            <FailureNote failure={hostNotFound(status, t)} />
+            <FailureNote failure={visitor ? guestNotFound(status, t) : hostNotFound(status, t)} />
             <div className="sync-setup-actions">
               {status.kept_off === "off" && useRelay
                 ? <button type="button" className="primary" disabled={working} onClick={() => void act(async () => { await host.useSharedRelay!(); await host.cancelPairing(); setStatus(null); setEntering(true); })}>
                   {working ? t("sync.relay.testing", "Testing the relay…") : t("pair.useRelay", "Use the Frostflake relay")}</button>
                 : <button type="button" className="primary" onClick={() => void enter()}>{t("common.tryAgain", "Try again")}</button>}
-              <button type="button" className="secondary" onClick={() => void start()}>{t("pair.showHere", "Show a code here instead")}</button>
+              {!visitor && <button type="button" className="secondary" onClick={() => void start()}>{t("pair.showHere", "Show a code here instead")}</button>}
               <button type="button" className="ghost" onClick={() => void close()}>{t("common.close", "Close")}</button>
             </div>
           </>
         );
       case "approve":
+        if (status.guest) return (
+          <>
+            <h3 aria-live="polite">{t("private.host.allow", "Open your notes on {name}?", { name: status.name })}</h3>
+            <SameNumber fingerprint={status.fingerprint} />
+            {status.confirmed ? <p className="instruction" role="status">{t("private.host.starting", "Letting it in…")}</p> : <>
+              <div className="private-terms">
+                <b>{t("private.host.howLong", "For how long?")}</b>
+                <div className="seg" role="group" aria-label={t("private.host.howLong", "For how long?")}>
+                  {PRIVATE_HOURS.map((value) => <button key={value} type="button" aria-pressed={hours === value} onClick={() => setHours(value)}>
+                    {value === 1 ? t("private.hour", "1 hour") : t("private.hours", "{count} hours", { count: value })}</button>)}
+                </div>
+                <label className="private-only-read"><input type="checkbox" checked={readOnly} onChange={(event) => setReadOnly(event.target.checked)} />
+                  <span>{t("private.host.readOnly", "Only read, change nothing")}</span></label>
+              </div>
+              <p className="instruction">{t("private.host.reach", "It can open every note that syncs here. It cannot add devices or change your keys. You can end it here at any time.")}</p>
+            </>}
+            <div className="sync-setup-actions">
+              {!status.confirmed && <button type="button" className="primary" onClick={() => void answer(true)}>{t("private.host.yes", "Allow")}</button>}
+              <button type="button" className="ghost" onClick={() => void answer(false)}>{t("private.host.no", "Do not allow")}</button>
+            </div>
+          </>
+        );
         return (
           <>
+            {visitor && <p className="notice" role="alert">{t("private.host.notGuest", "This is not a private session: the other computer asks to become one of your devices for good.")}</p>}
             <h3 role="status">{t("pair.approve", "Add {name} to your devices?", { name: status.name })}</h3>
             <SameNumber fingerprint={status.fingerprint} />
             {status.relay_added && <p className="instruction">
@@ -408,14 +450,15 @@ export function AddDevice({ host }: { host: ShowCodeHost }) {
         return (
           <>
             <p className="sync-setup-result" role="status" data-state="added">
-              {t("pair.added", "{name} was added. It now syncs with your devices.", { name: status.name })}</p>
+              {status.guest ? t("private.host.added", "Your notes are open on {name} now. It is on the list above, where you can end it. Keep Frostflake open here, or on another of your devices, while you work there.", { name: status.name })
+                : t("pair.added", "{name} was added. It now syncs with your devices.", { name: status.name })}</p>
             <button type="button" className="secondary" onClick={() => void close()}>{t("common.done", "Done")}</button>
           </>
         );
       case "failed":
         return (
           <>
-            <FailureNote failure={hostFailure(status.problem, t)} />
+            <FailureNote failure={visitor && status.problem === "declined" ? { title: t("private.host.declined", "The private session was not allowed."), steps: [] } : hostFailure(status.problem, t)} />
             <div className="sync-setup-actions">
               {status.problem !== "not_a_member" && (entering || status.problem === "wrong_code" || status.problem === "left"
                 ? <button type="button" className="primary" onClick={() => void enter()}>{t("common.tryAgain", "Try again")}</button>

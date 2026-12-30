@@ -47,6 +47,9 @@ export const phoneJoin: JoinHost = {
 };
 
 /** Sync setup on the desktop: settings and device state in app config, the system's save dialog. */
+/** Ends a private session now. */
+export const endGuest = (fingerprint: string) => invoke<void>("mesh_end_guest", { fingerprint });
+
 export const tauriSyncSetup: SyncSetupHost = {
   state: () => invoke<SetupState>("sync_setup_state"),
   use: (way) => invoke("sync_use", { way }),
@@ -64,7 +67,7 @@ export const tauriSyncSetup: SyncSetupHost = {
   },
   useSharedRelay: () => tauriRelay.setRelay(USE_PUBLIC_RELAY),
   pairing: () => invoke<PairingStatus | null>("mesh_pairing"),
-  answerPairing: (approve) => invoke("mesh_pairing_answer", { approve }),
+  answerPairing: (approve, terms) => invoke("mesh_pairing_answer", { approve, terms: terms ?? null }),
   cancelPairing: () => invoke("mesh_pairing_cancel"),
   awake: keepAwake,
   joining: tauriJoin,
