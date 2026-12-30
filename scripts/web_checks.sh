@@ -196,6 +196,7 @@ rest3() {
   probe node scripts/web_sheet_files_probe.mjs "$@"
   probe node scripts/web_canvas_probe.mjs
   probe node scripts/web_canvas_image_probe.mjs
+  probe node scripts/web_canvas_export_probe.mjs
   # 300 cards: what one step of a zoom or a drag has the browser work out again.
   probe node scripts/web_canvas_speed_probe.mjs
   probe node scripts/web_canvas_live_probe.mjs

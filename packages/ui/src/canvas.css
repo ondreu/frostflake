@@ -45,6 +45,10 @@
 .canvas-float-room { display: block; outline: none; pointer-events: none; }
 .canvas-frame[data-far] .canvas-floats { visibility: hidden; }
 
+/* Cards that stand for a picture of the board (canvas-export.ts): laid out as on it, and not seen. */
+.canvas-frame.canvas-stage { position: absolute; inset: 0; opacity: 0; pointer-events: none; --inv: 1; }
+[data-stand-in="before"]::before, [data-stand-in="after"]::after { content: none !important; display: none !important; }
+
 /* Cards. */
 .canvas-node { position: absolute; box-sizing: border-box; border-radius: 10px; outline: none;
   --card-line: var(--line-2, var(--line)); --sel: var(--color-accent, var(--color-accent-ink)); }

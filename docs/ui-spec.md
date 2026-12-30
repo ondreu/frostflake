@@ -886,6 +886,10 @@ In an object notebook (user, December 22):
 - **Templates of files** (user, December 30): Canvases, Drawings, Tables,
   Artifacts and Files have settings like a type: properties, templates, a
   default and further ones. A template opens as an ordinary file of its kind.
+- **A canvas as an image** (user, December 30) is the canvas: its cards are
+  drawn as the board shows them at 100%, with tables, names, drawings, bases
+  and the dots, whatever the zoom is. Only a page of the internet stands as its
+  address, because no app may read what such a frame shows.
 - **All tabs at once** (user, December 30): with more than three open notes a
   bin stands before the tabs. Its lid lifts and tilts, the tabs fall in, and
   the home page is left. Reopen closed tab brings them back one by one.

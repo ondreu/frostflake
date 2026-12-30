@@ -16,10 +16,8 @@ await require("esbuild").build({
     import "./ui.css";
     import "./workspace.css";
     import "./phone.css";
-    import { saveCanvasImage } from "./canvas-export";
-    window.saveCanvasImage = saveCanvasImage;
     import { CanvasView } from "./canvas-view";
-    const host = { blocks: () => new Promise(() => {}) };
+    const host = { blocks: async (text) => [{ kind: "paragraph", start: 0, end: text.length, content_start: 0, content_end: text.length, inline: [{ t: "text", text }] }] };
     window.showBoard = source => createRoot(document.querySelector("main")).render(
       <CanvasView host={host} note={{path:"Trip.canvas", source}} canWrite={false}
         onStatus={message => document.querySelector("output").textContent = message} />);
@@ -98,46 +96,12 @@ try {
     assert.equal(warnings.length, wide ? 1 : 0);
     if (wide) assert.match(warnings[0], /SVG/);
     if (!phone && !wide) {
-      const result = await page.evaluate(async () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 600;
-        canvas.height = 300;
-        canvas.getContext("2d").fillRect(0, 0, 600, 300);
-        const data = canvas.toDataURL();
-        const bytes = Uint8Array.from(atob(data.split(",")[1]), ch => ch.charCodeAt(0));
-        const shape = { id: "shape", type: "rectangle", x: 0, y: 0, width: 80, height: 40, angle: 0,
-          strokeColor: "#000000", backgroundColor: "#00ff00", fillStyle: "solid", strokeWidth: 2,
-          strokeStyle: "solid", roughness: 0, opacity: 100, groupIds: [], seed: 1 };
-        const saves = [];
-        const host = {
-          readNote: async (path) => path === "Notes/Lake.md" ? { source: "---\ntype: Place\nsecret: 1\n---\n# Lake\n\n## Way in\nBy **boat**.\n" } : ({ source: JSON.stringify({ elements: [shape] }) }),
-          readDrawing: async (_, source) => ({ scene: source }),
-          readAttachment: async (path, options) => {
-            if (!options.localOnly || path !== "photo.png") throw new Error("unavailable");
-            return { bytes };
-          },
-          saveFile: async (name, bytes) => { saves.push({ name, bytes }); return true; },
-        };
-        const nodes = ["photo.png", "missing.jpg", "map.excalidraw", "movie.mp4", "Notes/Lake.md"].map((file, i) =>
-          ({ id: String(i), type: "file", x: 200 * i, y: 0, width: 190, height: 100, file }));
-        const style = getComputedStyle(document.querySelector(".canvas-frame"));
-        const save = format => window.saveCanvasImage(host, "Cards.canvas", { nodes, edges: [] }, style, format);
-        await save("svg");
-        const svg = new TextDecoder().decode(saves[0].bytes);
-        await save("png");
-        const png = await createImageBitmap(new Blob([saves[1].bytes]));
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(png, 0, 0, 600, 300);
-        const photo = [...ctx.getImageData(70, 150, 1, 1).data];
-        const draw = CanvasRenderingContext2D.prototype.drawImage;
-        CanvasRenderingContext2D.prototype.drawImage = () => {};
-        try { await save("png"); } catch { /* a silent browser failure must reject */ }
-        finally { CanvasRenderingContext2D.prototype.drawImage = draw; }
-        const note = [...new DOMParser().parseFromString(svg, "image/svg+xml").querySelectorAll("text")].map((one) => one.textContent).filter(Boolean).slice(-3);
-        return { note, original: svg.includes(data), drawing: svg.includes("<path"), photo,
-          fallback: svg.includes("missing.jpg") && svg.includes("movie.mp4"), names: saves.map(save => save.name) };
-      });
-      assert.deepEqual(result, { note: ["Lake", "Way in", "By boat."], original: true, drawing: true, photo: [0,0,0,255], fallback: true, names: ["Cards.svg", "Cards.png"] });
+      // A browser that silently paints nothing must not leave an empty picture. What every kind of card looks like: web_canvas_export_probe.mjs.
+      await page.evaluate(() => { CanvasRenderingContext2D.prototype.drawImage = () => {}; });
+      await page.locator(".canvas-frame").click({ button: "right", position: { x: 70, y: 120 } });
+      await page.getByText("Export as image", { exact: true }).click();
+      await page.getByText("PNG", { exact: true }).click();
+      await page.locator("output", { hasText: "Could not save the whole canvas as PNG" }).waitFor();
     }
     assert.deepEqual(external, []);
     await page.close();

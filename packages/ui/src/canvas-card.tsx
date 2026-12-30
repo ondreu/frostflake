@@ -6,7 +6,8 @@ import { createContext, Fragment, memo, useContext, useEffect, useId, useMemo, u
 import type { NoteHost, Snapshot, Unit } from "./host";
 import { BaseEmbed, BlockBody, InlineView, PdfEmbed, type PartsContext } from "./preview-parts";
 import { sanitizeHtmlBlock } from "./sanitized-html";
-import { headingInline, headingSection, sliceBytes, type Inline } from "./units";
+import { headingInline, headingSection, mathBlockOf, sliceBytes, type Inline } from "./units";
+import { MathSpan } from "./math";
 import { StatusButton, StatusMark, TaskChips, useTaskStore } from "./task-parts";
 import { attachTasks, isCancelled, isDone, plainTitle, statusInfo } from "./tasks-model";
 import { AttachmentImage, TextView, useAttachmentUrl } from "./attachments";
@@ -271,9 +272,13 @@ function Blocks({ units, source, ctx, own, plain = false }: {
           </tbody></table>,
         );
         break;
-      default:
+      default: {
+        // A formula on lines of its own is a paragraph to the parser.
+        const tex = unit.kind === "paragraph" ? mathBlockOf(sliceBytes(source, unit.content_start, unit.content_end).trim()) : null;
+        if (tex !== null) { out.push(<MathSpan key={index} tex={tex} display />); break; }
         out.push(!plain && hasEmbed(unit.inline) ? <Live key={index} className="canvas-embeds"><InlineView nodes={unit.inline} ctx={ctx} /></Live>
           : <p key={index}><InlineView nodes={unit.inline} ctx={ctx} /></p>);
+      }
     }
   }
   return <>{out}</>;

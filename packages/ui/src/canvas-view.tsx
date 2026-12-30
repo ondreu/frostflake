@@ -10,6 +10,8 @@ import {
   type Canvas, type CanvasNode, type Corner, type EdgeEnd, type Gap, type Guide, type Point, type Rect,
   type Selection, type Side, type TextSize,
 } from "./canvas";
+import { flushSync } from "react-dom";
+import type { ShowCards } from "./canvas-export";
 import { errorMessage, type CanvasChange, type CanvasNewNode, type NoteHost, type Snapshot } from "./host";
 import { UndoStack } from "./history";
 import { savesOnLeave } from "./leave-safely";
@@ -194,6 +196,10 @@ function useBarPlace(bar: HTMLElement | null, frame: RefObject<HTMLElement | nul
 
 /** A new node without its id and position, which addNode chooses. */
 type NodeKind = CanvasNewNode extends infer N ? N extends unknown ? Omit<N, "id" | "x" | "y"> : never : never;
+
+/** How a card looks in a picture of the board, and how many stand at once for it. */
+const POSE: CardLook = { selected: false, active: false, corners: false, moving: false, aim: null, edited: false, ready: true, visible: true };
+const POSED = 24;
 
 /** How far a pointer moves before a press becomes a drag, in screen pixels. */
 const DRAG = 3;
@@ -1592,17 +1598,47 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     ]);
   };
   const pick = (which: "note" | "file" | "live" | "link") => { addAt.current = undefined; setPanel(panel === which ? null : which); };
+  // For a picture of the board its cards stand once more at 100%, a few at a time, unseen: most are out of sight or too small to have words here.
+  const [posed, setPosed] = useState<CanvasNode[]>([]);
+  const stage = useRef<HTMLDivElement>(null);
+  const posing = useRef(false);
+  const showCards: ShowCards = async (all, take) => {
+    const { settled } = await import("./dom-picture");
+    // What runs in a card is taken as it is now, not started anew.
+    const running = (id: string) => (id === editedId ? null : frame.current?.querySelector<HTMLElement>(`.canvas-plane > .canvas-node[data-id="${CSS.escape(id)}"]:has(.artifact-view)`) ?? null);
+    const rest = all.filter((node) => {
+      const card = running(node.id), board = frame.current;
+      if (!card || !board) return true;
+      const far = board.hasAttribute("data-far"), looks = ["selected", "live", "link-target", "moving"].filter((name) => card.classList.contains(name));
+      board.removeAttribute("data-far");
+      card.classList.remove(...looks);
+      try { take(node, card, card.getBoundingClientRect().width / node.width); } finally { card.classList.add(...looks); board.toggleAttribute("data-far", far); }
+      return false;
+    });
+    try {
+      for (let at = 0; at < rest.length; at += POSED) {
+        const some = rest.slice(at, at + POSED);
+        flushSync(() => setPosed(some));
+        if (!stage.current) throw new Error("no board");
+        await settled(stage.current);
+        const cards = stage.current?.querySelectorAll<HTMLElement>(":scope > .canvas-plane > .canvas-node") ?? [];
+        if (cards.length !== some.length) throw new Error("no board");
+        some.forEach((node, index) => take(node, cards[index], 1));
+      }
+    } finally { setPosed([]); }
+  };
   async function exportImage(format: "svg" | "png") {
-    if (!frame.current) return;
+    if (!frame.current || posing.current) return;
+    posing.current = true;
     const board = { nodes: nodes.map(node => node.type === "text" ? { ...node, text: pendingCardText(node) } : node), edges };
     const style = getComputedStyle(frame.current);
     try {
       const { saveCanvasImage } = await import("./canvas-export");
-      await saveCanvasImage(host, note.path, board, style, format);
+      await saveCanvasImage(host, note.path, board, style, format, showCards);
     } catch {
       onStatus(format === "png" ? t("canvas.exportPngFailed", "Could not save the whole canvas as PNG. Try exporting as SVG.")
         : t("canvas.exportFailed", "Could not save the canvas as SVG."));
-    }
+    } finally { posing.current = false; }
   }
 
   // The page's own menu offers it too.
@@ -1803,6 +1839,10 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
           </div>
         )}
       </div>
+      {posed.length > 0 && <div ref={stage} className="canvas-frame canvas-stage" inert aria-hidden="true"><div className="canvas-plane">
+        {posed.map((node) => <BoardCard key={node.id} node={{ ...node, x: 0, y: 0 }} text={node.type === "text" ? node.text : undefined} look={POSE} host={host} ctx={ctx}
+          canWrite={canWrite} onText={canWrite && node.type === "text" ? writerOf(node.id) : undefined} calls={cardCalls} />)}
+      </div></div>}
       {menu && <PopMenu key={`${menu.x} ${menu.y}`} at={pointBox(menu.x, menu.y)} items={menuItems(menu.at, menu.over)}
         label={t("canvas.menu", "Canvas menu")} onClose={() => { setMenu(null); frame.current?.focus({ preventScroll: true }); }} />}
     </section>
