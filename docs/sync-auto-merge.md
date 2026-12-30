@@ -310,7 +310,7 @@ same bytes, and merging twice gives the same bytes (deterministic).
    file's history (`list_note_versions`). Binary `keep_both` writes the
    other side under a numbered sibling chosen at resolve time. A path a
    large local file holds pends instead of taking a conflict copy. Mesh:
-   same rules in `resolve`/`view` — content-based rename lineages collapse
+   same rules in `resolve`/`view` — rename lineages collapse
    rename+edit and rename+rename (winner by author device id, then version
    id) into one file, history follows the lineage, binary `keep_both`
    appends the sibling version; `MERGE_ALGORITHM` bumped 7 -> 8. Tests:

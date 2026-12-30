@@ -195,8 +195,9 @@ still get a conflict (12 of 400 random runs; nothing is lost).
 Decisions taken in the first model (`crates/pkm-mesh`, December 6):
 
 - A path is a file's identity; a rename travels as a delete and a create.
-  The view recognises the pair by content (step 3 of
-  `docs/sync-auto-merge.md`): an edit concurrent with a rename lands at
+  The create names the versions it goes on from (December 30; before, the view
+  took any file with the same bytes for the new name, which hid equal notes;
+  step 3 of `docs/sync-auto-merge.md`): an edit concurrent with a rename lands at
   the new name with the edit, and two renames of one note collapse to the
   smaller author device's name, the other name staying in history. (Stable
   file IDs would break when external editors move files.)

@@ -426,10 +426,17 @@ impl Replica {
             return;
         }
         let begins = self.beginnings(heads);
-        heads.sort_unstable_by_key(|id| {
-            let begin = begins.get(id).copied().unwrap_or(*id);
-            (!self.versions[id].content_loaded(), begin, *id)
-        });
+        let begin = |id: &VersionId| begins.get(id).copied().unwrap_or(*id);
+        heads.sort_unstable_by_key(|id| (begin(id), *id));
+        // Lines that begin together part later: the same question again, among
+        // those alone.
+        let all = heads.len();
+        for line in heads.chunk_by_mut(|a, b| begin(a) == begin(b)) {
+            if line.len() < all {
+                self.sort_heads(line);
+            }
+        }
+        heads.sort_by_key(|id| !self.versions[id].content_loaded());
     }
 
     /// The newest versions behind `lost` whose bytes are here, for a note none

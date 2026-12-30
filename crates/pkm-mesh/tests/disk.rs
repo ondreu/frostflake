@@ -3,7 +3,10 @@
 //! that behave like Linux (case-sensitive) or Windows (one file per name in
 //! any case).
 
-use std::{cell::RefCell, collections::BTreeMap};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use pkm_core::paths::path_key;
 use pkm_mesh::{
@@ -1070,4 +1073,82 @@ fn ai_connection_files_stay_on_their_device() {
     nodes[1].folder.remove(main);
     settle(&mut nodes);
     assert_eq!(nodes[0].folder.text(main), Some("the desk's".into()));
+}
+
+/// A folder of equal files moves in one folder while another device writes in
+/// one of them: the text goes along with that file, and all of them stay.
+#[test]
+fn a_moved_folder_of_equal_files_takes_an_edit_along() {
+    let mut nodes = nodes(&[false, true]);
+    let names = ["One.md", "Two.md", "Three.md"];
+    for name in names {
+        nodes[0].folder.put(&format!("Old/{name}"), "");
+    }
+    settle(&mut nodes);
+    for name in names {
+        let folder = &nodes[0].folder;
+        folder.rename_outside(&format!("Old/{name}"), &format!("New/{name}"));
+    }
+    nodes[1].folder.put("Old/Two.md", "words\n");
+    settle(&mut nodes);
+    assert_in_step(&nodes);
+    let wanted = [
+        ("New/One.md", ""),
+        ("New/Three.md", ""),
+        ("New/Two.md", "words\n"),
+    ];
+    let wanted = wanted.map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()));
+    assert_eq!(nodes[1].folder.contents(), BTreeMap::from(wanted));
+}
+
+/// Many equal files, renamed, deleted and written on by three devices in random
+/// order: what nobody renamed or deleted is still there.
+#[test]
+fn files_nobody_touched_stay_whatever_happens_to_equal_ones() {
+    for seed in 1..=60 {
+        let mut rng = Rng(seed * 7919);
+        let mut nodes = nodes(&[false, true, false]);
+        for index in 0..8 {
+            let maker = rng.below(3);
+            nodes[maker]
+                .folder
+                .put(&format!("N{index}.md"), ["", "same\n"][index % 2]);
+        }
+        settle(&mut nodes);
+        let mut gone = BTreeSet::new();
+        for step in 0..14 {
+            let at = rng.below(3);
+            let files: Vec<String> = nodes[at].folder.contents().into_keys().collect();
+            let file = &files[rng.below(files.len())];
+            match rng.below(5) {
+                0 => {
+                    nodes[at].folder.remove(file);
+                    gone.insert(file.clone());
+                }
+                1 | 2 => {
+                    nodes[at]
+                        .folder
+                        .rename_outside(file, &format!("R{step}.md"));
+                    gone.insert(file.clone());
+                }
+                3 => nodes[at].folder.put(file, &format!("by {at} in {step}\n")),
+                _ => meet(&mut nodes, at, (at + 1) % 3),
+            }
+            if nodes[at].folder.contents().is_empty() {
+                break;
+            }
+            if rng.below(2) == 0 {
+                nodes[at].reconcile();
+            }
+        }
+        settle(&mut nodes);
+        assert_in_step(&nodes);
+        let left = nodes[0].folder.contents();
+        for path in (0..8).map(|index| format!("N{index}.md")) {
+            assert!(
+                gone.contains(&path) || left.contains_key(&path),
+                "seed {seed}: {path}"
+            );
+        }
+    }
 }

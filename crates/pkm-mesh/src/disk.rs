@@ -518,7 +518,7 @@ pub async fn reconcile_async<D: AsyncDisk>(
                 continue;
             }
             Some(known) => known.shows.clone(),
-            None => Vec::new(),
+            None => moved_from(applied, &on_disk, &apart, path, revision),
         };
         let bytes = disk.read(path).await.map_err(ReconcileError::Disk)?;
         if disk.revision(&bytes) != *revision {
@@ -663,6 +663,50 @@ pub async fn reconcile_async<D: AsyncDisk>(
     }
     *applied = next;
     Ok(report)
+}
+
+/// What a file that is new on disk goes on from: the versions of the one file
+/// that is gone from another path and had the same bytes. Of several, the one
+/// with the same name (a folder was moved). When that does not say it, it is a
+/// new file: a second copy at worst, never one file taken for another.
+fn moved_from(
+    applied: &Applied,
+    on_disk: &BTreeMap<String, (String, String)>,
+    apart: &BTreeSet<String>,
+    path: &str,
+    revision: &str,
+) -> Vec<VersionId> {
+    let gone: Vec<&Known> = applied
+        .0
+        .iter()
+        .filter(|(key, known)| {
+            known.revision == revision
+                && !known.apart
+                && !apart.contains(*key)
+                && !on_disk.contains_key(*key)
+        })
+        .map(|(_, known)| known)
+        .collect();
+    if gone.is_empty() {
+        return Vec::new();
+    }
+    let new: Vec<&str> = on_disk
+        .iter()
+        .filter(|(key, (_, now))| now == revision && !applied.0.contains_key(*key))
+        .map(|(_, (path, _))| path.as_str())
+        .collect();
+    if let ([gone], [_]) = (&gone[..], &new[..]) {
+        return gone.shows.clone();
+    }
+    let name = |path: &str| path_key(path.rsplit('/').next().unwrap_or(path));
+    let same = |other: &str| name(other) == name(path);
+    let mut from = gone.iter().filter(|known| same(&known.path));
+    match (from.next(), from.next()) {
+        (Some(known), None) if new.iter().filter(|new| same(new)).count() == 1 => {
+            known.shows.clone()
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// On a refused disk change, the files written this pass replace what the
