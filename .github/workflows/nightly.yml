@@ -197,7 +197,8 @@ jobs:
           set -euo pipefail
           chmod +x dist-nightly/*.AppImage
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/dist-nightly/${NAME}-x86_64.AppImage" --appimage-extract 'usr/bin/*' >/dev/null)
-          for program in "$RUNNER_TEMP"/squashfs-root/usr/bin/pkm-desktop <(dpkg-deb --fsys-tarfile "dist-nightly/${NAME}-x86_64.deb" | tar -xO --wildcards '*/usr/bin/pkm-desktop'); do
+          dpkg-deb -x "dist-nightly/${NAME}-x86_64.deb" "$RUNNER_TEMP/deb"
+          for program in "$RUNNER_TEMP"/{squashfs-root,deb}/usr/bin/pkm-desktop; do
             grep -qaF "$FROSTFLAKE_VERSION" "$program" || { echo "::error::a package does not hold version $FROSTFLAKE_VERSION"; exit 1; }
           done
           echo "Both packages hold $FROSTFLAKE_VERSION"
