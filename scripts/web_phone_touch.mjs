@@ -455,6 +455,30 @@ check("several notes stay open, one tap apart", async (page) => {
   assert.equal(await tabs().count(), 0, "nothing is open");
 });
 
+check("a bin closes all open notes at once, from four of them", async (page) => {
+  const sheet = page.locator(".tabs-sheet"), bin = sheet.getByRole("button", { name: "Close all tabs" });
+  await openNote(page, "Plan");
+  for (const [at, name] of ["Blocks", "Linked", "Enter"].entries()) {
+    await page.getByRole("button", { name: /^Open notes: / }).tap();
+    assert.equal(await bin.count(), 0, `none with ${at + 1}`);
+    await sheet.getByRole("button", { name: "Open another note" }).tap();
+    await page.locator(".phone-find-field input").fill(name);
+    await page.locator(".mobile-search-hit", { hasText: name }).first().tap();
+    await shownNote(page, `${name}.md`);
+    await page.waitForTimeout(300);
+  }
+  await page.getByRole("button", { name: "Open notes: 4" }).tap();
+  await bin.waitFor();
+  await page.waitForTimeout(300);
+  await shot(page, "tabs-bin");
+  await bin.tap();
+  await page.waitForTimeout(260);
+  await shot(page, "tabs-bin-falling");
+  await sheet.waitFor({ state: "detached" });
+  await page.locator('.phone-dock button[aria-current="page"]', { hasText: "Home" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: /^Open notes: / }).count(), 0, "nothing is open");
+});
+
 check("open notes are kept for the next start, and Home leads to them", async (page) => {
   await openNote(page, "Plan");
   await page.waitForTimeout(200);

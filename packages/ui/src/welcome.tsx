@@ -479,6 +479,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
             {!settled && <button type="button" className="ghost welcome-back" onClick={back} disabled={working}><Icon name="chevron" />{t("common.back", "Back")}</button>}
             <Suspense fallback={null}><JoinDevice host={host.joining} here={false} onJoined={() => onOpened()} onSettled={setSettled}>
               <JoinOtherWays disabled={working} onServer={() => void openEmpty("server-join")} onRestore={() => void openEmpty("restore")} />
+              {host.privateSession && <div className="pair-private"><WelcomeChoice icon="shield" label={WELCOME_COPY.privateSession} description={WELCOME_COPY.privateDescription} order={0} disabled={working} onClick={() => host.privateSession!()} /></div>}
             </JoinDevice></Suspense>
             {message && <p role="alert">{message}</p>}
           </div> : !home ? <CreateVault host={host} start={step === "folders" ? "folders" : "objects"} sample={sampleAsks ?? undefined} onCancel={back} onDone={() => onOpened("create")} /> : <div className="welcome-home">
@@ -509,7 +510,6 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
           order={3} disabled={working || !picks} onClick={() => void openOther()} />
         <WelcomeChoice icon="devices" label={joinLabel} description={WELCOME_COPY.joinDescription} order={4}
           disabled={working || vaults === null} onClick={() => { if (host.joining) go("join"); else void openEmpty("server-join"); }} />
-        {host.privateSession && <WelcomeChoice icon="shield" label={WELCOME_COPY.privateSession} description={WELCOME_COPY.privateDescription} order={5} disabled={working} onClick={() => host.privateSession!()} />}
         <WelcomeChoice icon="download" label={WELCOME_COPY.importNotes} description={WELCOME_COPY.importDescription} order={5} disabled={working} onClick={() => go("import")} />
         {!first && <WelcomeChoice icon="spark" label={WELCOME_COPY.snowbox} description={WELCOME_COPY.snowboxDescription} order={6}
           disabled={working || vaults === null} onClick={() => void openSample()} />}

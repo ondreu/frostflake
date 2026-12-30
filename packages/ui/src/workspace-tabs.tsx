@@ -73,7 +73,7 @@ export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, o
 
   return (
     <div className="workspace-tabs" ref={whole}>
-      <TabBin bar={bar} count={workspace.tabs.filter((tab) => tab.path).length} onClear={onClear} />
+      <TabBin tabs={() => bar.current && list.current && { strip: list.current, each: ".workspace-tab", over: bar.current.parentElement! }} count={workspace.tabs.filter((tab) => tab.path).length} onClear={onClear} />
       <div className="workspace-tablist" role="tablist" aria-label={t("workspace.tabs", "Document tabs")} ref={list}>
         {workspace.tabs.map((tab, index) => {
           const selected = workspace.active === tab.id;
