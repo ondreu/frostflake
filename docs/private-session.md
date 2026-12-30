@@ -1,7 +1,7 @@
 # Private session
 
 Work with a vault on a computer that is not yours. You open the web app there,
-choose **Private session** on the welcome screen, allow it on a phone or
+choose **Join a synced notebook → Private session** on the welcome screen, allow it on a phone or
 computer that has the vault, and close the tab when you are done. Nothing of
 the vault stays in that browser. No server of your own is needed: the tab talks
 to your devices through the Frostflake relay (December 30, 2026).
@@ -12,7 +12,7 @@ syncs through my own server").
 
 ## Using it
 
-1. On the other computer: open the web app → **Private session**. It shows a QR
+1. On the other computer: open the web app → **Join a synced notebook → Private session**. It shows a QR
    code and nine characters. They work once, for 10 minutes.
 2. On a device with the vault: Settings → Sync → Mesh sync → **Private
    session**, then scan or type the code.

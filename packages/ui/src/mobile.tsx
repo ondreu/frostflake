@@ -331,6 +331,16 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
     setSheet(null);
     if (navRef.current.view === "note") go.current("home");
   }
+  /** All of them: like the last one, it ends at Home. */
+  async function clearTabs() {
+    const act = await tabs!.clear();
+    return act && (() => {
+      closing.current = docPath ?? null;
+      act();
+      setSheet(null);
+      if (navRef.current.view === "note") go.current("home");
+    });
+  }
   async function addTab() {
     setSheet(null);
     if (await tabs!.add()) showPanel("search");
@@ -477,7 +487,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
       {sheet === "note" && <SheetMenu title={title} label={t("common.more", "More")} items={noteSheet} onClose={closeSheet} />}
       {sheet === "tabs" && tabs && <TabsSheet tabs={tabs} current={tabs.workspace.active} onClose={closeSheet}
         onChoose={(tab) => { closeSheet(); if (tab.id === tabs.workspace.active) toNote(); else tabs.choose(tab); }}
-        onCloseTab={(tab) => void closeTab(tab)} onAdd={() => void addTab()} />}
+        onCloseTab={(tab) => void closeTab(tab)} onAdd={() => void addTab()} onClear={clearTabs} />}
       {sheet === "ai" && agent && <PhoneSheet title={aiLabel} className="agent-dock-sheet" onClose={closeSheet} actions={
         <button type="button" className="link" onClick={() => { closeSheet(); chooseTab("agent"); }}>{t("ai.fullScreen", "Full screen")}</button>}>
         <AgentSheetBody {...agent} onOpen={(path) => { closeSheet(); agent.onOpen(path); }} />

@@ -1,4 +1,4 @@
-import { useRef, useState, type RefObject } from "react";
+import { useRef, useState } from "react";
 import { t } from "./i18n";
 import { stillness } from "./motion";
 
@@ -7,21 +7,22 @@ export const TIDY = 3;
 const EASE = "cubic-bezier(.45,0,.75,.4)";
 const FLIGHT = 260, STAGGER = 26, ALL_LEFT = 260;
 
+/** The tabs that fall: their strip, what each of them is, and what their pictures fly over. */
+type Falling = { strip: HTMLElement; each: string; over: HTMLElement };
+
 /**
  * Lets pictures of the tabs fall into the bin. The tabs' own strip scrolls and
  * would cut them off at its edge, so copies fly while the tabs are unseen.
  */
-async function swallow(bar: HTMLElement, bin: HTMLElement): Promise<void> {
-  const strip = bar.querySelector<HTMLElement>(".workspace-tablist");
-  if (!strip) return;
+async function swallow({ strip, each, over }: Falling, bin: HTMLElement): Promise<void> {
   const seen = strip.getBoundingClientRect(), to = bin.getBoundingClientRect();
-  const layer = bar.parentElement!.appendChild(document.createElement("div"));
+  const layer = over.appendChild(document.createElement("div"));
   layer.className = "tab-flight";
   layer.setAttribute("aria-hidden", "true");
   layer.inert = true;
   const from = layer.getBoundingClientRect();
-  const tabs = [...strip.querySelectorAll<HTMLElement>(".workspace-tab")].map((tab) => ({ tab, box: tab.getBoundingClientRect() }))
-    .filter(({ box }) => box.right > seen.left && box.left < seen.right);
+  const tabs = [...strip.querySelectorAll<HTMLElement>(each)].map((tab) => ({ tab, box: tab.getBoundingClientRect() }))
+    .filter(({ box }) => box.right > seen.left && box.left < seen.right && box.bottom > seen.top && box.top < seen.bottom);
   const step = Math.min(STAGGER, ALL_LEFT / Math.max(1, tabs.length));
   const flights = tabs.map(({ tab, box }, index) => {
     const copy = tab.cloneNode(true) as HTMLElement;
@@ -41,7 +42,7 @@ async function swallow(bar: HTMLElement, bin: HTMLElement): Promise<void> {
 }
 
 /** Closes every tab at once. `onClear` asks what has to be asked and answers with the act itself, or null when all stay. */
-export function TabBin({ bar, count, onClear }: { bar: RefObject<HTMLElement | null>; count: number; onClear: () => Promise<(() => void) | null> }) {
+export function TabBin({ tabs, count, onClear }: { tabs: () => Falling | null; count: number; onClear: () => Promise<(() => void) | null> }) {
   const button = useRef<HTMLButtonElement>(null);
   const [state, setState] = useState<"open" | "shut" | null>(null);
   if (count <= TIDY && !state) return null;
@@ -50,9 +51,10 @@ export function TabBin({ bar, count, onClear }: { bar: RefObject<HTMLElement | n
     if (state) return;
     const act = await onClear();
     if (!act) return;
-    if (stillness() || !bar.current || !button.current) { act(); return; }
+    const falling = tabs();
+    if (stillness() || !falling || !button.current) { act(); return; }
     setState("open");
-    try { await swallow(bar.current, button.current); } catch { /* The tabs close without it. */ }
+    try { await swallow(falling, button.current); } catch { /* The tabs close without it. */ }
     act();
     // The lid falls shut, then the bin is gone.
     setState("shut");

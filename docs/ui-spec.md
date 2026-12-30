@@ -896,7 +896,8 @@ In an object notebook (user, December 22):
   address, because no app may read what such a frame shows.
 - **All tabs at once** (user, December 30): with more than three open notes a
   bin stands before the tabs. Its lid lifts and tilts, the tabs fall in, and
-  the home page is left. Reopen closed tab brings them back one by one.
+  the home page is left. Reopen closed tab brings them back one by one. On the
+  phone it stands in the head of the sheet with the open notes.
 - **An object's page** has its type above the title (all of the type, edit the
   type, change the type) and its properties under it, one line each, edited in
   place: a date, options, stars, a link that finds or makes the other object.
@@ -1002,7 +1003,7 @@ with the line for an error in its code, and has **Run again** (December 24;
   Delete are red in the menu and in the confirmation in the same place, which
   names the vault. Delete says that it cannot be undone.
 - **Other ways in**: New notebook, Open a folder, Join a synced notebook,
-  Private session (web only), Import notes…, Snowbox. With no notebook yet, the screen offers a notebook of
+  Import notes…, Snowbox. With no notebook yet, the screen offers a notebook of
   objects, Snowbox and, smaller, My own way.
 - **Snowbox** is the sample notebook. It is made once and opened after that;
   one made under its earlier name, Guide, opens too.
@@ -1102,7 +1103,7 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   beside making and opening one, at the same size. The notebook's folder is made
   only once the other person confirmed.
 - **Private session** ([private-session.md](private-session.md), December 30).
-  "Private session" on the web's welcome screen opens a page with one sentence,
+  "Private session", the last way under "Join a synced notebook" on the web, opens a page with one sentence,
   two steps, the QR code and the code, Back, and a way to the mode for a vault
   with an own server. On the device it stands beside Add a device. The question
   there shows the number, 1, 4, 8 (chosen) or 24 hours, "Only read, change

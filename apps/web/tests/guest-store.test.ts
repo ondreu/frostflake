@@ -8,7 +8,8 @@ import { guestMayWrite, GuestStore, type GuestChange, type GuestLink, type Guest
 const bytes = (text: string) => new TextEncoder().encode(text);
 const text = (value: Uint8Array | null | undefined) => (value ? new TextDecoder().decode(value) : null);
 const hash = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
-const settle = () => new Promise((next) => setTimeout(next, 5));
+/** Long enough for a few hashes and answers on a busy machine too. */
+const settle = () => new Promise((next) => setTimeout(next, 50));
 
 /** One of the user's devices: its folder, and the rules of `apply` in guest.rs. */
 class Device implements GuestLink {

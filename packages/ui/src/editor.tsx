@@ -1504,6 +1504,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setWorkspace((current) => blankTab(current, homeTab));
       return true;
     },
+    clear: clearTabs,
   };
 
   const [trashUndo, setTrashUndo] = useState<{ trashPath: string; path: string } | null>(null);

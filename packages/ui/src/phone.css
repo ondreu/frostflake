@@ -179,6 +179,9 @@
   .tab-choose > span { flex: 1 1 auto; }
   .tab-choose > small { flex: 0 0 auto; max-width: 40%; color: var(--color-text-muted); font-size: var(--type-meta); font-weight: 400; }
   .phone-sheet li > .icobtn { flex: none; width: 48px; height: 48px; }
+  /* Over the crosses, and as large as they are. */
+  .phone-sheet .note-sheet-head .tab-bin { width: 48px; height: 48px; margin-block: calc(-1 * var(--space-3)); margin-inline-end: calc(-1 * var(--space-3)); }
+  .phone-sheet .tab-bin .icon { width: 20px; height: 20px; }
   .phone-sheet .tab-add { justify-content: center; width: 100%; margin-top: var(--space-3); height: 52px; border: 0; border-radius: var(--radius-pill); background: var(--color-accent-soft); color: var(--color-accent-ink); font-size: .9375rem; font-weight: 600; }
 
   /* ---------- bottom sheets ---------- */

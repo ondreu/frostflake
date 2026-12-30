@@ -222,12 +222,12 @@
 dialog.folder-question { width: min(460px, calc(100vw - 32px)); }
 .folder-question[open] { display: grid; gap: var(--space-3); }
 .folder-question h3 { margin-block-end: var(--space-3); font-size: 1.25rem; font-weight: 650; line-height: 1.25; letter-spacing: -.02em; overflow-wrap: anywhere; }
-dialog.folder-question .welcome-choice { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; justify-content: stretch; gap: var(--space-5); width: 100%; height: auto; min-height: 72px; padding: var(--space-4) var(--space-5); border: 1px solid var(--color-border-strong); border-radius: var(--radius-card); background: var(--color-surface); color: var(--color-text); text-align: start; white-space: normal; transition: background var(--motion-fast) var(--ease-ui), border-color var(--motion-fast) var(--ease-ui); }
-dialog.folder-question .welcome-choice:hover:not(:disabled) { border-color: var(--color-accent-ink); background: var(--color-accent-softer); }
-.folder-question .welcome-choice .icon { width: var(--icon-mobile); height: var(--icon-mobile); color: var(--color-accent-ink); }
-.folder-question .welcome-choice > span { display: grid; gap: var(--space-1); min-width: 0; }
-.folder-question .welcome-choice b { font-size: 1rem; font-weight: 600; }
-.folder-question .welcome-choice small { color: var(--color-text-secondary); font-size: .8125rem; font-weight: 400; line-height: 1.45; }
+:is(dialog.folder-question, .quiet-welcome .pair-private) .welcome-choice { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; justify-content: stretch; gap: var(--space-5); width: 100%; height: auto; min-height: 72px; padding: var(--space-4) var(--space-5); border: 1px solid var(--color-border-strong); border-radius: var(--radius-card); background: var(--color-surface); color: var(--color-text); text-align: start; white-space: normal; transition: background var(--motion-fast) var(--ease-ui), border-color var(--motion-fast) var(--ease-ui); }
+:is(dialog.folder-question, .quiet-welcome .pair-private) .welcome-choice:hover:not(:disabled) { border-color: var(--color-accent-ink); background: var(--color-accent-softer); }
+:is(.folder-question, .pair-private) .welcome-choice .icon { width: var(--icon-mobile); height: var(--icon-mobile); color: var(--color-accent-ink); }
+:is(.folder-question, .pair-private) .welcome-choice > span { display: grid; gap: var(--space-1); min-width: 0; }
+:is(.folder-question, .pair-private) .welcome-choice b { font-size: 1rem; font-weight: 600; }
+:is(.folder-question, .pair-private) .welcome-choice small { color: var(--color-text-secondary); font-size: .8125rem; font-weight: 400; line-height: 1.45; }
 .folder-question .vault-settings-actions { justify-content: end; }
 .folder-question .vault-settings-actions button { min-height: 44px; padding-inline: var(--space-5); font-size: .875rem; }
 

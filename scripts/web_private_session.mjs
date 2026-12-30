@@ -309,21 +309,33 @@ async function profileHolds(web, words) {
 }
 
 const MARK = "xylophone-orchard-7731";
+/** The way there from the welcome screen; it leaves nothing either. */
+async function toPrivate(page) {
+  await page.getByRole("button", { name: "Join a synced notebook" }).click();
+  await page.getByRole("button", { name: /^Private session/ }).click();
+}
+
 const parts = {
   async join(part) {
     const laptop = await home(part, { "Plan.md": `# Plan\n\n${MARK}\n` });
     const native = await phone(part, laptop);
     const web = await openBrowser("guest-join");
     const page = await web.tab();
-    await page.getByRole("button", { name: /^Private session/ }).waitFor();
+    await page.getByRole("button", { name: "Join a synced notebook" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: /^Private session/ }).count(), 0, "it is one of the ways to join");
     assert.deepEqual(await kept(web), NOTHING, "the welcome screen alone keeps nothing");
     await shot(page, "1-welcome");
+    await page.getByRole("button", { name: "Join a synced notebook" }).click();
+    await page.getByRole("button", { name: /^Private session/ }).waitFor();
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await kept(web), NOTHING, "nor does the way through joining");
+    await shot(page, "1b-join");
     await page.getByRole("button", { name: /^Private session/ }).click();
     const code = await guestCode(page);
     await page.getByText(/they stay in this tab, and are gone when you close it/).waitFor();
     await shot(page, "2-code");
     await page.getByRole("button", { name: "Back" }).click();
-    await page.getByRole("button", { name: /^Private session/ }).click();
+    await toPrivate(page);
     const second = await guestCode(page);
     assert.notEqual(second, code, "each visit has its own code");
     await meshSettings(laptop.page);
@@ -572,9 +584,10 @@ const parts = {
     await laptop.page.getByRole("button", { name: "Cancel" }).click();
     const web = await openBrowser("guest-phone", small);
     const page = await web.tab();
-    await page.getByRole("button", { name: /^Private session/ }).waitFor();
+    await page.getByRole("button", { name: "Join a synced notebook" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: /^Private session/ }).count(), 0, "it is one of the ways to join");
     await shot(page, "phone-1-welcome");
-    await page.getByRole("button", { name: /^Private session/ }).click();
+    await toPrivate(page);
     const code = await guestCode(page);
     await fits(page, "the code");
     await shot(page, "phone-2-code");
