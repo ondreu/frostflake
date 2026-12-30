@@ -1,9 +1,12 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { phoneJoin, tauriJoin } from "./tauri-sync-setup";
 import { initializeHearthOnDevice } from "../../../packages/ui/src/hearth-history";
 import type { AtRestStatus } from "../../../packages/ui/src/at-rest";
 import { setImportHost, type ImportHost } from "../../../packages/ui/src/import-host";
 import type { Preview, RunResult, Suggested } from "../../../packages/ui/src/import-model";
+import type { FoundBackup, RestoredBackup, RestoreHost } from "../../../packages/ui/src/restore-model";
+import type { ExportProgress } from "../../../packages/ui/src/vault-export-model";
+import { keepAwake } from "./phone-shell";
 import type { KnownVault, VaultHost } from "../../../packages/ui/src/welcome";
 
 /** The open vault, as the desktop reports it; null on the welcome screen. */
@@ -103,3 +106,29 @@ export const tauriImportHost: ImportHost = {
 
 // Register once at module load so Welcome and Settings share one host.
 setImportHost(tauriImportHost);
+
+/** Runs a check or a restore that tells how far it is and can be stopped. */
+async function watched<Result>(command: string, values: Record<string, string>, watch: { onProgress: (progress: ExportProgress) => void; signal: AbortSignal }): Promise<Result> {
+  const progress = new Channel<ExportProgress>();
+  progress.onmessage = watch.onProgress;
+  const stop = () => void invoke("stop_restore");
+  watch.signal.addEventListener("abort", stop);
+  // A phone that turns its screen off would pause it.
+  keepAwake(true);
+  try {
+    return await invoke<Result>(command, { ...values, progress });
+  } finally {
+    watch.signal.removeEventListener("abort", stop);
+    keepAwake(false);
+  }
+}
+
+/** "Restore a backup". On a phone the app itself keeps the notebooks. */
+export const tauriRestore = (mobile: boolean): RestoreHost => ({
+  pick: () => invoke<string | null>("pick_backup"),
+  check: (source, watch) => watched<FoundBackup>("check_backup", { source }, watch),
+  restore: (source, folder, watch) => watched<RestoredBackup>("restore_backup", { source, folder }, watch),
+  open: (path) => invoke<void>("open_imported", { folder: path }),
+  startOver: () => location.reload(),
+  ...(mobile ? {} : { folders: { usual: defaultVaultFolder, pick: tauriVaults.pickFolder!, join: tauriVaults.join } }),
+});

@@ -1,10 +1,13 @@
 // Settings → Safety helper model. Kept free of host and DOM dependencies so
 // the same rules are unit-tested on desktop, web and Android.
 //
-// Backup names are deliberately derived from the UTC date only: no vault
-// name, folder, device id or token ever appears in a file name or a log.
+// A browser's download is named by the UTC date only. The app's own files
+// carry the notebook's name, so that a folder with several can be read; no
+// path, device id or token ever appears in a file name or a log.
 
+import { lastTime } from "./date-format.ts";
 import { t } from "./i18n.ts";
+import { sizeText } from "./vault-export-model.ts";
 
 export type BackupStatus = {
   enabled: boolean;
@@ -14,8 +17,14 @@ export type BackupStatus = {
   lastAt: string;
   lastResult: string;
   sizeBytes: number;
-  files: { name: string; size: number }[];
+  files: BackupFile[];
+  /** What to call the folder on the screen (app only). */
+  folderName?: string;
+  /** Whether the app has something to say about it (app only): there is none, or none succeeded for days. */
+  notice?: "" | "off" | "failing";
 };
+/** `source` is what a restore takes. */
+export type BackupFile = { name: string; size: number; source?: string };
 
 export type BackupReportRow = {
   name: string;
@@ -23,12 +32,6 @@ export type BackupReportRow = {
   entries: number;
   verified: boolean;
   pruned: string[];
-};
-
-export type BackupPreview = {
-  name: string;
-  entries: { path: string; size: number }[];
-  totalBytes: number;
 };
 
 export type SafetySettings = {
@@ -86,11 +89,21 @@ export function downloadName(now: Date): string {
   return `frostflake-backup-${year}-${month}-${day}.zip`;
 }
 
-/** Exactly what a restore would write, before a folder is created. */
-export function previewNote(preview: BackupPreview): string {
-  const count = preview.entries.length;
-  const noun = count === 1 ? "file" : "files";
-  const names = preview.entries.slice(0, 3).map((entry) => entry.path).join(", ");
-  const more = count > 3 ? ` and ${count - 3} more` : "";
-  return `Restore ${count} ${noun} (${names}${more}) into a new folder. The current vault stays untouched.`;
+/** Why the app says something about the backups in Settings, in one line; empty when all is well. */
+export function noticeText(status: BackupStatus, now = Date.now()): string {
+  if (status.notice === "off") return t("safety.noBackup", "This notebook has no backup.");
+  if (status.notice !== "failing") return "";
+  const at = Date.parse(status.lastAt);
+  return Number.isNaN(at) ? t("safety.neverWorked", "No backup could be made so far. Choose the folder again.")
+    : t("safety.stoppedWorking", "Backups do not work any more. The last good one: {when}. Choose the folder again.", { when: lastTime(at, now) });
+}
+
+/** The state of the daily backup in the app, in one line. */
+export function nativeSummary(status: BackupStatus, now = Date.now()): string {
+  const at = Date.parse(status.lastAt);
+  const kept = status.files.length === 0 ? "" : status.files.length === 1 ? t("safety.kept1", "1 backup, {size}", { size: sizeText(status.sizeBytes) })
+    : t("safety.keptMany", "{count} backups, {size}", { count: status.files.length, size: sizeText(status.sizeBytes) });
+  const last = !Number.isNaN(at) ? t("safety.lastBackup", "Last backup: {when}", { when: lastTime(at, now) })
+    : status.enabled ? t("safety.noneYet", "No backup yet") : "";
+  return [last, status.enabled && status.lastResult === "Failed" ? t("safety.lastFailed", "The last try did not succeed") : "", kept].filter(Boolean).join(". ");
 }

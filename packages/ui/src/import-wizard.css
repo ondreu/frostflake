@@ -44,6 +44,7 @@
 .import-wizard details > :not(summary) { margin-block-end: var(--space-4); }
 .import-wizard progress { width: 100%; accent-color: var(--color-accent-ink); }
 .import-wizard .welcome-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.restore-files { display: flex; flex-wrap: wrap; gap: var(--space-3); max-height: 240px; margin: 0; padding: 0; overflow: auto; list-style: none; }
 @media (max-width: 600px) {
   .import-type-head { grid-template-columns: auto minmax(0, 1fr) auto; }
   .import-type-head > .icon { display: none; }

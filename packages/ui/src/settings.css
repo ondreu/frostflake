@@ -49,7 +49,7 @@
 .set-card-head h3 { margin: 0; font-size: var(--type-ui); font-weight: 650; }
 .set-card-head small { color: var(--color-text-muted); font-size: var(--type-label); }
 .set-card-body,
-.vault-settings-view > section, .settings .sync-settings-view > :is(section:not(.set-card), form, .sync-card), .settings .safety-restore {
+.vault-settings-view > section, .settings .sync-settings-view > :is(section:not(.set-card), form, .sync-card) {
   min-width: 0; padding: var(--space-1) var(--space-5); border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface);
 }
 .set-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-6); padding: var(--space-4) 0; border-block-end: 1px solid var(--color-border); }
@@ -117,8 +117,8 @@
 .settings .safety-settings { gap: var(--space-5); }
 .settings .obj-intro { padding-block: var(--space-4) 0; }
 .settings .obj-types li .icon { flex: none; }
-.vault-settings-view > section, .settings .sync-settings-view > :is(section:not(.set-card), form, .sync-card), .settings .safety-restore { margin: 0; padding: var(--pad-card); }
-.vault-settings-view :is(h3, p), .settings .safety-restore :is(h3, p) { margin: 0; }
+.vault-settings-view > section, .settings .sync-settings-view > :is(section:not(.set-card), form, .sync-card) { margin: 0; padding: var(--pad-card); }
+.vault-settings-view :is(h3, p) { margin: 0; }
 .vault-settings-view > section { display: grid; justify-items: start; gap: var(--space-3); }
 .vault-settings-view > section > :is(form, dl, div, .instruction) { justify-self: stretch; }
 .vault-export .set-row { padding-block: var(--space-3); }
@@ -127,7 +127,7 @@
 .vault-export-progress { display: grid; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--type-meta); }
 .vault-export-progress progress { width: 100%; height: 6px; accent-color: var(--color-accent-strong); }
 .vault-settings-view .tag-rename { color: var(--color-text); }
-.vault-settings-view section h3, .settings .safety-restore h3 { font-size: var(--type-ui); font-weight: 600; }
+.vault-settings-view section h3 { font-size: var(--type-ui); font-weight: 600; }
 .vault-settings-view :is(.instruction, .at-rest-state) { color: var(--color-text-muted); font-size: var(--type-meta); line-height: 1.5; }
 .vault-settings-view .at-rest-state { display: block; }
 .vault-settings-view .at-rest-state b { color: var(--color-text); font-weight: 550; }
@@ -252,11 +252,14 @@
 .settings .sync-form input { width: 100%; max-width: 420px; }
 .settings .sync-settings-view { gap: var(--space-6); }
 .safety-settings .safety-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding-block: var(--space-4); }
-.safety-settings .safety-restore .safety-actions { padding-block-end: 0; }
 .safety-settings :is(.safety-status, .safety-note, .safety-actions > span, .set-control > span) { color: var(--color-text-muted); font-size: var(--type-meta); }
 .safety-settings .safety-note { margin: 0; padding-inline: var(--space-3); }
 .safety-settings .safety-reminder { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin: 0; padding: var(--space-4) var(--space-5); border-radius: var(--radius-card); background: var(--color-accent-soft); }
-.safety-settings .safety-folder { min-width: 0; width: min(260px, 100%); }
+.safety-settings .safety-place { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); width: 100%; min-width: 0; }
+.safety-settings .safety-place button { flex: none; margin-inline-start: auto; }
+.safety-settings .safety-folder { min-width: 0; overflow-wrap: anywhere; color: var(--color-text-secondary); }
+.safety-settings .safety-reminder-do { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-inline-start: auto; }
+.set-dot { display: inline-block; width: 6px; height: 6px; margin-inline-start: var(--space-3); border-radius: 50%; background: var(--color-accent-ink); vertical-align: middle; }
 .safety-settings .safety-persistence { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .safety-settings .linkbtn { padding: 0 var(--space-3); color: var(--color-accent-ink); text-decoration: underline; }
 

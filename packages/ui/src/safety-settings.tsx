@@ -3,15 +3,18 @@
 // i18n keys with English defaults, and the shared settings rows inherit the
 // Glacier light/dark themes and both density modes.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { t } from "./i18n";
-import { Row, SetCard, Toggle } from "./settings";
+import { mayLeave } from "./open-files";
+import { RestoreBackup } from "./restore-backup";
+import { getRestoreHost } from "./restore-model.ts";
+import { NOTICE_CHANGED, Row, SetCard, Toggle } from "./settings";
 import {
-  backupSummary, downloadName, previewNote, retentionChoices, shouldRemind,
-  type BackupPreview, type BackupReportRow, type BackupStatus,
+  backupSummary, downloadName, nativeSummary, noticeText, retentionChoices, shouldRemind,
+  type BackupReportRow, type BackupStatus,
   type SafetySettings as SafetySettingsValues,
 } from "./safety-backup-model";
-import type { NoteHost } from "./host";
+import { errorMessage, type NoteHost } from "./host";
 import { StorageSettings } from "./storage-settings";
 
 const REMINDER_KEY = "pkm-backup-reminder";
@@ -52,11 +55,10 @@ function PersistenceRow({ persistence }: { persistence: StoragePersistence }) {
   );
 }
 
-export function SafetySettings({ host, onRecentlyDeleted, native = false, canPick = false, persistence }: {
+export function SafetySettings({ host, onRecentlyDeleted, native = false, persistence }: {
   host: NoteHost;
   onRecentlyDeleted: () => void;
   native?: boolean;
-  canPick?: boolean;
   /** Web: the browser's persistent-storage state for this app's notebooks. */
   persistence?: StoragePersistence;
 }) {
@@ -64,10 +66,10 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [chosen, setChosen] = useState("");
-  const [preview, setPreview] = useState<BackupPreview | null>(null);
+  /** "Restore a backup" is on the page. */
+  const [shown, setShown] = useState(false);
   const [reminded, setReminded] = useState(false);
-  const lastAttempt = useRef("");
+  const restoring = getRestoreHost();
 
   const refresh = async () => {
     if (!host.backupStatus) return;
@@ -76,16 +78,20 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
 
   useEffect(() => { void refresh(); }, [host]);
 
-  const configure = async (change: Partial<SafetySettingsValues>) => {
-    if (!host.backupConfigure || !status) return;
+  // The dot beside "Safety" follows.
+  const notice = status?.notice;
+  useEffect(() => { if (notice !== undefined) dispatchEvent(new Event(NOTICE_CHANGED)); }, [notice]);
+
+  const configure = async (change: Partial<SafetySettingsValues>): Promise<boolean> => {
+    if (!host.backupConfigure || !status) return false;
     const next = {
       enabled: status.enabled, folder: status.folder, keep: status.keep,
       includeTrash: status.includeTrash, ...change,
     };
     setBusy(true);
     setError("");
-    try { setStatus(await host.backupConfigure(next)); }
-    catch { setError(t("safety.settingsFailed", "That setting could not be saved.")); }
+    try { setStatus(await host.backupConfigure(next)); return true; }
+    catch (problem) { setError(native ? errorMessage(problem) : t("safety.settingsFailed", "That setting could not be saved.")); return false; }
     finally { setBusy(false); }
   };
 
@@ -95,7 +101,8 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
     setError("");
     try {
       const report: BackupReportRow = await host.backupNow();
-      setMessage(t("safety.backupDone", "Backed up {entries} files · {name}", {
+      // The app's own line below says it already.
+      if (!native) setMessage(t("safety.backupDone", "Backed up {entries} files · {name}", {
         entries: String(report.entries), name: report.name,
       }));
       if (!native) {
@@ -105,51 +112,17 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
           setReminded(true);
         }
       }
-      await refresh();
-    } catch { setError(t("safety.backupFailed", "The backup could not be completed.")); }
-    finally { setBusy(false); }
+    } catch (problem) { setError(native ? errorMessage(problem) : t("safety.backupFailed", "The backup could not be completed.")); }
+    finally { await refresh(); setBusy(false); }
   };
-
-  // Desktop and Android open the app daily: one backup per UTC day while the
-  // app is running, and one as soon as it opens if today's is missing.
-  useEffect(() => {
-    if (!native || !status?.enabled || !host.backupNow) return;
-    const due = () => {
-      const day = new Date().toISOString().slice(0, 10);
-      if (lastAttempt.current === day) return;
-      if (status.lastAt && status.lastAt.slice(0, 10) === day) return;
-      lastAttempt.current = day;
-      void backUp();
-    };
-    due();
-    const timer = window.setInterval(due, 60 * 60 * 1000);
-    return () => window.clearInterval(timer);
-  }, [native, status?.enabled, status?.lastAt, host]);
 
   const pick = async () => {
     if (!host.pickBackupFolder) return;
-    const folder = await host.pickBackupFolder();
-    if (folder) await configure({ folder, enabled: true });
-  };
-
-  const showPreview = async () => {
-    if (!host.backupPreview || !chosen) return;
-    setError("");
-    setPreview(null);
-    try { setPreview(await host.backupPreview(chosen)); }
-    catch { setError(t("safety.badBackup", "That backup is damaged and cannot be restored.")); }
-  };
-
-  const restore = async () => {
-    if (!host.backupRestore || !chosen) return;
-    setBusy(true);
-    setError("");
     try {
-      await host.backupRestore(chosen);
-      setMessage(t("safety.restored", "A copy was restored into a new folder."));
-      setPreview(null);
-    } catch { setError(t("safety.restoreFailed", "The copy could not be restored.")); }
-    finally { setBusy(false); }
+      const folder = await host.pickBackupFolder();
+      // The first one at once: then the folder is known to work.
+      if (folder && await configure({ folder, enabled: true })) await backUp();
+    } catch (problem) { setError(errorMessage(problem)); }
   };
 
   const reminder = !native && (() => {
@@ -157,8 +130,20 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
     return shouldRemind(last === null ? null : Number(last), Date.now()) && !reminded;
   })();
 
+  if (shown && restoring) return <div className="settings-import-wrap"><RestoreBackup host={restoring} files={status?.files}
+    mayOpen={mayLeave} onClose={() => setShown(false)} onDone={() => restoring.startOver()} /></div>;
+  const said = native && status ? noticeText(status) : "";
+
   return (
     <div className="safety-settings">
+      {said && <div className="safety-reminder" role="status" data-backup-notice={status?.notice}>
+        <span>{said}</span>
+        <span className="safety-reminder-do">
+          {status?.notice === "off" && host.backupQuiet && <button type="button" className="ghost" disabled={busy}
+            onClick={() => void host.backupQuiet!().then(refresh, (problem) => setError(errorMessage(problem)))}>{t("safety.fine", "That is fine")}</button>}
+          <button type="button" className="secondary" disabled={busy} onClick={() => void pick()}>{status?.notice === "off" ? t("safety.setUp", "Set up") : t("safety.choose", "Choose folder")}</button>
+        </span>
+      </div>}
       {reminder && <p className="safety-reminder" role="status">
         {t("safety.weeklyReminder", "A local backup keeps your notes if sync carries a bad write to every device.")}
         <button type="button" onClick={() => setReminded(true)}>{t("safety.dismiss", "Dismiss")}</button>
@@ -166,22 +151,20 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
       <SetCard title={t("safety.backups", "Backups")}>
       {persistence && <PersistenceRow persistence={persistence} />}
       <Row title={t("safety.dailyBackup", "Daily backup")}
-        hint={native ? t("safety.dailyHint", "A verified ZIP of this vault, written outside it. Off until you choose a folder.")
+        hint={native ? t("safety.dailyHint", "One checked ZIP a day, while the app is open.")
           : t("safety.webDailyHint", "A browser cannot schedule a file outside its storage; use Back up now and the weekly reminder.")}>
         {native
           ? <Toggle label={t("safety.dailyBackup", "Daily backup")} on={status?.enabled ?? false}
-            onChange={(enabled) => void configure({ enabled })} />
+            onChange={(enabled) => void (enabled && !status?.folder ? pick() : configure({ enabled }))} />
           : <span>{t("safety.onDemand", "On demand")}</span>}
       </Row>
-      <Row title={t("safety.folder", "Backup folder")}
+      <Row wide={native && !!status?.folder} title={t("safety.folder", "Backup folder")}
         hint={t("safety.folderHint", "Frostflake's own ZIPs only. Your other files are never deleted.")}>
-        {native ? <>
-          <input className="safety-folder" aria-label={t("safety.folder", "Backup folder")} value={status?.folder ?? ""}
-            onChange={(event) => setStatus(status ? { ...status, folder: event.target.value } : status)}
-            onBlur={(event) => void configure({ folder: event.target.value })} />
-          {canPick && <button type="button" className="secondary" disabled={busy}
-            onClick={() => void pick()}>{t("safety.choose", "Choose folder")}</button>}
-        </> : <span>{t("safety.browserFolder", "Browser downloads (a browser cannot write to an arbitrary folder).")}</span>}
+        {native ? <span className="safety-place">
+          {status?.folder && <output className="safety-folder">{status.folderName || t("safety.folderGone", "This folder cannot be reached")}</output>}
+          <button type="button" className="secondary" disabled={busy || !status}
+            onClick={() => void pick()}>{t("safety.choose", "Choose folder")}</button>
+        </span> : <span>{t("safety.browserFolder", "Browser downloads (a browser cannot write to an arbitrary folder).")}</span>}
       </Row>
       <Row title={t("safety.retention", "Keep backups")}
         hint={t("safety.retentionHint", "Only Frostflake's oldest ZIPs are pruned; the newest stays.")}>
@@ -196,30 +179,18 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
           onChange={(includeTrash) => void configure({ includeTrash })} />
       </Row>
       <div className="safety-actions">
-        <button type="button" disabled={busy || !host.backupNow}
+        <button type="button" disabled={busy || !host.backupNow || native && !status?.enabled}
           onClick={() => void backUp()}>{t("safety.backUpNow", "Back up now")}</button>
-        <span role="status" className="safety-status">{status ? backupSummary(status) : ""}</span>
-        {status && status.sizeBytes > 0 && <span>{t("safety.storageUsed", "Storage used: {bytes} bytes", { bytes: String(status.sizeBytes) })}</span>}
+        <span role="status" className="safety-status">{!status ? "" : busy ? t("safety.working", "Working…") : native ? nativeSummary(status) : backupSummary(status)}</span>
+        {!native && status && status.sizeBytes > 0 && <span>{t("safety.storageUsed", "Storage used: {bytes} bytes", { bytes: String(status.sizeBytes) })}</span>}
       </div>
       {message && <p role="status" className="set-note">{message}</p>}
       {error && <p role="alert" className="set-note">{error}</p>}
       </SetCard>
-      {native && <div className="safety-restore">
-        <h3>{t("safety.restoreTitle", "Restore a copy")}</h3>
-        <p>{t("safety.restoreHint", "A copy is written into a new folder. The open vault is never changed.")}</p>
-        <div className="safety-actions">
-          <select aria-label={t("safety.restoreTitle", "Restore a copy")} value={chosen}
-            onChange={(event) => { setChosen(event.target.value); setPreview(null); }}>
-            <option value="">{t("safety.chooseBackup", "Choose a backup")}</option>
-            {(status?.files ?? []).map((file) => <option key={file.name} value={file.name}>{file.name}</option>)}
-          </select>
-          <button type="button" className="secondary" disabled={!chosen || !host.backupPreview}
-            onClick={() => void showPreview()}>{t("safety.preview", "Preview")}</button>
-          <button type="button" disabled={!chosen || !preview || busy || !host.backupRestore}
-            onClick={() => void restore()}>{t("safety.restore", "Restore into a new folder")}</button>
-        </div>
-        {preview && <p role="status">{previewNote(preview)}</p>}
-      </div>}
+      {native && restoring && <SetCard><Row title={t("restore.title", "Restore a backup")}
+        hint={t("safety.restoreHint", "A daily backup or an export becomes a new notebook. This one is not changed.")}>
+        <button type="button" className="secondary" data-restore-open onClick={() => setShown(true)}>{t("safety.restoreOpen", "Restore…")}</button>
+      </Row></SetCard>}
       <StorageSettings host={host} />
       <SetCard>
         <Row title={t("safety.trash", "Trash")} hint={t("safety.trashHint", "Notes and files you deleted can be brought back from here.")}>

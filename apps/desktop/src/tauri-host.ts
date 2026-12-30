@@ -2,7 +2,7 @@ import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
 import { otherMembers, type DeviceMap } from "../../../packages/ui/src/devices";
 import type { DeletedEntry, LocalVersion, RestoreResult, FolderAction, FolderPlan, FolderReceipt } from "../../../packages/ui/src/host";
 import { attachmentFolder } from "../../../packages/ui/src/settings-store.ts";
-import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
+import type { BackupReportRow, BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import type { StorageUse } from "../../../packages/ui/src/storage-use.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
@@ -14,7 +14,7 @@ import { taskFailure, taskMethods, type TaskCall } from "../../../packages/ui/sr
 import { GLOBAL_FILTER, withoutTaskTag } from "../../../packages/ui/src/tasks-model.ts";
 import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict-host.ts";
 import type { TagRenamePreview, TagRenameReceipt } from "../../../packages/ui/src/tag-actions";
-import { keepAwake } from "./phone-shell";
+import { choosePhoneFolder, hasPhoneShell, keepAwake } from "./phone-shell";
 import { appPlatform } from "./tauri-vaults";
 
 /** Whether the running build is Android; known once the platform is read (at start, before the editor). */
@@ -610,9 +610,8 @@ export const tauriHost: NoteHost = {
   backupStatus: () => invoke<BackupStatus>("backup_status"),
   backupConfigure: (settings: SafetySettings) => invoke<BackupStatus>("backup_configure", { settings }),
   backupNow: () => invoke<BackupReportRow>("backup_now"),
-  backupPreview: (name: string) => invoke<BackupPreview>("backup_preview", { name }),
-  backupRestore: (name: string) => invoke<{ path: string }>("backup_restore", { name }),
-  pickBackupFolder: () => invoke<string | null>("pick_folder", { title: "Choose a backup folder" }),
+  backupQuiet: () => invoke<void>("backup_quiet"),
+  pickBackupFolder: () => hasPhoneShell() ? choosePhoneFolder() : invoke<string | null>("pick_folder", { title: "Choose a backup folder" }),
   trimSnapshots: (retention) => invoke<{ removed: number }>("trim_snapshots", { retention }),
   storageUse: () => invoke<StorageUse>("storage_use"),
   listRecentlyDeleted: () => invoke<DeletedEntry[]>("recently_deleted"),

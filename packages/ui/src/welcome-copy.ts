@@ -7,6 +7,8 @@ export const WELCOME_COPY = {
   openDescription: t("welcome.folderShort", "Open an existing Markdown folder."),
   importNotes: t("welcome.import", "Import notes…"),
   importDescription: t("welcome.importShort", "See a preview before anything is copied."),
+  restore: t("restore.title", "Restore a backup"),
+  restoreDescription: t("welcome.restoreShort", "A daily backup or an export becomes a notebook again."),
   snowbox: t("welcome.snowbox", "Snowbox"),
   snowboxDescription: t("welcome.snowboxShort", "A notebook that shows how the app works, to try things in."),
   objects: t("welcome.objects", "Objects"),

@@ -5425,6 +5425,7 @@ dependencies = [
  "cap-std",
  "cap-tempfile",
  "crc32fast",
+ "flate2",
  "hashbrown 0.17.2",
  "jiff 1.1.0",
  "pkm-core",

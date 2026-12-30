@@ -19,6 +19,7 @@ cp -R "$sources/res/." "$root/app/src/main/res/"
 # R8 must not rename what the Rust library looks up by name.
 cat > "$root/app/frostflake-capture.pro" <<'PRO'
 -keep class dev.frostflake.Frostflake.FrostflakeCore { native <methods>; }
+-keep class dev.frostflake.Frostflake.BackupFolder { *; }
 PRO
 
 python3 - "$manifest" "$activity" <<'PY'

@@ -1,29 +1,34 @@
-//! Persisted Settings → Safety choices, outside every vault.
-//!
-//! The backup folder is a plain path the user chose; it is never a name
-//! derived from a vault, device or account, and nothing here logs its own
-//! path in a status line or an error.
+//! What the user chose in Settings → Safety, for each notebook, outside every
+//! vault, and how the last backup went. Nothing here logs its own path.
 
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{self, Write},
+    collections::BTreeMap,
+    fs, io,
     path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
 
-/// What the user chose in Settings → Safety, plus the last outcome.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct BackupSettings {
     pub enabled: bool,
+    /// A path, or on a phone the address of a folder.
     pub folder: String,
     pub keep: usize,
     pub include_trash: bool,
-    #[serde(default)]
+    /// When the last good one was made, as UTC text.
     pub last_at: String,
-    #[serde(default)]
     pub last_result: String,
+    /// The same time, when it was last tried, and when it was switched on, in
+    /// Unix milliseconds.
+    pub last_good: i64,
+    pub last_try: i64,
+    pub since: i64,
+    /// The user does not want to be told that there is none.
+    pub quiet: bool,
+    /// The file being written, where one cut off can stay behind.
+    pub unfinished: String,
 }
 
 impl Default for BackupSettings {
@@ -35,46 +40,63 @@ impl Default for BackupSettings {
             include_trash: false,
             last_at: String::new(),
             last_result: String::new(),
+            last_good: 0,
+            last_try: 0,
+            since: 0,
+            quiet: false,
+            unfinished: String::new(),
         }
     }
 }
 
-pub fn config_path(dir: &Path) -> PathBuf {
+/// The file. Until December 31, 2026 one choice counted for all notebooks and
+/// stood at its top; a notebook without its own takes that one over.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Saved {
+    #[serde(flatten)]
+    all: BTreeMap<String, serde_json::Value>,
+    notebooks: BTreeMap<String, BackupSettings>,
+}
+
+fn config_path(dir: &Path) -> PathBuf {
     dir.join("backup-settings.json")
 }
 
-pub fn load(dir: &Path) -> BackupSettings {
-    fs::read(config_path(dir))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+fn read(dir: &Path) -> io::Result<Saved> {
+    match fs::read(config_path(dir)) {
+        // A damaged file is as none: the user is told that there is no backup.
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Saved::default()),
+        Err(error) => Err(error),
+    }
 }
 
-/// Atomic write: settings are never left half-written by a power cut.
-pub fn save(dir: &Path, settings: &BackupSettings) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    let bytes = serde_json::to_vec(settings)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    let tmp = dir.join(format!(
-        ".backup-settings-{}-{}.tmp",
-        std::process::id(),
-        settings.keep
-    ));
-    {
-        let mut file = File::create(&tmp)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
+pub fn load(dir: &Path, notebook: &str) -> BackupSettings {
+    let saved = read(dir).unwrap_or_default();
+    if let Some(own) = saved.notebooks.get(notebook) {
+        return own.clone();
     }
-    fs::rename(&tmp, config_path(dir))
+    let all = serde_json::Value::Object(saved.all.into_iter().collect());
+    let all: BackupSettings = serde_json::from_value(all).unwrap_or_default();
+    // Which notebook the last one was of is not known.
+    BackupSettings {
+        enabled: all.enabled,
+        folder: all.folder,
+        keep: all.keep.max(1),
+        include_trash: all.include_trash,
+        ..BackupSettings::default()
+    }
 }
 
-/// The folder used when the user has not chosen one: private app data.
-pub fn effective_folder(configured: &str, data: &Path) -> PathBuf {
-    if configured.is_empty() {
-        data.join("backups")
-    } else {
-        PathBuf::from(configured)
-    }
+/// Written beside and renamed over: a power cut leaves the old file.
+pub fn save(dir: &Path, notebook: &str, settings: &BackupSettings) -> io::Result<()> {
+    let mut saved = read(dir)?;
+    saved
+        .notebooks
+        .insert(notebook.to_owned(), settings.clone());
+    let bytes = serde_json::to_vec_pretty(&saved).map_err(io::Error::other)?;
+    crate::durable_file::write_file_durably(&config_path(dir), &bytes, None)
 }
 
 /// A backup folder must be a real destination outside the open vault.
@@ -112,24 +134,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn partial_settings_keep_outcome_defaults() {
-        let saved: BackupSettings = serde_json::from_str(
-            r#"{"enabled":true,"folder":"/tmp/backups","keep":7,"includeTrash":false}"#,
+    fn each_notebook_has_its_own_and_begins_with_the_one_for_all() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(load(dir.path(), "a"), BackupSettings::default());
+        fs::write(
+            config_path(dir.path()),
+            r#"{"enabled":true,"folder":"/tmp/backups","keep":7,"includeTrash":true,"lastAt":"2026-12-15T12:00:00Z","lastResult":"Verified"}"#,
         )
         .unwrap();
-        assert_eq!(saved.last_at, "");
-        assert_eq!(saved.last_result, "");
-        assert_eq!(saved.keep, 7);
-    }
-
-    #[test]
-    fn default_backup_folder_is_app_data() {
-        let data = Path::new("/tmp/synthetic-app-data");
-        assert_eq!(effective_folder("", data), data.join("backups"));
+        let first = load(dir.path(), "a");
+        assert!(first.enabled && first.include_trash);
+        assert_eq!((first.folder.as_str(), first.keep), ("/tmp/backups", 7));
         assert_eq!(
-            effective_folder("/tmp/chosen", data),
-            PathBuf::from("/tmp/chosen")
+            first.last_at, "",
+            "of which notebook that one was is unknown"
         );
+        let changed = BackupSettings {
+            enabled: false,
+            last_at: "2026-12-30T12:00:00Z".into(),
+            ..first.clone()
+        };
+        save(dir.path(), "a", &changed).unwrap();
+        assert_eq!(load(dir.path(), "a"), changed);
+        assert_eq!(load(dir.path(), "b"), first, "the other one is as before");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
@@ -143,25 +171,5 @@ mod tests {
         assert!(!safe_folder(Path::new("relative/backups"), Some(vault)));
         assert!(safe_folder(Path::new("/tmp/backups"), Some(vault)));
         assert!(!safe_folder(Path::new(""), None));
-    }
-
-    #[test]
-    fn settings_survive_an_atomic_write() {
-        let dir = tempfile::tempdir().unwrap();
-        let original = BackupSettings {
-            enabled: true,
-            folder: "/tmp/backups".into(),
-            keep: 7,
-            include_trash: true,
-            last_at: "2026-12-15T12:00:00Z".into(),
-            last_result: "Verified".into(),
-        };
-        save(dir.path(), &original).unwrap();
-        assert_eq!(load(dir.path()), original);
-        assert_eq!(
-            fs::read_dir(dir.path()).unwrap().count(),
-            1,
-            "no temp files left"
-        );
     }
 }

@@ -1,7 +1,9 @@
 package dev.frostflake.Frostflake
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -52,6 +54,29 @@ object ShellBridge {
         }.also { it.launch(LOCAL_NETWORK) }
     }
 
+    private var choosing: ActivityResultLauncher<Uri?>? = null
+
+    /** The system's folder dialog, for the daily backups. An empty answer: none was chosen. */
+    private fun chooseFolder(activity: Activity, answered: (String) -> Unit) {
+        val registry = (activity as ComponentActivity).activityResultRegistry
+        choosing?.unregister()
+        choosing = registry.register("frostflake-folder", ActivityResultContracts.OpenDocumentTree()) { folder ->
+            choosing?.unregister()
+            choosing = null
+            answered(if (folder == null) "" else try {
+                BackupFolder.keep(activity, folder)
+                folder.toString()
+            } catch (_: SecurityException) {
+                ""
+            })
+        }
+        try {
+            choosing?.launch(null)
+        } catch (_: ActivityNotFoundException) {
+            answered("")
+        }
+    }
+
     @JvmStatic
     fun attach(activity: Activity, webView: WebView) {
         val content = activity.findViewById<View>(android.R.id.content)
@@ -72,6 +97,7 @@ object ShellBridge {
                     // As Android itself does with Back on the first screen: the app goes, its unsaved work stays alive.
                     "leave" -> activity.moveTaskToBack(true)
                     "network" -> allowNetwork(activity) { reply.postMessage(JSONObject().put("network", it).toString()) }
+                    "folder" -> chooseFolder(activity) { reply.postMessage(JSONObject().put("folder", it).toString()) }
                     "awake" -> activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     "asleep" -> activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }

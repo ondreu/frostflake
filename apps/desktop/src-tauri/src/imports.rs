@@ -18,6 +18,10 @@ pub struct Imports {
 }
 
 impl Imports {
+    pub fn remember(&self, folder: &Path) {
+        *self.imported.lock().unwrap_or_else(PoisonError::into_inner) = Some(folder.to_path_buf());
+    }
+
     /// Whether `folder` is the notebook this session just made.
     pub fn made(&self, folder: &Path) -> bool {
         self.imported
@@ -109,10 +113,7 @@ pub async fn run_import(
         .filter(|plan| plan.source == source && plan.destination == destination)
         .ok_or("Preview the import again before running it.")?;
     let outcome = apart(move || pkm_import::run_import(&plan)).await?;
-    *state
-        .imported
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Some(PathBuf::from(&outcome.destination));
+    state.remember(Path::new(&outcome.destination));
     as_json(outcome)
 }
 

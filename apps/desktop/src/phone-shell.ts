@@ -14,7 +14,10 @@ let native: Bridge | undefined;
 /** Waiting for the answer to the system's question about the local network. */
 const asked: (() => void)[] = [];
 
-const ask = (what: "watch" | "tick" | "leave" | "network" | "awake" | "asleep") => native?.postMessage(JSON.stringify({ do: what }));
+/** Waiting for the folder chosen in the system's dialog. */
+let choosing: ((folder: string | null) => void) | null = null;
+
+const ask = (what: "folder" | "watch" | "tick" | "leave" | "network" | "awake" | "asleep") => native?.postMessage(JSON.stringify({ do: what }));
 
 /** Since Android 17 an app needs the user's word to reach devices on the local
  *  network. Settles once it is answered, either way; at once everywhere else. */
@@ -22,6 +25,14 @@ export function allowNetwork(): Promise<void> {
   if (!native) return Promise.resolve();
   return new Promise((resolve) => { asked.push(resolve); ask("network"); });
 }
+
+/** The system's dialog for a folder outside the app, which this app may write to from then on; null when none was chosen. */
+export function choosePhoneFolder(): Promise<string | null> {
+  choosing?.(null);
+  return new Promise((resolve) => { choosing = resolve; ask("folder"); });
+}
+/** Whether this is a phone whose window can be talked to. */
+export const hasPhoneShell = (): boolean => native !== undefined;
 
 /** Keeps the screen on, and with it the network, while devices find each other. */
 export const keepAwake = (on: boolean): void => ask(on ? "awake" : "asleep");
@@ -31,8 +42,9 @@ export function startPhoneShell(): void {
   // An old WebView: the window itself then keeps clear of the system's bars and the keyboard.
   if (!native) return;
   native.onmessage = (event) => {
-    const message = JSON.parse(event.data) as PhoneInsets | { network: boolean };
+    const message = JSON.parse(event.data) as PhoneInsets | { network: boolean } | { folder: string };
     if ("network" in message) asked.splice(0).forEach((done) => done());
+    else if ("folder" in message) { choosing?.(message.folder || null); choosing = null; }
     else setPhoneInsets(message);
   };
   // The note's toolbar keeps its caret in sight; every other field comes above the keyboard here.
