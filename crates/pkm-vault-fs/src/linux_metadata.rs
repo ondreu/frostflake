@@ -10,6 +10,11 @@ use rustix::{
     io::Errno,
 };
 
+/// In a folder from the dialog of a Flatpak, newer systems show these on every
+/// file: where it is outside the sandbox. They are made up when asked for,
+/// differ for each file, and nobody may set them.
+const PORTAL: &[u8] = b"user.document-portal.";
+
 pub(super) fn copy(original: &File, staged: &File, permissions: Permissions) -> io::Result<()> {
     let desired = attributes(original)?;
     if permissions.mode() & 0o6000 != 0
@@ -82,7 +87,7 @@ fn attributes(file: &File) -> io::Result<BTreeMap<Vec<u8>, Vec<u8>>> {
     let mut values = BTreeMap::new();
     for name in names[..length]
         .split(|byte| *byte == 0)
-        .filter(|name| !name.is_empty())
+        .filter(|name| !name.is_empty() && !name.starts_with(PORTAL))
     {
         let attr = OsStr::from_bytes(name);
         let mut value = vec![0; fgetxattr_query(file, attr)?.max(1)];
@@ -91,4 +96,42 @@ fn attributes(file: &File) -> io::Result<BTreeMap<Vec<u8>, Vec<u8>>> {
         values.insert(name.to_vec(), value);
     }
     Ok(values)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every save in such a folder failed with "permission was denied".
+    #[test]
+    fn what_the_document_portal_says_about_a_file_is_not_the_files() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = |name: &str, place: &[u8]| {
+            let file = std::fs::File::create(folder.path().join(name)).unwrap();
+            let set = |name: &str, value: &[u8]| fsetxattr(&file, name, value, XattrFlags::empty());
+            set("user.document-portal.host-path", place).unwrap();
+            (file.try_clone().map(File::from_std).unwrap(), file)
+        };
+        let (original, raw) = file("Plan.md", b"/home/someone/Plan.md");
+        fsetxattr(&raw, "user.colour", b"blue", XattrFlags::empty()).unwrap();
+        let (staged, raw) = file("staged", b"/home/someone/staged");
+        copy(
+            &original,
+            &staged,
+            original.metadata().unwrap().permissions(),
+        )
+        .unwrap();
+        verify(&original, &staged).unwrap();
+        let read = |name: &str| {
+            let mut value = vec![0; 64];
+            let length = fgetxattr(&raw, name, value.as_mut_slice()).unwrap();
+            value.truncate(length);
+            value
+        };
+        assert_eq!(read("user.colour"), b"blue", "the user's own go along");
+        assert_eq!(
+            read("user.document-portal.host-path"),
+            b"/home/someone/staged"
+        );
+    }
 }
