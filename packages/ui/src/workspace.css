@@ -170,6 +170,15 @@
   padding: var(--space-2);
   scrollbar-width: thin;
 }
+/* All tabs at once: the lid lifts and tilts, the tabs fall in. */
+.tab-bin { flex: none; color: var(--color-text-muted); animation: fade-in var(--motion-normal) var(--ease-ui); }
+.tab-bin .icon { width: var(--icon-inline); overflow: visible; }
+.tab-bin-lid { transform-box: view-box; transform-origin: 4px 7px; transition: transform var(--motion-normal) var(--ease-ui); }
+.tab-bin:hover .tab-bin-lid { transform: rotate(-10deg); }
+.tab-bin[data-bin="open"] .tab-bin-lid { transform: translateY(-2px) rotate(-38deg); }
+.tab-bin[data-bin="shut"] { opacity: 0; transition: opacity var(--motion-fast) linear 200ms; }
+.tab-bin[data-bin="shut"] .tab-bin-lid { transform: none; }
+.tab-flight { position: absolute; z-index: 2; inset: 0 auto auto 0; width: 0; height: 0; pointer-events: none; }
 .workspace-tab { flex: 0 0 auto; min-width: 0; max-width: 196px; display: flex; align-items: center; border-radius: var(--radius-pill); }
 .workspace-tab[data-active="true"] { background: var(--color-surface-3); color: var(--color-text); }
 .workspace-tab .workspace-tab-label, .workspace-tab .workspace-tab-close {
@@ -1735,3 +1744,7 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 [data-type-color="teal"] { --type-color: var(--graph-7); }
 [data-type-color="gray"] { --type-color: var(--graph-plain); }
 svg.icon[data-type-color][data-type-color], [data-type-color]:is(.bv-tile, .type-chip, .phone-chip, .type-icon) > .icon:first-child { color: var(--type-color); }
+/* The other vaults in a sheet of the phone. */
+.vault-sheet { display: grid; gap: var(--space-1); padding: 0 var(--space-3) var(--space-4); }
+.vault-sheet .row { width: 100%; min-height: 48px; }
+.vault-sheet .row[aria-current="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); opacity: 1; }

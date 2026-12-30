@@ -151,7 +151,7 @@ export function ValueEditor({ host, choice, kind, value: current, onSave: saved,
         <PickRow label={t("common.yes", "Yes")} on={value === true} onClick={() => onSave(true)} />
         <PickRow label={t("common.no", "No")} on={value === false} onClick={() => onSave(false)} />
       </div>;
-    default: return <TextEditor name={choice.name} number={kind === "number"} value={value} onSave={onSave} flush={flush} />;
+    default: return <TextEditor name={choice.name} number={kind === "number"} options={kind === "text" ? choice.values : []} value={value} onSave={onSave} flush={flush} />;
   }
 }
 
@@ -171,7 +171,9 @@ function TextWithVariables({ name, value, sample, onSave, flush }: {
     {hasVariables(text) && filledPattern(text, sample) && <p className="bv-faint var-example">{t("variables.gives", "For example: {example}", { example: filledPattern(text, sample)! })}</p>}</div>;
 }
 
-function TextEditor({ name, number, value, onSave, flush }: {
+function TextEditor({ name, number, options, value, onSave, flush }: {
+  /** What other notes have here. */
+  options: readonly string[];
   name: string; number: boolean; value: Json | undefined; onSave: (value: Json) => void; flush: { current: (() => void) | null };
 }) {
   const initial = isBlank(value) ? "" : String(value);
@@ -186,7 +188,9 @@ function TextEditor({ name, number, value, onSave, flush }: {
     onSave(!trimmed ? null : number ? Number(trimmed.replace(",", ".")) : text);
   };
   flush.current = save;
-  return <div className="bv-form">
+  const query = text === initial ? "" : text.trim().toLowerCase();
+  const offered = /\n/.test(initial) ? [] : options.filter((option) => option !== text && !/\n/.test(option) && plainLink(option).toLowerCase().includes(query)).slice(0, 8);
+  return <div className="bv-form" onKeyDown={offered.length ? arrows : undefined}>
     {number || !/\n/.test(initial)
       ? <input aria-label={name} autoFocus data-autofocus value={text} inputMode={number ? "decimal" : undefined} placeholder={name}
           onFocus={(event) => event.currentTarget.select()} onChange={(event) => setText(event.currentTarget.value)}
@@ -194,6 +198,8 @@ function TextEditor({ name, number, value, onSave, flush }: {
       : <textarea aria-label={name} autoFocus data-autofocus rows={5} value={text} onChange={(event) => setText(event.currentTarget.value)} />}
     {number && text.trim() && !Number.isFinite(Number(text.trim().replace(",", ".")))
       && <p className="bv-problem" role="alert">{t("bases.notNumber", "That is not a number.")}</p>}
+    {offered.length > 0 && <div className="bv-list" data-used-values>{offered.map((option) => <button key={option} type="button" className="bv-item"
+      onClick={() => { done.current = true; onSave(option); }}><span className="bv-item-label">{plainLink(option)}</span></button>)}</div>}
   </div>;
 }
 

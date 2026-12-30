@@ -204,11 +204,15 @@ export function objectTypeOf(path: string, types: readonly ObjectType[]): Object
 
 // ---------- New menu ----------
 
+export type FurtherTemplates = Partial<Record<NewEntry["kind"], string[]>>;
+
 export type NewEntry =
   | { kind: "type"; type: string; icon: string; color?: string; label: string; hint: string;
       /** Starts from another template of the type. */
       template?: string }
-  | { kind: "table" | "drawing" | "canvas" | "artifact" | "newType"; label: string; icon: string; color?: undefined; hint?: string };
+  | { kind: "table" | "drawing" | "canvas" | "artifact" | "newType"; label: string; icon: string; color?: undefined; hint?: string;
+      /** Starts from another template of the kind. */
+      template?: string };
 
 /**
  * The New menu of an object notebook: every type with a line about what it
@@ -216,7 +220,7 @@ export type NewEntry =
  * templates; then a table, a drawing, a canvas, an artifact and a new type. The types the
  * app has its own place for come last. File objects come from importing one.
  */
-export function newMenuEntries(types: readonly ObjectType[], lastUsed: string | null, extras: { drawing: boolean; files: boolean; types?: boolean },
+export function newMenuEntries(types: readonly ObjectType[], lastUsed: string | null, extras: { drawing: boolean; files: boolean; types?: boolean; /** The further templates of the kinds of files. */ templates?: FurtherTemplates },
   t: Translate = plain): NewEntry[] {
   const usable = types.filter((type) => type.name !== "File" && type.name !== "Inbox item");
   const first = usable.find((type) => type.name === lastUsed) ?? usable.find((type) => type.name === "Note");
@@ -232,13 +236,15 @@ export function newMenuEntries(types: readonly ObjectType[], lastUsed: string | 
 }
 
 /** The files that are no notes: a table, a drawing, a canvas and an artifact. */
-export function newFileEntries(extras: { drawing: boolean; files: boolean }, t: Translate = plain): NewEntry[] {
-  return [
+export function newFileEntries(extras: { drawing: boolean; files: boolean; templates?: FurtherTemplates }, t: Translate = plain): NewEntry[] {
+  const entries: NewEntry[] = [
     ...(extras.files ? [{ kind: "table" as const, label: t("objects.table", "Table"), icon: "table" }] : []),
     ...(extras.drawing ? [{ kind: "drawing" as const, label: t("objects.drawing", "Drawing"), icon: "drawing" }] : []),
     ...(extras.files ? [{ kind: "canvas" as const, label: t("objects.canvas", "Canvas"), icon: "canvas" },
       { kind: "artifact" as const, label: t("objects.artifact", "Artifact"), icon: "artifact", hint: t("objects.artifactHint", "A small interactive page") }] : []),
   ];
+  return entries.flatMap((entry) => [entry, ...(extras.templates?.[entry.kind] ?? []).map((template): NewEntry => ({ ...entry, template,
+    label: objectFileTitle(template), hint: t("objects.fromTemplate", "{type}, from your template", { type: entry.label }) } as NewEntry))]);
 }
 
 /** The bytes a new table, canvas or artifact starts with; all are created through the File import. */

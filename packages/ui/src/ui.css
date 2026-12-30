@@ -929,12 +929,15 @@ button.inbox-done:is(:hover, :focus-visible):not(:disabled) { background: var(--
 .inbox-rest p { max-height: 7.5em; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .inbox-window header h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--type-heading); overflow-wrap: anywhere; }
 .inbox-targets { display: grid; gap: var(--space-1); max-height: 320px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.inbox-quick { flex: none; max-height: 200px; padding-bottom: var(--space-3); border-bottom: 1px solid var(--color-border); }
 .inbox-targets .row { width: 100%; min-width: 0; }
+.inbox-targets .row small { display: inline-flex; align-items: center; gap: var(--space-1); }
+.inbox-targets .row small .icon { width: 12px; height: 12px; }
 .inbox-targets .row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .inbox-actions > .icobtn .icon { stroke-width: 3; }
 .inbox-window .task-form-field :is(input, select) { width: 100%; min-width: 0; min-height: 38px; }
 .inbox-template label { display: grid; gap: var(--space-2); font-size: var(--type-meta); font-weight: 550; color: var(--color-text-muted); }
-.inbox-toggle { display: flex; align-items: center; min-height: 38px; }
+.inbox-props .obj-props-page { margin: 0; padding: 0; border: 0; }
 .inbox-types { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .inbox-types button { gap: var(--space-2); padding: 0 var(--space-4); border-radius: var(--radius-pill); background: var(--color-surface-2); color: var(--color-text-secondary); box-shadow: none; font-weight: 500; }
 .inbox-types button[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }

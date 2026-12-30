@@ -76,7 +76,7 @@ test("what a ready-made type opens with: an event on its day, the last meeting f
   assert.match(await vault.text("Views/Meetings.base"), /sort:\n\s+- property: held_on\n\s+direction: DESC/);
   assert.ok(!views(await vault.text("Views/People.base")).includes("Calendar"));
   assert.ok(!views(await vault.text("Views/Pets.base")).includes("Calendar"));
-  assert.equal(views(await vault.text("Views/Vehicles.base"))[0], "All vehicles", "a car is looked for by its name, not its picture");
+  assert.equal(views(await vault.text("Views/Vehicles.base"))[0], "Gallery", "a car is known by its picture");
   const { path } = await vault.host.createObject!({ type: "Workout", title: "Untitled workout" });
   assert.match(path, /^Workouts\/\d{4}-\d\d-\d\d Workout\.md$/);
   assert.match(await vault.text(path), /\ndone_on: \d{4}-\d\d-\d\d\n/);

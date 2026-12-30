@@ -1007,15 +1007,27 @@ impl Vault {
     ) -> Result<ObjectOperationReceipt, VaultError> {
         self.require_object_notebook()?;
         validate_path(attachment)?;
-        let (wrapper, source) =
-            pkm_objects::notebook::file_wrapper(attachment).ok_or_else(|| {
-                error(
-                    "invalid_attachment_name",
-                    "The attachment cannot be linked from a File object.",
-                )
-            })?;
+        let now = crate::typed::resolve_now(None, None)?;
+        // A type or a template that cannot be read keeps no file out.
+        let types = self.object_types().ok();
+        let kind = types.as_ref().and_then(|types| types.get("File"));
+        let template = kind.and_then(|kind| self.read_template(kind).ok());
+        let (wrapper, source) = match (kind, &template) {
+            (Some(kind), Some(source)) => pkm_objects::notebook::file_object(
+                attachment,
+                pkm_objects::ObjectTemplate { kind, source },
+                crate::typed::local_time(&now)?,
+            ),
+            _ => pkm_objects::notebook::file_wrapper(attachment),
+        }
+        .ok_or_else(|| {
+            error(
+                "invalid_attachment_name",
+                "The attachment cannot be linked from a File object.",
+            )
+        })?;
         validate_path(&wrapper)?;
-        let source = self.with_new_dates(source, &crate::typed::resolve_now(None, None)?)?;
+        let source = self.with_new_dates(source, &now)?;
         let store = self.object_store()?;
         let (parent, _) = attachment
             .rsplit_once('/')

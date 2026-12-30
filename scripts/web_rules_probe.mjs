@@ -233,8 +233,7 @@ async function run({ name, width, height, dark = false, objects = false }) {
     await make.getByRole("textbox", { name: "Name", exact: true }).fill("Ada Novak");
     if (objects) {
       await make.getByRole("radio", { name: "Person" }).click();
-      const first = make.locator(".task-form-grid input[type=text]").first();
-      if (await first.count()) await first.fill("Brno");
+      ok(await make.locator(".obj-row").count() > 0, `${name}: a person's properties are there as in a note`);
     } else {
       await make.getByRole("combobox", { name: "Folder" }).selectOption("Lists");
       await make.getByRole("button", { name: "Add a property" }).click();

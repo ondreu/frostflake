@@ -7,6 +7,7 @@ import { t } from "./i18n.ts";
 import { fileColumn } from "./base-model.ts";
 import { companionOwner, companionPath } from "./companion.ts";
 import { undoPatches } from "./history.ts";
+import { createNumbered, createUntitled } from "./new-untitled.ts";
 
 /** One change to take back: the bytes to put back, valid at `revision`. */
 export type UndoStep = {
@@ -29,7 +30,7 @@ export const inversePatch = (source: string, patch: Patch, saved: string): Patch
 const isConflict = (error: unknown) => (error as { kind?: string } | null)?.kind === "conflict";
 const conflictError = () => ({ kind: "failed", code: "conflict", message: "The file keeps changing; try again." });
 
-const isMissing = (error: unknown) => ["note_missing", "note_not_found", "not_found"].includes((error as { code?: string } | null)?.code ?? "");
+export const isMissing = (error: unknown) => ["note_missing", "note_not_found", "not_found"].includes((error as { code?: string } | null)?.code ?? "");
 
 /** The text that holds the properties of the file at `path`: its own, or that of the note beside it. */
 export async function readProperties(host: NoteHost, path: string): Promise<string> {
@@ -297,22 +298,24 @@ export function definitionEdit(result: BaseResult): Omit<BaseViewEdit, "view"> {
   } satisfies Partial<BaseViewEdit> as Omit<BaseViewEdit, "view">;
 }
 
-/** A new note with the folder and properties a view asks for. */
-export async function createRow(host: NoteHost, title: string, plan: { folder: string; properties: Record<string, Json> }, template?: string): Promise<{ path: string; problem?: unknown }> {
+/** A new note with the folder and properties a view asks for, under a placeholder name. `named`: its type named it, so there is nothing to type over. */
+export async function createRow(host: NoteHost, plan: { folder: string; properties: Record<string, Json> }, template?: string): Promise<{ path: string; title: string; named: boolean; problem?: unknown }> {
   const set = { ...plan.properties };
-  let path: string | null = null;
+  let made: { path: string; title: string; named: boolean } | null = null;
   // A type with a template starts from it, when its folder is where the view looks.
   if (typeof set.type === "string" && host.createObject && host.objectTypes) {
     const type = (await host.objectTypes().catch(() => ({ types: [] }))).types.find((item) => item.name === set.type);
     if (type && (!plan.folder || type.folder === plan.folder || type.folder.startsWith(`${plan.folder}/`))) {
-      path = (await host.createObject({ type: type.name, title, ...(template ? { template } : {}) })).path;
+      const { receipt, title, named } = await createUntitled(host, type, template ? { template } : {});
+      made = { path: receipt.path, title, named };
       delete set.type;
     }
   }
-  if (path === null) path = (await host.createNote!({ title, ...(plan.folder ? { folder: plan.folder } : {}) })).path;
+  made ??= await createNumbered(t("bases.untitled", "Untitled"), async (title) =>
+    ({ path: (await host.createNote!({ title, ...(plan.folder ? { folder: plan.folder } : {}) })).path, title, named: false }));
   // The note exists by now: a failure is told, not thrown, so trying again does not make a second one.
-  try { if (Object.keys(set).length) await writeProperty(host, path, { set }); }
-  catch (error) { return { path, problem: error }; }
-  return { path };
+  try { if (Object.keys(set).length) await writeProperty(host, made.path, { set }); }
+  catch (error) { return { ...made, problem: error }; }
+  return made;
 }
 

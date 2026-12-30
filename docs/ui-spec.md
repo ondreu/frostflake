@@ -883,6 +883,16 @@ In an object notebook (user, December 22):
 - **Templates** (user, December 23): **Edit type** lists them with the default
   first and "Make default" beside the others. A type with more than one asks
   which to start from, with the default chosen.
+- **Templates of files** (user, December 30): Canvases, Drawings, Tables,
+  Artifacts and Files have settings like a type: properties, templates, a
+  default and further ones. A template opens as an ordinary file of its kind.
+- **A canvas as an image** (user, December 30) is the canvas: its cards are
+  drawn as the board shows them at 100%, with tables, names, drawings, bases
+  and the dots, whatever the zoom is. Only a page of the internet stands as its
+  address, because no app may read what such a frame shows.
+- **All tabs at once** (user, December 30): with more than three open notes a
+  bin stands before the tabs. Its lid lifts and tilts, the tabs fall in, and
+  the home page is left. Reopen closed tab brings them back one by one.
 - **An object's page** has its type above the title (all of the type, edit the
   type, change the type) and its properties under it, one line each, edited in
   place: a date, options, stars, a link that finds or makes the other object.
@@ -918,6 +928,15 @@ In an object notebook (user, December 22):
   "Untitled recipe", then "Untitled recipe 2", with the title chosen. The
   file follows the title once the note is left; a type that names its files
   `{{date}} {{title}}` keeps the day in front.
+- **Nothing asks for a name, anywhere** (user, December 30, 2026): *New* in a
+  view, a column or a calendar's day makes the object the same way, with what
+  its place there says. Only a type with more than one template asks, for the
+  template.
+- **An object is called what it is named** (user, December 30, 2026): no type
+  comes with a pattern around the title; a Workout, which has no title, is
+  named by its day. A meeting's day is its property. The pattern that
+  the app wrote into older Meeting templates counts as none; one somebody
+  chooses is kept.
 - **Same names** (user, December 28, 2026): allowed in different folders. A
   link holds the name alone, and the folder only when the name is shared. The
   text never shows the folder; the @ menu, quick open, search and link pickers

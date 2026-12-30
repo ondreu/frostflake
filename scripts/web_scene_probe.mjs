@@ -158,7 +158,7 @@ async function about(shape, size, mode) {
     await open();
     await page.waitForTimeout(400);
     await shot(page, name);
-    await check(page, name, ".about-hero > :is(h3, p, .about-mark)");
+    await check(page, name, ".about-hero > :is(h3, p, .about-mark), .set-head h2");
     if (mode === "light") await stops(page, name, open);
   });
 }

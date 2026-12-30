@@ -56,8 +56,9 @@ export function AboutPage() {
   const { settings } = useSettings();
   const updates = updateHost();
   return <>
-    <section className="about-hero" data-snow={settings.welcomeSnow} aria-label={t("app.name", "Frostflake")}>
-      <WelcomeScene /><WelcomeSnow />
+    {/* Behind the whole page; it stays while the page scrolls. */}
+    <div className="about-scene" data-snow={settings.welcomeSnow}><WelcomeScene /><WelcomeSnow /></div>
+    <section className="about-hero" aria-label={t("app.name", "Frostflake")}>
       <span className="about-mark" aria-hidden="true" dangerouslySetInnerHTML={{ __html: mark }} />
       <h3>{t("app.name", "Frostflake")}</h3>
       {VERSION && <p className="about-version">{t("settings.about.version", "Version {version}", { version: VERSION })}</p>}

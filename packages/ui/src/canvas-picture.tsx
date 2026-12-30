@@ -1,6 +1,6 @@
 import { plain } from "./canvas-words";
-import { useEffect, useId, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { canvasColor, edgeGeometry, groupsInOrder, parseCanvas, pictureBounds, type Canvas, type CanvasNode } from "./canvas";
+import { useEffect, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { canvasColor, arrowPath, drawCurve, edgeCurve, groupsInOrder, parseCanvas, pictureBounds, type Canvas, type CanvasNode } from "./canvas";
 import type { NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
@@ -39,23 +39,23 @@ function useCanvas(host: NoteHost, path: string, refresh?: number) {
 const EDGE = 8;
 
 function Drawing({ canvas, own = false }: { canvas: Canvas; own?: boolean }) {
-  const uid = useId().replace(/[^\w-]/g, "");
   const box = pictureBounds(canvas);
   if (!box) return null;
   const byId = new Map(canvas.nodes.map((node) => [node.id, node]));
   const paint = (color?: string) => { const found = canvasColor(color); return found ? { "--card": found } as CSSProperties : undefined; };
   const [width, height] = [box.width + 2 * EDGE, box.height + 2 * EDGE];
   return <svg className="canvas-mini" viewBox={`${box.x - EDGE} ${box.y - EDGE} ${width} ${height}`} aria-hidden="true" style={own ? { maxWidth: width } : undefined}>
-    <defs><marker id={`mini-${uid}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" /></marker></defs>
     {groupsInOrder(canvas.nodes).map((node) => <g key={node.id} className={node.color ? "group colored" : "group"} style={paint(node.color)}>
       <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={10} />
       {node.type === "group" && node.label && <text x={node.x + 4} y={node.y - 12}>{node.label}</text>}
     </g>)}
     {canvas.edges.map((edge) => {
       const [from, to] = [byId.get(edge.fromNode)!, byId.get(edge.toNode)!];
-      const { path, middle } = edgeGeometry(from, to, edge.fromSide, edge.toSide);
+      const curve = edgeCurve(from, to, edge.fromSide, edge.toSide), { path, middle } = drawCurve(curve);
+      const heads = arrowPath(curve, { from: edge.fromArrow, to: edge.toArrow });
       return <g key={edge.id} style={paint(edge.color)}>
-        <path className={edge.color ? "colored" : undefined} d={path} markerEnd={edge.toArrow ? `url(#mini-${uid})` : undefined} markerStart={edge.fromArrow ? `url(#mini-${uid})` : undefined} />
+        <path className={edge.color ? "colored" : undefined} d={path} />
+        {heads && <path className={edge.color ? "head colored" : "head"} d={heads} />}
         {edge.label && <text className="label" x={middle.x} y={middle.y} textAnchor="middle" dominantBaseline="middle">{edge.label}</text>}
       </g>;
     })}

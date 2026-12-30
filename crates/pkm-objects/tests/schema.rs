@@ -440,13 +440,17 @@ fn a_type_with_nothing_for_a_column_starts_as_cards() {
             .find_map(|line| line.strip_prefix("  - type: ").map(str::to_owned))
             .unwrap()
     };
-    // Daily has only the dates the app keeps; a Meeting has a place. A Book is
-    // known by its cover, so its gallery comes first, kept as Obsidian's cards.
-    assert_eq!(first("Daily"), "cards");
+    // Days are a table (user, 30 December 2026). A Meeting has a place. A Book
+    // is known by its cover and a Person by the photo, so their gallery comes
+    // first, kept as Obsidian's cards.
+    assert_eq!(first("Daily"), "table");
+    assert_eq!(first("Person"), "cards");
     assert_eq!(first("File"), "cards");
     assert_eq!(first("Book"), "cards");
     assert_eq!(first("Meeting"), "table");
     let mut tagged = set.get("Daily").unwrap().clone();
+    tagged.name = "Moment".into();
+    tagged.properties.retain(|property| property.key != "date");
     tagged.properties.push(pkm_objects::Property {
         key: "tags".into(),
         kind: pkm_objects::PropertyKind::List,
@@ -468,6 +472,28 @@ fn a_view_that_is_there_never_changes_its_kind_or_place() {
     let next = replan_type_base(&old, &plain, book).unwrap();
     assert!(next.contains("      - cover\n"), "{next}");
     assert!(!next.contains("gallery"), "{next}");
+    // A list of people made before the photo came first is still known as ours, and keeps its order.
+    let person = set.get("Person").unwrap();
+    let now = plan_type_base(person);
+    let (gallery, table) = (
+        now.find("name: Gallery").unwrap(),
+        now.find("name: All").unwrap(),
+    );
+    assert!(gallery < table, "{now}");
+    let start = now.find("views:\n").unwrap() + "views:\n".len();
+    let second = now[start + 1..].find("  - type").unwrap() + start + 1;
+    let before = format!("{}{}{}", &now[..start], &now[second..], &now[start..second]);
+    let mut more = person.clone();
+    more.properties.push(pkm_objects::Property {
+        key: "shelf".into(),
+        ..Default::default()
+    });
+    let next = replan_type_base(&before, person, &more).expect("ours");
+    assert!(next.contains("      - shelf\n"), "{next}");
+    assert!(
+        next.find("name: All").unwrap() < next.find("name: Gallery").unwrap(),
+        "{next}"
+    );
     // The views of before galleries and calendars are still known as ours.
     let older = old[..old.find("    name: Calendar").unwrap()]
         .rsplit_once("  - type")

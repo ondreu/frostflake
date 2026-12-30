@@ -1,6 +1,5 @@
 import { badgeText } from "./tasks-model.ts";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { foldersOfVault } from "./vault-paths.ts";
 import { errorMessage, type NoteHost, type ObjectType } from "./host";
 import { Popover, MenuItem, boxOf } from "./base-popover";
 import { Icon } from "./icons";
@@ -322,17 +321,9 @@ export function InboxDetails({ host, note, canWrite, onOpen, onClose }: {
   const inbox = useInbox(host, 0);
   const { actions, done, finish } = inbox;
   const { pending } = useSyncExternalStore(actions.subscribe, actions.read);
-  const [folder, setFolder] = useState("");
-  const [folders, setFolders] = useState<string[]>([]);
   const words = useNoteWords();
   const busy = pending !== null;
   const usual = settings.inboxFolder.trim() || "Inbox/Processed";
-  useEffect(() => {
-    setFolder("");
-    let live = true;
-    void foldersOfVault(host).then((all) => { if (live) setFolders(all.filter((folder) => !folder.startsWith("."))); }, () => {});
-    return () => { live = false; };
-  }, [host, note.path]);
 
   return (
     <>
@@ -357,13 +348,6 @@ export function InboxDetails({ host, note, canWrite, onOpen, onClose }: {
             <ConvertButton note={note} objects={inbox.objects} busy={busy} inbox={inbox} />
             <button type="button" className="secondary" disabled={busy} onClick={() => actions.ask({ kind: "append", note })}>{t("inbox.append", "Append to…")}</button>
           </div></>}
-        <h4>{t("inbox.orFolder", "Put it in a folder")}</h4>
-        <form className="inbox-choice" onSubmit={(event) => { event.preventDefault(); finish(note, { to: "folder", folder: folder.trim() || usual }); }}>
-          <input list="inbox-folders" aria-label={t("inbox.fileFolder", "File into folder")} value={folder} placeholder={usual}
-            disabled={busy} onChange={(event) => setFolder(event.currentTarget.value)} />
-          <datalist id="inbox-folders">{folders.map((path) => <option key={path} value={path} />)}</datalist>
-          <button type="submit" className="secondary" disabled={busy}>{t("inbox.file", "Move")}</button>
-        </form>
         <button type="button" className="ghost" disabled={busy} title={t("inbox.archiveHint", "Marks it as processed and moves it to {folder}", { folder: usual })}
           onClick={() => finish(note, { to: "folder", folder: usual, set: { property: "processed", value: "true" } })}>
           {t("inbox.archive", "Archive")}

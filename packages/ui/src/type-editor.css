@@ -109,3 +109,4 @@ button.danger { height: var(--control-height); padding: 0 var(--space-4); border
 .ready-types .type-foot { position: sticky; bottom: 0; padding-block: var(--space-3); background: var(--color-surface); }
 .type-kind { display: flex; align-items: center; gap: var(--space-3); }
 .type-kind h3 { margin: 0; }
+.type-back .back-icon { transform: rotate(180deg); }

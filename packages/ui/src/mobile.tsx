@@ -89,6 +89,8 @@ export type PhoneApp = {
   ownTitle?: boolean;
   /** What the explorer's menu can add, besides Settings. */
   explorerMenu?: SheetItem[];
+  /** Offers the other vaults. */
+  vaults?: () => void;
   /** Opens the camera for the Source view and hands its photo to `insert`; absent without a native camera. */
   sourcePhoto?: (insert: (text: string) => Promise<boolean>) => void;
   /** On a type's list: creates one more of that type. */
@@ -340,7 +342,9 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
   const settingsItem: SheetItem = { id: "settings", label: t("settings.title", "Settings"), icon: "gear",
     // After the sheet has closed, so closing Settings gives focus back to the More button.
     onSelect: () => { window.setTimeout(() => openSettings(), 0); } };
+  const vaultsItem: SheetItem[] = phone.vaults ? [{ id: "vaults", label: t("vault.switch", "Switch vault"), icon: "book" as const, onSelect: () => { window.setTimeout(() => phone.vaults!(), 0); } }] : [];
   const homeSheet: SheetItem[] = [
+    ...vaultsItem,
     settingsItem,
     ...(phone.hearthAvailable ? [{ id: "home-page", label: t("hearth.settings.home", "Home page"), icon: "home" as const,
       hint: phone.home === "hearth" ? t("workspace.hearth", "Hearth") : t("workspace.quick", "Quick access"),
@@ -354,6 +358,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
     // The tree does the adding, so these need it on screen (not Tags or Databases).
     ...(sheet === "explorer" && document.querySelector("[data-explorer-caps]") ? phone.explorerMenu ?? [] : []),
     ...(explorerLabel ? [{ id: "types", label: t("objects.manageTypes", "Manage types"), icon: "objects" as const, onSelect: () => openSettings("objects") }] : []),
+    ...vaultsItem,
     settingsItem,
   ];
   const noteSheet: SheetItem[] = [

@@ -153,6 +153,8 @@ async function walk(browser, view) {
       if (phone) {
         // Back leads to the list of objects, and the same row opens again.
         await page.goBack();
+        // A press while the list still leaves would be lost.
+        await page.locator(".bv-tile").waitFor({ state: "detached" });
         await target.click();
         await page.locator(".bv-tile").waitFor();
       }
@@ -309,8 +311,8 @@ async function walk(browser, view) {
     if (phone) { await page.keyboard.press("Escape"); await panel.waitFor({ state: "detached" }); } else {
       await page.locator("[data-edit-type]").click();
       await page.getByRole("button", { name: "New book", exact: true }).click();
-      assert.equal(await page.locator("[data-new-template]").inputValue(), "Templates/Novel.md", `${label}: the default one comes first`);
-      assert.equal(await page.locator("[data-new-template] option").count(), 2);
+      assert.equal(await page.locator("[data-start-from]").first().getAttribute("data-start-from"), "Templates/Novel.md", `${label}: the default one comes first`);
+      assert.equal(await page.locator("[data-start-from]").count(), 2);
       await shot("new-from-template");
       await page.keyboard.press("Escape");
     }
@@ -322,7 +324,7 @@ async function walk(browser, view) {
       await page.locator(phone ? ".phone-line .phone-title" : ".bv-top h1", { hasText: name }).waitFor();
       if (id === "canvases") { await page.locator('.bv-card[data-path="Canvases/Map.canvas"] svg.canvas-mini').waitFor(); await shot("canvases"); }
       if (id === "drawings") await page.getByText("Nothing here yet.").waitFor();
-      if (id === "tables") await page.locator('.bv-card[data-path="Tables/Stock.csv"]').waitFor();
+      if (id === "tables") await page.locator('.bv-table tr[data-path="Tables/Stock.csv"]').waitFor();
     }
     assert.equal(JSON.stringify(await snapshot()), before, `${label}: opening a list writes nothing`);
     if (!phone) {
@@ -356,7 +358,7 @@ async function walk(browser, view) {
       for (const type of types) out[type.name] = (await host.askBase(type.base, { only: "views" })).views[0].layout;
       return out;
     });
-    assert.deepEqual([layouts.Daily, layouts.File, layouts.Book], ["cards", "gallery", "gallery"], JSON.stringify(layouts));
+    assert.deepEqual([layouts.Daily, layouts.Person, layouts.File, layouts.Book], ["table", "gallery", "gallery", "gallery"], JSON.stringify(layouts));
 
     // 5. The tables of a note: Markdown, then CSV.
     await page.evaluate(() => window.pkmSpike.openNote?.("Notes/Tables.md"));

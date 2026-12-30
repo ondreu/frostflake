@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
 import { anchorFloating, type Box } from "./menu-anchor.ts";
+import { usePhoneLayer } from "./phone-sheet";
 
 // The one surface every Bases menu, setting and value editor opens in: under
 // its control on the desktop, a bottom sheet on a phone. A modal <dialog>
@@ -30,6 +31,8 @@ export function Popover({ label, anchor, sheet, wide = false, asks = false, titl
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  // Back closes the sheet, not the window under it.
+  usePhoneLayer(sheet, onClose);
   useEffect(() => {
     const trigger = document.activeElement;
     const element = dialog.current;
@@ -62,7 +65,8 @@ export function Popover({ label, anchor, sheet, wide = false, asks = false, titl
   }, [sheet, at]);
   return (
     <dialog ref={dialog} className={`bv-pop${sheet ? " bv-sheet" : anchor ? "" : " bv-center"}${wide ? " bv-wide" : ""}`} aria-label={label}
-      onCancel={(event) => { event.preventDefault(); (onDismiss ?? onClose)(); }}
+      // React hands these to the window it was opened from as well, which would close with it.
+      onCancel={(event) => { event.preventDefault(); event.stopPropagation(); (onDismiss ?? onClose)(); }} onClose={(event) => event.stopPropagation()}
       onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="bv-pop-in">
         {(sheet || title) && (

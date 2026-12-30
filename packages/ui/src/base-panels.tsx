@@ -209,8 +209,8 @@ export function FilterChips({ result, choices, change, onOpen }: PanelProps & { 
   const chips = (group: FilterGroup, remove?: (at: number) => void) => {
     const whole = group.match !== "and" && group.items.length > 0;
     return (whole ? [group as FilterNode] : group.items).map((node, at) => {
-      // Only notes, no attachments: true of nearly every base, so not worth a chip.
-      if (node.type !== "group" && /^file\.ext(\.lower\(\))?\s*==\s*["']md["']$/.test(node.source ?? "")) return null;
+      // Only notes, no attachments, and no templates: true of nearly every base, so not worth a chip.
+      if (node.type !== "group" && /^(file\.ext(\.lower\(\))?\s*==\s*["']md["']|!file\.inFolder\(["']Templates["']\))$/.test(node.source ?? "")) return null;
       const label = filterLabel(node, choices);
       return <span key={`${remove ? "v" : "b"}${at}`} className="bv-fchip" data-shared={!remove || undefined}>
         <button type="button" title={remove ? label : t("bases.sharedFilter", "{label} (all views)", { label })} onClick={onOpen}>{label}</button>

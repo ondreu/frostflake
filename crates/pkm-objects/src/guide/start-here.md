@@ -26,7 +26,7 @@ separate from this one.
 - [[Projects/Atlas|A project]] with properties and a table
 - [[People/Ada Example|A person]]
 - [[Books/The Slow Garden|A book]]
-- [[Meetings/{{TODAY}} Garden planning|A meeting]]
+- [[Meetings/Garden planning|A meeting]]
 - [[Tasks/Plan the week|A task]]
 - [[Daily/{{TODAY}}|Today's daily note]]
 - [[Inbox/Welcome capture|Something waiting in the Inbox]]

@@ -84,6 +84,10 @@ export function retitledFile(fileName: string, before: string, after: string): s
   return fileName.replace(old, () => next);
 }
 
+/** "2026-12-28 Budget" for a note titled "Budget": such a name follows its title and keeps the day. */
+export const datedForTitle = (fileName: string, title: string): boolean =>
+  /^\d{4}-\d{2}-\d{2} /.test(fileName) && fileName.slice(11) === titleAsFileName(title);
+
 /** Whether a pattern puts the title among other things. */
 export const addsToTitle = (pattern = "{{title}}"): boolean => /\{\{\s*title\s*\}\}/.test(pattern) && pattern.trim() !== "{{title}}";
 

@@ -3,6 +3,8 @@
 // saves a change of it; a base of that name in the vault is opened instead.
 import type { FileKind } from "./object-shell-model.ts";
 
+/** A template lies with the templates and is no canvas or table of its own. */
+const LISTED = '!file.inFolder("Templates")';
 const FILTERS: Record<FileKind, string> = {
   tables: 'file.ext == "csv" || file.ext == "tsv"',
   drawings: 'file.name.endsWith(".excalidraw.md") || file.name.endsWith(".excalidraw")',
@@ -15,15 +17,15 @@ const FILTERS: Record<FileKind, string> = {
 /** The name of the file it is saved as; the same in every language, so that the vault means the same everywhere. */
 export const fileBaseName = (kind: FileKind): string => kind[0].toUpperCase() + kind.slice(1);
 
-/** The views of a list, in the order of its tabs. Canvases, drawings, pictures and PDFs are known by how they look; any other file has no picture, and no properties to fill a table either. */
+/** The views of a list, in the order of its tabs. Canvases, drawings, pictures and PDFs are known by how they look; tables are a table; any other file has no picture, and no properties to fill a table either. */
 export function fileViews(kind: FileKind): ("gallery" | "table" | "cards")[] {
-  return kind === "canvases" || kind === "drawings" || kind === "files" ? ["gallery", "table", "cards"] : ["cards", "table"];
+  return kind === "canvases" || kind === "drawings" || kind === "files" ? ["gallery", "table", "cards"] : kind === "tables" ? ["table", "cards"] : ["cards", "table"];
 }
 
 export function fileBaseSource(kind: FileKind): string {
   const views = fileViews(kind).map((type) => `  - type: ${type}\n    name: ${type[0].toUpperCase() + type.slice(1)}\n    order:\n      - file.name\n`
     + (type === "table" ? "      - file.folder\n      - file.mtime\n" : "") + "    sort:\n      - property: file.name\n        direction: ASC\n");
-  return `filters: '${FILTERS[kind]}'\nviews:\n${views.join("")}`;
+  return `filters: '${FILTERS[kind].includes("||") ? `(${FILTERS[kind]})` : FILTERS[kind]} && ${LISTED}'\nviews:\n${views.join("")}`;
 }
 
 const viewKey = (kind: FileKind) => `pkm-file-view:${kind}`;

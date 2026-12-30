@@ -2880,7 +2880,7 @@ async function seeded(kind, url) {
       folderHash.update(`${path}\0${Buffer.from(source).toString("base64")}\n`);
     }
     assert.equal(folderPlan.length, 29);
-    assert.equal(folderHash.digest("hex"), "2ef21cbdf7b06b54fb7ccba8c92ce7d731b470a101b293bb4b80b4941de7deb4");
+    assert.equal(folderHash.digest("hex"), "922db1c65eb7c1853f51952ec2aa18d9896b1f7f03bd33da3910fd1623589e89");
     report.rendering.push({ seeded: kind, files: plan.length });
     await context.close();
   } finally {

@@ -273,6 +273,16 @@ async function notebookKind(core: Core, store: Pick<NoteStore, "readBytes">): Pr
   return marker === null ? "folders" : core.notebook({ op: "kind", marker });
 }
 
+/** What a new File object starts from; without it, it is only the link. */
+async function fileTemplate(core: Core, store: NoteStore): Promise<{ types?: string; template?: string; now?: ReturnType<typeof localNow> }> {
+  try {
+    const types = await browserObjectTypes(core, store);
+    const type = types.types.find(({ name }) => name === "File");
+    const template = type && await readTextFile(store, type.default_template ?? type.template);
+    return template ? { types: JSON.stringify(types), template, now: localNow() } : {};
+  } catch { return {}; }
+}
+
 function objectPlacement(core: Core, path: string, plural?: string): Promise<string> {
   return core.notebook({ op: "placement", kind: "objects", path, plural });
 }
@@ -3395,7 +3405,7 @@ export function browserHost(
       }
       const appJson = vaultSetting ?? deviceAttachmentFolderSetting();
       const objects = await notebookKind(core, store) === "objects";
-      const explicitFolder = objects ? (await objectPlacement(core, request.name)).split("/")[0] : request.folder;
+      const explicitFolder = objects ? (await objectPlacement(core, request.folder === "Templates" ? `Templates/${request.name}` : request.name)).split("/")[0] : request.folder;
       // The folder and name come from the shared core planner, so the web,
       // desktop and MCP agree on where a file goes (including refusing an
       // external vault setting that would escape the vault).
@@ -3438,7 +3448,7 @@ export function browserHost(
           await clearLeftover(store, plan.path);
           if (objects && explicitFolder === "Attachments") {
             if (!store.withFolders) throw failed("object_unavailable", "This store cannot create a journaled File object.");
-            const [wrapper, undated] = await core.notebook<[string, string]>({ op: "wrapper", path: plan.path });
+            const [wrapper, undated] = await core.notebook<[string, string]>({ op: "wrapper", path: plan.path, ...await fileTemplate(core, store) });
             const text = await sessions.fill(undated);
             await keepLinks(wrapper);
             if (long) { await store.createFile!(plan.path, long); copied = plan.path; }

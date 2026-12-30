@@ -198,6 +198,7 @@ rest3() {
   probe node scripts/web_sheet_files_probe.mjs "$@"
   probe node scripts/web_canvas_probe.mjs
   probe node scripts/web_canvas_image_probe.mjs
+  probe node scripts/web_canvas_export_probe.mjs
   # 300 cards: what one step of a zoom or a drag has the browser work out again.
   probe node scripts/web_canvas_speed_probe.mjs
   probe node scripts/web_canvas_live_probe.mjs
@@ -214,6 +215,9 @@ rest6() {
   strict node scripts/web_canvas_conflict_probe.mjs --browser chromium "$@"
   probe node scripts/web_inbox_look_probe.mjs
   probe node scripts/web_inbox_suggest_probe.mjs
+  probe node scripts/web_vault_ways_probe.mjs
+  probe node scripts/web_tab_bin_probe.mjs
+  probe node scripts/web_file_templates_probe.mjs
   # Objects made at once, template variables as chips, same names, captures read.
   probe node scripts/web_instant_objects_probe.mjs
   # A capture is a file named by its time, and people see its title.

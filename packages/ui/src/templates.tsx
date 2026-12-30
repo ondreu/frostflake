@@ -1,3 +1,4 @@
+import { isDrawingPath } from "./drawing-model";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage, type NoteHost, type TemplateList } from "./host";
 import { t } from "./i18n";
@@ -103,7 +104,8 @@ export function InsertTemplateDialog({ host, onClose, onPick }: {
     dialog.current?.showModal();
     return () => { if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus(); };
   }, []);
-  const templates = (list?.templates ?? []).filter((template) =>
+  // A drawing is a whole file and no text to put into a note.
+  const templates = (list?.templates ?? []).filter((template) => !isDrawingPath(template.path) &&
     template.name.toLowerCase().includes(query.trim().toLowerCase()));
   function pick(path: string) {
     onPick(path);

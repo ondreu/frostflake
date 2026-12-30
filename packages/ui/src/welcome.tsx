@@ -255,6 +255,8 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
   const { settings, update } = useSettings();
   const [vaults, setVaults] = useState<KnownVault[] | null>(null);
   const [step, setStep] = useState<NotebookStyle | "join" | "import" | null>(null);
+  /** Notes are being copied from the other device. */
+  const [settled, setSettled] = useState(false);
   /** Why Snowbox could not be made without asking. */
   const [sampleAsks, setSampleAsks] = useState<{ problem: string } | null>(null);
   const [message, setMessage] = useState("");
@@ -320,6 +322,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
   }
   function back() {
     setStep(null);
+    setSettled(false);
     setSampleAsks(null);
     setMessage("");
     requestAnimationFrame(() => {
@@ -396,7 +399,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || document.querySelector("dialog:modal, .app-context-menu, .phone-sheet-layer")) return;
-      if (event.key === "Escape" && (step === "objects" || step === "folders" || sampleAsks) && !working) { event.preventDefault(); back(); return; }
+      if (event.key === "Escape" && (step === "objects" || step === "folders" || step === "join" && !settled || sampleAsks) && !working) { event.preventDefault(); back(); return; }
       if (!home || !isArrow(event.key) || !content.current) return;
       const buttons = Array.from(content.current.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")).filter((button) => button.offsetParent);
       const active = document.activeElement;
@@ -473,7 +476,8 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
       <div className="welcome-page">
         {step === "import" ? <ImportWizard host={getImportHost()} onClose={back} onDone={() => onOpened()} />
           : step === "join" && host.joining ? <div className="welcome-card">
-            <Suspense fallback={null}><JoinDevice host={host.joining} here={false} onJoined={() => onOpened()} onBack={back}>
+            {!settled && <button type="button" className="ghost welcome-back" onClick={back} disabled={working}><Icon name="chevron" />{t("common.back", "Back")}</button>}
+            <Suspense fallback={null}><JoinDevice host={host.joining} here={false} onJoined={() => onOpened()} onSettled={setSettled}>
               <JoinOtherWays disabled={working} onServer={() => void openEmpty("server-join")} onRestore={() => void openEmpty("restore")} />
             </JoinDevice></Suspense>
             {message && <p role="alert">{message}</p>}

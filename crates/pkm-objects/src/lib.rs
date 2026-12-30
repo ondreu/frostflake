@@ -1482,10 +1482,13 @@ fn yaml_line(key: &str, value: &Json, eol: &str) -> String {
 struct Extras {
     gallery: bool,
     calendar: bool,
+    /// As written until 30 December 2026: a photo was not how one looks for a
+    /// person, a gift or a car, and days were cards.
+    old_order: bool,
 }
 
 /// The property that holds an object's picture, and whether the picture is
-/// how one looks for it: a cover is, the photo of a person is not.
+/// how one looks for it: a cover or a photo is, a logo is not.
 fn picture_of(kind: &ObjectType) -> Option<(&str, bool)> {
     let named = |names: &[&str]| {
         kind.properties
@@ -1495,9 +1498,9 @@ fn picture_of(kind: &ObjectType) -> Option<(&str, bool)> {
             })
             .map(|property| property.key.as_str())
     };
-    named(&["cover", "poster", "picture"])
+    named(&["cover", "poster", "picture", "photo"])
         .map(|key| (key, true))
-        .or_else(|| named(&["photo", "logo", "image"]).map(|key| (key, false)))
+        .or_else(|| named(&["logo", "image"]).map(|key| (key, false)))
 }
 
 /// The day an object is about; the dates the app keeps are not.
@@ -1523,6 +1526,7 @@ pub fn plan_type_base(kind: &ObjectType) -> String {
         Extras {
             gallery: true,
             calendar: true,
+            old_order: false,
         },
     )
 }
@@ -1532,15 +1536,22 @@ pub fn plan_type_base(kind: &ObjectType) -> String {
 /// the ones it has: a type that gets a picture later keeps opening as it did.
 pub fn replan_type_base(current: &str, before: &ObjectType, next: &ObjectType) -> Option<String> {
     let every = [(true, true), (true, false), (false, true), (false, false)];
-    let found = every
+    let found = [false, true]
         .into_iter()
-        .map(|(gallery, calendar)| Extras { gallery, calendar })
+        .flat_map(|old_order| {
+            every.map(|(gallery, calendar)| Extras {
+                gallery,
+                calendar,
+                old_order,
+            })
+        })
         .find(|extras| type_base(before, *extras) == current)?;
     Some(type_base(
         next,
         Extras {
             gallery: found.gallery && picture_of(before).is_some(),
             calendar: found.calendar && day_of(before).is_some(),
+            old_order: found.old_order,
         },
     ))
 }
@@ -1584,11 +1595,14 @@ fn type_base(kind: &ObjectType, extras: Extras) -> String {
     // the objects show as cards.
     // A day is already named after its date.
     let bare = kind.view.kind == ViewKind::Table
+        && (kind.name != dates::DAILY || extras.old_order)
         && columns.iter().all(|column| {
             matches!(*column, "tags" | "aliases")
                 || kind.name == dates::DAILY && *column == dates::DAY
         });
-    let picture = picture_of(kind).filter(|_| extras.gallery);
+    let picture = picture_of(kind)
+        .filter(|_| extras.gallery)
+        .map(|(key, first)| (key, first && !(extras.old_order && key == "photo")));
     let gallery = |out: &mut String, name: &str| {
         let cover = picture.map(|(key, _)| key);
         let rest: Vec<&str> = columns
@@ -1801,7 +1815,7 @@ pub fn default_types() -> TypeSet {
         },
         ObjectType {
             name: "Project".into(),
-            icon: "folder".into(),
+            icon: "project".into(),
             plural: "Projects".into(),
             folder: "Projects".into(),
             file_name: default_file_name(),
@@ -1822,10 +1836,10 @@ pub fn default_types() -> TypeSet {
         },
         ObjectType {
             name: "Meeting".into(),
-            icon: "calendar".into(),
+            icon: "people".into(),
             plural: "Meetings".into(),
             folder: "Meetings".into(),
-            file_name: "{{date}} {{title}}".into(),
+            file_name: default_file_name(),
             template: "Templates/Meeting.md".into(),
             base: "Meetings.base".into(),
             properties: vec![
@@ -1909,7 +1923,7 @@ pub fn default_types() -> TypeSet {
         },
         ObjectType {
             name: "Task".into(),
-            icon: "check".into(),
+            icon: "tasks".into(),
             plural: "Tasks".into(),
             folder: "Tasks".into(),
             file_name: default_file_name(),
@@ -1976,7 +1990,7 @@ pub fn object_notebook_types() -> TypeSet {
         (
             "Recipe",
             "Recipes",
-            "food",
+            "pot",
             vec![
                 text("picture"),
                 choice("status", &["To try", "Tried", "Favourite"]),
@@ -2003,7 +2017,7 @@ pub fn object_notebook_types() -> TypeSet {
         (
             "Bookmark",
             "Bookmarks",
-            "link",
+            "bookmark",
             vec![
                 text("url"),
                 choice("status", &["To read", "Read"]),
@@ -2168,9 +2182,19 @@ pub fn definition_yaml(kind: &ObjectType) -> String {
     out
 }
 
+/// Until 30 December 2026 the app wrote this into every vault's Meeting
+/// template, so a meeting was called otherwise than it was named. Nobody chose
+/// it there, so it counts as none. Who does choose it for meetings gets
+/// [`CHOSEN_MEETING_NAME`] written, which means the same.
+const OLD_MEETING_NAME: &str = "{{date}} {{title}}";
+const CHOSEN_MEETING_NAME: &str = "{{ date }} {{title}}";
+
 /// The type's file name pattern when it is more than the title.
 fn own_file_name(kind: &ObjectType) -> Option<&str> {
     let pattern = kind.file_name.trim();
+    if kind.name == "Meeting" && pattern == OLD_MEETING_NAME {
+        return Some(CHOSEN_MEETING_NAME);
+    }
     (!pattern.is_empty() && pattern != default_file_name()).then_some(pattern)
 }
 
@@ -2504,6 +2528,7 @@ fn compact_definition(
             }),
         }
     }
+    let is_meeting = name == "Meeting";
     Definition {
         name,
         plural: text("plural").unwrap_or_default(),
@@ -2513,7 +2538,9 @@ fn compact_definition(
         folder: None,
         base: None,
         // One typed by hand that names no file is as good as none.
-        file_name: text("file_name").filter(|pattern| valid_file_name_pattern(pattern)),
+        file_name: text("file_name").filter(|pattern| {
+            valid_file_name_pattern(pattern) && !(is_meeting && pattern == OLD_MEETING_NAME)
+        }),
         properties,
     }
 }
@@ -2857,7 +2884,7 @@ const PROJECT_TEMPLATE: &str = "\
 type: Project
 frostflake:
   plural: Projects
-  icon: folder
+  icon: project
   links:
     lead: Person
   choices:
@@ -2884,8 +2911,7 @@ const MEETING_TEMPLATE: &str = "\
 type: Meeting
 frostflake:
   plural: Meetings
-  icon: calendar
-  file_name: \"{{date}} {{title}}\"
+  icon: people
   links:
     attendees: Person
   many:
@@ -2970,7 +2996,7 @@ const TASK_TEMPLATE: &str = "\
 type: Task
 frostflake:
   plural: Tasks
-  icon: check
+  icon: tasks
   links:
     project: Project
   choices:

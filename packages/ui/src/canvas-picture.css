@@ -7,7 +7,8 @@
 .canvas-mini path { fill: none; stroke: color-mix(in oklab, var(--ink) 45%, transparent); stroke-width: 2.5; }
 .canvas-mini path.colored { stroke: var(--card); }
 .canvas-mini .label { fill: var(--ink-2, var(--ink)); font-size: 14px; font-weight: 400; paint-order: stroke; stroke: var(--picture-ground, var(--panel)); stroke-width: 6px; }
-.canvas-mini marker path { fill: context-stroke; stroke: none; }
+.canvas-mini path.head { fill: color-mix(in oklab, var(--ink) 45%, transparent); stroke: none; }
+.canvas-mini path.head.colored { fill: var(--card); }
 .canvas-mini-words { height: 100%; box-sizing: border-box; overflow: hidden; padding: 12px 16px; color: var(--ink); font: 15px/1.5 var(--font-ui, sans-serif); text-align: start; overflow-wrap: anywhere; white-space: pre-wrap; }
 .canvas-mini-words.large { font-size: 22px; line-height: 1.4; }
 .canvas-mini-words b { font-weight: 650; font-size: 1.2em; }

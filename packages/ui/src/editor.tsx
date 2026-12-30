@@ -39,7 +39,7 @@ import { typeNameOf, typeWord } from "./object-props.ts";
 import { TypeChip } from "./object-chip";
 import { Popover } from "./base-popover";
 import { Toast, type Said } from "./said";
-import { isArtifactPath, newFileSeed, newMenuEntries, newFileEntries, objectTypeLabel, fileKindLabel, type FileKind as ListedKind, type NewEntry } from "./object-shell-model.ts";
+import { isArtifactPath, newFileSeed, newMenuEntries, newFileEntries, objectTypeLabel, fileKindLabel, objectFileTitle, type FileKind as ListedKind, type NewEntry } from "./object-shell-model.ts";
 import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { MediaAttachment, ExternalFile, FilePreview, TextView, baseName, type PdfPlace } from "./attachments";
@@ -58,6 +58,8 @@ import type { WorkbookLocation } from "./workbook-view";
 import { isSheet } from "./grid";
 import { isCanvas } from "./canvas";
 import { isDrawing } from "./excalidraw";
+import { useFound } from "./use-paths";
+import { FILE_TEMPLATES, fileFromTemplate, isTemplated, templatesOfKind, type TemplatedKind } from "./file-templates";
 import { createDrawing, isDrawingPath, setDrawingVault, withDrawingSaved } from "./drawing-model";
 import { saved } from "./note-saves";
 import { SideSection } from "./side-section";
@@ -67,7 +69,7 @@ import type { InboxNote } from "./inbox-model";
 import { MobileSearch, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel, type PhoneApp } from "./mobile";
 import { loadedAhead } from "./ahead";
 import { loadRichEditor, Preview, type Anchor } from "./preview";
-import { firstBlockIsTitleHeading, namedForTitle, firstTitleHeading, titleRenameTarget, addsToTitle, retitledFile } from "./note-title";
+import { firstBlockIsTitleHeading, namedForTitle, firstTitleHeading, titleRenameTarget, addsToTitle, datedForTitle, retitledFile } from "./note-title";
 import { NoteHistory } from "./note-history";
 import { Shell, type SettingsBridge } from "./shell";
 import { decideDraftAsync, unansweredDraftKey } from "./draft-store";
@@ -87,7 +89,7 @@ import { loadSkills, withReady } from "./ai-skills";
 import { runSkill, useAiVault, useAiVisible } from "./ai-view";
 import { sendToHearth } from "./hearth-pending";
 import { DeepSearch } from "./deep-search";
-import { VaultSwitcher } from "./vault-switcher";
+import { VaultSheet, VaultSwitcher } from "./vault-switcher";
 import type { PhoneTabs } from "./phone-tabs";
 import { blankTab, nextOpen } from "./phone-tabs-model.ts";
 import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, navigateTab, QUICK, readWorkspace, SEARCH, tabLabel, WorkspaceTabs, type Tab, type Workspace } from "./workspace-tabs";
@@ -570,6 +572,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const objectShell = notebook === "objects";
   /** The switcher names an object's type in an object notebook (and leaves templates out). */
   const arranging = useArrangement(host, objectShell, filesVersion, (problem) => setStatus(problem));
+  const fileTemplates = useFound(host, objectShell ? [FILE_TEMPLATES] : [], filesVersion);
   const known = useKnownObjects(host, objectShell ? objects.types : null, filesVersion, arranging);
   const switcherType = objectShell ? (path: string) => objectTypeLabel(path, objects.types, t) : undefined;
   /** Change type… for the open note (object notebooks). */
@@ -585,6 +588,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [addingView, setAddingView] = useState(false);
   /** The New object dialog: open with the type chosen (null: the first), or closed. */
   const [creatingNote, setCreatingNote] = useState(false);
+  const [vaultSheet, setVaultSheet] = useState(false);
   /** The Insert template dialog (quick-switcher command), or closed. */
   const [insertingTemplate, setInsertingTemplate] = useState(false);
   /** A `{{cursor}}` byte to jump to once the just-created note is drawn. */
@@ -775,23 +779,30 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     { id: "merge-object", label: t("bulk.mergeCommand", "Merge with another object…"), icon: "link", run: () => setMerging(true) },
   );
   /** Creates a drawing in `folder` with the plugin's default name, and opens it. */
-  async function newDrawingIn(folder: string) {
+  async function newDrawingIn(folder: string, from?: string) {
+    const template = objectShell ? from ?? templatesFor("drawings")[0] : undefined;
     try {
-      const created = await createDrawing(host, folder);
+      const path = template ? await fileFromTemplate(host, "drawings", template) : (await createDrawing(host, folder)).path;
       setFilesVersion((version) => version + 1);
-      await objectCreated(created.path, "Drawing created.");
+      await objectCreated(path, "Drawing created.");
     } catch (error) {
       setStatus(errorMessage(error));
     }
   }
 
+  /** The templates of a kind of file, the default first; a folder notebook has none. */
+  const templatesFor = (kind: TemplatedKind) => templatesOfKind(kind, fileTemplates.found?.(FILE_TEMPLATES).paths ?? [], arranging.arrangement.looks[kind]?.template);
+
   /** A new table, canvas or artifact: created like a dropped file. An object notebook puts it in its own folder, a folder notebook beside its notes at the top. */
-  async function newFileObject(kind: "table" | "canvas" | "artifact") {
+  async function newFileObject(kind: "table" | "canvas" | "artifact", from?: string) {
     if (!host.importAttachment) return;
+    const listed = kind === "table" ? "tables" : kind === "canvas" ? "canvases" : "artifacts";
+    const template = objectShell ? from ?? templatesFor(listed)[0] : undefined;
     try {
       const seed = newFileSeed(kind);
-      const created = await host.importAttachment({ bytes: new TextEncoder().encode(seed.text), name: seed.name, ...(objectShell ? {} : { folder: "" }) });
-      await objectCreated(created.path, kind === "table" ? t("objects.tableCreated", "Table created.") : kind === "artifact" ? t("objects.artifactCreated", "Artifact created.") : t("objects.canvasCreated", "Canvas created."));
+      const path = template ? await fileFromTemplate(host, listed, template)
+        : (await host.importAttachment({ bytes: new TextEncoder().encode(seed.text), name: seed.name, ...(objectShell ? {} : { folder: "" }) })).path;
+      await objectCreated(path, kind === "table" ? t("objects.tableCreated", "Table created.") : kind === "artifact" ? t("objects.artifactCreated", "Artifact created.") : t("objects.canvasCreated", "Canvas created."));
     } catch (error) {
       setStatus(errorMessage(error));
     }
@@ -808,12 +819,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   /** What the button of a list of files makes. */
   function newFileOf(kind: ListedKind) {
+    const several = isTemplated(kind) && objectShell ? templatesFor(kind) : [];
+    /** Several templates: the button asks which. */
+    const from = (make: (template: string) => void) => several.length > 1 ? { from: several.map((path) => ({ path, label: objectFileTitle(path), run: () => make(path) })) } : {};
     if (kind === "views" ? !host.createBaseFile : kind === "drawings" ? !host.createDrawing : !host.importAttachment) return undefined;
     switch (kind) {
-      case "tables": return { label: t("objects.newTable", "New table"), run: () => void newFileObject("table") };
-      case "canvases": return { label: t("objects.newCanvas", "New canvas"), run: () => void newFileObject("canvas") };
-      case "artifacts": return { label: t("objects.newArtifact", "New artifact"), run: () => void newFileObject("artifact") };
-      case "drawings": return { label: t("objects.newDrawing", "New drawing"), run: () => void newDrawingIn("Drawings") };
+      case "tables": return { label: t("objects.newTable", "New table"), run: () => void newFileObject("table"), ...from((path) => void newFileObject("table", path)) };
+      case "canvases": return { label: t("objects.newCanvas", "New canvas"), run: () => void newFileObject("canvas"), ...from((path) => void newFileObject("canvas", path)) };
+      case "artifacts": return { label: t("objects.newArtifact", "New artifact"), run: () => void newFileObject("artifact"), ...from((path) => void newFileObject("artifact", path)) };
+      case "drawings": return { label: t("objects.newDrawing", "New drawing"), run: () => void newDrawingIn("Drawings"), ...from((path) => void newDrawingIn("Drawings", path)) };
       case "files": return { label: t("objects.newFile", "New file"), run: () => void uploadFiles() };
       case "views": return { label: t("bases.newView", "New view"), run: () => setAddingView(true) };
       default: return undefined;
@@ -824,8 +838,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   function newEntry(entry: NewEntry) {
     if (entry.kind === "type") { rememberObjectType(entry.type); setCreating({ type: entry.type, template: entry.template }); return; }
     if (entry.kind === "newType") { setAddingType(true); return; }
-    if (entry.kind === "drawing") { void newDrawingIn(objectShell ? "Drawings" : drawingFolder()); return; }
-    void newFileObject(entry.kind);
+    if (entry.kind === "drawing") { void newDrawingIn(objectShell ? "Drawings" : drawingFolder(), entry.template); return; }
+    void newFileObject(entry.kind, entry.template);
   }
 
   /** Creates an object with a placeholder title; the person fills it in later. */
@@ -1461,6 +1475,19 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     return true;
   }
 
+  /** Asks what every open tab needs asked, and answers with the closing of them all; null when they stay. */
+  async function clearTabs(): Promise<(() => void) | null> {
+    if (busy || (activeTab.workbook && !await saveWorkbook())) return null;
+    const files = unsavedFiles().filter((file) => menuState.current.workspace.tabs.some((tab) => tab.path === file.state.path && !tab.workbook));
+    if (files.length && !await mayLeave(files)) return null;
+    return () => {
+      const { tabs } = menuState.current.workspace;
+      rememberClosed(tabs, tabs.map((tab) => tab.id));
+      request.current += 1;
+      setWorkspace({ tabs: [homeTab], active: homeTab.id });
+    };
+  }
+
   /** The phone's switcher: the same tabs, in a sheet. */
   const phoneTabs: PhoneTabs = {
     workspace,
@@ -1606,7 +1633,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const titleInBody = richPage && firstTitleHeading(note.source) !== null;
   const typePattern = note ? objects.types.find(({ name }) => name === typeNameOf(note.source))?.file_name : undefined;
   // The file is named otherwise, and no rename to the title is on its way. A file whose type names it
-  // (a meeting is `{{date}} {{title}}`), or that only adds a day to the title, says nothing new.
+  // (by a pattern like `{{date}} {{title}}`), or that only adds a day to the title, says nothing new.
   const ownFileName = titleInBody && !hasCaptureName(note.path) && titled !== note.path && titleCommit !== note.path
     && !namedForTitle(note.source, fileStem(note.path), typePattern);
   // A note shown with its title as the first H1 is tracked for renames.
@@ -1620,9 +1647,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setTitled(note.path);
       return;
     }
-    // A type that adds a day to the title: the file follows the title in its name.
+    // A type that adds a day to the title, as meetings once did: the file follows the title in its name.
     const heading = firstTitleHeading(note.source);
-    if (titledRef.current !== note.path && titleCommit !== note.path && heading && addsToTitle(typePattern) && retitledFile(fileStem(note.path), heading, `${heading} 2`)) {
+    if (titledRef.current !== note.path && titleCommit !== note.path && heading && (addsToTitle(typePattern) || typeNameOf(note.source) === "Meeting" && datedForTitle(fileStem(note.path), heading)) && retitledFile(fileStem(note.path), heading, `${heading} 2`)) {
       titledRef.current = note.path;
       patternTitles.current.set(note.path, heading);
       setTitled(note.path);
@@ -1903,7 +1930,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const creationAvailable = canCreateNote || canCreateObject;
   // An object notebook: New <type> only (last used first, Note by default), then a table, a drawing and a canvas.
   const objectEntries = () => newMenuEntries(canCreateObject ? typesInOrder(objects.types, arranging.arrangement.order) : [], lastObjectType(),
-    { drawing: !!host.createDrawing, files: !!host.importAttachment, types: !!host.createObjectType }, t);
+    { drawing: !!host.createDrawing, files: !!host.importAttachment, types: !!host.createObjectType,
+      templates: { table: templatesFor("tables").slice(1), canvas: templatesFor("canvases").slice(1), drawing: templatesFor("drawings").slice(1), artifact: templatesFor("artifacts").slice(1) } }, t);
   /** What a folder notebook can make beside notes. */
   const fileEntries = () => newFileEntries({ drawing: !!host.createDrawing, files: !!host.importAttachment }, t);
   async function sourcePhoto(insert: (text: string) => Promise<boolean>) {
@@ -2033,6 +2061,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     links: phoneNote ? { open: () => setNoteSheet(true), count: <BacklinkCount host={host} path={note.path} revision={note.revision} refresh={filesVersion} /> }
       : shownAttachment && !remotePicture ? { open: () => setNoteSheet(true), count: null } : undefined,
     sourcePhoto: phoneNote && canWrite && phoneNative() ? (insert) => void sourcePhoto(insert) : undefined,
+    vaults: vaultSwitcher && (() => setVaultSheet(true)),
     explorerMenu: canWrite && !objectShell ? ([
       ["newNote", t("explorer.newNote", "New note"), "file", true], ["newNoteFromTemplate", t("explorer.newNoteFromTemplate", "New note from template"), "file", true],
       ["newBase", t("bases.newBase", "New base"), "table", !!host.createBaseFile], ["newFolder", t("files.newFolder", "New folder"), "folder", true],
@@ -2098,6 +2127,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         onNew={() => {
           settings.leave();
           selectView({ ...homeTab, id: `${homeTab.id}:${newId()}` });
+        }}
+        onClear={async () => {
+          const act = await clearTabs();
+          return act && (() => { settings.close(); act(); });
         }}
         onClose={(id) => id === SETTINGS_TAB.id ? settings.close() : void removeTab(id)}
         onMove={(from, to) => setWorkspace((current) => {
@@ -2447,6 +2480,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 window.dispatchEvent(new CustomEvent("pkm-insert-template", { detail: { path: note.path, templatePath } }));
               }} />
           )}
+          {vaultSheet && mobile && vaultSwitcher && <VaultSheet current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened}
+            canOfferEditing={externalVault && !canWrite} onClose={() => setVaultSheet(false)} />}
           {creating && canCreateObject && (
             <NewObjectDialog host={host} types={objects.types} initialType={creating.type} template={creating.template} ask={creating.ask} canWrite={canWrite}
               onClose={() => setCreating(null)}

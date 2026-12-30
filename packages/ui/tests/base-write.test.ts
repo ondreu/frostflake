@@ -107,11 +107,14 @@ test("a card's host writes no other note", async () => {
 test("a new note whose properties could not be saved is still named, so it is not made twice", async () => {
   const { host, files } = memory({});
   const plan = { folder: "Projects", properties: { status: "Idea" } };
-  assert.deepEqual(await createRow(host, "One", plan), { path: "Projects/One.md" });
-  assert.match(files["Projects/One.md"], /status: Idea/);
+  assert.deepEqual(await createRow(host, plan), { path: "Projects/Untitled.md", title: "Untitled", named: false });
+  assert.match(files["Projects/Untitled.md"], /status: Idea/);
   const broken = { ...host, planPropertyEdit: async () => { throw { kind: "failed", code: "x", message: "No room" }; } } as unknown as NoteHost;
-  const made = await createRow(broken, "Two", plan);
-  assert.equal(made.path, "Projects/Two.md");
+  const made = await createRow({ ...broken, createNote: async ({ title }: { title: string }) => {
+    if (title === "Untitled") throw { code: "exists" };
+    return { path: `Projects/${title}.md` };
+  } } as unknown as NoteHost, plan);
+  assert.equal(made.path, "Projects/Untitled 2.md");
   assert.equal((made.problem as { message: string }).message, "No room");
 });
 

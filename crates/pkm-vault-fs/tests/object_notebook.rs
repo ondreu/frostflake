@@ -289,6 +289,28 @@ fn attachment_import_creates_and_finds_a_file_wrapper_only_in_object_notebooks()
     assert_eq!(table.path, "Tables/Log.csv");
     assert!(vault.find_file_wrapper(&table.path).unwrap().is_none());
 
+    // The template of a kind of file goes with the templates; a file does not.
+    let template = vault
+        .import_attachment(b"{}", "Canvas.canvas", Some("Templates"), None)
+        .unwrap();
+    assert_eq!(template.path, "Templates/Canvas.canvas");
+    // What the File template says now is what the next file starts with.
+    fs::write(
+        root.path().join("Templates/File.md"),
+        "---\ntype: File\nfile:\nshelf: Papers\n---\n## What for\n",
+    )
+    .unwrap();
+    let second = vault
+        .import_attachment(bytes, "Plan.pdf", Some("Templates"), None)
+        .unwrap();
+    assert_eq!(second.path, "Attachments/Plan.pdf");
+    let wrapper = vault.find_file_wrapper(&second.path).unwrap().unwrap();
+    let text = fs::read_to_string(root.path().join(wrapper)).unwrap();
+    assert!(
+        text.contains("shelf: Papers\n") && text.ends_with("## What for\n"),
+        "{text}"
+    );
+
     let folder = tempfile::tempdir().unwrap();
     let plain = Vault::open(folder.path()).unwrap();
     let attachment = plain

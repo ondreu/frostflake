@@ -438,6 +438,18 @@ struct ObjectNow {
     minute: u8,
 }
 
+impl From<ObjectNow> for pkm_template::LocalTime {
+    fn from(now: ObjectNow) -> Self {
+        Self {
+            year: now.year,
+            month: now.month,
+            day: now.day,
+            hour: now.hour,
+            minute: now.minute,
+        }
+    }
+}
+
 fn object_error(code: &str, message: String) -> (i32, String) {
     (
         status::OBJECT_ERROR,
@@ -486,13 +498,7 @@ pub fn create_object(request: &[u8]) -> (i32, String) {
             format!("no object type is called {:?}", request.type_name),
         );
     };
-    let now = pkm_template::LocalTime {
-        year: request.now.year,
-        month: request.now.month,
-        day: request.now.day,
-        hour: request.now.hour,
-        minute: request.now.minute,
-    };
+    let now = request.now.into();
     let template = pkm_objects::ObjectTemplate {
         kind,
         source: &request.template,
@@ -552,7 +558,7 @@ pub fn detect_conventions(request: &[u8]) -> (i32, String) {
 pub fn notebook(request: &[u8]) -> (i32, String) {
     use pkm_objects::{
         dates,
-        notebook::{NotebookKind, file_wrapper, object_capture, object_daily},
+        notebook::{NotebookKind, file_object, file_wrapper, object_capture, object_daily},
         schema::{
             ByteSplice, SchemaChange, TypeChangeMode, plan_base_schema_edit, plan_link_retarget,
             plan_schema_edit, plan_template_schema_edit, plan_type_frontmatter,
@@ -610,6 +616,13 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
         },
         Wrapper {
             path: String,
+            /// The types, the File type's template and the time, when they could be read.
+            #[serde(default)]
+            types: Option<String>,
+            #[serde(default)]
+            template: Option<String>,
+            #[serde(default)]
+            now: Option<ObjectNow>,
         },
         Daily {
             source: String,
@@ -775,8 +788,23 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
                         .unwrap_or_else(|| property_kind_registry_word(kind))
                 )
             )),
-            Request::Wrapper { path } => {
-                json!(file_wrapper(&path).ok_or("invalid_attachment_name")?)
+            Request::Wrapper {
+                path,
+                types,
+                template,
+                now,
+            } => {
+                let types = types.and_then(|text| pkm_objects::TypeSet::parse(&text).ok());
+                let kind = types.as_ref().and_then(|types| types.get("File"));
+                let made = match (kind, &template, now) {
+                    (Some(kind), Some(source), Some(now)) => file_object(
+                        &path,
+                        pkm_objects::ObjectTemplate { kind, source },
+                        now.into(),
+                    ),
+                    _ => file_wrapper(&path),
+                };
+                json!(made.ok_or("invalid_attachment_name")?)
             }
             Request::Daily { source } => json!(object_daily(&source)),
             Request::Capture { source } => json!(object_capture(&source)),
