@@ -247,7 +247,12 @@ async function objectNotebook(browser, kind, viewport, theme) {
     await page.getByRole("dialog", { name: "Convert “Grace Hopper”" }).getByRole("button", { name: /^Object/ }).click();
     const convert = page.getByRole("dialog", { name: "Convert to an object" });
     await convert.getByRole("radio", { name: "Person" }).click();
-    await convert.getByRole("combobox", { name: "organization" }).fill("Navy");
+    // The same editor as in a note.
+    const organization = convert.locator('.obj-row[data-key="organization"] .obj-value');
+    await organization.click();
+    await page.locator("dialog.bv-pop[open]").locator("input, textarea").first().fill("Navy");
+    await page.keyboard.press("Enter");
+    await until("the value on its row", async () => /Navy/.test(await organization.innerText()));
     await shot(page, `${label}-8-convert`);
     await convert.locator("button[type=submit]").click();
     await inbox.locator("[data-inbox-made]").waitFor();
