@@ -470,7 +470,10 @@ inside the vault), and the list of devices it listens to.
   is not run again. A card names its `runner`, so a second computer with the
   same agent name does not answer too.
 
-Limits: a synced vault is as fast as its sync. A computer that vanished
+Limits: a cut-off made on another device is a file in the vault, so whoever
+else writes to that vault can lift it, up to what the agent's computer allows;
+one made on the agent's computer only that computer lifts. A synced vault is
+as fast as its sync. A computer that vanished
 without a word counts as away after 20 minutes; the chat says after 90 seconds
 that it may be off or busy. Cutting off binds what goes through Frostflake,
 not the account the agent runs under. One "Allow" is needed for each device,

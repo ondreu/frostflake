@@ -53,7 +53,7 @@ export function Agents({ host, canWrite, startNew, onStarted, onSetup, onAddAgen
   return <div className="ai-page">
     <div className="ai-page-head"><h2>{t("assistants.title", "Agents")}</h2>
       {can && <button type="button" className="primary" onClick={() => setEditing("new")}><Icon name="plus" />{t("assistants.new", "New agent")}</button>}</div>
-    <p>{t("assistants.intro", "An agent answers in the chat with its own instructions, model and memory. ")}</p>
+    <p>{t("assistants.intro", "An agent answers in the chat with its own instructions, model and memory.")}</p>
     {failed}
     <div className="ai-card">{list.map((agent) => <AgentRow key={agent.id} agent={agent} can={can} onEdit={() => setEditing(agent.id)} onWrite={() => write(agent.id)} onRemove={() => void remove(agent)} />)}
     </div>

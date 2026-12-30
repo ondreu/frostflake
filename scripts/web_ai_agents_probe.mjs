@@ -427,7 +427,8 @@ const places = [
       await page.getByRole("menuitem", { name: "Move to Trash" }).click();
       await agentRow("Editor").waitFor({ state: "detached" });
       assert.deepEqual(await filesIn(page, ".frostflake/assistants/"), {});
-      assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)), /own\/v1.*small-model.*ai-agent/);
+      // Its address and key go last, just after the row.
+      await page.waitForFunction(() => !Object.keys(localStorage).some((key) => key.startsWith("pkm-ai-agent:")), null, { timeout: 10_000 });
       await ws.locator(".ai-history-item").filter({ hasText: "This will fail" }).click();
       await ws.locator(".ai-msg.user").filter({ hasText: "48210" }).waitFor();
       return "in the Trash; Frosty has no delete";
