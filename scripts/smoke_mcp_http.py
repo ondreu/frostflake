@@ -172,6 +172,10 @@ def clients_smoke(binary, workspace):
         assert refused["structuredContent"]["error"] == "out_of_scope", refused
         assert (vault / "Projects/Beta/Beta.md").read_bytes() == b"# Beta\n\nBeta valve notes.\n"
         records = [json.loads(line) for line in audit.read_text().splitlines()]
+        # A client that may write introduces itself in the list of agents once.
+        card = [r for r in records if r["kind"] == "ai_file"]
+        assert {r["path"] for r in card} == {".frostflake/agents/writer.json"}, card
+        records = [r for r in records if r not in card]
         assert [(r["phase"], r["client"]) for r in records] == [
             ("intent", "writer"), ("result", "writer")], records
         assert "pump" not in audit.read_text() and oct(audit.stat().st_mode & 0o777) == "0o600"

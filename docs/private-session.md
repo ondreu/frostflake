@@ -96,7 +96,8 @@ A browser that crashes or is killed asks nothing. What was not sent by then is
 lost: keeping it would mean writing it to that computer.
 
 A guest cannot change `.obsidian`, what syncs (`.frostflake/sync.json`),
-connections of assistants, or agents, because these decide how your other
+connections of assistants, agents, their switches or the devices they listen to
+(`.frostflake/agents`, `switches`, `devices`), because these decide how your other
 devices act. It does not get the folder of Obsidian plugins, which often holds
 keys.
 

@@ -179,7 +179,7 @@ class Window {
 class Mcp {
   constructor(vault, state) {
     this.process = spawn(mcpBinary, [vault, "--allow-write"], {
-      stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, PKM_TEST_RECOVERY_STATE: state },
+      stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, PKM_TEST_RECOVERY_STATE: state, XDG_DATA_HOME: join(workspace, "agent-data") },
     });
     this.lines = createInterface({ input: this.process.stdout })[Symbol.asyncIterator]();
     this.nextId = 1;
@@ -213,7 +213,8 @@ class Mcp {
 async function files(directory) {
   const result = {};
   for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
-    if (entry.isFile()) {
+    // An MCP client is on the list of agents, and its card says when it was here.
+    if (entry.isFile() && !entry.parentPath.endsWith("/.frostflake/agents")) {
       const path = join(entry.parentPath, entry.name);
       result[relative(directory, path)] = sha256(await readFile(path));
     }

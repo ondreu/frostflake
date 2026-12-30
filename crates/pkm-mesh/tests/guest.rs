@@ -431,6 +431,8 @@ fn a_guest_changes_nothing_that_decides_how_the_other_devices_act() {
         ".obsidian/app.json",
         ".git/hooks/post-commit",
         ".frostflake/connections/main.json",
+        ".frostflake/switches/claude.json",
+        ".frostflake/devices/0123456789abcdef.json",
         ".Frostflake/Sync.json",
         "../outside.md",
         "Folder/../../outside.md",

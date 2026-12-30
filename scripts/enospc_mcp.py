@@ -21,6 +21,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from crash_mcp import agent_data, introduce
+
 NOTE = "Daily.md"
 TEXT = "﻿# Daily\r\n\r\nPlan the pump check.\r\n"
 BIG = "x" * (256 * 1024)
@@ -100,9 +102,10 @@ def scenario(binary, root, mode):
     state.mkdir(mode=0o700)
     (vault / NOTE).write_bytes(TEXT.encode())
     (vault / "Other.md").write_bytes(b"# Other\n")
-    env = {**os.environ, "PKM_INDEX_CACHE": "off", "PKM_SEARCH": "bm25",
+    env = {**os.environ, "PKM_INDEX_CACHE": "off", "PKM_SEARCH": "bm25", "XDG_DATA_HOME": agent_data(),
            "PKM_AUDIT_LOG": str(state / "audit.jsonl")}
     env["PKM_TEST_RECOVERY_STATE" if mode == "recovery" else "PKM_BATCH_STATE"] = str(state)
+    introduce(binary, vault, env, Client)
     client = Client(binary, vault, env)
     before = snapshot(vault)
 

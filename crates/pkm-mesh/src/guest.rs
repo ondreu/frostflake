@@ -513,7 +513,8 @@ pub fn may_read(path: &str) -> bool {
 /// Whether a guest may change the file at `path`. It may work with notes and
 /// with what the app keeps beside them. It may not touch what decides how the
 /// other devices act: other programs' settings (a plugin is a program), what
-/// syncs, and where assistants connect.
+/// syncs, where assistants connect, which agents are cut off and which devices
+/// they listen to.
 pub fn may_write(path: &str) -> bool {
     let first = path_key(path.split('/').next().unwrap_or_default());
     let hidden_folder = first.starts_with('.') && path.contains('/');
@@ -527,6 +528,8 @@ pub fn may_write(path: &str) -> bool {
             ".frostflake/sync.json",
             ".frostflake/connections",
             ".frostflake/agents",
+            ".frostflake/switches",
+            ".frostflake/devices",
         ]
         .iter()
         .any(|kept| under(path, kept))

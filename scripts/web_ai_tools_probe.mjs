@@ -286,10 +286,10 @@ const places = [
     await attempt("MCP is offered for one's own AI client", async () => {
       await page.locator(".ai-workspace").getByRole("button", { name: "AI settings" }).click();
       const settings = page.locator(".settings-workspace");
-      await settings.getByRole("button", { name: "MCP", exact: true }).click();
-      await settings.locator(".ai-mcp pre").waitFor();
-      assert.match(await settings.locator(".ai-mcp pre").innerText(), /pkm-mcp/);
-      await settings.getByRole("button", { name: "Copy instructions for the agent" }).waitFor();
+      await settings.getByRole("button", { name: "Your own agent", exact: true }).click();
+      await settings.locator(".ai-connect summary").click();
+      assert.match(await settings.locator(".ai-connect pre").innerText(), /pkm-mcp connect claude VAULT_FOLDER --for \S+ --keep-running/);
+      await settings.getByRole("button", { name: "Copy the instruction" }).waitFor();
       await shot(page, "mcp-settings");
       // Using only one's own app is a choice, and going back keeps the setup.
       const only = settings.getByRole("switch", { name: "Use only my own AI app" });

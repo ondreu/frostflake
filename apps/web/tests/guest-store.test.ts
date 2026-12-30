@@ -332,7 +332,7 @@ test("a session that only reads writes nothing, and no session changes the devic
   await settle();
   assert.equal(text(device.files.get(".frostflake/sync.json")), "{}");
   for (const [path, may] of [["A.md", true], [".hidden.md", true], [".frostflake/tasks.json", true], [".trash/A.md", true],
-    [".frostflake/connections/x.json", false], [".Frostflake/Agents/a.md", false], [".obsidian/app.json", false], [".git/config", false]] as const) {
+    [".frostflake/connections/x.json", false], [".Frostflake/Agents/a.md", false], [".frostflake/switches/claude.json", false], [".frostflake/devices/0123456789abcdef.json", false], [".obsidian/app.json", false], [".git/config", false]] as const) {
     assert.equal(guestMayWrite(path), may, path);
   }
 });

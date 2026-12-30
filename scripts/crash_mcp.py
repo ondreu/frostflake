@@ -82,6 +82,22 @@ class Client:
         self.process.wait(timeout=30)
 
 
+_agent_data = tempfile.TemporaryDirectory(prefix="pkm-agent-data-")
+
+
+def agent_data():
+    """A new place for this computer's list of agents: not in the user's own data folder."""
+    return tempfile.mkdtemp(dir=_agent_data.name)
+
+
+def introduce(binary, vault, env, client=None):
+    """The client's card is written now, so a fault later hits the edit and not the card."""
+    client = (client or Client)(binary, vault, env)
+    client.tool("list_notes", {})
+    client.close()
+    assert len(list((vault / ".frostflake/agents").glob("*.json"))) == 1
+
+
 def check(binary, vault, env):
     result = subprocess.run([binary, str(vault), "--check"], env=env,
                             capture_output=True, text=True, timeout=60)
@@ -102,7 +118,7 @@ def snapshot(vault):
             for path in sorted(vault.rglob("*")) if path.is_file()}
 
 
-def setup(workspace, mode):
+def setup(binary, workspace, mode):
     vault = workspace / "vault"
     state = workspace / "state"
     (vault / "Research").mkdir(parents=True)
@@ -114,10 +130,11 @@ def setup(workspace, mode):
     (vault / SPILLS).write_bytes(SPILLS_TEXT.encode())
     for path, text in LINKS.items():
         (vault / path).write_bytes(text.encode())
-    env = {**os.environ, "PKM_INDEX_CACHE": "off", "PKM_SEARCH": "bm25",
+    env = {**os.environ, "PKM_INDEX_CACHE": "off", "PKM_SEARCH": "bm25", "XDG_DATA_HOME": agent_data(),
            "PKM_AUDIT_LOG": str(workspace / "audit.jsonl")}
     env.pop("PKM_TEST_CRASH_AT", None)
     env["PKM_TEST_RECOVERY_STATE" if mode == "recovery" else "PKM_BATCH_STATE"] = str(state)
+    introduce(binary, vault, env)
     return vault, state, env
 
 
@@ -170,7 +187,7 @@ def run(binary, point):
     with tempfile.TemporaryDirectory(prefix=f"pkm-crash-{point}-") as workspace:
         workspace = Path(workspace)
         mode = "recovery" if point.startswith("recovery") else "batch"
-        vault, state, env = setup(workspace, mode)
+        vault, state, env = setup(binary, workspace, mode)
         before = snapshot(vault)
         crash = {**env, "PKM_TEST_CRASH_AT": point}
         client = Client(binary, vault, crash)

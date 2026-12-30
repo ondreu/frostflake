@@ -7,6 +7,8 @@ RUN --mount=type=bind,target=/src --mount=type=secret,id=cargo_ca \
 
 FROM debian:bookworm-slim
 COPY --from=build /usr/local/bin/pkm-mcp /usr/local/bin/pkm-mcp
+# A volume here can keep the list of agents (docs/mcp-http.md).
+RUN install -d -o 10001 -g 10001 -m 700 /data
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/pkm-mcp"]
 CMD ["/vault"]

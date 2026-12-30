@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   addressOf, aiKeyMoved, dropAiKey, editAi, isLocalServer, localElsewhere, localElsewhereText, searchElsewhere, searchElsewhereText, searchKeyMoved, aiKeyRemembered, aiKeyStorage, aiReady, destinationOf, hasAiKey, holdAiKey, keyStuck, loadAiKey, presetOf, presetPatch, PROVIDER_URLS, readAiConfig, readAiKey,
   aiShared, providerPatch, shareAi, shareModeNow, subscribeAiConfig, writeAiConfig, writeAiKey, type AiConfig, type AiKeyName, type AiPreset, type AiProviderKind, type AiSearcher,
@@ -7,13 +7,16 @@ import { chatVault } from "./ai-chat-store";
 import { publishConnection } from "./ai-connection";
 import { subscribeOwn, ownView, ownMembers } from "./own-devices";
 import { ConnectionAsk, SearchAsk } from "./ai-connection-card";
-import { McpSetup } from "./ai-mcp";
 import { openAi, type AiTarget } from "./ai-open";
 import { SEARCHERS } from "./ai-research";
 import { listModels } from "./ai-providers";
+import { vaultHost } from "./ai-view";
 import { t } from "./i18n";
 import { SetCard, useSettings } from "./settings";
 import { inUse, planned, WayPage, Ways } from "./settings-parts";
+
+const ConnectedAgents = lazy(() => import("./ai-connected"));
+const ConnectForm = lazy(() => import("./ai-connect").then((module) => ({ default: module.ConnectForm })));
 
 /** The saved AI setup and whether a chat can start; re-renders on any change. */
 export function useAiSetup(): { config: AiConfig; hasKey: boolean; ready: boolean } {
@@ -119,7 +122,6 @@ export function AiWorkspaceSettings() {
     {door(t("assistants.title", "Agents"), t("ai.doors.agents", "Who answers in the chat: instructions, memory and model, and agents outside the app."), { page: "agents" })}
     {door(t("ai.skills", "Skills"), t("ai.doors.skills", "Instructions you keep and run on a note or on selected text."), { page: "skills" })}
     {door(t("ai.connections", "Connections"), t("ai.doors.connections", "What the chat can reach, and whether it works."), { page: "connections" })}
-    {door(t("agents.add", "Connect an outside agent"), t("ai.doors.outside", "Claude Code, Codex, Hermes or another program."), { page: "agents", addAgent: true })}
   </SetCard>
   <SetCard title={t("ai.card.asks", "When it asks")}>
     <SetRow title={t("ai.preset", "How much it asks")} hint={PRESETS.find((item) => item.value === preset)?.hint ?? t("ai.preset.own", "Your own choice below.")}>
@@ -164,17 +166,19 @@ export function AiWorkspaceSettings() {
 export function AiSettings() {
   const { config, ready } = useAiSetup();
   const [way, setWay] = useState<"key" | "mcp" | null>(null);
+  const { close } = useSettings();
+  const host = vaultHost();
   const own = config.provider === "mcp";
-  const title = t("ai.way.key", "Your own key"), mcp = t("ai.way.mcp", "MCP");
+  const title = t("ai.way.key", "Your own key"), mcp = t("ai.way.agent", "Your own agent");
   const back = t("ai.way.back", "Back to AI");
   if (way === "key") return <div className="ai-settings"><WayPage title={title} back={back} parts="key" onBack={() => setWay(null)}><KeySettings /></WayPage></div>;
   if (way === "mcp") return <div className="ai-settings"><WayPage title={mcp} back={back} parts="mcp" onBack={() => setWay(null)}>
     <SetCard>
-      <SetRow title={t("ai.mcpOnly", "Use only my own AI app")} hint={t("ai.mcpOnlyHint", "The chat in Frostflake stays off. Its address and key are kept.")}>
+      <SetRow title={t("ai.mcpOnly", "Use only my own AI app")} hint={t("ai.mcpOnlyHint", "Frostflake’s own chat stays off. Its address and key are kept.")}>
         <Switch label={t("ai.mcpOnly", "Use only my own AI app")} on={own} onChange={(on) => writeAiConfig(providerPatch(on ? "mcp" : config.lastProvider, config))} />
       </SetRow>
-      <McpSetup />
     </SetCard>
+    {host?.aiFiles && <Suspense fallback={null}><SetCard title={t("agents.add", "Connect your agent")}><ConnectForm host={host} onWrite={close} /></SetCard></Suspense>}
   </WayPage></div>;
   return (
     <div className="ai-settings">
@@ -184,8 +188,10 @@ export function AiSettings() {
         { id: "frostflake", icon: "spark", title: t("ai.way.frostflake", "Frostflake AI"), hint: t("ai.way.frostflakeHint", "No key and nothing to set up."), disabled: true, tag: planned },
         { id: "key", icon: "key", title, parts: "key", on: ready, tag: ready ? inUse : undefined,
           hint: ready ? t("ai.way.keyNow", "{model} at {host}", { model: config.model, host: destinationOf(config.baseUrl) }) : t("ai.way.keyHint", "Chat here with a provider you pay, or with a server of your own such as Ollama.") },
-        { id: "mcp", icon: "link", title: mcp, parts: "mcp", on: own, tag: own ? inUse : undefined, hint: t("ai.way.mcpHint", "Claude Code, Codex or another AI app works with this vault from its own window.") },
+        { id: "mcp", icon: "link", title: mcp, parts: "mcp", on: own, tag: own ? inUse : undefined, hint: t("ai.way.mcpHint", "Connect Claude Code, Codex, Hermes or another one. It works with this vault, and you can write to it in the chat.") },
       ]} />
+      {host?.aiFiles && <section className="ai-set-agents" data-setting={t("connected.list", "Connected agents")}><h3>{t("connected.list", "Connected agents")}</h3>
+        <Suspense fallback={null}><ConnectedAgents host={host} onConnect={() => setWay("mcp")} onWrite={close} /></Suspense></section>}
       <p className="ai-settings-note">{t("ai.settings.privacy2",
         "Before notes go to a provider, the chat shows which ones. How much it asks is in Settings → Workspace.")}</p>
     </div>

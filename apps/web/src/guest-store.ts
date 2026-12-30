@@ -90,7 +90,7 @@ const failureOf = (error: unknown) => (error instanceof Error ? error.message : 
 /** What the settings of the devices are: not for a guest to change (`may_write` in guest.rs). */
 export function guestMayWrite(path: string): boolean {
   const [first, ...rest] = path.split("/");
-  if (/^\.frostflake\/(sync\.json|connections|agents)(\/|$)/i.test(path)) return false;
+  if (/^\.frostflake\/(sync\.json|connections|agents|switches|devices)(\/|$)/i.test(path)) return false;
   return !first.startsWith(".") || !rest.length || /^\.(trash|frostflake)$/i.test(first);
 }
 

@@ -442,14 +442,32 @@ below, no leading dot, no Windows device names.
   each other the connection with its key outside the vault ([mesh](../p2p.md)).
 - `.frostflake/memory/<id>.md`: what that agent remembers, plain Markdown with
   one thing on a line. At most 20,000 characters.
-- `.frostflake/agents/<agent>.json`: `{"v":1,"label","place","seen"}`, how an
-  agent is shown and when it was last there. `<agent>` is lower-case letters,
-  digits and `-`. It never says what program runs.
+- `.frostflake/agents/<agent>.json`: the card of a connected agent, written only
+  by the computer it is on: `{"v":1,"label","place","seen"}`, `runner` (that
+  computer's random ID), `starts` (`never`, `off` or `on`: whether a message
+  starts it), `write`, `off` (cut off), `closed` (nothing there starts agents
+  now) and `knows` (IDs of the devices whose messages start it). `<agent>` is
+  lower-case letters, digits and `-`. It never says what program runs.
+- `.frostflake/switches/<agent>.json`: `{"v":1}` with `off`, `manual` (do not
+  start it) and `gone` (removed), written by any device. It only takes away;
+  the agent's own computer decides what it may do at most.
+- `.frostflake/live/<agent>.json`: `{"v":1,"chat","re","text"}`, the answer
+  being written now. The one AI file that is overwritten; it is removed when
+  the answer is there.
+- `.frostflake/devices/<id>.json`: `{"v":1,"key","name"}`, the public key
+  (ECDSA P-256, raw, base64url) of a device that writes to agents. `<id>` is
+  the first 16 hex digits of the key's SHA-256. `by` (`key`, `at`, `sig`) is
+  the word of a known device that this one is the user's; `off` takes it back.
+  A file alone gives nothing: each agent's computer checks the signatures and
+  keeps its own list of known devices.
 - `.frostflake/chats/<chat>/<event>.json`: one immutable event,
   `{"v":1,"at","from":"user"|"agent","agent","text"}` with optional `re` (the
   message it answers), `state` (`working`, `needs_you`, `done`, `failed`,
   `stopped`), `stop` and `note` (`path` and `source` of the note the message
-  was written in). Event names start with 13 digits of milliseconds, so they
+  was written in). A user's message to an agent also has `to` (the `runner` it
+  is for), `key` and `sig`, a signature over the chat, the event's name and its
+  contents: without one from a known device it is shown and starts nothing.
+  Event names start with 13 digits of milliseconds, so they
   sort by time. A file is never changed after it is written; a reply counts by
   the message it answers, not by the clock. Readers skip an event they do not
   understand.

@@ -238,6 +238,7 @@ rest6() {
   probe node scripts/web_server_keys.mjs
   probe node scripts/web_server_setup.mjs target/debug "$@"
   probe node scripts/web_ai_devices.mjs target/debug
+  strict node scripts/web_ai_outside_probe.mjs target/debug
   strict env NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_mode.mjs target/debug
   strict env NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_rotation.mjs target/debug
   strict env NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_large.mjs target/debug --notes 2000

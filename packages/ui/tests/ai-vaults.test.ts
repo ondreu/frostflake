@@ -1,9 +1,7 @@
-import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { aiShared, hasAiKey, loadAiKey, providerPatch, readAiConfig, readAiKey, setAiVault, setKeyVault, shareAi, writeAiConfig, writeAiKey, DEFAULT_AI_CONFIG } from "../src/ai-config.ts";
 import { chatsNotKept, chatState, currentConversation, deleteChat, newChat, olderChats, reloadChatStore, resetChatStore, sendMessage, setChatVault, takeOlderChats } from "../src/ai-chat-store.ts";
-import { mcpBrief, mcpSnippets } from "../src/ai-mcp-snippets.ts";
 import type { NoteHost } from "../src/host.ts";
 
 const map = new Map<string, string>();
@@ -186,30 +184,4 @@ test("choosing one's own client keeps the address and model, and going back rest
   assert.deepEqual([own.provider, own.baseUrl, own.model], ["mcp", "https://api.anthropic.com", "m"]);
   assert.equal({ ...own, ...providerPatch("anthropic", own) }.model, "m");
   assert.equal({ ...own, ...providerPatch("openai", own) }.baseUrl, "http://localhost:11434/v1");
-});
-
-test("the setup for a client may change notes unless it is read-only, and survives odd folder names", () => {
-  const plain = mcpSnippets({ folder: "/home/me/My 'notes'", write: false });
-  assert.equal(plain.claude, `claude mcp add --scope user frostflake -- pkm-mcp '/home/me/My '\\''notes'\\''' --read-only`);
-  assert.deepEqual(JSON.parse(plain.json).mcpServers.frostflake.args, ["/home/me/My 'notes'", "--read-only"]);
-  const write = mcpSnippets({ folder: "/v", write: true });
-  for (const text of Object.values(write)) { assert.doesNotMatch(text, /read-only/); assert.match(text, /PKM_BATCH_STATE/); }
-});
-
-test("with the app on this computer an agent gets everything it needs to connect itself", () => {
-  const setup = { folder: "/home/me/My notes", write: true, app: "/home/me/Apps/Frostflake.AppImage" };
-  assert.equal(mcpSnippets(setup).claude, "claude mcp add --scope user frostflake -- /home/me/Apps/Frostflake.AppImage mcp '/home/me/My notes'");
-  assert.deepEqual(JSON.parse(mcpSnippets(setup).json).mcpServers.frostflake, { command: setup.app, args: ["mcp", setup.folder] });
-  // A Flatpak is started by its name: the path in its sandbox means nothing outside.
-  assert.equal(mcpSnippets({ ...setup, app: "flatpak" }).claude, "claude mcp add --scope user frostflake -- flatpak run cz.frostflake.desktop mcp '/home/me/My notes'");
-  for (const client of ["claude", "codex", "json"] as const) {
-    const brief = mcpBrief(client, setup);
-    assert.ok(brief.includes(mcpSnippets(setup)[client]));
-    assert.match(brief, /nothing to install or build, and no sudo/);
-    assert.doesNotMatch(brief, /PKM_BATCH_STATE|cargo|\/path\/to/);
-    assert.match(mcpBrief(client, { ...setup, write: false }), /can read the vault and not change it/);
-  }
-  assert.match(mcpBrief("claude", { folder: "/v", write: true }), /private folder of my own/);
-  const server = readFileSync(new URL("../../../crates/pkm-mcp/src/lib.rs", import.meta.url), "utf8");
-  for (const [, tool] of mcpBrief("claude", setup).matchAll(/(vault_\w+|list_\w+)/g)) assert.ok(server.includes(`async fn ${tool}(`), `the server has ${tool}`);
 });

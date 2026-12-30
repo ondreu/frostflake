@@ -13,7 +13,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::Agent;
+use crate::{
+    Agent,
+    stream::{Kind, Reader},
+};
 
 /// Most of an answer kept while the program runs.
 const MAX_OUTPUT: usize = 1 << 20;
@@ -75,18 +78,31 @@ pub fn find_program(program: &str) -> Option<PathBuf> {
         .find(|file| file.is_file())
 }
 
-pub fn run(agent: &Agent, prompt: &str, stop: &AtomicBool, limit: Duration) -> Outcome {
+/// Runs the agent once. `live` gets what it wrote so far, whenever there is
+/// more of it.
+pub fn run(
+    agent: &Agent,
+    prompt: &str,
+    stop: &AtomicBool,
+    limit: Duration,
+    mut live: impl FnMut(&str),
+) -> Outcome {
+    // Cut off, or closing, before it began.
+    if stop.load(Ordering::SeqCst) {
+        return Outcome::Stopped;
+    }
+    // These words sync to every device, so they name no path.
     let Some(program) = find_program(&agent.program) else {
-        return Outcome::Failed(format!(
-            "{} was not found on this computer. Check the agent's program.",
-            agent.program
-        ));
+        return Outcome::Failed(
+            "The agent's program was not found on its computer. Connect the agent again there."
+                .into(),
+        );
     };
     if !agent.folder.is_dir() {
-        return Outcome::Failed(format!(
-            "The folder {} does not exist on this computer.",
-            agent.folder.display()
-        ));
+        return Outcome::Failed(
+            "The agent's folder does not exist on its computer any more. Connect the agent again there."
+                .into(),
+        );
     }
     let mut command = Command::new(program);
     command
@@ -100,7 +116,7 @@ pub fn run(agent: &Agent, prompt: &str, stop: &AtomicBool, limit: Duration) -> O
         .stderr(Stdio::null());
     for (name, _) in env::vars_os() {
         let text = name.to_string_lossy();
-        if text.starts_with("PKM_") || text.starts_with("FROSTFLAKE_") {
+        if text.starts_with("PKM_") || text.starts_with("FROSTFLAKE_") || text == "CLAUDECODE" {
             command.env_remove(&name);
         }
     }
@@ -120,7 +136,7 @@ pub fn run(agent: &Agent, prompt: &str, stop: &AtomicBool, limit: Duration) -> O
             let _ = input.write_all(prompt.as_bytes());
         });
     }
-    let output = Arc::new(Mutex::new(Vec::new()));
+    let output = Arc::new(Mutex::new(Reader::new(Kind::of(agent), MAX_OUTPUT)));
     let reader = child.stdout.take().map(|mut stdout| {
         let output = Arc::clone(&output);
         std::thread::spawn(move || {
@@ -129,13 +145,15 @@ pub fn run(agent: &Agent, prompt: &str, stop: &AtomicBool, limit: Duration) -> O
                 if read == 0 {
                     break;
                 }
-                let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
-                let room = MAX_OUTPUT.saturating_sub(output.len());
-                output.extend_from_slice(&buffer[..read.min(room)]);
+                output
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take(&buffer[..read]);
             }
         })
     });
     let started = Instant::now();
+    let mut looked = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -153,6 +171,14 @@ pub fn run(agent: &Agent, prompt: &str, stop: &AtomicBool, limit: Duration) -> O
             end(&mut child);
             return Outcome::Failed("The agent took too long and was stopped.".into());
         }
+        if looked.elapsed() >= Duration::from_millis(400) {
+            let so_far = output
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .so_far();
+            live(&so_far);
+            looked = Instant::now();
+        }
         std::thread::sleep(Duration::from_millis(50));
     };
     // Something it left running may hold the output open: take what is there.
@@ -160,19 +186,21 @@ pub fn run(agent: &Agent, prompt: &str, stop: &AtomicBool, limit: Duration) -> O
     while reader.as_ref().is_some_and(|reader| !reader.is_finished()) && Instant::now() < patience {
         std::thread::sleep(Duration::from_millis(10));
     }
-    let bytes = std::mem::take(&mut *output.lock().unwrap_or_else(PoisonError::into_inner));
-    let text = String::from_utf8_lossy(&bytes).trim().to_owned();
-    if status.success() {
+    let reader = std::mem::replace(
+        &mut *output.lock().unwrap_or_else(PoisonError::into_inner),
+        Reader::new(Kind::Plain, 0),
+    );
+    if let (Some(text), true) = (reader.answer(), status.success()) {
         return Outcome::Answered(text);
     }
+    // What it printed is not passed on: an error can hold a key, and this
+    // syncs to every device.
     let code = status
         .code()
         .map_or_else(String::new, |code| format!(" (code {code})"));
-    Outcome::Failed(if text.is_empty() {
-        format!("The program ended with an error{code}. Run it in its folder to see why.")
-    } else {
-        format!("The program ended with an error{code}:\n\n{text}")
-    })
+    Outcome::Failed(format!(
+        "The program ended with an error{code}. Run it in its folder on its computer to see why."
+    ))
 }
 
 /// Stops a program and everything it started: asked first, then forced.
@@ -199,4 +227,33 @@ fn end(child: &mut Child) {
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_that_was_stopped_before_it_began_does_not_begin() {
+        let folder = tempfile::tempdir().unwrap();
+        let agent = Agent {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), "echo > began".into()],
+            folder: folder.path().to_owned(),
+            ..Agent::new("claude")
+        };
+        let run = |stop| {
+            run(
+                &agent,
+                "",
+                &AtomicBool::new(stop),
+                Duration::from_secs(20),
+                |_| {},
+            )
+        };
+        assert!(matches!(run(true), Outcome::Stopped));
+        assert!(!folder.path().join("began").exists());
+        assert!(matches!(run(false), Outcome::Answered(_)));
+        assert!(folder.path().join("began").exists());
+    }
 }

@@ -90,7 +90,7 @@ test("only a known agent at the start of a line makes a job, and reading it star
 });
 
 test("a message is a new file with the note as it was; the answer and a stop join its chat", async () => {
-  const { host, files } = aiVault({ ".frostflake/agents/claude.json": '{"v":1,"label":"Claude Code","place":"Laptop","seen":5}' });
+  const { host, files } = aiVault({ ".frostflake/agents/claude.json": '{"v":1,"label":"Claude Code","place":"Laptop","seen":5,"write":true}' });
   const chat = await askAgent(host, "claude", " build this ", { note: { path: "Design.md", source: "# Design\n" } });
   assert.equal(files.size, 2);
   let [seen] = agentsView(host).chats;

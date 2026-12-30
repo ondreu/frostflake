@@ -6,14 +6,17 @@ license = "AGPL-3.0-or-later"
 publish = false
 
 [dependencies]
+base64 = "0.22"
 getrandom = "0.3"
 pkm-core = { path = "../pkm-core" }
 pkm-vault-fs = { path = "../pkm-vault-fs" }
+# In the tree already, through rustls.
+ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["process", "system"] }
 
 [dev-dependencies]
 tempfile = "3"

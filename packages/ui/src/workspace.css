@@ -1696,11 +1696,6 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 .ai-key-form { display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; align-items: center; }
 .ai-key-remember { display: inline-flex; align-items: center; gap: var(--space-3); font-size: var(--type-meta); color: var(--color-text-secondary); }
 .ai-key-remember input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: var(--color-accent-ink); }
-.ai-mcp { display: grid; gap: var(--space-3); padding: var(--pad-tile, var(--space-4)); }
-.ai-mcp p { margin: 0; color: var(--color-text-secondary); font-size: var(--type-meta); line-height: 1.5; }
-.ai-mcp-row .seg button { white-space: nowrap; }
-.ai-mcp-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.ai-mcp pre { margin: 0; padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-surface-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 
 /* A part of the sidebar folds to its heading. */
 .side-scroll .side-section > .cap, .side-pinned .side-section > .cap { margin: 0; padding: 0 var(--row-pad); }

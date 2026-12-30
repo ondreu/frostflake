@@ -54,7 +54,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from crash_mcp import Client, DAILY, DAILY_TEXT  # noqa: E402
+from crash_mcp import Client, DAILY, DAILY_TEXT, agent_data, introduce  # noqa: E402
 
 UNTOUCHED = {
     ".obsidian/workspace.json": b'{"main": {}}\n',
@@ -357,10 +357,12 @@ def scenario_vault(build, disk, work, rng):
         save_durably(vault / path, data)
     fsync_directory(vault)
     fsync_directory(disk.mount)
-    env = {**os.environ, "PKM_INDEX_CACHE": "off", "PKM_SEARCH": "bm25",
+    env = {**os.environ, "PKM_INDEX_CACHE": "off", "PKM_SEARCH": "bm25", "XDG_DATA_HOME": agent_data(),
            "PKM_AUDIT_LOG": str(disk.mount / "audit.jsonl"), "PKM_BATCH_STATE": str(state)}
     for name in ("PKM_TEST_CRASH_AT", "PKM_TEST_FAIL_SYNC", "PKM_TEST_RECOVERY_STATE"):
         env.pop(name, None)
+
+    introduce(binary, vault, env)
 
     def expected(count):
         return DAILY_TEXT.encode() + "".join(

@@ -284,11 +284,6 @@ impl SyncFiles {
         &self.dir
     }
 
-    /// The agents this computer runs for the vault (`pkm_agents::Settings`).
-    pub fn agents(&self) -> PathBuf {
-        self.dir.join("agents.json")
-    }
-
     pub fn id(&self) -> &str {
         &self.id
     }

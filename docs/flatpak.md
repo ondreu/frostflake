@@ -65,9 +65,14 @@ A lost key means that everybody installs the Flatpak once more.
   would keep it in memory and lose it, so the app refuses, also for an import and for backups. Make the folder
   first and open it with the dialog.
 - **AI programs on the computer** (Claude Code, Codex) cannot be started from
-  the sandbox. AI services over the network work.
+  the sandbox, and the app does not try to get around that. AI services over
+  the network work. An agent can still be connected and use the vault, but a
+  message in the chat does not start it: Settings and the chat say so. For
+  that, connect it from the AppImage or a package of the same release, or from
+  `pkm-mcp` on any computer that has the vault.
 - **AI apps that use the vault (MCP)** have to start
-  `flatpak run cz.frostflake.desktop mcp FOLDER`, which Settings shows. FOLDER
+  `flatpak run cz.frostflake.desktop mcp FOLDER`. The instruction in Settings
+  → AI → Your own agent holds that command. FOLDER
   has to be one that the sandbox may see.
 - **System notifications**: the desktop app sends none in any package yet, so
   there was nothing to try.

@@ -7,7 +7,7 @@ import type { StorageUse } from "../../../packages/ui/src/storage-use.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { ExportProgress, ExportReport } from "../../../packages/ui/src/vault-export-model.ts";
-import type { LocalAgent, AttachmentUrl, BasePage, BaseResult, PathsFound, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, DrawingElements, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkEdits, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, RulePreview, VaultRules, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchChoices, SearchModelStatus, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksFound, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
+import type { LocalAgentList, LocalAgents, AttachmentUrl, BasePage, BaseResult, PathsFound, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, DrawingElements, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkEdits, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, RulePreview, VaultRules, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchChoices, SearchModelStatus, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksFound, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { searchRequest } from "../../../packages/ui/src/search-request.ts";
 import { taskFailure, taskMethods, type TaskCall } from "../../../packages/ui/src/task-api.ts";
@@ -152,11 +152,14 @@ export const tauriHost: NoteHost = {
     trash: (path, expected) => invoke<string>("ai_file_trash", { path, expected }),
   },
   ...(/Android|iPhone|iPad/i.test(navigator.userAgent) ? {} : { localAgents: {
-    read: () => invoke<{ place: string; agents: LocalAgent[] }>("local_agents"),
-    add: (agent: LocalAgent, place: string) => invoke<boolean>("add_local_agent", { agent, place }),
-    remove: (name: string) => invoke<void>("remove_local_agent", { name }),
+    read: () => invoke<LocalAgentList>("local_agents"),
+    add: (agent, place) => invoke<boolean>("add_local_agent", { agent, place }),
+    set: (name, { on = null, auto = null }) => invoke<void>("set_local_agent", { name, on, auto }),
+    remove: (name) => invoke<void>("remove_local_agent", { name }),
+    knowDevice: (key, name) => invoke<string>("know_device", { key, name }),
+    forgetDevice: (id) => invoke<void>("forget_device", { id }),
     pickFolder: (title: string) => invoke<string | null>("pick_folder", { title }),
-  } }),
+  } satisfies LocalAgents }),
   fetchPage: (url) => invoke<{ url: string; html: string }>("fetch_page", { url }),
   pageCard: (url) => invoke<{ url: string; frames: boolean | null; html: string }>("page_card", { url }),
   videoFrame: (src) => invoke<string | null>("video_frame", { src }),

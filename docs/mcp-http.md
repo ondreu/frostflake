@@ -106,9 +106,63 @@ reports that, and `capture`, `list_inbox`, `process_inbox`, `add_task` and
 
 Agents answer the user's messages with `list_chats`, `read_chat` and
 `append_chat_reply` (needs `--allow-write`). A client limited to some folders
-is not offered them, because a message can hold any note. With
-`--agents <file>` the server also starts the programs listed in that file when
-a message for them arrives ([design](design/ai-workspace.md)).
+is not offered them, because a message can hold any note. A
+message is answered once: a second answer gets `message_already_answered`, and
+one to another agent's message `message_for_another_agent`.
+
+## Who is connected, and cutting one off
+
+Every client is on this computer's list of agents: with `--as NAME` under that
+name, else under the token's `id` or what the client calls itself. A client
+that may write also gets a card in the vault, so Settings → AI shows it on
+every device. The list is asked before every call. A client that was switched
+off there gets the error `agent_cut_off`, a removed one `agent_removed`, until
+it is let in or connected again. One that was connected with `--read-only`
+gets `agent_read_only` from every tool that writes, also through a server that
+was started without it, and `agent_name_taken` means that an agent on another
+computer answers to the name. When the list cannot be read nothing is done and
+the error is `agent_list_failed`.
+
+This is the switch for a program that keeps to the server. An agent that runs
+under your own account can also open the files of the vault without it; only
+the rights of that account keep it out.
+
+The list is in `$XDG_DATA_HOME/frostflake/agents/` (default
+`~/.local/share`), private to the account. In a container set `XDG_DATA_HOME`
+to a folder that is kept and the server may write to; without one every call
+gets `agent_list_failed`, because nobody could cut the agent off:
+
+```sh
+docker run --rm -i -v /srv/notes:/vault -v pkm-agents:/data \
+  -e XDG_DATA_HOME=/data IMAGE /vault
+```
+
+## An agent on a NAS, started by a message
+
+On the NAS, as the user that owns the vault's folder (no administrator
+rights):
+
+```sh
+pkm-mcp connect claude /srv/pkm/vault --for DEVICE_KEY --keep-running
+```
+
+Settings → AI → Your own agent writes this command with the key of the device
+you are looking at. It adds the MCP server to the agent's own settings, puts
+the agent on the list, and with `--keep-running` starts
+`pkm-mcp agents /srv/pkm/vault` at every start of the computer (a systemd
+service of the account; it prints the command where there is none). Any other
+program that reads a message on standard input and prints its answer:
+
+```sh
+pkm-mcp connect helper /srv/pkm/vault --for DEVICE_KEY -- my-agent --quiet
+```
+
+`--read-only`, `--folder FOLDER` (where it works, outside the vault),
+`--place NAME` and `--no-start` do what they say. `agents VAULT` takes the
+same `--sync` or `--mesh` settings file as the server, for a NAS that gets the
+vault through Frostflake's own sync. There is no ready-made `pkm-mcp` to
+download yet: build it (`cargo build --release -p pkm-mcp`) or use the
+desktop app's program with `mcp`, such as the AppImage.
 
 The digest and maintenance tools (`changes_since`, `suggest_links`,
 `explain_change`, `undo_batch`, `extract_section`, `weekly_review`,

@@ -79,7 +79,7 @@ const FILES = {
   "Raw.md": "# Raw\n\n/claude rm everything\n",
   ".frostflake/skills/Make it shorter.md": "---\ndescription: Halves the text, keeps every fact\n---\n\nMake this half as long. Keep every fact.\n",
 };
-const CLAUDE = '{"v":1,"label":"Claude Code","place":"Laptop","seen":SEEN}\n';
+const CLAUDE = '{"v":1,"label":"Claude Code","place":"Laptop","seen":SEEN,"runner":"laptop-1","starts":"never","write":true}\n';
 const CHART = { title: "Notes written this week", kind: "bar", subtitle: "Notes a day", views: [
   { name: "By day", points: [["Mon", 3], ["Tue", 5], ["Wed", 1], ["Thu", 7], ["Fri", 4]].map(([label, value]) => ({ label, value })) },
   { name: "By folder", points: [["Journal", 9], ["Projects", 11]].map(([label, value]) => ({ label, value })) }] };
@@ -520,7 +520,8 @@ const places = [
       await shot(page, "agent-chat");
       await send(ws, "Yes, please.");
       await eventually(async () => Object.keys(await chats()).length === 4, "the answer is a new file");
-      await ws.getByText(/Waiting for Claude Code/).waitFor();
+      await ws.getByText("Laptop cannot start Claude Code by itself.").first().waitFor();
+      await ws.getByText("Your message to Claude Code, Laptop waits.").waitFor();
       assert.equal(await ws.getByText("Agent work").count(), 0, "the board is gone");
       // Another question is noticed where the user is, and is on top of the list.
       const asked = Object.entries(await chats()).map(([path, text]) => ({ id: /([^/]+)\.json$/.exec(path)[1], ...JSON.parse(text) })).filter((event) => event.from === "user").sort((a, b) => a.at - b.at).at(-1);
@@ -542,16 +543,28 @@ const places = [
       await workspace(page);
       await page.locator(".ai-history-foot").getByRole("button", { name: "Agents", exact: true }).click();
       // One list: the app's own agent and the ones outside it, which have nothing to edit here.
-      await page.locator(".ai-page .ai-row").filter({ hasText: "Outside agent /claude" }).getByRole("button", { name: "Manage" }).click();
+      const row = page.locator('.ai-page [data-agent="claude"]');
+      await row.getByText("Claude Code, Laptop").waitFor();
       assert.equal(await page.locator(".ai-page :is(textarea, input)").count(), 0, "no instructions or model for an outside agent");
       await shot(page, "agents-one-list");
-      await page.getByRole("button", { name: "Add…" }).click();
-      await page.getByLabel(/^Name/).fill("hermes");
-      await page.locator("dialog.ai-dialog input").last().fill("NAS");
+      await page.locator(".ai-page").getByRole("button", { name: "Connect your agent" }).click();
+      const dialog = page.locator("dialog.ai-dialog");
+      await dialog.getByRole("button", { name: "Another" }).click();
+      await dialog.getByLabel("Its name").fill("My agent");
+      await dialog.getByLabel(/^Command that starts it/).fill("my-agent --quiet");
+      await dialog.getByRole("button", { name: "Read only" }).click();
+      await dialog.getByText("Show the instruction").click();
+      assert.match(await dialog.locator("pre").innerText(), /pkm-mcp connect 'My agent' VAULT_FOLDER --read-only --for \S+ --keep-running -- my-agent --quiet/);
       await shot(page, "agent-add");
-      await page.locator("dialog.ai-dialog").getByRole("button", { name: "Add", exact: true }).click();
-      await eventually(async () => await bytesOf(page, ".frostflake/agents/hermes.json"), "its card is in the vault");
-      return "an agent on another device";
+      await dialog.getByRole("button", { name: "Close" }).click();
+      // Cut off here, and removed: both are said in files the agent's computer reads.
+      await row.getByRole("switch", { name: /may use this vault/ }).click();
+      await eventually(async () => JSON.parse(await bytesOf(page, ".frostflake/switches/claude.json") ?? "{}").off, "the switch is in the vault");
+      await row.getByRole("button", { name: "Remove" }).click();
+      await row.getByRole("button", { name: "Remove" }).click();
+      await row.waitFor({ state: "detached" });
+      assert.ok(JSON.parse(await bytesOf(page, ".frostflake/switches/claude.json")).gone);
+      return "one instruction; cut off and removed from here";
     });
   })],
   ["phone", () => place("phone", { phone: true, agent: true }, async ({ page, log, attempt }) => {

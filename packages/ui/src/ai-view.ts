@@ -3,7 +3,8 @@
 import type { PickedText } from "./ai-selection";
 import { proposalFor, proposalsNow, searchProposal, setConnectionHost, watchConnections, type Proposal } from "./ai-connection.ts";
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
-import { askAgent } from "./ai-agents.ts";
+import { agentsView, askAgent, askingDevices, refreshAgents } from "./ai-agents.ts";
+import { deviceName, thisDevice } from "./agent-device.ts";
 import { announceChatVault, chatState, chatVault, currentConversation, newChat, sendMessage, setChatVault, subscribeChat, type Conversation } from "./ai-chat-store.ts";
 import { assistantsOf, FROSTY, subscribeAssistants, type Assistant } from "./ai-assistants.ts";
 import type { Skill } from "./ai-skills.ts";
@@ -28,6 +29,9 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 export const useWho = () => useSyncExternalStore(subscribe, whoNow, whoNow);
 
 let place: string | null = null;
+let open: NoteHost | null = null;
+/** The open vault, for the settings. */
+export const vaultHost = () => open;
 let program: (() => Promise<string | null>) | undefined;
 /** What an AI client starts to reach this vault, or null where the app cannot be started that way. */
 export const vaultProgram = (): Promise<string | null> => program?.().catch(() => null) ?? Promise.resolve(null);
@@ -37,6 +41,7 @@ export const vaultFolder = () => place;
 /** Chats, who answers and the AI settings follow the open vault, from its first drawing on. */
 export function useAiVault(vaultKey: string | null | undefined, folder: string | null = null, mcpProgram?: () => Promise<string | null>, host: NoteHost | null = null) {
   place = folder;
+  open = host;
   program = mcpProgram;
   const vault = vaultKey ?? "";
   if (chatVault() !== vault) {
@@ -54,6 +59,17 @@ export function useAiVault(vaultKey: string | null | undefined, folder: string |
   useEffect(() => {
     setConnectionHost(host?.aiFiles ? host : null);
     return host?.aiFiles ? watchConnections() : undefined;
+  }, [vault, host]);
+  // This window belongs to the computer whose agents it writes to, unless the user took that back.
+  useEffect(() => {
+    const local = host?.localAgents;
+    if (!local || !vault) return;
+    void (async () => {
+      const [device, { agents }] = await Promise.all([thisDevice(), local.read()]);
+      if (!device || !agents.length) return;
+      await refreshAgents(host!);
+      if (!agentsView(host!).devices.some((item) => item.id === device.id && item.off)) await local.knowDevice(device.key, deviceName());
+    })().catch(() => { /* a message says then what is missing */ });
   }, [vault, host]);
   // The user's own devices tell each other of the AI setup and the chats.
   useEffect(() => {
@@ -134,11 +150,11 @@ function answering(host: NoteHost): string {
 }
 export const chosenAgent = chosenNow;
 
-/** What waits for the user: questions of outside agents, and one the chat here asks. */
+/** What waits for the user: questions of outside agents, devices that ask to write to them, and one the chat here asks. */
 export function useAttention(host: NoteHost | undefined): number {
   const { phase } = useChat();
-  const { chats } = useAgents(host);
-  return chats.filter((item) => item.state === "needs_you").length + (phase?.at === "asking" ? 1 : 0);
+  const view = useAgents(host);
+  return view.chats.filter((item) => item.state === "needs_you").length + askingDevices(view).length + (phase?.at === "asking" ? 1 : 0);
 }
 
 /** The AI shows when a model or an agent can answer, or when there are conversations to read. */
