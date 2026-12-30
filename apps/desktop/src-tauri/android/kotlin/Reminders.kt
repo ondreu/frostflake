@@ -63,9 +63,16 @@ object Reminders {
         else -> alarm(context, momentOf(due.next) ?: (System.currentTimeMillis() + AGAIN))
     }
 
-    /** Near that time: to the minute would need a permission of its own. */
-    private fun alarm(context: Context, at: Long) =
-        context.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, wake(context))
+    /** Whether the app may wake the phone to the minute, which the user allows in the system's settings. */
+    fun exact(context: Context): Boolean =
+        Build.VERSION.SDK_INT < 31 || context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+
+    /** At that time, or near it when the phone does not allow more. */
+    private fun alarm(context: Context, at: Long) {
+        val alarms = context.getSystemService(AlarmManager::class.java)
+        if (exact(context)) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, wake(context))
+        else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, wake(context))
+    }
 
     private fun wake(context: Context): PendingIntent = PendingIntent.getBroadcast(
         context, 0, Intent(context, ReminderReceiver::class.java).setAction(ReminderReceiver.DUE).addFlags(Intent.FLAG_RECEIVER_FOREGROUND),

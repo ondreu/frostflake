@@ -875,6 +875,8 @@ export type VaultTask = {
   tags: string[];
   /** YYYY-MM-DD. */
   due?: string; scheduled?: string; start?: string;
+  /** HH:MM on the day of those dates. */
+  time?: string;
   created?: string; completion?: string; cancelled?: string;
   priority?: TaskPriority;
   repeat?: string;
@@ -901,7 +903,7 @@ export type VaultTask = {
 export type TaskPlace = { start_byte: number; end_byte: number; object?: boolean };
 
 /** A field of a task, by the name it has in the note. */
-export type TaskFieldName = "due" | "scheduled" | "start" | "created" | "completion" | "cancelled"
+export type TaskFieldName = "due" | "scheduled" | "start" | "time" | "created" | "completion" | "cancelled"
   | "priority" | "repeat" | "id" | "dependsOn" | "onCompletion";
 
 /** Values by field; null removes the field. */

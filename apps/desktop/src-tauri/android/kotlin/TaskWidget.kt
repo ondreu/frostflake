@@ -107,8 +107,12 @@ class TaskWidget : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.task_box, tick(context, row.id, !row.done))
             views.setTextViewText(R.id.task_title, row.title)
             val due = dueOn(row.due, today)
-            views.setViewVisibility(R.id.task_due, if (due is Due.Today) View.GONE else View.VISIBLE)
-            views.setTextViewText(R.id.task_due, if (due is Due.Before) due.label else context.getString(R.string.frostflake_tasks_yesterday))
+            views.setViewVisibility(R.id.task_due, if (due is Due.Today && row.time.isEmpty()) View.GONE else View.VISIBLE)
+            views.setTextViewText(R.id.task_due, when (due) {
+                is Due.Today -> row.time
+                is Due.Before -> due.label
+                is Due.Yesterday -> context.getString(R.string.frostflake_tasks_yesterday)
+            })
             views.setOnClickPendingIntent(R.id.task_open, open(context, "task", row.id))
             return views
         }

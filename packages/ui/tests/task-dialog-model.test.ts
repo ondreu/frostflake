@@ -24,6 +24,9 @@ test("a picker's answer lands in the draft", () => {
   const draft = draftWith(EMPTY_DRAFT, { status: "done", tags: ["a"], fields: { due: "2026-12-11", dependsOn: "a1,b2", onCompletion: "delete" } });
   assert.deepEqual([draft.status, draft.tags, draft.due, draft.depends_on, draft.on_completion], ["done", ["a"], "2026-12-11", ["a1", "b2"], "delete"]);
   assert.equal(draftWith(draft, { fields: { due: null } }).due, undefined);
+  const timed = draftWith(draftOf(task), { fields: { time: "15:00" } });
+  assert.deepEqual(draftChange(task, timed), { fields: { time: "15:00" } });
+  assert.equal(draftDetails(timed).details.fields?.time, "15:00");
 });
 
 test("a new task's details carry what was chosen and nothing else", () => {

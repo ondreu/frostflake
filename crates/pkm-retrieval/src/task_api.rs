@@ -297,6 +297,7 @@ pub fn query_task(path: &str, task: &Task, heading: Option<String>) -> QueryTask
         due: task.due.clone(),
         scheduled: task.scheduled.clone(),
         start: task.start.clone(),
+        time: task.time.clone(),
         created: task.created.clone(),
         completion: task.completion.clone(),
         cancelled: task.cancelled.clone(),
@@ -386,6 +387,8 @@ pub fn new_task_line(new: &NewTask<'_>) -> Result<String, TaskError> {
                         "the {name} date {value:?} is not a date (try 2026-12-20, tomorrow, or next friday)"
                     ))
                 })?,
+            TaskField::Time => task_dates::parse_clock(value)
+                .ok_or_else(|| bad(format!("the time {value:?} is not a time (try 15:00)")))?,
             TaskField::Priority => priority_of(&value.to_lowercase()).ok_or_else(|| {
                 bad(format!(
                     "the priority {value:?} is not one of highest, high, medium, low, lowest"
@@ -519,6 +522,10 @@ fn quick(text: &str, today: &str) -> Value {
         };
         if !fields.contains_key(field) {
             for end in ((from + 1)..=words.len().min(from + 3)).rev() {
+                if end > from + 1 && task_dates::parse_clock(words[end - 1]).is_some() {
+                    // `2026-12-24 15:00`: the time is read after the day.
+                    continue;
+                }
                 let phrase = words[from..end].join(" ");
                 // `sat` or `sun` alone is an English word before it is a day.
                 if from == at && end == from + 1 && phrase.chars().count() < 5 {
@@ -527,6 +534,19 @@ fn quick(text: &str, today: &str) -> Value {
                 if let Some(date) = task_dates::parse_natural_date(&phrase, today) {
                     fields.insert(field, date);
                     at = end;
+                    // `tomorrow 15:00`, `friday at 3pm`.
+                    let said_at = words
+                        .get(at)
+                        .is_some_and(|word| word.eq_ignore_ascii_case("at"));
+                    let clock = at + usize::from(said_at);
+                    if !fields.contains_key("time")
+                        && let Some(time) = words
+                            .get(clock)
+                            .and_then(|word| task_dates::parse_clock(word))
+                    {
+                        fields.insert("time", time);
+                        at = clock + 1;
+                    }
                     continue 'words;
                 }
             }
@@ -578,7 +598,23 @@ mod tests {
         let found = read("Call Ada tomorrow important #phone");
         assert_eq!(found["text"], "Call Ada");
         assert_eq!(found["fields"]["priority"], "high");
+        for (words, date, time) in [
+            ("Call Ada tomorrow 15:00", "2026-12-23", "15:00"),
+            ("Call Ada tomorrow at 3pm", "2026-12-23", "15:00"),
+            ("Call Ada 2026-12-24 9:30", "2026-12-24", "09:30"),
+            ("Call in 3 days at 08:00 Ada", "2026-12-25", "08:00"),
+        ] {
+            let found = read(words);
+            assert_eq!(found["text"], "Call Ada", "{words}");
+            assert_eq!(
+                found["fields"],
+                json!({ "due": date, "time": time }),
+                "{words}"
+            );
+        }
+        assert_eq!(read("Meet tomorrow at noon")["text"], "Meet at noon");
         for plain in [
+            "Train 15:00",
             "Read the important letter",
             "Urgent",
             "The cat sat on the mat",
@@ -627,6 +663,14 @@ mod tests {
                 json!({ "text": "Done already", "status": "done", "fields": { "repeat": "every day", "due": TODAY } })
             ),
             "- [x] Done already #task [completion:: 2026-12-22] [due:: 2026-12-22] [repeat:: every day]\n"
+        );
+        // The time stands before the fields the Tasks plugin reads.
+        assert_eq!(
+            add(
+                "",
+                json!({ "text": "Call", "fields": { "time": "3pm", "due": "tomorrow", "repeat": "every day" } })
+            ),
+            "- [ ] Call #task [time:: 15:00] [due:: 2026-12-23] [repeat:: every day]\n"
         );
         let refused = call(
             "",

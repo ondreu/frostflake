@@ -27,6 +27,7 @@ const ELEMENT = { type: "object", properties: { id: { type: "string", descriptio
   start: { type: "string", description: "Arrow or line: the element id it starts at" }, end: { type: "string", description: "Arrow or line: the element id it ends at" },
   points: { type: "array", items: { type: "array", items: number }, description: "Arrow or line without start and end: points relative to x, y" } } };
 const TASK_FIELDS = { due: { type: "string", description: "YYYY-MM-DD" }, scheduled: { type: "string", description: "YYYY-MM-DD" }, start: { type: "string", description: "YYYY-MM-DD" },
+  time: { type: "string", description: "HH:MM on the day of those dates" },
   priority: { type: "string", enum: ["highest", "high", "medium", "low", "lowest"] }, repeat: { type: "string", description: "For example: every week" } };
 const THIS_TASK = { path: { type: "string", description: "The note the task is in" }, task: { type: "string", description: "The task's text as list_tasks gives it" },
   line: { type: "number", description: "Its line, when the note says the same task more than once" } };
@@ -270,7 +271,7 @@ const patchOf = (host: NoteHost, path: string, note: { source: string; revision:
 
 function taskFields(args: Record<string, unknown>, empty: boolean): TaskFields {
   const fields: TaskFields = {};
-  for (const key of ["due", "scheduled", "start", "priority", "repeat"] as const) {
+  for (const key of ["due", "scheduled", "start", "time", "priority", "repeat"] as const) {
     if (args[key] === undefined) continue;
     const value = str(args[key]).trim();
     if (value) fields[key] = value; else if (empty) fields[key] = null;

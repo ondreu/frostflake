@@ -558,7 +558,10 @@ that makes before saving. Saving changes no note. A checkbox without the mark is
 ordinary checkbox and changes only its one character. Fields are stored in
 the Obsidian Tasks plugin's Dataview format (`[due:: 2026-12-12]`,
 `[priority:: high]`, `[repeat:: every week]`, `[completion:: ...]`, ...),
-which the app never shows either. Emoji fields are read, and rewritten to
+which the app never shows either. A task can have a time of day on its dates:
+`[time:: 15:00]`, a field of Frostflake's own, written before the others so that
+the plugin still reads them. The app shows it with the date ("Tomorrow 15:00").
+Emoji fields are read, and rewritten to
 Dataview only when that task is edited.
 
 - **In a note** a task is a panel: status, title, one chip for each detail,
@@ -590,7 +593,7 @@ Dataview only when that task is edited.
   narrow it to Open, Today & overdue, Upcoming and Done; Filter shows
   cancelled tasks.
 - **Quick adding** reads English words as they are typed ("Call Ada tomorrow
-  !high #phone every 2 weeks") and shows what it understood as chips. The task
+  15:00 !high #phone every 2 weeks") and shows what it understood as chips. The task
   goes to today's daily note.
 - **Phone** has its own layout: one column of cards, filter and sort in a
   sheet, the edit window and every picker as bottom sheets.
@@ -1256,14 +1259,16 @@ it (`--safe-top`, `--safe-bottom`, `--keyboard-inset`).
 - **Reminders** (desktop and Android; user, December 30): Settings → Tasks →
   Reminders, off until switched on, each device for itself. The user picks the
   dates that count (due, scheduled, start) and what comes: a daily summary, a
-  notification for each task on its day, or both, each at its own time. The
+  notification for each task on its day, each at a time the user picks, and
+  one at the time of each task that has a time (these three in any mix). The
   summary says how many tasks the day has and how many are overdue, and names
   four; a day without any has none. More than six single ones at once end in
   one for the rest. Each comes once a day; a device that was off tells it as
   soon as it runs. A click opens the task, or the Tasks screen. They are for
   the notebook opened last. On Android they come with the app closed, too,
-  within some minutes of the time; on a computer Frostflake has to run. "Show
-  one now" tries it. Tasks have days and no hours; the web app sends none.
+  within some minutes of the time, or to the minute once the user
+  allows alarms in Android's settings ("To the minute"); on a computer Frostflake has to run. "Show
+  one now" tries it. The web app sends none.
 - **Photo** (Android): in the capture sheet the camera button takes a photo
   into the capture. In a note, Insert → Take a photo puts it at the caret, in
   Preview and in Source (second toolbar row). If the note cannot take it, it goes to the

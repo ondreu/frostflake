@@ -13,6 +13,8 @@ export type ReminderChoices = {
   /** One for each task whose date has come, at `HH:MM`. */
   each: boolean;
   eachAt: string;
+  /** One at the time of each task that has a time. */
+  timed: boolean;
 };
 
 /** What an app that can show notifications gives the settings. */
@@ -23,6 +25,8 @@ export type ReminderHost = {
   allowed(ask: boolean): Promise<boolean>;
   /** Shows one now. */
   sample(): Promise<void>;
+  /** Phones: whether they may come to the minute; `ask` opens the system's settings for it. */
+  exact?(ask: boolean): Promise<boolean>;
   /** They come with the app closed, too. */
   always: boolean;
 };
@@ -37,5 +41,5 @@ export function localNow(now = new Date()): string {
 export function sendsNothing(choices: ReminderChoices): "dates" | "kinds" | null {
   if (!choices.on) return null;
   if (!choices.due && !choices.scheduled && !choices.start) return "dates";
-  return choices.summary || choices.each ? null : "kinds";
+  return choices.summary || choices.each || choices.timed ? null : "kinds";
 }

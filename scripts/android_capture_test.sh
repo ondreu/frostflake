@@ -53,7 +53,7 @@ assert exported == {".MainActivity", ".CaptureActivity"}, exported
 # Joining a device scans its code and reaches it on the local network. With the
 # camera declared, Android asks before the camera app may take a photo, too.
 wanted = [part.get(android + "name").rpartition(".")[2] for part in ET.parse(manifest).getroot().iter("uses-permission")]
-assert wanted == ["CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE", "RECORD_AUDIO", "POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED"], wanted
+assert wanted == ["CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE", "RECORD_AUDIO", "POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED", "SCHEDULE_EXACT_ALARM"], wanted
 features = [(part.get(android + "name"), part.get(android + "required")) for part in ET.parse(manifest).getroot().iter("uses-feature")]
 assert features == [("android.hardware.camera", "false"), ("android.hardware.microphone", "false")], features
 # Without this Android 11 and later hide the speech service, and dictation says there is none.

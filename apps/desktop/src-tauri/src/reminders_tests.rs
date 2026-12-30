@@ -44,11 +44,11 @@ fn nothing_is_sent_or_asked_for_until_it_is_switched_on() {
     notebook(dir.path(), NOTES);
     let at = dir.path();
     assert!(remind(at, at, "2026-12-31 23:00", None).notices.is_empty());
-    assert_eq!(next(at, "2026-12-31 07:00").next, None);
+    assert_eq!(next(at, at, "2026-12-31 07:00").next, None);
     // On, but by no date.
     let none = chosen(|choices| choices.due = false);
     save(at, none, "2026-12-31 07:00").unwrap();
-    assert_eq!(next(at, "2026-12-31 07:00").next, None);
+    assert_eq!(next(at, at, "2026-12-31 07:00").next, None);
     assert!(remind(at, at, "2026-12-31 23:00", None).notices.is_empty());
 }
 
@@ -146,7 +146,7 @@ fn a_time_that_is_over_counts_from_tomorrow() {
     let mut saved = Saved::default();
     saved.choose(chosen(|choices| choices.each = true), DAY, "08:30");
     assert_eq!((&*saved.summary_day, &*saved.each_day), (DAY, ""));
-    assert_eq!(saved.next(DAY).as_deref(), Some("2026-12-31 09:00"));
+    assert_eq!(saved.next(DAY, &[]).as_deref(), Some("2026-12-31 09:00"));
     // Another change does not bring the morning's back.
     DAY.clone_into(&mut saved.each_day);
     saved.choose(
@@ -154,14 +154,14 @@ fn a_time_that_is_over_counts_from_tomorrow() {
         DAY,
         "10:00",
     );
-    assert_eq!(saved.next(DAY).as_deref(), Some("2027-01-01 08:00"));
+    assert_eq!(saved.next(DAY, &[]).as_deref(), Some("2027-01-01 08:00"));
     // A later time today does.
     saved.choose(
         chosen(|choices| choices.summary_at = "18:00".into()),
         DAY,
         "10:00",
     );
-    assert_eq!(saved.next(DAY).as_deref(), Some("2026-12-31 18:00"));
+    assert_eq!(saved.next(DAY, &[]).as_deref(), Some("2026-12-31 18:00"));
 }
 
 #[test]
@@ -193,4 +193,62 @@ fn only_real_times_are_taken() {
         assert!(save(dir.path(), chosen(|_| ()), now).is_err(), "{now}");
         assert_eq!(remind(dir.path(), dir.path(), now, None).next, None);
     }
+}
+
+#[test]
+fn a_task_with_a_time_comes_at_it() {
+    let dir = tempfile::tempdir().unwrap();
+    notebook(
+        dir.path(),
+        &[(
+            "Day.md",
+            "- [ ] Call #task [time:: 15:00] [due:: 2026-12-31]\n- [ ] Pay #task [due:: 2026-12-31]\n- [ ] Early #task [time:: 08:30] [due:: 2026-12-31]\n- [ ] Train #task [time:: 06:10] [start:: 2027-01-02]\n- [x] Done #task [time:: 15:00] [due:: 2026-12-31]\n",
+        )],
+    );
+    let at = dir.path();
+    let choices = chosen(|choices| (choices.each, choices.start) = (true, true));
+    save(at, choices, "2026-12-31 07:00").unwrap();
+    assert_eq!(
+        next(at, at, "2026-12-31 07:00").next.as_deref(),
+        Some("2026-12-31 08:00")
+    );
+    let answer = remind(at, at, "2026-12-31 08:00", None);
+    assert_eq!(
+        said(&answer),
+        [("3 tasks for today", "08:30 Early\n15:00 Call\nPay")]
+    );
+    assert_eq!(answer.next.as_deref(), Some("2026-12-31 08:30"));
+    let answer = remind(at, at, "2026-12-31 08:31", None);
+    assert_eq!(said(&answer), [("Early", "Due today, 08:30")]);
+    // Those without a time come together, as before.
+    let answer = remind(at, at, "2026-12-31 09:00", None);
+    assert_eq!(said(&answer), [("Pay", "Due today")]);
+    assert_eq!(answer.next.as_deref(), Some("2026-12-31 15:00"));
+    assert!(remind(at, at, "2026-12-31 14:59", None).notices.is_empty());
+    let answer = remind(at, at, "2026-12-31 15:00", None);
+    assert_eq!(said(&answer), [("Call", "Due today, 15:00")]);
+    assert_eq!(opening(at, answer.notices[0].id).kind, "task");
+    assert!(remind(at, at, "2026-12-31 15:01", None).notices.is_empty());
+    // Off over a day: it is told late rather than never.
+    let answer = remind(at, at, "2027-01-03 07:00", None);
+    assert_eq!(said(&answer), [("Train", "Started yesterday, 06:10")]);
+
+    // Without this kind they are tasks as any other.
+    let without = |choices: &mut Choices| {
+        (choices.summary, choices.each, choices.timed) = (false, true, false);
+    };
+    save(at, chosen(without), "2026-12-31 08:45").unwrap();
+    let mut saved = load(at);
+    saved.each_day.clear();
+    write(at, FILE, &saved).unwrap();
+    let titles: Vec<String> = remind(at, at, "2026-12-31 09:00", None)
+        .notices
+        .into_iter()
+        .map(|notice| notice.title)
+        .collect();
+    assert_eq!(titles, ["Call", "Pay", "Early"]);
+    assert_eq!(
+        next(at, at, "2026-12-31 09:00").next.as_deref(),
+        Some("2027-01-01 09:00")
+    );
 }

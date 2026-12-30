@@ -52,6 +52,9 @@ test("sorting is by due date, then priority, then path and line", () => {
   assert.deepEqual(sorted.map((item) => item.text), [
     "late", "other note", "soon high", "soon none", "soon low", "undated highest", "undated",
   ]);
+  // Within a day, what has a time comes first, in its order.
+  const [nine, three] = [task("nine", { due: "2026-12-10", time: "09:00" }), task("three", { due: "2026-12-10", time: "15:00", priority: "high" })];
+  assert.deepEqual(sortTasks([soonHigh, three, nine, late]).map((item) => item.text), ["late", "nine", "three", "soon high"]);
   // Same note and priority: the line decides.
   const first = task("first", { due: "2026-12-11" });
   const second = task("second", { due: "2026-12-11" });
@@ -253,6 +256,7 @@ test("the tag that marks tasks and the fields are left out of tag lists and note
   assert.equal(withoutTaskTag(tree, "").tags.length, 2);
   assert.equal(withoutTaskWords("- [ ] Call Ada #task [due:: 2026-12-10] (priority:: high) today", "#task"), "- [ ] Call Ada today");
   assert.equal(withoutTaskWords("cut off #tasks #task/sub #task [due:: 2026-", "#task"), "cut off #tasks #task/sub");
+  assert.equal(withoutTaskWords("Call [time:: 15:00] [due:: 2026-12-10], [time:: 2 hours]", "#task"), "Call, [time:: 2 hours]");
   assert.equal(withoutTaskWords("a [note:: kept] [[link]]", "#task"), "a [note:: kept] [[link]]");
 });
 

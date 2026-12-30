@@ -43,6 +43,9 @@ pub struct Row {
     /// Its words, without Markdown.
     pub title: String,
     pub due: String,
+    /// `HH:MM`, or empty.
+    #[serde(default)]
+    pub time: String,
     seen: SeenTask,
 }
 
@@ -198,7 +201,13 @@ fn due_by(vault: &Vault, today: &str) -> Result<Vec<SeenTask>, VaultError> {
         })
         .collect();
     found.sort_by(|a, b| {
-        let key = |seen: &SeenTask| (seen.task.due.clone(), rank(&seen.task));
+        let key = |seen: &SeenTask| {
+            (
+                seen.task.due.clone(),
+                seen.task.time.clone().unwrap_or("~".into()),
+                rank(&seen.task),
+            )
+        };
         key(a)
             .cmp(&key(b))
             .then_with(|| a.task.path.cmp(&b.task.path))
@@ -232,6 +241,7 @@ fn row(seen: SeenTask, before: &List, list: &mut List) -> Row {
         done: false,
         title: title(&seen.task),
         due: seen.task.due.clone().unwrap_or_default(),
+        time: seen.task.time.clone().unwrap_or_default(),
         seen,
     }
 }

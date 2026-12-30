@@ -70,7 +70,7 @@ const config = join(workspace, "config");
 const [told, press] = [join(workspace, "told"), join(workspace, "press")];
 await mkdir(vault);
 await mkdir(config, { mode: 0o700 });
-const NOTE = "- [ ] Pay the rent #task [due:: 2030-05-10]\n- [ ] Old thing #task [due:: 2030-05-01]\n- [ ] Plan the trip #task [scheduled:: 2030-05-10]\n";
+const NOTE = "- [ ] Pay the rent #task [due:: 2030-05-10]\n- [ ] Old thing #task [due:: 2030-05-01]\n- [ ] Plan the trip #task [scheduled:: 2030-05-10]\n- [ ] Call the bank #task [time:: 15:00] [due:: 2030-05-10]\n";
 await writeFile(join(vault, "Day.md"), NOTE);
 const evidence = join(root, "test-results");
 await mkdir(evidence, { recursive: true });
@@ -114,7 +114,7 @@ try {
     assert.ok(Date.now() < end, JSON.stringify(await choices(window)));
     await new Promise((done) => setTimeout(done, 100));
   }
-  assert.deepEqual(await choices(window), { on: true, due: true, scheduled: true, start: false, summary: true, summaryAt: "08:00", each: true, eachAt: "10:30" });
+  assert.deepEqual(await choices(window), { on: true, due: true, scheduled: true, start: false, summary: true, summaryAt: "08:00", each: true, eachAt: "10:30", timed: true });
   await window.click(await window.css('[aria-label="Show one now"]'));
   assert.equal((await shown(1, "the sample"))[0].title, "This is a reminder");
   await window.run("document.querySelector('[aria-label=\"Show one now\"]').scrollIntoView({ block: 'nearest' })");
@@ -128,12 +128,17 @@ try {
   // Half past eight on that day, then noon: each comes once.
   await tick("2030-05-10 08:30");
   assert.deepEqual((await shown(4, "the summary")).slice(3).map(({ title, body }) => [title, body]),
-    [["2 tasks for today, 1 overdue", "Pay the rent\nPlan the trip\nOld thing"]]);
+    [["3 tasks for today, 1 overdue", "15:00 Call the bank\nPay the rent\nPlan the trip\nOld thing"]]);
   await tick("2030-05-10 12:00");
   await tick("2030-05-10 12:01");
   const all = await shown(6, "each task");
   assert.deepEqual(all.slice(4).map(({ title, body }) => [title, body]), [["Pay the rent", "Due today"], ["Plan the trip", "Scheduled for today"]]);
   assert.equal(all.length, 6);
+  // The one with a time comes at that time.
+  await tick("2030-05-10 14:59");
+  await tick("2030-05-10 15:00");
+  await tick("2030-05-10 15:01");
+  assert.deepEqual((await shown(7, "the task with a time")).slice(6).map(({ title, body }) => [title, body]), [["Call the bank", "Due today, 15:00"]]);
 
   // A click on it opens the task.
   await writeFile(`${press}.new`, String(all[4].number));
@@ -141,7 +146,7 @@ try {
   await window.until("[...document.querySelectorAll('dialog[open], [role=\"dialog\"]')].some((one) => one.textContent.includes('Pay the rent') || [...one.querySelectorAll('input, textarea')].some((field) => field.value.includes('Pay the rent')))");
   await window.screenshot(join(evidence, "desktop-reminder-opened.png"));
   assert.equal(await readFile(join(vault, "Day.md"), "utf8"), NOTE);
-  console.log("desktop reminders: off at first, summary and single tasks once a day, a click opens the task");
+  console.log("desktop reminders: off at first, summary and single tasks once a day, one with a time at that time, a click opens the task");
 } finally {
   if (session) await webdriver("DELETE", `/session/${session}`).catch(() => {});
   daemon.kill();

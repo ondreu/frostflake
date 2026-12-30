@@ -6,8 +6,8 @@ import org.json.JSONObject
 
 /** The tasks widget's list (task_widget.rs). [problem] is a code. */
 class TaskList(val today: String, val rows: List<Row>, val total: Int, val problem: String?) {
-    /** [id] names the task for a tick; [due] is a day as YYYY-MM-DD. */
-    class Row(val id: Long, val title: String, val due: String, val done: Boolean)
+    /** [id] names the task for a tick; [due] is a day as YYYY-MM-DD, [time] as HH:MM or empty. */
+    class Row(val id: Long, val title: String, val due: String, val time: String, val done: Boolean)
 }
 
 /** The app's Rust core, for screens that run without the app's own page (captures.rs, task_widget.rs, reminders.rs). */
@@ -106,7 +106,7 @@ object FrostflakeCore {
         return TaskList(
             list.getString("today"),
             (0 until rows.length()).map { rows.getJSONObject(it) }
-                .map { TaskList.Row(it.getLong("id"), it.getString("title"), it.getString("due"), it.getBoolean("done")) },
+                .map { TaskList.Row(it.getLong("id"), it.getString("title"), it.getString("due"), it.optString("time"), it.getBoolean("done")) },
             list.getInt("total"),
             if (list.isNull("problem")) null else list.getString("problem"),
         )

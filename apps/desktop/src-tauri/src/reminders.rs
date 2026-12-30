@@ -1,12 +1,12 @@
-//! Reminders of tasks: a summary of the day, and a notification for each task
-//! whose date has come. What is sent, when and by which dates is the user's
+//! Reminders of tasks: a summary of the day, a notification for each task whose
+//! date has come, and one at the time of a task that has a time. What is sent, when and by which dates is the user's
 //! choice on each device (Settings → Tasks), kept in `reminders.json`.
 //!
 //! They are for the notebook opened last. On a computer the app has to run:
 //! its page asks every half a minute ([`reminders_tick`]). On a phone Android
 //! wakes `Reminders.kt`, also with the app closed.
 //!
-//! Each is sent once a day, and noted before it is shown: one that is lost is
+//! Each is sent once, and noted before it is shown: one that is lost is
 //! better than one that comes again and again. Reading the tasks opens the
 //! notebook read-only and writes nothing in it.
 
@@ -17,7 +17,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pkm_core::{task_dates::parse_natural_date, tasks_query::QueryTask};
+use pkm_core::{
+    task_dates::{parse_clock, parse_natural_date},
+    tasks_query::QueryTask,
+};
 use pkm_vault_fs::{SeenTask, Vault};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
@@ -41,6 +44,24 @@ const AGAIN: Duration = Duration::from_secs(15 * 60);
 
 static FILES: Mutex<()> = Mutex::new(());
 static FAILED: Mutex<Option<Instant>> = Mutex::new(None);
+static TIMES: Mutex<Option<Times>> = Mutex::new(None);
+
+/// When the tasks with a time come, as last read. A computer asks every minute,
+/// and reading a very large notebook takes seconds: it is then read less often.
+struct Times {
+    vault: String,
+    choices: Choices,
+    read: Instant,
+    took: Duration,
+    /// `YYYY-MM-DD HH:MM`
+    moments: Vec<String>,
+}
+
+impl Times {
+    fn holds(&self, vault: &str, choices: &Choices) -> bool {
+        self.vault == vault && self.choices == *choices && self.read.elapsed() < self.took * 100
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -56,6 +77,8 @@ pub struct Choices {
     /// One for each task whose date has come, at `HH:MM`.
     each: bool,
     each_at: String,
+    /// One at the time of each task that has a time.
+    timed: bool,
 }
 
 impl Default for Choices {
@@ -69,6 +92,7 @@ impl Default for Choices {
             summary_at: "08:00".into(),
             each: false,
             each_at: "09:00".into(),
+            timed: true,
         }
     }
 }
@@ -80,6 +104,8 @@ struct Saved {
     /// The last day each was sent.
     summary_day: String,
     each_day: String,
+    /// Up to when tasks with a time were told, `YYYY-MM-DD HH:MM`.
+    timed_to: String,
     next: u64,
 }
 
@@ -128,13 +154,7 @@ fn moment(now: &str) -> Option<(&str, &str)> {
 }
 
 fn is_time(time: &str) -> bool {
-    let two = |text: &str, most: u8| {
-        text.len() == 2
-            && text.bytes().all(|byte| byte.is_ascii_digit())
-            && text.parse::<u8>().is_ok_and(|number| number <= most)
-    };
-    time.split_once(':')
-        .is_some_and(|(hour, minute)| two(hour, 23) && two(minute, 59))
+    parse_clock(time).as_deref() == Some(time)
 }
 
 impl Choices {
@@ -147,6 +167,19 @@ impl Choices {
     }
     fn wants_each(&self) -> bool {
         self.any() && self.each
+    }
+    fn wants_timed(&self) -> bool {
+        self.any() && self.timed
+    }
+
+    /// When a task with a time comes, by each chosen date.
+    fn moments<'a>(
+        &self,
+        task: &'a QueryTask,
+    ) -> impl Iterator<Item = (String, &'a str, &'static str)> {
+        let time = task.time.as_deref().filter(|_| self.timed);
+        self.dates(task)
+            .filter_map(move |(date, field)| Some((format!("{date} {}", time?), date, field)))
     }
 
     /// The chosen dates of a task, with what each means.
@@ -181,9 +214,10 @@ impl Saved {
         if now.wants_each() && (!before.wants_each() || before.each_at != now.each_at) {
             self.each_day = since(&now.each_at);
         }
+        self.timed_to = format!("{day} {time}");
     }
 
-    fn next(&self, day: &str) -> Option<String> {
+    fn next(&self, day: &str, moments: &[String]) -> Option<String> {
         let at = |wanted: bool, at: &str, sent: &str| {
             let on = if sent == day {
                 parse_natural_date("tomorrow", day)?
@@ -199,7 +233,11 @@ impl Saved {
             &self.summary_day,
         );
         let each = at(choices.wants_each(), &choices.each_at, &self.each_day);
-        summary.into_iter().chain(each).min()
+        let timed = moments
+            .iter()
+            .filter(|moment| choices.wants_timed() && **moment > self.timed_to)
+            .min();
+        summary.into_iter().chain(each).chain(timed.cloned()).min()
     }
 }
 
@@ -223,11 +261,64 @@ fn save(config: &Path, choices: Choices, now: &str) -> io::Result<()> {
 
 /// When the next one is to be sent.
 #[cfg(any(target_os = "android", test))]
-pub fn next(config: &Path, now: &str) -> Answer {
+pub fn next(config: &Path, data: &Path, now: &str) -> Answer {
+    let Some((day, _)) = moment(now) else {
+        return Answer::default();
+    };
+    let saved = load(config);
+    if saved.choices.wants_timed() {
+        // Without the tasks, the rest is still sent in time.
+        let read = read_tasks(config, data, None, &saved.choices);
+        if let Some(Err(error)) = read {
+            log_line!("reminders: the tasks could not be read: {error}");
+        }
+    }
     Answer {
-        next: moment(now).and_then(|(day, _)| load(config).next(day)),
+        next: saved.next(day, &known_moments(&place(config, &None), &saved.choices)),
         ..Answer::default()
     }
+}
+
+fn known_moments(vault: &str, choices: &Choices) -> Vec<String> {
+    let known = TIMES.lock().unwrap_or_else(PoisonError::into_inner);
+    known
+        .as_ref()
+        .filter(|times| times.vault == vault && times.choices == *choices)
+        .map(|times| times.moments.clone())
+        .unwrap_or_default()
+}
+
+/// What [`TIMES`] knows a notebook by: the open one, or the one opened last.
+fn place(config: &Path, open: &Option<(String, Arc<Vault>)>) -> String {
+    let id = open.as_ref().map_or("", |(id, _)| id);
+    format!("{}\n{id}", config.display())
+}
+
+type Read = Result<(String, Vec<SeenTask>), String>;
+
+/// The open tasks of the `open` notebook, or else of the one opened last. None
+/// when there is no notebook.
+fn read_tasks(
+    config: &Path,
+    data: &Path,
+    open: Option<(String, Arc<Vault>)>,
+    choices: &Choices,
+) -> Option<Read> {
+    let read = Instant::now();
+    let vault = place(config, &open);
+    let found = open.map(Ok).or_else(|| opened_last(config, data))?;
+    let all = found.and_then(|(id, vault)| Ok((id, open_tasks(&vault)?)));
+    let moments = all.iter().flat_map(|(_, tasks)| tasks);
+    let moments = moments.flat_map(|seen| choices.moments(&seen.task));
+    let times = Times {
+        vault,
+        choices: choices.clone(),
+        moments: moments.map(|(moment, ..)| moment).collect(),
+        read,
+        took: read.elapsed(),
+    };
+    *TIMES.lock().unwrap_or_else(PoisonError::into_inner) = Some(times);
+    Some(all)
 }
 
 /// What is to be shown at `now`, from the `open` notebook with its id, or else
@@ -242,21 +333,27 @@ pub fn remind(config: &Path, data: &Path, now: &str, open: Option<(String, Arc<V
     let summary =
         choices.wants_summary() && saved.summary_day != day && *choices.summary_at <= *time;
     let each = choices.wants_each() && saved.each_day != day && *choices.each_at <= *time;
+    let vault = place(config, &open);
+    let came = |moment: &str| *saved.timed_to < *moment && *moment <= *now;
+    let timed = choices.wants_timed() && *saved.timed_to < *now && {
+        let known = TIMES.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = known.as_ref().filter(|times| times.holds(&vault, &choices));
+        known.is_none_or(|times| times.moments.iter().any(|moment| came(moment)))
+    };
     let mut answer = Answer::default();
-    if summary || each {
-        let found = open.map(Ok).or_else(|| opened_last(config, data));
+    if summary || each || timed {
         // Without a notebook there is nothing to remind of.
-        if let Some(found) = found {
-            let all = found.and_then(|(id, vault)| Ok((id, open_tasks(&vault)?)));
-            let (id, tasks) = match all {
+        if let Some(read_now) = read_tasks(config, data, open, &choices) {
+            let (id, tasks) = match read_now {
                 Ok(tasks) => tasks,
                 Err(error) => {
                     log_line!("reminders: the tasks could not be read: {error}");
                     answer.retry = true;
-                    answer.next = saved.next(day);
+                    answer.next = saved.next(day, &[]);
                     return answer;
                 }
             };
+            let (each_day, timed_to) = (saved.each_day.clone(), saved.timed_to.clone());
             let mut shown: Vec<Shown> = read(data, SHOWN);
             let mut tell = |(title, body, task): Words| {
                 saved.next += 1;
@@ -275,12 +372,19 @@ pub fn remind(config: &Path, data: &Path, now: &str, open: Option<(String, Arc<V
                 tell(words);
             }
             if each {
-                each_of(&choices, &tasks, &saved.each_day, day)
+                each_of(&choices, &tasks, &each_day, day)
+                    .into_iter()
+                    .for_each(&mut tell);
+            }
+            if timed {
+                timed_of(&choices, &tasks, &timed_to, now)
                     .into_iter()
                     .for_each(&mut tell);
             }
             shown.drain(..shown.len().saturating_sub(KEPT));
-            if let Err(error) = write(data, SHOWN, &shown) {
+            if !answer.notices.is_empty()
+                && let Err(error) = write(data, SHOWN, &shown)
+            {
                 // They then open the list instead of the task.
                 log_line!("reminders: {error}");
             }
@@ -291,13 +395,18 @@ pub fn remind(config: &Path, data: &Path, now: &str, open: Option<(String, Arc<V
         if each {
             day.clone_into(&mut saved.each_day);
         }
-        if let Err(error) = write(config, FILE, &saved) {
+        // Not a write every minute only to say that nothing came.
+        let hour = |moment: &str| moment.get(..13).map(str::to_owned);
+        let note =
+            summary || each || !answer.notices.is_empty() || hour(&saved.timed_to) != hour(now);
+        now.clone_into(&mut saved.timed_to);
+        if note && let Err(error) = write(config, FILE, &saved) {
             log_line!("reminders: not shown, because they would come again: {error}");
             answer.notices.clear();
             answer.retry = true;
         }
     }
-    answer.next = saved.next(day);
+    answer.next = saved.next(day, &known_moments(&vault, &choices));
     answer
 }
 
@@ -351,9 +460,15 @@ fn count(number: usize) -> String {
 /// overdue. Nothing for a day without any.
 fn summary_of(choices: &Choices, tasks: &[SeenTask], day: &str) -> Option<Words> {
     let (mut today, mut late) = (Vec::new(), Vec::new());
-    for SeenTask { task, .. } in tasks {
+    let mut ordered: Vec<&SeenTask> = tasks.iter().collect();
+    // What has a time comes first, in its order.
+    ordered.sort_by_key(|seen| seen.task.time.as_deref().unwrap_or("~"));
+    for SeenTask { task, .. } in ordered {
         if choices.dates(task).any(|(date, _)| date == day) {
-            today.push(title(task));
+            today.push(match &task.time {
+                Some(time) => format!("{time} {}", title(task)),
+                None => title(task),
+            });
         } else if choices
             .dates(task)
             .any(|(date, field)| field == "due" && date < day)
@@ -378,34 +493,64 @@ fn summary_of(choices: &Choices, tasks: &[SeenTask], day: &str) -> Option<Words>
 }
 
 /// A notification for each task whose date has come since the `last` day this
-/// was done.
+/// was done, without those that come at a time of their own.
 fn each_of(choices: &Choices, tasks: &[SeenTask], last: &str, day: &str) -> Vec<Words> {
-    let mut found: Vec<Words> = tasks
+    let found = tasks
         .iter()
+        .filter(|seen| !choices.timed || seen.task.time.is_none())
         .filter_map(|seen| {
             let (date, field) = choices.dates(&seen.task).find(|(date, _)| {
                 // The computer was off for a few days: what came then counts, too.
                 *date == day || (!last.is_empty() && last < *date && *date < day)
             })?;
-            let when = if date == day {
-                "today".to_owned()
-            } else if parse_natural_date("yesterday", day).as_deref() == Some(date) {
-                "yesterday".to_owned()
-            } else {
-                format!("on {date}")
-            };
-            let past = date != day;
-            let body = match (field, past) {
-                ("due", false) => format!("Due {when}"),
-                ("due", true) => format!("Was due {when}"),
-                ("scheduled", false) => format!("Scheduled for {when}"),
-                ("scheduled", true) => format!("Was scheduled {when}"),
-                (_, false) => format!("Starts {when}"),
-                (_, true) => format!("Started {when}"),
-            };
-            Some((title(&seen.task), body, Some(seen.clone())))
+            Some((
+                title(&seen.task),
+                come(field, date, day),
+                Some(seen.clone()),
+            ))
         })
         .collect();
+    few(found)
+}
+
+/// A notification for each task whose time came after `last`, up to `now`.
+fn timed_of(choices: &Choices, tasks: &[SeenTask], last: &str, now: &str) -> Vec<Words> {
+    let day = now.split(' ').next().unwrap_or_default();
+    let mut found: Vec<(String, Words)> = tasks
+        .iter()
+        .filter_map(|seen| {
+            let came = choices
+                .moments(&seen.task)
+                .filter(|(moment, ..)| *last < **moment && **moment <= *now);
+            let (moment, date, field) = came.max_by(|a, b| a.0.cmp(&b.0))?;
+            let body = format!("{}, {}", come(field, date, day), &moment[date.len() + 1..]);
+            Some((moment, (title(&seen.task), body, Some(seen.clone()))))
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    few(found.into_iter().map(|(_, words)| words).collect())
+}
+
+/// What a date of a task means on `day`.
+fn come(field: &str, date: &str, day: &str) -> String {
+    let when = if date == day {
+        "today".to_owned()
+    } else if parse_natural_date("yesterday", day).as_deref() == Some(date) {
+        "yesterday".to_owned()
+    } else {
+        format!("on {date}")
+    };
+    match (field, date != day) {
+        ("due", false) => format!("Due {when}"),
+        ("due", true) => format!("Was due {when}"),
+        ("scheduled", false) => format!("Scheduled for {when}"),
+        ("scheduled", true) => format!("Was scheduled {when}"),
+        (_, false) => format!("Starts {when}"),
+        (_, true) => format!("Started {when}"),
+    }
+}
+
+fn few(mut found: Vec<Words>) -> Vec<Words> {
     if found.len() > MOST {
         let rest = found.split_off(MOST - 1);
         found.push((
@@ -737,7 +882,7 @@ mod android {
         let (data, now) = (PathBuf::from(text(&data)), text(&now));
         catch_unwind(AssertUnwindSafe(|| {
             if look != 0 {
-                super::next(&data, &now)
+                super::next(&data, &data, &now)
             } else {
                 super::remind(&data, &data, &now, None)
             }

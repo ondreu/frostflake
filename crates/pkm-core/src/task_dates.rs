@@ -152,6 +152,40 @@ fn weekday_index(word: &str) -> Option<i64> {
     }
 }
 
+/// A time of day as `HH:MM`: from `9:30`, `15:00`, `15:00:00`, `3pm`, `3:30 PM`.
+pub fn parse_clock(text: &str) -> Option<String> {
+    let text = text.trim().to_ascii_lowercase();
+    let (clock, half) = match (text.strip_suffix("am"), text.strip_suffix("pm")) {
+        (Some(clock), _) => (clock.trim_end(), Some(0)),
+        (_, Some(clock)) => (clock.trim_end(), Some(12)),
+        _ => (text.as_str(), None),
+    };
+    let mut parts = clock.split(':');
+    let number = |part: &str, most: u32| {
+        let digits = matches!(part.len(), 1 | 2) && part.bytes().all(|byte| byte.is_ascii_digit());
+        part.parse::<u32>()
+            .ok()
+            .filter(|number| digits && *number <= most)
+    };
+    let hour = number(parts.next()?, 23)?;
+    let minute = match parts.next() {
+        Some(part) if part.len() == 2 => number(part, 59)?,
+        None if half.is_some() => 0,
+        _ => return None,
+    };
+    if let Some(seconds) = parts.next() {
+        number(seconds, 59).filter(|_| seconds.len() == 2)?;
+    }
+    if parts.next().is_some() {
+        return None;
+    }
+    let hour = match half {
+        Some(half) => (1..=12).contains(&hour).then_some(hour % 12 + half)?,
+        None => hour,
+    };
+    Some(format!("{hour:02}:{minute:02}"))
+}
+
 fn is_timeish(word: &str) -> bool {
     // HH:MM or HH:MM:SS with ASCII digits.
     let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit()) && !s.is_empty();
@@ -742,5 +776,25 @@ mod tests {
         let bad = natural_date_json(r#"{"text":"whenever","today":"2026-12-11"}"#).unwrap();
         assert!(bad.contains("invalid_date"), "{bad}");
         assert_eq!(natural_date_json("{}"), Err("invalid_request"));
+    }
+
+    #[test]
+    fn a_time_of_day_is_read_in_the_usual_forms() {
+        for (text, time) in [
+            ("15:00", "15:00"),
+            (" 9:05 ", "09:05"),
+            ("08:00:30", "08:00"),
+            ("3pm", "15:00"),
+            ("3:30 PM", "15:30"),
+            ("12am", "00:00"),
+            ("12pm", "12:00"),
+        ] {
+            assert_eq!(parse_clock(text).as_deref(), Some(time), "{text}");
+        }
+        for text in [
+            "", "15", "24:00", "8:60", "8:5", "13pm", "0am", "pm", "1:2:3", "+1:00", "2 hours",
+        ] {
+            assert_eq!(parse_clock(text), None, "{text}");
+        }
     }
 }

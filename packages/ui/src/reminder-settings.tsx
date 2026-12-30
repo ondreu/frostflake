@@ -9,6 +9,7 @@ import { SCOPE } from "./settings-catalog";
 export function ReminderSettings({ host }: { host: ReminderHost }) {
   const [choices, setChoices] = useState<ReminderChoices | null>(null);
   const [allowed, setAllowed] = useState(true);
+  const [exact, setExact] = useState(true);
   const [problem, setProblem] = useState("");
   // One save after the other: the last choice wins.
   const saving = useRef<Promise<void>>(Promise.resolve());
@@ -17,8 +18,10 @@ export function ReminderSettings({ host }: { host: ReminderHost }) {
     void Promise.all([host.load(), host.allowed(false)]).then(([own, may]) => {
       if (live) { setChoices(own); setAllowed(may); }
     }, (error) => { if (live) setProblem(errorMessage(error)); });
+    const look = () => void host.exact?.(false).then((may) => { if (live) setExact(may); }, () => undefined);
+    look();
     // The permission may have been given in the system's settings meanwhile.
-    const front = () => { if (document.visibilityState === "visible") void host.allowed(false).then((may) => { if (live) setAllowed(may); }, () => undefined); };
+    const front = () => { if (document.visibilityState !== "visible") return; look(); void host.allowed(false).then((may) => { if (live) setAllowed(may); }, () => undefined); };
     document.addEventListener("visibilitychange", front);
     return () => { live = false; document.removeEventListener("visibilitychange", front); };
   }, [host]);
@@ -39,6 +42,7 @@ export function ReminderSettings({ host }: { host: ReminderHost }) {
   const labels = {
     on: t("reminders.on", "Remind me of tasks"), due: t("reminders.due", "Remind by due date"), scheduled: t("reminders.scheduled", "Remind by scheduled date"),
     start: t("reminders.start", "Remind by start date"), summary: t("reminders.summary", "Daily summary"), each: t("reminders.each", "Each task by itself"),
+    timed: t("reminders.timed", "Tasks with a time"),
   };
   const nothing = choices && sendsNothing(choices);
   const time = (label: string, value: string, take: (time: string) => void) => <input type="time" className="set-time" aria-label={label} value={value} required
@@ -62,6 +66,12 @@ export function ReminderSettings({ host }: { host: ReminderHost }) {
         {choices.each && time(t("reminders.eachAt", "Time for each task"), choices.eachAt, (eachAt) => change({ eachAt }))}
         <Toggle label={labels.each} on={choices.each} onChange={(each) => change({ each })} />
       </Row>
+      <Row title={labels.timed} hint={t("reminders.timedHint", "A notification at that time, for a task such as “tomorrow 15:00”.")}>
+        <Toggle label={labels.timed} on={choices.timed} onChange={(timed) => change({ timed })} />
+      </Row>
+      {!exact && <Row title={t("reminders.exact", "To the minute")} hint={t("reminders.exactHint", "Without the system’s permission for alarms, they can come some minutes late.")}>
+        <button type="button" className="secondary" aria-label={t("reminders.exact", "To the minute")} onClick={() => void host.exact?.(true)}>{t("reminders.allow", "Allow")}</button>
+      </Row>}
       <Row title={t("reminders.try", "Show one now")}>
         <button type="button" className="secondary" aria-label={t("reminders.try", "Show one now")}
           onClick={() => void host.sample().then(() => setProblem(""), (error) => setProblem(errorMessage(error)))}>{t("reminders.show", "Show")}</button>
@@ -70,7 +80,7 @@ export function ReminderSettings({ host }: { host: ReminderHost }) {
     {choices?.on && !allowed && <div className="set-note"><p role="alert">{t("reminders.blocked", "The system does not let Frostflake show notifications. Allow them in the system’s settings for this app.")}</p></div>}
     {nothing && <div className="set-note"><p role="status">{nothing === "dates"
       ? t("reminders.noDates", "No date is chosen, so nothing is sent.")
-      : t("reminders.noKinds", "Neither the summary nor single tasks are chosen, so nothing is sent.")}</p></div>}
+      : t("reminders.noKinds", "No kind of notification is chosen, so nothing is sent.")}</p></div>}
     {problem && <div className="set-note"><p role="alert">{problem}</p></div>}
   </SetCard>;
 }
