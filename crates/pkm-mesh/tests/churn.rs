@@ -606,3 +606,40 @@ fn a_log_in_the_wrong_order_still_opens() {
     assert_eq!(kept, bytes.len());
     assert_eq!(opened.replica.view(), device.replica.view());
 }
+
+/// Reading late entries again must not let a damaged one pass: a second entry
+/// at a place of the log, a signature that is not the author's, or an entry
+/// whose parent is nowhere.
+#[test]
+fn a_damaged_log_in_the_wrong_order_does_not_open() {
+    use pkm_mesh::store::{Record, frame};
+    let mut nodes = nodes(1);
+    let key = std::sync::Arc::clone(&nodes[0].device.key);
+    let device = &mut nodes[0].device;
+    device.replica.write("Plan.md", Some(b"one\n".to_vec()));
+    let mut fork = device.clone();
+    fork.replica.write("Plan.md", Some(b"other\n".to_vec()));
+    device.replica.write("Plan.md", Some(b"two\n".to_vec()));
+    let good = device.replica.all_entries_in_order();
+    let forked = fork.replica.all_entries_in_order().pop().unwrap();
+    let mut unsigned = good[1].clone();
+    unsigned.signature[7] ^= 1;
+    let open = |entries: &[&pkm_mesh::Entry]| {
+        let mut bytes = Vec::new();
+        for op in device.roster_ordered_ops() {
+            bytes.extend(frame(&Record::Op(op)));
+        }
+        for entry in entries {
+            bytes.extend(frame(&Record::Entry((*entry).clone())));
+        }
+        Device::open(std::sync::Arc::clone(&key), &bytes).is_ok()
+    };
+    assert!(open(&[&good[1], &good[0]]));
+    assert!(open(&[&good[1], &good[0], &good[1]]), "the same one twice");
+    for damaged in [&forked, &unsigned] {
+        assert!(!open(&[damaged, &good[0], &good[1]]));
+        assert!(!open(&[&good[1], damaged, &good[0]]));
+        assert!(!open(&[&good[0], &good[1], damaged]));
+    }
+    assert!(!open(&[&good[1]]), "the one before it is missing");
+}

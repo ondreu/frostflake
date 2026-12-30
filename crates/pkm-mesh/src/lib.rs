@@ -2445,13 +2445,18 @@ impl Device {
         }
         while !late.is_empty() {
             let before = late.len();
-            let mut refused = None;
-            late.retain(|entry| {
-                let result = device.replica.receive(std::slice::from_ref(entry));
-                refused = result.err().or(refused.take());
-                device.replica.logs[&entry.author].len() as u64 <= entry.seq
-            });
-            if let Some(error) = refused.filter(|_| late.len() == before) {
+            let mut waiting = None;
+            for entry in std::mem::take(&mut late) {
+                match device.replica.receive(std::slice::from_ref(&entry)) {
+                    Ok(_) => {}
+                    Err(error @ (SyncError::UnknownParent { .. } | SyncError::Gap { .. })) => {
+                        waiting = Some(error);
+                        late.push(entry);
+                    }
+                    Err(error) => return Err(OpenError::Sync(error)),
+                }
+            }
+            if let Some(error) = waiting.filter(|_| late.len() == before) {
                 return Err(OpenError::Sync(error));
             }
         }
