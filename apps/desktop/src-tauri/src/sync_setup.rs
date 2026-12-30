@@ -279,6 +279,11 @@ impl SyncFiles {
         }
     }
 
+    /// Everything the vault's sync keeps on this device.
+    pub fn folder(&self) -> &Path {
+        &self.dir
+    }
+
     /// The agents this computer runs for the vault (`pkm_agents::Settings`).
     pub fn agents(&self) -> PathBuf {
         self.dir.join("agents.json")

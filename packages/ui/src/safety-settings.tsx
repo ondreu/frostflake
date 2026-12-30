@@ -8,11 +8,11 @@ import { t } from "./i18n";
 import { Row, SetCard, Toggle } from "./settings";
 import {
   backupSummary, downloadName, previewNote, retentionChoices, shouldRemind,
-  DEFAULT_SNAPSHOT_RETENTION, snapshotRetentionText,
   type BackupPreview, type BackupReportRow, type BackupStatus,
   type SafetySettings as SafetySettingsValues,
 } from "./safety-backup-model";
 import type { NoteHost } from "./host";
+import { StorageSettings } from "./storage-settings";
 
 const REMINDER_KEY = "pkm-backup-reminder";
 
@@ -152,7 +152,6 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
     finally { setBusy(false); }
   };
 
-  const trim = host.trimSnapshots;
   const reminder = !native && (() => {
     const last = localStorage.getItem(REMINDER_KEY);
     return shouldRemind(last === null ? null : Number(last), Date.now()) && !reminded;
@@ -191,18 +190,6 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
           {retentionChoices().map((count) => <option key={count} value={count}>{count}</option>)}
         </select>
       </Row>
-      <Row title={t("safety.snapshotRetention", "Local version retention")}
-        hint={snapshotRetentionText(DEFAULT_SNAPSHOT_RETENTION)}>
-        {trim
-          ? <button type="button" className="secondary" disabled={busy}
-            onClick={() => void (async () => {
-              setBusy(true); setError("");
-              try { const row = await trim(); setMessage(t("safety.trimmed", "Removed {count} old local versions.", { count: String(row.removed) })); }
-              catch { setError(t("safety.trimFailed", "Local versions could not be trimmed.")); }
-              finally { setBusy(false); }
-            })()}>{t("safety.trim", "Trim old versions")}</button>
-          : <span>{t("safety.automaticTrim", "Automatic")}</span>}
-      </Row>
       <Row title={t("safety.includeTrash", "Include Recently deleted")}
         hint={t("safety.includeTrashHint", "Add the vault's .trash entries to each backup.")}>
         <Toggle label={t("safety.includeTrash", "Include Recently deleted")} on={status?.includeTrash ?? false}
@@ -233,6 +220,7 @@ export function SafetySettings({ host, onRecentlyDeleted, native = false, canPic
         </div>
         {preview && <p role="status">{previewNote(preview)}</p>}
       </div>}
+      <StorageSettings host={host} />
       <SetCard>
         <Row title={t("safety.trash", "Trash")} hint={t("safety.trashHint", "Notes and files you deleted can be brought back from here.")}>
           <button type="button" className="secondary" onClick={onRecentlyDeleted}>{t("safety.recentlyDeleted", "Recently deleted")}</button>

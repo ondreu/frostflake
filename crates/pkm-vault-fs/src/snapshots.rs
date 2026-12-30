@@ -27,6 +27,9 @@ use pkm_core::versions::NoteVersion;
 
 const DAY_MS: i64 = 86_400_000;
 
+/// What counts as a month for [`Retention::monthly`].
+const MONTH_DAYS: i64 = 30;
+
 /// While a file is written on, its versions are at least this far apart: the
 /// app saves every second, and the ones between are the same text with a few
 /// words fewer.
@@ -37,12 +40,16 @@ const SESSION_MS: i64 = 120_000;
 const SHORT_REMOVAL: usize = 16;
 
 /// Retention of this private cache: all records for `recent_days`, then the
-/// first record of each UTC day for `daily_days`, then a byte cap. A deleted
-/// file's last copy is kept for `deleted_days` regardless of the cap.
-#[derive(Debug, Clone)]
+/// first record of each UTC day for `daily_days`, then, with `monthly`, the
+/// first of every [`MONTH_DAYS`], a file deleted since then excepted. Over
+/// `max_bytes` the oldest of those days and months go too. A deleted file's
+/// last copy is kept for `deleted_days` regardless of the cap.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Retention {
     pub recent_days: i64,
     pub daily_days: i64,
+    pub monthly: bool,
     pub max_bytes: u64,
     pub deleted_days: i64,
 }
@@ -52,6 +59,7 @@ impl Default for Retention {
         Self {
             recent_days: 7,
             daily_days: 90,
+            monthly: true,
             max_bytes: 2_000_000_000,
             deleted_days: 30,
         }
@@ -136,6 +144,23 @@ impl SnapshotStore {
         Ok(Self { root })
     }
 
+    /// Held while the store is written to: by any number of writes at once
+    /// (`alone` false), or by one [`Self::prune`], which would drop what is
+    /// added while it works. Other processes keep versions here too.
+    fn lock(&self, alone: bool) -> io::Result<File> {
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.root.join("lock"))?;
+        if alone {
+            crate::file_lock::lock(&file)?;
+        } else {
+            crate::file_lock::lock_shared(&file)?;
+        }
+        Ok(file)
+    }
+
     /// The append-only index for one vault-relative path. The hex encoding
     /// keeps arbitrary names (including Unicode and separators) safe as a
     /// file name without losing the exact stored path.
@@ -162,6 +187,7 @@ impl SnapshotStore {
         deleted: bool,
     ) -> io::Result<Option<Snapshot>> {
         validate_path(path)?;
+        let _writing = self.lock(false);
         let hash = hash_hex(bytes);
         let previous = self.list(path)?;
         if !self.root.join("blobs").join(&hash).exists() {
@@ -307,6 +333,7 @@ impl SnapshotStore {
         time: &str,
     ) -> io::Result<Snapshot> {
         validate_path(path)?;
+        let _writing = self.lock(false);
         let hash = hash_hex(bytes);
         let made_here = |row: &Snapshot| row.next.as_deref() == Some(hash.as_str());
         let previous = self.list(path)?;
@@ -455,10 +482,11 @@ impl SnapshotStore {
         Ok(rows)
     }
 
-    /// Prunes only this cache, oldest first, under `retention`. The last copy
-    /// of a file deleted inside its window is never removed, even when the
-    /// byte cap is already exceeded. Returns what was removed.
+    /// Prunes only this cache, under `retention`. The last copy of a file
+    /// deleted inside its window is never removed, nor what the last days
+    /// left, even when the byte cap is exceeded. Returns what was removed.
     pub fn prune(&self, retention: &Retention, now: i64) -> io::Result<SnapshotPruneReport> {
+        let _alone = self.lock(true)?;
         let mut all: Vec<(PathBuf, Snapshot)> = Vec::new();
         for entry in fs::read_dir(self.root.join("index"))? {
             let entry = entry?;
@@ -472,66 +500,100 @@ impl SnapshotStore {
         // Oldest first, so "first of a UTC day" and "last copy of a path"
         // do not depend on directory iteration order.
         all.sort_by_key(|(_, snapshot)| snapshot.at);
-        let mut protected: HashSet<String> = HashSet::new();
-        let mut last_for_path: HashMap<String, (i64, String)> = HashMap::new();
-        let mut last_kept: HashMap<String, String> = HashMap::new();
-        let mut seen_day: HashMap<(String, i64), String> = HashMap::new();
+        let mut last_for_path: HashMap<&str, &Snapshot> = HashMap::new();
+        let mut last_kept: HashMap<&str, &str> = HashMap::new();
         for (_, snapshot) in &all {
-            last_for_path.insert(snapshot.path.clone(), (snapshot.at, snapshot.id.clone()));
-            if snapshot.kind == ORIGINAL {
-                protected.insert(snapshot.id.clone());
-            }
+            last_for_path.insert(&snapshot.path, snapshot);
             if snapshot.next.is_some() {
-                last_kept.insert(snapshot.path.clone(), snapshot.id.clone());
-            }
-            if snapshot.at >= now - retention.recent_days * DAY_MS {
-                protected.insert(snapshot.id.clone());
-            } else if snapshot.at >= now - retention.daily_days * DAY_MS {
-                let day = snapshot.at.div_euclid(DAY_MS);
-                seen_day
-                    .entry((snapshot.path.clone(), day))
-                    .or_insert_with(|| snapshot.id.clone());
-                protected.insert(snapshot.id.clone());
+                last_kept.insert(&snapshot.path, &snapshot.id);
             }
         }
-        for (_, snapshot) in &all {
-            if snapshot.deleted && snapshot.at >= now - retention.deleted_days * DAY_MS {
-                if let Some((_, id)) = last_for_path.get(&snapshot.path) {
-                    protected.insert(id.clone());
-                }
-                protected.insert(snapshot.id.clone());
-            }
-        }
+        // Rows of one file in one day or month: the first is what the file
+        // was when that began.
+        let mut begun: HashSet<(&str, bool, i64)> = HashSet::new();
         // The last one kept of each file names the original it was made from.
-        for id in seen_day.values().chain(last_kept.values()) {
-            protected.insert(id.clone());
+        let mut protected: HashSet<String> =
+            last_kept.values().map(|id| (*id).to_owned()).collect();
+        let mut thinned: Vec<&Snapshot> = Vec::new();
+        for (_, snapshot) in &all {
+            let age = now - snapshot.at;
+            if snapshot.kind == ORIGINAL || age <= retention.recent_days * DAY_MS {
+                protected.insert(snapshot.id.clone());
+                continue;
+            }
+            if snapshot.deleted && age <= retention.deleted_days * DAY_MS {
+                protected.insert(snapshot.id.clone());
+                if let Some(last) = last_for_path.get(snapshot.path.as_str()) {
+                    protected.insert(last.id.clone());
+                }
+                continue;
+            }
+            let day = snapshot.at.div_euclid(DAY_MS);
+            let first = if age <= retention.daily_days * DAY_MS {
+                begun.insert((&snapshot.path, false, day))
+            } else {
+                let gone = last_for_path
+                    .get(snapshot.path.as_str())
+                    .is_some_and(|last| {
+                        last.deleted && now - last.at > retention.daily_days * DAY_MS
+                    });
+                retention.monthly
+                    && !gone
+                    && begun.insert((&snapshot.path, true, day.div_euclid(MONTH_DAYS)))
+            };
+            if first {
+                thinned.push(snapshot);
+            }
         }
 
-        let mut candidates: Vec<(PathBuf, Snapshot)> = all
-            .iter()
-            .filter(|(_, snapshot)| !protected.contains(&snapshot.id))
-            .cloned()
+        // The same bytes under two rows take their room once.
+        let mut uses: HashMap<&str, usize> = HashMap::new();
+        for (_, snapshot) in &all {
+            uses.entry(&snapshot.hash).or_default();
+        }
+        let sizes: HashMap<&str, u64> = uses
+            .keys()
+            .filter_map(|hash| {
+                let blob = fs::metadata(self.root.join("blobs").join(hash)).ok()?;
+                Some((*hash, blob.len()))
+            })
             .collect();
-        candidates.sort_by_key(|(_, snapshot)| snapshot.at);
-
-        let mut referenced: HashSet<String> = all
-            .iter()
-            .map(|(_, snapshot)| snapshot.hash.clone())
-            .collect();
-        let mut total: u64 = referenced
-            .iter()
-            .filter_map(|hash| fs::metadata(self.root.join("blobs").join(hash)).ok())
-            .map(|metadata| metadata.len())
-            .sum();
-        let mut report = SnapshotPruneReport::default();
-        for (_, snapshot) in &candidates {
-            if total <= retention.max_bytes {
-                break;
+        let size = |hash: &str| sizes.get(hash).copied().unwrap_or_default();
+        let before: u64 = sizes.values().sum();
+        let thinned_ids: HashSet<&str> = thinned.iter().map(|row| row.id.as_str()).collect();
+        for (_, snapshot) in &all {
+            if protected.contains(&snapshot.id) || thinned_ids.contains(snapshot.id.as_str()) {
+                *uses.entry(&snapshot.hash).or_default() += 1;
             }
-            total = total.saturating_sub(snapshot.size);
-            report.bytes_removed = report.bytes_removed.saturating_add(snapshot.size);
-            report.records_removed += 1;
-            protected.remove(&snapshot.id);
+        }
+        let mut total: u64 = uses
+            .iter()
+            .filter(|(_, count)| **count > 0)
+            .map(|(hash, _)| size(hash))
+            .sum();
+        for snapshot in thinned {
+            if protected.contains(&snapshot.id) {
+                continue;
+            }
+            if total <= retention.max_bytes {
+                protected.insert(snapshot.id.clone());
+                continue;
+            }
+            let count = uses.entry(&snapshot.hash).or_default();
+            *count -= 1;
+            if *count == 0 {
+                total -= size(&snapshot.hash);
+            }
+        }
+        let report = SnapshotPruneReport {
+            records_removed: all
+                .iter()
+                .filter(|(_, snapshot)| !protected.contains(&snapshot.id))
+                .count(),
+            bytes_removed: before - total,
+        };
+        if report.records_removed == 0 {
+            return Ok(report);
         }
 
         let retained: Vec<(PathBuf, Snapshot)> = all
@@ -558,7 +620,7 @@ impl SnapshotStore {
             rewrite_index(&index, &rows)?;
         }
 
-        referenced.clear();
+        let mut referenced: HashSet<String> = HashSet::new();
         for (_, snapshot) in &all {
             if protected.contains(&snapshot.id) {
                 referenced.insert(snapshot.hash.clone());

@@ -74,9 +74,12 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${url}?store=opfs`);
     await page.waitForFunction(() => window.pkmSpike);
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       const bytes = new TextEncoder().encode("# Safety\r\nA note with diakritiku.\r\n");
-      return window.pkmSpike.store.put("Safety note.md", bytes);
+      const { store } = window.pkmSpike;
+      await store.put("Safety note.md", bytes);
+      for (const [path, size] of [["Files/a.png", 900_000], ["Files/b.pdf", 500_000], ["Files/c.mp3", 700_000],
+        ["Plan.canvas", 40_000], [".trash/old.md", 60_000]]) await store.put(path, new Uint8Array(size).fill(7));
     });
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike);
@@ -93,12 +96,31 @@ try {
     await page.getByRole("button", { name: "Back up now" }).waitFor();
     assert.match(await page.locator(".safety-settings").innerText(), /Keep backups/);
     assert.match(await page.locator(".safety-settings").innerText(), /Recently deleted/);
-    assert.match(await page.locator(".safety-settings").innerText(), /Local version retention/);
+    assert.match(await page.locator(".safety-settings").innerText(), /Keep older versions/);
     // Persistent storage (December 20): the browser's answer is shown.
     const persistence = page.locator(".safety-settings [data-persistence]");
     await page.locator('.safety-settings [data-persistence]:not([data-persistence="loading"])').waitFor();
     assert.match(await persistence.getAttribute("data-persistence"), /^(persisted|best-effort|unsupported)$/);
     assert.match(await page.locator(".safety-settings").innerText(), /Persistent storage/);
+    // What the vault takes, by kind, and how many older versions stay.
+    const storage = page.locator(".storage-use");
+    await storage.locator("dl > div").first().waitFor();
+    assert.match(await storage.innerText(), /Notes\s*\d+ files?\s*[\d.,]+ (bytes|KB)/);
+    assert.deepEqual((await storage.locator("dt").allInnerTexts()).map((text) => text.replace(/\s*\d+ files?$/, "")),
+      ["Notes", "Canvases, drawings, tables and artifacts", "Pictures", "Audio and video", "PDFs", "Trash"]);
+    const keep = page.getByRole("group", { name: "Keep older versions" });
+    const row = page.locator('[data-setting="Keep older versions"]');
+    assert.equal(await keep.getByRole("button", { name: "Fewer over time" }).getAttribute("aria-pressed"), "true");
+    await keep.getByRole("button", { name: "Save space" }).click();
+    assert.match(await row.innerText(), /last 2 days.*500 MB/s);
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    await page.getByText("There is nothing to remove yet.").waitFor();
+    await keep.getByRole("button", { name: "All", exact: true }).click();
+    assert.match(await row.innerText(), /Every version stays/);
+    assert.equal(await page.getByRole("button", { name: "Remove", exact: true }).count(), 0);
+    await keep.getByRole("button", { name: "Fewer over time" }).click();
+    await storage.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(evidence, `storage-${label}.png`) });
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Back up now" }).click();
     const saved = await download;

@@ -1,4 +1,5 @@
 import { focusLater } from "./focus-later";
+import { useTidyVersions } from "./storage-settings";
 import { typeColor } from "./type-color.ts";
 import { FileIcon, KnownObjects, useKnownObjects } from "./file-icon";
 import { appMenu } from "./menu-targets";
@@ -408,6 +409,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }, []);
   const homeView = resolveHomeView(mobile ? phoneHome : homePreference, hearthAvailable);
   const homeTab = homeView === "hearth" ? HEARTH : QUICK;
+  useTidyVersions(host, vaultKey);
   useEffect(() => { setRunVault(vaultKey); return () => clearArtifactSession(vaultKey); }, [vaultKey]);
   const [workspace, setWorkspace] = useState(() => !mobile && vaultKey ? applyHomeChoice(readWorkspace(workspaceKey(vaultKey), homeTab), homeTab)
     // The phone starts on Home, with the notes that were open one tap away.

@@ -9,7 +9,8 @@ import type { FileKind, FolderPage } from "./tree";
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import type { HearthLayout, HearthSnapshot } from "./hearth-types";
 import type { ExportReport, ExportRequest } from "./vault-export-model";
-import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings } from "./safety-backup-model";
+import type { BackupPreview, BackupReportRow, BackupStatus, SafetySettings, SnapshotRetention } from "./safety-backup-model";
+import type { StorageUse } from "./storage-use";
 import type { Patch, Step, Unit } from "./units";
 import type { ConflictExit } from "./conflict-exits";
 import type { TagRenamePreview, TagRenameReceipt } from "./tag-actions";
@@ -1858,8 +1859,10 @@ export interface NoteHost {
   backupRestore?(name: string): Promise<{ path: string }>;
   /** Native folder picker for backups; absent on web and Android. */
   pickBackupFolder?(): Promise<string | null>;
-  /** Prunes this private snapshot cache only, never vault files. */
-  trimSnapshots?(): Promise<{ removed: number }>;
+  /** Lets go of older versions kept on this device, as `retention` says; never of vault files. */
+  trimSnapshots?(retention: SnapshotRetention): Promise<{ removed: number }>;
+  /** What the open vault takes on this device; measured each time. */
+  storageUse?(): Promise<StorageUse>;
   /** How the file opens, classified by the shared core (extension and magic bytes). */
   fileKind(path: string): Promise<FileKind>;
   /**
