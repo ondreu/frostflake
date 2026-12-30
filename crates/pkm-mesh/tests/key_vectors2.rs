@@ -95,7 +95,7 @@ fn session_proof_message_layout_is_pinned() {
     // 12: text merge bases stay resident across compaction (MESH-STRESS-06).
     // 13: Hearth layouts merge by card ID through the shared core path.
     // 17: every merge step over its own, recursive base (writing together).
-    assert_eq!(MERGE_ALGORITHM, 17);
+    assert_eq!(MERGE_ALGORITHM, 18);
 }
 
 #[test]

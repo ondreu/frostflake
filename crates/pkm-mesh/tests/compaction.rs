@@ -396,8 +396,10 @@ fn rename_lineage_collapses_identically_across_a_compaction() {
     // Beta renames (delete + create with same bytes) and edits the
     // renamed file; alpha meanwhile edits the old path's successor
     // versions and compacts the base away locally.
-    b.replica.write("Notes/Old.md", None);
-    write(&mut b, "Notes/New.md", "rename me\nsecond line\n");
+    let shown = b.replica.shows("Notes/Old.md");
+    let bytes = b"rename me\nsecond line\n".to_vec();
+    b.replica.write_based("Notes/New.md", Some(bytes), &shown);
+    b.replica.write_based("Notes/Old.md", None, &shown);
     write(
         &mut a,
         "Notes/Old.md",

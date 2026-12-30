@@ -89,9 +89,18 @@ pub(crate) fn merge3(path: &str, base: &str, ours: &str, theirs: &str) -> Merge 
     merged
 }
 
+/// What [`Replica::walk_to_common`] knows of a version.
+#[derive(Clone)]
+struct Seen {
+    /// The groups that descend from it or hold it.
+    of: BTreeSet<usize>,
+    /// Older than a common ancestor already found.
+    passed: bool,
+}
+
 impl Replica {
     /// How many versions are on the longest way back from `id`.
-    fn generation(&self, id: &VersionId) -> u32 {
+    pub(crate) fn generation(&self, id: &VersionId) -> u32 {
         self.generations.get(id).copied().unwrap_or(0)
     }
 
@@ -100,12 +109,14 @@ impl Replica {
     /// nearer can come, so the cost is the distance to the ancestors, not the
     /// length of the history.
     pub(crate) fn nearest_common(&self, groups: &[&[VersionId]]) -> Vec<VersionId> {
-        #[derive(Clone)]
-        struct Seen {
-            of: BTreeSet<usize>,
-            /// Older than a common ancestor already found.
-            passed: bool,
-        }
+        self.walk_to_common(groups).0
+    }
+
+    /// The nearest common ancestors, and everything met on the way to them.
+    fn walk_to_common(
+        &self,
+        groups: &[&[VersionId]],
+    ) -> (Vec<VersionId>, HashMap<VersionId, Seen>) {
         let mut seen: HashMap<VersionId, Seen> = HashMap::new();
         let mut queue: BinaryHeap<(u32, VersionId)> = BinaryHeap::new();
         let mut open = 0usize;
@@ -158,7 +169,31 @@ impl Replica {
             }
         }
         found.sort_unstable();
-        found
+        (found, seen)
+    }
+
+    /// Where each head's own line begins: the first version on it that the
+    /// other heads do not all have. It stays the same while a user writes on.
+    fn beginnings(&self, heads: &[VersionId]) -> HashMap<VersionId, VersionId> {
+        let groups: Vec<&[VersionId]> = heads.iter().map(std::slice::from_ref).collect();
+        let (_, seen) = self.walk_to_common(&groups);
+        let own = |id: &VersionId| {
+            seen.get(id)
+                .filter(|seen| !seen.passed && seen.of.len() < heads.len())
+        };
+        let mut begins: HashMap<VersionId, VersionId> = HashMap::new();
+        for id in seen.keys() {
+            let Some(line) = own(id) else { continue };
+            let parents = self.versions.get(id).map(|version| &version.parents);
+            if parents.into_iter().flatten().any(|id| own(id).is_some()) {
+                continue;
+            }
+            for head in &line.of {
+                let first = begins.entry(heads[*head]).or_insert(*id);
+                *first = (*first).min(*id);
+            }
+        }
+        begins
     }
 
     /// For merging `ids` one after the other: what each one after the first
@@ -383,10 +418,25 @@ impl Replica {
         live
     }
 
-    /// The one order in which heads are merged and shown: by version id, and
+    /// The one order in which heads are merged and shown: by where each line
+    /// begins, so that the side shown stays the one the user writes on, and
     /// those whose bytes are missing last. They are never the side shown.
     pub(crate) fn sort_heads(&self, heads: &mut [VersionId]) {
-        heads.sort_unstable_by_key(|id| (!self.versions[id].content_loaded(), *id));
+        if heads.len() < 2 {
+            return;
+        }
+        let begins = self.beginnings(heads);
+        let begin = |id: &VersionId| begins.get(id).copied().unwrap_or(*id);
+        heads.sort_unstable_by_key(|id| (begin(id), *id));
+        // Lines that begin together part later: the same question again, among
+        // those alone.
+        let all = heads.len();
+        for line in heads.chunk_by_mut(|a, b| begin(a) == begin(b)) {
+            if line.len() < all {
+                self.sort_heads(line);
+            }
+        }
+        heads.sort_by_key(|id| !self.versions[id].content_loaded());
     }
 
     /// The newest versions behind `lost` whose bytes are here, for a note none

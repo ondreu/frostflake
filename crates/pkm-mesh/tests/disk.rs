@@ -3,7 +3,10 @@
 //! that behave like Linux (case-sensitive) or Windows (one file per name in
 //! any case).
 
-use std::{cell::RefCell, collections::BTreeMap};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use pkm_core::paths::path_key;
 use pkm_mesh::{
@@ -1070,4 +1073,143 @@ fn ai_connection_files_stay_on_their_device() {
     nodes[1].folder.remove(main);
     settle(&mut nodes);
     assert_eq!(nodes[0].folder.text(main), Some("the desk's".into()));
+}
+
+/// A folder of equal files moves in one folder while another device writes in
+/// one of them: the text goes along with that file, and all of them stay.
+#[test]
+fn a_moved_folder_of_equal_files_takes_an_edit_along() {
+    let mut nodes = nodes(&[false, true]);
+    let names = ["One.md", "Two.md", "Three.md"];
+    for name in names {
+        nodes[0].folder.put(&format!("Old/{name}"), "");
+    }
+    settle(&mut nodes);
+    for name in names {
+        let folder = &nodes[0].folder;
+        folder.rename_outside(&format!("Old/{name}"), &format!("New/{name}"));
+    }
+    nodes[1].folder.put("Old/Two.md", "words\n");
+    settle(&mut nodes);
+    assert_in_step(&nodes);
+    let wanted = [
+        ("New/One.md", ""),
+        ("New/Three.md", ""),
+        ("New/Two.md", "words\n"),
+    ];
+    let wanted = wanted.map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()));
+    assert_eq!(nodes[1].folder.contents(), BTreeMap::from(wanted));
+}
+
+/// Many equal files, renamed, deleted and written on by three devices in random
+/// order: what nobody renamed or deleted is still there.
+#[test]
+fn files_nobody_touched_stay_whatever_happens_to_equal_ones() {
+    for seed in 1..=60 {
+        let mut rng = Rng(seed * 7919);
+        let mut nodes = nodes(&[false, true, false]);
+        for index in 0..8 {
+            let maker = rng.below(3);
+            nodes[maker]
+                .folder
+                .put(&format!("N{index}.md"), ["", "same\n"][index % 2]);
+        }
+        settle(&mut nodes);
+        let mut gone = BTreeSet::new();
+        for step in 0..14 {
+            let at = rng.below(3);
+            let files: Vec<String> = nodes[at].folder.contents().into_keys().collect();
+            let file = &files[rng.below(files.len())];
+            match rng.below(5) {
+                0 => {
+                    nodes[at].folder.remove(file);
+                    gone.insert(file.clone());
+                }
+                1 | 2 => {
+                    nodes[at]
+                        .folder
+                        .rename_outside(file, &format!("R{step}.md"));
+                    gone.insert(file.clone());
+                }
+                3 => nodes[at].folder.put(file, &format!("by {at} in {step}\n")),
+                _ => meet(&mut nodes, at, (at + 1) % 3),
+            }
+            if nodes[at].folder.contents().is_empty() {
+                break;
+            }
+            if rng.below(2) == 0 {
+                nodes[at].reconcile();
+            }
+        }
+        settle(&mut nodes);
+        assert_in_step(&nodes);
+        let left = nodes[0].folder.contents();
+        for path in (0..8).map(|index| format!("N{index}.md")) {
+            assert!(
+                gone.contains(&path) || left.contains_key(&path),
+                "seed {seed}: {path}"
+            );
+        }
+    }
+}
+
+/// Three devices write, rename and meet in random order, and nobody deletes
+/// anything: every line written is in a file at the end, or in a side of a
+/// conflict the user is asked about.
+#[test]
+fn every_line_written_stays_while_files_are_renamed() {
+    for seed in 1..=150 {
+        let mut rng = Rng(seed * 104_729);
+        let mut nodes = nodes(&[false, true, false]);
+        let start: String = (0..12).map(|line| format!("line {line}\n\n")).collect();
+        nodes[0].folder.put("N0.md", &start);
+        nodes[0].folder.put("N1.md", &start);
+        settle(&mut nodes);
+        let mut written = Vec::new();
+        for step in 0..16 {
+            let at = rng.below(3);
+            let files: Vec<String> = nodes[at].folder.contents().into_keys().collect();
+            let file = &files[rng.below(files.len())];
+            match rng.below(4) {
+                0 | 1 => {
+                    let mark = format!("[{at} in {step}]");
+                    let text = nodes[at].folder.text(file).unwrap();
+                    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+                    let place = rng.below(12) * 2;
+                    let line = format!("{mark}\n\n");
+                    lines.insert(place.min(lines.len()), &line);
+                    nodes[at].folder.put(file, &lines.concat());
+                    written.push(mark);
+                }
+                2 => {
+                    let to = format!("R{step}.md");
+                    nodes[at].folder.rename_outside(file, &to);
+                }
+                _ => {
+                    let other = (at + 1 + rng.below(2)) % 3;
+                    meet(&mut nodes, at, other);
+                }
+            }
+            nodes[at].reconcile();
+        }
+        settle(&mut nodes);
+        assert_in_step(&nodes);
+        let replica = &nodes[0].device.replica;
+        let mut texts: Vec<String> = nodes[0]
+            .folder
+            .contents()
+            .into_values()
+            .map(|bytes| String::from_utf8(bytes).unwrap())
+            .collect();
+        // Of more than two sides the later ones are asked about in turn.
+        for record in replica.pending_conflicts() {
+            let sides = replica.heads(&record.path).into_iter();
+            let sides = sides.filter_map(|id| replica.version_content(&id));
+            texts.extend(sides.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()));
+        }
+        for mark in written {
+            let kept = texts.iter().any(|text| text.contains(&mark));
+            assert!(kept, "seed {seed}: {mark} is gone");
+        }
+    }
 }

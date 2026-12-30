@@ -850,10 +850,10 @@ impl Mesh {
         {
             // What is shown is what the file holds now. The app writes the
             // chosen text there first; taken in, that write is the answer.
-            self.0
-                .reconcile(&mut state)
-                .await
-                .map_err(|error| JsError::new(&error))?;
+            state.device.replica.answering(Some(&path));
+            let taken = self.0.reconcile(&mut state).await;
+            state.device.replica.answering(None);
+            taken.map_err(|error| JsError::new(&error))?;
             done = state.device.replica.pending_conflict(&path).is_none();
         }
         done = state.device.replica.resolve_pending(&path, choice) || done;

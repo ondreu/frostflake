@@ -195,8 +195,9 @@ still get a conflict (12 of 400 random runs; nothing is lost).
 Decisions taken in the first model (`crates/pkm-mesh`, December 6):
 
 - A path is a file's identity; a rename travels as a delete and a create.
-  The view recognises the pair by content (step 3 of
-  `docs/sync-auto-merge.md`): an edit concurrent with a rename lands at
+  The create names the versions it goes on from (December 30; before, the view
+  took any file with the same bytes for the new name, which hid equal notes;
+  step 3 of `docs/sync-auto-merge.md`): an edit concurrent with a rename lands at
   the new name with the edit, and two renames of one note collapse to the
   smaller author device's name, the other name staying in history. (Stable
   file IDs would break when external editors move files.)
@@ -204,7 +205,9 @@ Decisions taken in the first model (`crates/pkm-mesh`, December 6):
 - A clean merge is a view computed from the heads, not a stored version:
   every device holding the same entries shows the same bytes, and the
   merge becomes a version when a device next writes the file.
-- Writing a conflicted note settles it with the written bytes; a legacy
+- Writing a conflicted note goes on from the shown side and leaves the
+  conflict open (December 30; before, any save settled it). Deleting it takes
+  the shown side away, so the other one comes back. A legacy
   on-disk conflict copy written by an older version keeps working as a note
   of its own (writing it settles the original in favor of the shown
   winner). No new copies are written: conflicts pend as records.

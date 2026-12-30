@@ -168,11 +168,11 @@ if the user then edits the pending side's text away, the conflict dissolves
 overwritten silently: writing over a pending note goes through the normal
 revision-checked path, which is exactly how dissolving happens.
 
-That is the server path. In the mesh, a save of a pending note settles it with the
-saved bytes, and the other side stays in the history ([p2p](p2p.md)). With a save
-every second the question is gone soon after somebody types on. Moving the
-conflict there as well needs a shown side that does not change with every save;
-open (December 25).
+The same goes for the mesh since December 30 (merge algorithm 18). The shown side
+is the one whose line begins with the lower version id: the first version the other
+side does not have. That does not change with a save. Only an answer in the conflict
+view, or text that agrees with the other side, ends the conflict. A pending note that
+is moved leaves the other side at the old path, as a note of its own.
 
 An unsaved editor draft is never touched (existing rule, unchanged): its save
 is revision-checked against the shown head, and the editor offers the same
@@ -310,7 +310,7 @@ same bytes, and merging twice gives the same bytes (deterministic).
    file's history (`list_note_versions`). Binary `keep_both` writes the
    other side under a numbered sibling chosen at resolve time. A path a
    large local file holds pends instead of taking a conflict copy. Mesh:
-   same rules in `resolve`/`view` — content-based rename lineages collapse
+   same rules in `resolve`/`view` — rename lineages collapse
    rename+edit and rename+rename (winner by author device id, then version
    id) into one file, history follows the lineage, binary `keep_both`
    appends the sibling version; `MERGE_ALGORITHM` bumped 7 -> 8. Tests:

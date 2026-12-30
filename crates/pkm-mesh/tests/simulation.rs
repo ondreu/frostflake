@@ -31,6 +31,14 @@ fn write(replica: &mut Replica, path: &str, content: &str) {
     replica.write(path, Some(content.as_bytes().to_vec()));
 }
 
+/// Renames as a vault folder does: the new file goes on from the old one.
+fn rename(replica: &mut Replica, from: &str, to: &str) {
+    let bytes = replica.view()[from].clone();
+    let shown = replica.shows(from);
+    replica.write_based(to, Some(bytes), &shown);
+    replica.write_based(from, None, &shown);
+}
+
 /// Every pair meets until nothing changes.
 fn settle(devices: &mut [Replica]) {
     for _ in 0..devices.len() {
@@ -469,8 +477,7 @@ fn a_rename_concurrent_with_an_edit_ends_at_the_new_name() {
     let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
     write(&mut a, "Plan.md", "v0\n");
     meet(&mut a, &mut b, None).unwrap();
-    a.write("Plan.md", None);
-    write(&mut a, "Archive/Plan.md", "v0\n");
+    rename(&mut a, "Plan.md", "Archive/Plan.md");
     write(&mut b, "Plan.md", "v0\nedited on b\n");
     meet(&mut a, &mut b, None).unwrap();
     meet(&mut a, &mut b, None).unwrap();
@@ -513,8 +520,7 @@ fn deleting_a_collapsed_winner_deletes_the_note_everywhere() {
     let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
     write(&mut a, "Plan.md", "v0\n");
     meet(&mut a, &mut b, None).unwrap();
-    a.write("Plan.md", None);
-    write(&mut a, "Archive/Plan.md", "v0\n");
+    rename(&mut a, "Plan.md", "Archive/Plan.md");
     write(&mut b, "Plan.md", "v0\nedited on b\n");
     meet(&mut a, &mut b, None).unwrap();
     assert_eq!(a.view().keys().collect::<Vec<_>>(), ["Archive/Plan.md"]);
@@ -546,14 +552,8 @@ fn a_loser_rename_with_an_edit_merges_into_the_winner() {
     };
     write(&mut a, "Plan.md", "first\nsecond\n");
     meet(&mut a, &mut b, None).unwrap();
-    a.write("Plan.md", None);
-    write(&mut a, "Work/Plan.md", "first\nsecond\n");
-    b.write("Plan.md", None);
-    // The loser shape a disk rename makes: the create carries the base
-    // bytes, the edit lands on it afterwards. (A single write of new bytes
-    // at a new path is indistinguishable from an independent creation and
-    // stays a visible file of its own.)
-    write(&mut b, "Home/Plan.md", "first\nsecond\n");
+    rename(&mut a, "Plan.md", "Work/Plan.md");
+    rename(&mut b, "Plan.md", "Home/Plan.md");
     write(
         &mut b,
         "Home/Plan.md",
@@ -585,10 +585,8 @@ fn editing_the_winner_does_not_flip_the_rename_winner() {
     write(&mut a, "Plan.md", "v0\n");
     meet(&mut a, &mut b, None).unwrap();
     meet(&mut a, &mut c, None).unwrap();
-    a.write("Plan.md", None);
-    write(&mut a, "Work/Plan.md", "v0\n");
-    b.write("Plan.md", None);
-    write(&mut b, "Home/Plan.md", "v0\n");
+    rename(&mut a, "Plan.md", "Work/Plan.md");
+    rename(&mut b, "Plan.md", "Home/Plan.md");
     meet(&mut a, &mut b, None).unwrap();
     meet(&mut a, &mut c, None).unwrap();
     meet(&mut b, &mut c, None).unwrap();
@@ -617,10 +615,8 @@ fn two_renames_of_one_note_pick_by_device_id() {
     };
     write(&mut a, "Plan.md", "v0\n");
     meet(&mut a, &mut b, None).unwrap();
-    a.write("Plan.md", None);
-    write(&mut a, "Work/Plan.md", "v0\n");
-    b.write("Plan.md", None);
-    write(&mut b, "Home/Plan.md", "v0\n");
+    rename(&mut a, "Plan.md", "Work/Plan.md");
+    rename(&mut b, "Plan.md", "Home/Plan.md");
     meet(&mut a, &mut b, None).unwrap();
     let view = a.view();
     assert_eq!(view, b.view());
@@ -632,6 +628,303 @@ fn two_renames_of_one_note_pick_by_device_id() {
         // versions and the delete: the losing name stays listed (T17).
         let history = device.note_versions(winner);
         assert!(history.len() >= 3, "winner history {history:?}");
+    }
+}
+
+/// Files with the same bytes are not each other's renames.
+#[test]
+fn deleting_one_of_four_equal_files_leaves_the_others() {
+    for bytes in ["", "the same template\n"] {
+        for makers in [[0, 0, 0, 0], [0, 0, 1, 1], [1, 0, 1, 0]] {
+            let mut devices = [Replica::new("a"), Replica::new("b")];
+            let names = ["One.md", "Two.md", "Three.md", "Four.md"];
+            for (name, maker) in names.iter().zip(makers) {
+                write(&mut devices[maker], name, bytes);
+            }
+            let [a, b] = &mut devices;
+            meet(a, b, None).unwrap();
+            a.write("One.md", None);
+            write(b, "Three.md", "edited meanwhile\n");
+            meet(a, b, None).unwrap();
+            for device in [&*a, &*b] {
+                let view = device.view();
+                assert_eq!(
+                    view.keys().collect::<Vec<_>>(),
+                    ["Four.md", "Three.md", "Two.md"],
+                    "{bytes:?} {makers:?}"
+                );
+                assert_eq!(text(&view, "Two.md").as_deref(), Some(bytes));
+                assert_eq!(text(&view, "Four.md").as_deref(), Some(bytes));
+                assert_eq!(
+                    text(&view, "Three.md").as_deref(),
+                    Some("edited meanwhile\n")
+                );
+            }
+        }
+    }
+}
+
+/// Moving a folder with equal files in it moves every one of them.
+#[test]
+fn moving_a_folder_of_equal_files_keeps_them_all() {
+    for deleted_first in [true, false] {
+        let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+        let names = ["One.md", "Two.md", "Three.md"];
+        for name in names {
+            write(&mut a, &format!("Old/{name}"), "");
+        }
+        meet(&mut a, &mut b, None).unwrap();
+        for step in [deleted_first, !deleted_first] {
+            for name in names {
+                if step {
+                    b.write(&format!("Old/{name}"), None);
+                } else {
+                    write(&mut b, &format!("New/{name}"), "");
+                }
+            }
+        }
+        write(&mut a, "Old/Two.md", "edited meanwhile\n");
+        meet(&mut a, &mut b, None).unwrap();
+        let view = a.view();
+        assert_eq!(view, b.view());
+        for name in names {
+            assert!(view.contains_key(&format!("New/{name}")), "{view:?}");
+        }
+        assert!(view.values().any(|text| text == b"edited meanwhile\n"));
+    }
+}
+
+#[test]
+fn a_file_renamed_twice_stays() {
+    for _ in 0..16 {
+        let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+        write(&mut a, "One.md", "v0\n");
+        meet(&mut a, &mut b, None).unwrap();
+        rename(&mut a, "One.md", "Two.md");
+        rename(&mut a, "Two.md", "Three.md");
+        write(&mut b, "One.md", "v0\nedited on b\n");
+        meet(&mut a, &mut b, None).unwrap();
+        for device in [&a, &b] {
+            let view = device.view();
+            assert_eq!(view.keys().collect::<Vec<_>>(), ["Three.md"]);
+            assert_eq!(
+                text(&view, "Three.md").as_deref(),
+                Some("v0\nedited on b\n")
+            );
+        }
+    }
+}
+
+/// Two equal notes are deleted while another device writes in one of them.
+#[test]
+fn an_edit_outlives_the_deletion_of_equal_files() {
+    let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    write(&mut a, "One.md", "");
+    write(&mut a, "Two.md", "");
+    meet(&mut a, &mut b, None).unwrap();
+    a.write("One.md", None);
+    a.write("Two.md", None);
+    write(&mut b, "One.md", "words\n");
+    meet(&mut a, &mut b, None).unwrap();
+    for device in [&a, &b] {
+        let texts: Vec<_> = device.view().into_values().collect();
+        assert_eq!(texts, [b"words\n".to_vec()]);
+    }
+}
+
+/// Somebody types on, with a save and a meeting every time: the question stays
+/// open, and the text on the screen stays the one that is being written.
+#[test]
+fn typing_on_leaves_the_conflict_open() {
+    use pkm_core::merge::ConflictChoice;
+    for round in 0..32 {
+        let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+        write(&mut a, "Plan.md", "budget: 10\n\nEnd.\n");
+        meet(&mut a, &mut b, None).unwrap();
+        write(&mut a, "Plan.md", "budget: 12\n\nEnd.\n");
+        write(&mut b, "Plan.md", "budget: 15\n\nEnd.\n");
+        meet(&mut a, &mut b, None).unwrap();
+        let first = a.pending_conflict("Plan.md").expect("pending");
+        let mut shown = first.shown.clone();
+        for step in 0..5 {
+            let writer = if step % 2 == 0 { &mut a } else { &mut b };
+            shown.push_str("more\n");
+            write(writer, "Plan.md", &shown);
+            meet(&mut a, &mut b, None).unwrap();
+            for device in [&a, &b] {
+                let record = device.pending_conflict("Plan.md").expect("still asked");
+                assert_eq!((&record.shown, &record.other), (&shown, &first.other));
+            }
+        }
+        // Both write on at once.
+        write(&mut a, "Plan.md", &format!("Top.\n\n{shown}"));
+        write(&mut b, "Plan.md", &format!("{shown}last\n"));
+        meet(&mut a, &mut b, None).unwrap();
+        let record = b.pending_conflict("Plan.md").expect("still asked");
+        assert_eq!(record.shown, format!("Top.\n\n{shown}last\n"));
+        let (choice, kept) = if round % 2 == 0 {
+            (ConflictChoice::KeepShown, record.shown)
+        } else {
+            (ConflictChoice::KeepOther, record.other)
+        };
+        assert!(b.resolve_pending("Plan.md", choice));
+        meet(&mut a, &mut b, None).unwrap();
+        for device in [&a, &b] {
+            assert!(device.pending_conflicts().is_empty());
+            assert_eq!(text(&device.view(), "Plan.md"), Some(kept.clone()));
+        }
+    }
+}
+
+/// Neither side of a conflict goes away with a move or a deletion.
+#[test]
+fn moving_or_deleting_a_conflicted_note_keeps_the_other_side() {
+    for moved in [true, false] {
+        let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+        write(&mut a, "Plan.md", "budget: 10\n");
+        meet(&mut a, &mut b, None).unwrap();
+        write(&mut a, "Plan.md", "budget: 12\n");
+        write(&mut b, "Plan.md", "budget: 15\n");
+        meet(&mut a, &mut b, None).unwrap();
+        let record = a.pending_conflict("Plan.md").expect("pending");
+        if moved {
+            rename(&mut a, "Plan.md", "Work/Plan.md");
+        } else {
+            a.write("Plan.md", None);
+        }
+        meet(&mut a, &mut b, None).unwrap();
+        for device in [&a, &b] {
+            let view = device.view();
+            assert_eq!(text(&view, "Plan.md").as_ref(), Some(&record.other));
+            let there = text(&view, "Work/Plan.md");
+            assert_eq!(there, moved.then(|| record.shown.clone()));
+        }
+    }
+}
+
+/// Moved out of a conflict, and deleted: the other side was never deleted.
+#[test]
+fn deleting_the_moved_side_leaves_the_other_one() {
+    let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    write(&mut a, "Note.md", "base\n");
+    meet(&mut a, &mut b, None).unwrap();
+    write(&mut a, "Note.md", "A\n");
+    write(&mut b, "Note.md", "B\n");
+    meet(&mut a, &mut b, None).unwrap();
+    let other = a.pending_conflict("Note.md").expect("pending").other;
+    rename(&mut a, "Note.md", "Moved.md");
+    meet(&mut a, &mut b, None).unwrap();
+    a.write("Moved.md", None);
+    meet(&mut a, &mut b, None).unwrap();
+    for device in [&a, &b] {
+        let view = device.view();
+        assert_eq!(text(&view, "Note.md").as_ref(), Some(&other));
+        assert_eq!(view.len(), 1);
+    }
+}
+
+/// Both devices delete the same one of three equal files.
+#[test]
+fn the_same_deletion_on_two_devices_takes_one_file() {
+    let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+    write(&mut a, "One.md", "same\n");
+    write(&mut a, "Two.md", "same\n");
+    write(&mut b, "Three.md", "same\n");
+    meet(&mut a, &mut b, None).unwrap();
+    a.write("One.md", None);
+    b.write("One.md", None);
+    meet(&mut a, &mut b, None).unwrap();
+    for device in [&a, &b] {
+        let view = device.view();
+        assert_eq!(view.keys().collect::<Vec<_>>(), ["Three.md", "Two.md"]);
+    }
+}
+
+#[test]
+fn a_file_renamed_there_and_back_stays() {
+    for edited in [false, true] {
+        let (mut a, mut b) = (Replica::new("a"), Replica::new("b"));
+        write(&mut a, "One.md", "v0\n");
+        meet(&mut a, &mut b, None).unwrap();
+        rename(&mut a, "One.md", "Two.md");
+        rename(&mut a, "Two.md", "One.md");
+        if edited {
+            write(&mut b, "One.md", "v0\nedited on b\n");
+        }
+        meet(&mut a, &mut b, None).unwrap();
+        for device in [&a, &b] {
+            let view = device.view();
+            assert_eq!(view.keys().collect::<Vec<_>>(), ["One.md"]);
+            let wanted = ["v0\n", "v0\nedited on b\n"][usize::from(edited)];
+            assert_eq!(text(&view, "One.md").as_deref(), Some(wanted));
+        }
+    }
+}
+
+/// Three devices, two of which part later than the third: the side somebody
+/// writes on stays the one shown, whichever it is.
+#[test]
+fn the_shown_side_stays_among_three_devices() {
+    for _ in 0..32 {
+        let mut devices = ["a", "b", "c"].map(Replica::new);
+        write(&mut devices[0], "Plan.md", "one\ntwo\n");
+        settle(&mut devices);
+        write(&mut devices[0], "Plan.md", "m2\ntwo\n");
+        let [a, b, c] = &mut devices;
+        meet(a, b, None).unwrap();
+        write(a, "Plan.md", "m2\nA2\n");
+        write(b, "Plan.md", "m2\nB2\n");
+        write(c, "Plan.md", "one\nc2\n");
+        settle(&mut devices);
+        let mut shown = devices[0].pending_conflict("Plan.md").unwrap().shown;
+        for step in 0..6 {
+            shown = shown.replace('2', &format!("2{step}"));
+            write(&mut devices[step % 3], "Plan.md", &shown);
+            settle(&mut devices);
+            for device in &devices {
+                let record = device.pending_conflict("Plan.md").expect("still asked");
+                assert_eq!(record.shown, shown);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_second_edit_at_the_old_name_survives_a_later_edit_at_the_new_one() {
+    let mut d = ["a", "b", "c"].map(Replica::new);
+    write(&mut d[0], "A.md", "line1\nline2\n");
+    settle(&mut d);
+    rename(&mut d[0], "A.md", "B.md");
+    write(&mut d[1], "A.md", "B1\nline2\n");
+    write(&mut d[2], "A.md", "line1\nC2\n");
+    let [a, b, _] = &mut d;
+    meet(a, b, None).unwrap();
+    let now = text(&a.view(), "B.md").expect("B.md");
+    write(a, "B.md", &format!("{now}typed at the new name\n"));
+    settle(&mut d);
+    for device in &d {
+        let shown = text(&device.view(), "B.md").expect("B.md");
+        assert_eq!(shown, "B1\nC2\ntyped at the new name\n");
+    }
+}
+
+#[test]
+fn an_edit_after_a_removed_devices_late_rename_is_not_overwritten() {
+    let mut d = ["a", "b", "r"].map(Replica::new);
+    write(&mut d[0], "A.md", "v0\n");
+    settle(&mut d);
+    rename(&mut d[2], "A.md", "Z.md");
+    let [a, b, r] = &mut d;
+    meet(b, r, None).unwrap();
+    let cutoff = BTreeMap::from([(r.author().clone(), 0)]);
+    a.set_cutoffs(cutoff.clone());
+    b.set_cutoffs(cutoff);
+    write(b, "A.md", "v1\n");
+    meet(a, b, None).unwrap();
+    for device in [&*a, &*b] {
+        let view = device.view();
+        assert_eq!(text(&view, "A.md").as_deref(), Some("v1\n"));
+        assert_eq!(view.len(), 1, "{view:?}");
     }
 }
 
