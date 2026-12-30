@@ -112,7 +112,20 @@ lint() {
 
 tests() {
   step "tests"
-  cargo test --locked --workspace
+  cargo test --locked --workspace --no-run
+  # One test works for minutes on one core (an hour of typing, with no clock in
+  # it): beside the others, which leave it out.
+  local hour hour_log status=0
+  hour_log="$(mktemp)"
+  cargo test --locked --workspace --test live_hour >"$hour_log" 2>&1 &
+  hour=$!
+  cargo test --locked --workspace -- --skip an_hour_of_typing_together_stays_small || status=$?
+  wait "$hour" || status=$?
+  cat "$hour_log"
+  # A test that was renamed must not be left out by both.
+  grep -q '^test an_hour_of_typing_together_stays_small \.\.\. ok$' "$hour_log" || status=1
+  rm -f "$hour_log"
+  ((status == 0)) || return "$status"
 }
 
 wasm() {
