@@ -30,6 +30,8 @@ export const deviceOf = async (pair: CryptoKeyPair) => deviceFrom(await storedOf
 export const newDevicePair = () => crypto.subtle.generateKey(EC, false, ["sign", "verify"]) as Promise<CryptoKeyPair>;
 
 async function kept(): Promise<Device | null> {
+  // A vault that stays on the server: this browser is to keep nothing (apps/web/src/entry.ts).
+  if ("frostflakeStorageGuard" in globalThis) return null;
   let factory: IDBFactory | undefined;
   try { factory = globalThis.indexedDB; } catch { return null; }
   // A page that was not opened over https has no keys at all.
@@ -61,8 +63,8 @@ async function kept(): Promise<Device | null> {
 let mine: Promise<Device | null> | undefined;
 /** This device, or null where it can keep no key. */
 export const thisDevice = (): Promise<Device | null> => mine ??= kept().catch(() => null);
-/** Exported for tests. */
-export const setThisDevice = (device: Device | null) => { mine = Promise.resolve(device); };
+/** Exported for tests. `undefined`: not looked for yet. */
+export const setThisDevice = (device: Device | null | undefined) => { mine = device === undefined ? undefined : Promise.resolve(device); };
 
 /** The ID as people compare it on two screens. */
 export const deviceCode = (id: string) => (id.match(/.{4}/g) ?? [id]).join(" ");

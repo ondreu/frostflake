@@ -470,6 +470,10 @@ inside the vault), and the list of devices it listens to.
   is not run again. A card names its `runner`, so a second computer with the
   same agent name does not answer too.
 
+A key is made only once the vault has an agent. A browser session of a vault
+that stays on the server keeps nothing, so it has no key: messages from there
+are shown and answered by hand, but start nothing, and the chat says so.
+
 Limits: a cut-off made on another device is a file in the vault, so whoever
 else writes to that vault can lift it, up to what the agent's computer allows;
 one made on the agent's computer only that computer lifts. A synced vault is

@@ -78,7 +78,7 @@ export function ConnectForm({ host, onWrite }: { host: NoteHost; onWrite: () => 
     <Choice label={t("connect.access", "What it may do in this vault")} value={write ? "write" : "read"} onChange={(value) => change(setWrite)(value === "write")} options={[
       { value: "read", label: t("ai.mode.read", "Read only") }, { value: "write", label: t("connect.write", "Read and change") }]} />
     {here && local?.starts === false && <p className="ai-warn" role="note">{t("connect.flatpak", "This Frostflake is a Flatpak. The agent can use your notes, but a Flatpak cannot start programs of the computer, so writing to it in the chat does not start it. For that, install Frostflake as an AppImage or a package from the same release and connect the agent there.")}</p>}
-    {device === null && <p className="ai-warn" role="note">{t("connect.noKey", "This page was not opened over https, so messages from here cannot start the agent. Copy the instruction from the app or from an https address instead.")}</p>}
+    {device === null && <p className="ai-warn" role="note">{t("connect.noKey", "This page can keep no key, so messages from here cannot start the agent. Copy the instruction from the app, or from a browser that keeps this vault and is opened over https.")}</p>}
     <div className="ai-page-actions">
       <button type="button" className="primary" disabled={device === undefined} onClick={() => void copy(connectInstruction(choice))}><Icon name="copy" />{t("connect.copy", "Copy the instruction")}</button>
       <button type="button" className="secondary" disabled={device === undefined} onClick={() => void copy(connectCommand(choice))}>{t("connect.copyCommand", "Only the command")}</button></div>

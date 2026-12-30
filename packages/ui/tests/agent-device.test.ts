@@ -174,3 +174,24 @@ test("after a message the answer is looked for soon, also when nothing was await
     assert.equal(agentsView(host).chats[0].state, "done");
   } finally { stop(); }
 });
+
+test("no key is made without an agent, nor where the browser is to keep nothing", async () => {
+  let opened = 0;
+  const scope = globalThis as { indexedDB?: unknown; frostflakeStorageGuard?: unknown };
+  const before = scope.indexedDB;
+  scope.indexedDB = { open: () => { opened += 1; throw new Error("refused"); } };
+  try {
+    setThisDevice(undefined);
+    await refreshAgents(vault().host);
+    assert.equal(opened, 0, "a vault without agents");
+    scope.frostflakeStorageGuard = { violations: [] };
+    const { host } = vault(new Map([[".frostflake/agents/claude.json", card()]]));
+    await refreshAgents(host);
+    assert.equal(opened, 0, "a vault that stays on the server");
+    assert.equal(holdOf(agentsView(host).cards[0], agentsView(host).me)?.kind, "key");
+    setThisDevice(undefined);
+    delete scope.frostflakeStorageGuard;
+    await refreshAgents(host);
+    assert.equal(opened, 1, "any other page looks for its key");
+  } finally { scope.indexedDB = before; delete scope.frostflakeStorageGuard; setThisDevice(null); }
+});

@@ -79,7 +79,9 @@ export function refreshAgents(host: NoteHost): Promise<void> {
         const [chatPaths, ...lists] = await Promise.all([CHATS_FOLDER, ...small].map((folder) => files.list(folder)));
         const paths = lists.flat();
         const fresh = chatPaths.filter((path) => !watch.events.has(path));
-        const [texts, events, device] = await Promise.all([files.read(paths), files.read(fresh), thisDevice()]);
+        const [texts, events, device] = await Promise.all([files.read(paths), files.read(fresh),
+          // Without an agent there is nothing to sign, and no key is made.
+          lists[0].length ? thisDevice() : null]);
         const there = new Set(chatPaths);
         for (const path of [...watch.events.keys()]) if (!there.has(path)) watch.events.delete(path);
         fresh.forEach((path, index) => {
@@ -225,7 +227,7 @@ export function holdOf(card: OutsideAgent, me: string, since = 0, now = Date.now
   if (card.starts !== "on" || card.switch.manual) return { kind: "manual", text: card.starts === "never"
     ? t("agents.hold.never", "{place} cannot start {name} by itself. Open it there and tell it to look at its messages from Frostflake.", { name, place })
     : t("agents.hold.manual", "{name} does not start by itself: that is off in Settings → AI. Turn it on, or open it on {place} and tell it to look at its messages from Frostflake.", { name, place }) };
-  if (!me) return { kind: "key", text: t("agents.hold.key", "This page was not opened over https, so it cannot sign your message and {place} does not start {name} for it. Write from the app, or open the page over https.", { name, place }) };
+  if (!me) return { kind: "key", text: t("agents.hold.key", "This page can keep no key to sign your message with, so {place} does not start {name} for it. Write from the app, or from a browser that keeps this vault and is opened over https.", { name, place }) };
   if (!card.knows.includes(me)) return { kind: "ask", text: card.knows.length
     ? t("agents.hold.ask", "{place} does not know this device yet, so it does not start {name} for it. Open Frostflake on a device you already use with {name} and allow this one.", { name, place })
     : t("agents.hold.nobody", "{place} does not know any of your devices yet. Connect {name} again with the instruction from this device: Settings → AI.", { name, place }) };
