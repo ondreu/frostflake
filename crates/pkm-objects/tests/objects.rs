@@ -701,7 +701,24 @@ fn a_file_name_pattern_is_kept_in_the_template_and_used() {
     let index = set.types.iter().position(|kind| kind.name == "Meeting");
     let before = set.types.swap_remove(index.unwrap());
     let source = pkm_objects::generated_template(&before);
-    assert_eq!(meeting(&source).file_name, "{{date}} {{title}}");
+    // A meeting is called what it is named: its day is a property.
+    assert!(!source.contains("file_name"), "{source}");
+    assert_eq!(plan_own(&source, "Standup").path, "Meetings/Standup.md");
+    // Vaults made before have the pattern the app wrote there. Nobody chose it.
+    let old = source.replace(
+        "frostflake:\n",
+        "frostflake:\n  file_name: \"{{date}} {{title}}\"\n",
+    );
+    assert_ne!(old, source);
+    assert_eq!(meeting(&old).file_name, "{{title}}");
+    // Who does choose it gets it.
+    let mut dated = before.clone();
+    dated.file_name = "{{date}} {{title}}".into();
+    let chosen = pkm_objects::sync_template(&old, &meeting(&old), &dated);
+    assert_eq!(
+        plan_own(&chosen, "Standup").path,
+        "Meetings/2026-03-07 Standup.md"
+    );
     let mut next = before.clone();
     next.file_name = "{{type}} {{date}}".into();
     let source = pkm_objects::sync_template(&source, &before, &next);

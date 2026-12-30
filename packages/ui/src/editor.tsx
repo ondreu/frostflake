@@ -66,7 +66,7 @@ import type { InboxNote } from "./inbox-model";
 import { MobileSearch, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel, type PhoneApp } from "./mobile";
 import { loadedAhead } from "./ahead";
 import { loadRichEditor, Preview, type Anchor } from "./preview";
-import { firstBlockIsTitleHeading, namedForTitle, firstTitleHeading, titleRenameTarget, addsToTitle, retitledFile } from "./note-title";
+import { firstBlockIsTitleHeading, namedForTitle, firstTitleHeading, titleRenameTarget, addsToTitle, datedForTitle, retitledFile } from "./note-title";
 import { NoteHistory } from "./note-history";
 import { Shell, type SettingsBridge } from "./shell";
 import { decideDraftAsync, unansweredDraftKey } from "./draft-store";
@@ -1602,7 +1602,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const titleInBody = richPage && firstTitleHeading(note.source) !== null;
   const typePattern = note ? objects.types.find(({ name }) => name === typeNameOf(note.source))?.file_name : undefined;
   // The file is named otherwise, and no rename to the title is on its way. A file whose type names it
-  // (a meeting is `{{date}} {{title}}`), or that only adds a day to the title, says nothing new.
+  // (by a pattern like `{{date}} {{title}}`), or that only adds a day to the title, says nothing new.
   const ownFileName = titleInBody && !hasCaptureName(note.path) && titled !== note.path && titleCommit !== note.path
     && !namedForTitle(note.source, fileStem(note.path), typePattern);
   // A note shown with its title as the first H1 is tracked for renames.
@@ -1616,9 +1616,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setTitled(note.path);
       return;
     }
-    // A type that adds a day to the title: the file follows the title in its name.
+    // A type that adds a day to the title, as meetings once did: the file follows the title in its name.
     const heading = firstTitleHeading(note.source);
-    if (titledRef.current !== note.path && titleCommit !== note.path && heading && addsToTitle(typePattern) && retitledFile(fileStem(note.path), heading, `${heading} 2`)) {
+    if (titledRef.current !== note.path && titleCommit !== note.path && heading && (addsToTitle(typePattern) || typeNameOf(note.source) === "Meeting" && datedForTitle(fileStem(note.path), heading)) && retitledFile(fileStem(note.path), heading, `${heading} 2`)) {
       titledRef.current = note.path;
       patternTitles.current.set(note.path, heading);
       setTitled(note.path);

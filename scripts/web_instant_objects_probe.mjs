@@ -98,16 +98,34 @@ async function walk(browser, server, { name: label, phone = false, ...device }) 
     await until("the file named after its title", async () => (await text("Recipes/Lentil soup.md"))?.includes("# Lentil soup\n"));
     assert.ok(await text("Recipes/Untitled recipe.md"), "the first one is as it was");
 
-    // 2. A type that puts the day before the title keeps it there.
+    // 2. A meeting is called what it is named, also where its template has the pattern the app once wrote there.
+    await page.evaluate(async () => { const store = window.pkmSpike.store; const path = "Templates/Meeting.md"; const text = new TextDecoder().decode(await store.readBytes(path));
+      if (!text.includes("frostflake:\n")) throw new Error(text);
+      await store.put(path, new TextEncoder().encode(text.replace("frostflake:\n", 'frostflake:\n  file_name: "{{date}} {{title}}"\n'))); });
+    await page.reload();
+    await start();
     await make("Meeting");
-    const meeting = async () => (await paths()).find((path) => /^Meetings\/\d{4}-\d\d-\d\d Untitled meeting\.md$/.test(path));
+    const meeting = async () => (await paths()).find((path) => /^Meetings\/Untitled meeting\.md$/.test(path));
     await until("the meeting", async () => !!(await meeting()));
-    const day = (await meeting()).slice(9, 19);
-    assert.match(await text(await meeting()), new RegExp(`\\nheld_on: ${day}\\n`));
+    assert.match(await text(await meeting()), /\nheld_on: \d{4}-\d\d-\d\d\n/, "the day is a property");
     await selected("Untitled meeting");
     await page.keyboard.type("Budget");
     await leave();
-    await until("the meeting's own name", async () => !!(await text(`Meetings/${day} Budget.md`)));
+    await until("the meeting's own name", async () => !!(await text("Meetings/Budget.md")));
+
+    // Who does want the day in front chooses it, and gets it.
+    await page.evaluate(async () => {
+      const { host } = window.pkmSpike;
+      const type = (await host.objectTypes()).types.find((one) => one.name === "Meeting");
+      if (type.file_name !== "{{title}}") throw new Error(type.file_name);
+      const { name, plural, icon, folder, template, base, properties, view } = type;
+      const { revision } = await host.objectTemplateFile(template);
+      await host.updateObjectType({ type: name, name, plural, icon, color: type.color ?? null, folder, file_name: "{{date}} {{title}}", template, base, properties, view, expected_revision: revision });
+      const made = await host.createObject({ type: name, title: "Standup" });
+      if (!/^Meetings\/\d{4}-\d\d-\d\d Standup\.md$/.test(made.path)) throw new Error(made.path);
+    });
+    await page.reload();
+    await start();
 
     // 3. A template: variables are chips, come from a list, and change with a click.
     const edit = async (type) => {

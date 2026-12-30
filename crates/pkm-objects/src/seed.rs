@@ -223,7 +223,7 @@ const GUIDE: &[(&str, &str)] = &[
         include_str!("guide/soil-and-patience.md"),
     ),
     (
-        "Meetings/{{TODAY}} Garden planning.md",
+        "Meetings/Garden planning.md",
         include_str!("guide/garden-planning.md"),
     ),
     ("Ideas/Swap shelf.md", include_str!("guide/swap-shelf.md")),

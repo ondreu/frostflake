@@ -309,8 +309,8 @@ async function walk(browser, view) {
     if (phone) { await page.keyboard.press("Escape"); await panel.waitFor({ state: "detached" }); } else {
       await page.locator("[data-edit-type]").click();
       await page.getByRole("button", { name: "New book", exact: true }).click();
-      assert.equal(await page.locator("[data-new-template]").inputValue(), "Templates/Novel.md", `${label}: the default one comes first`);
-      assert.equal(await page.locator("[data-new-template] option").count(), 2);
+      assert.equal(await page.locator("[data-start-from]").first().getAttribute("data-start-from"), "Templates/Novel.md", `${label}: the default one comes first`);
+      assert.equal(await page.locator("[data-start-from]").count(), 2);
       await shot("new-from-template");
       await page.keyboard.press("Escape");
     }

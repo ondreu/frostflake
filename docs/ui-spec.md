@@ -918,6 +918,14 @@ In an object notebook (user, December 22):
   "Untitled recipe", then "Untitled recipe 2", with the title chosen. The
   file follows the title once the note is left; a type that names its files
   `{{date}} {{title}}` keeps the day in front.
+- **Nothing asks for a name, anywhere** (user, December 30, 2026): *New* in a
+  view, a column or a calendar's day makes the object the same way, with what
+  its place there says. Only a type with more than one template asks, for the
+  template.
+- **An object is called what it is named** (user, December 30, 2026): no type
+  comes with a name pattern. A meeting's day is its property. The pattern that
+  the app wrote into older Meeting templates counts as none; one somebody
+  chooses is kept.
 - **Same names** (user, December 28, 2026): allowed in different folders. A
   link holds the name alone, and the folder only when the name is shared. The
   text never shows the folder; the @ menu, quick open, search and link pickers

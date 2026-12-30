@@ -31,8 +31,9 @@ import { fileBaseName, fileBaseSource } from "./file-bases.ts";
 import { tagBaseName, tagBaseSource } from "./tag-bases.ts";
 import { useNotebook } from "./notebook-kind";
 import { operationProblem, type FileKind } from "./object-shell-model.ts";
-import { countOf, defaultTemplate, templatesOf, objectName, pluralWord, typedChoices, objectListName, typeWord } from "./object-props.ts";
+import { countOf, templatesOf, objectName, pluralWord, typedChoices, objectListName, typeWord } from "./object-props.ts";
 import { newBaseFolder } from "./new-base.ts";
+import { selectCreatedTitle } from "./objects-model.ts";
 import { useSettings } from "./settings";
 
 export { columnProperty, writeProperty };
@@ -128,8 +129,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const flush = useRef<(() => void) | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   /** The template picked for the object being made. */
-  const template = useRef("");
-  const created = useRef<string | null>(null);
+  const creating = useRef(false);
 
   /** What is open: a file, the app's own list of a kind of file or of a tag, or the automatic base (null). */
   const opened = target.files ? `:${target.files}` : target.tag ? `#${target.tag}` : target.base;
@@ -147,15 +147,6 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   /** The change of the view that is being made: until it is, nothing newer is asked. */
   const changing = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => { if (loaded?.automatic) setAutoTabs(loaded.result.views); }, [loaded]);
-  useEffect(() => {
-    // A new note that the view leaves out must not seem lost.
-    const path = created.current;
-    if (!loaded || !path) return;
-    created.current = null;
-    void withRows((rows) => rows.fetch(path), false).then((found) => {
-      if (!found) setNotice({ text: t("bases.createdElsewhere", "Created “{name}”, but this view’s filters leave it out.", { name: rowTitle({ path, cells: [] }) }), open: path });
-    }, () => {});
-  }, [loaded]);
   // What was selected were the notes of this view, search and filter. Another one starts with none,
   // before it is drawn: a change must not reach notes that are not shown.
   const [filtered, setFiltered] = useState(0);
@@ -401,9 +392,33 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   /** A click outside an editor keeps what was typed. */
   const closeKeeping = () => { const save = flush.current; close(); save?.(); };
   const at = (event: { currentTarget: Element }) => boxOf(event.currentTarget);
-  /** Asks for the new note's name; a new File is a file of the device, with what its place in the view says. */
+  /** Makes the note at once, as everywhere, and opens it with its placeholder name chosen to be typed over. */
+  async function create(preset: Record<string, Json>, template?: string) {
+    if (creating.current) return;
+    creating.current = true;
+    close();
+    try {
+      const { path, title, named, problem } = await inOrder(() => createRow(host, planNewNote(definition, choices, today, preset), template));
+      (object?.onChanged ?? onChanged)?.();
+      if (problem) {
+        const name = rowTitle({ path, cells: [] });
+        setNotice({ problem: true, text: t("bases.createdBare", "Created “{name}”, but its properties were not saved: {problem}", { name, problem: errorMessage(problem) }), open: path });
+        refreshRows([path]);
+        return;
+      }
+      if (!named) selectCreatedTitle(title, document, window, (fn) => { requestAnimationFrame(fn); });
+      onOpen(path);
+    } catch (problem) { setNotice({ text: errorMessage(problem), problem: true }); }
+    finally { creating.current = false; }
+  }
+  /** A new File is a file of the device, with what its place in the view says. */
   const addNew = (event: { currentTarget: Element }, preset: Record<string, Json> = {}) => {
-    if (!object?.upload) { setPanel({ kind: "new", preset, at: at(event) }); return; }
+    if (!object?.upload) {
+      // Which template is the one thing asked, and only where there is a choice.
+      if (object?.type.templates?.length) setPanel({ kind: "new", preset, at: at(event) });
+      else void create(preset);
+      return;
+    }
     const { type: _own, ...properties } = planNewNote(definition, choices, today, preset).properties;
     object.upload(properties);
   };
@@ -701,29 +716,10 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           return null;
         } catch (problem) { return errorMessage(problem); }
       }} />, { title: t("bases.saveAsBase", "Save as a base") });
-      case "new": {
-        template.current = "";
-        const plan = planNewNote(definition, choices, today, open.preset);
-        const facts = [...(plan.folder ? [t("bases.inFolder", "in {folder}", { folder: plan.folder })] : []),
-          ...Object.entries(plan.properties).map(([key, value]) => `${choices.find((choice) => choice.id === `note.${key}`)?.name ?? key}: ${value === true ? t("common.yes", "Yes") : cellText(value)}`)];
-        return pop(newLabel, <NameForm label={object ? t("objects.name", "Name") : t("bases.noteName", "Name of the note")} action={t("bases.create", "Create")} onSubmit={async (title) => {
-          try {
-            const { path, problem } = await inOrder(() => createRow(host, title, plan, template.current || undefined));
-            close();
-            created.current = problem ? null : path;
-            setNotice(problem ? { problem: true, text: t("bases.createdBare", "Created “{name}”, but its properties were not saved: {problem}", { name: rowTitle({ path, cells: [] }), problem: errorMessage(problem) }), open: path } : { text: t("bases.created", "Created “{name}”.", { name: rowTitle({ path, cells: [] }) }), open: path });
-            (object?.onChanged ?? onChanged)?.();
-            refreshRows([path]);
-            return null;
-          } catch (problem) { return errorMessage(problem); }
-        }}>
-          {!!object?.type.templates?.length && <label className="bv-line"><span className="bv-faint">{t("objects.startFrom", "Start from")}</span>
-            <select data-new-template defaultValue={defaultTemplate(object.type)} onChange={(event) => { template.current = event.currentTarget.value; }}>
-              {templatesOf(object.type).map((path) => <option key={path} value={path}>{objectName(path)}{path === defaultTemplate(object.type) ? ` · ${t("objects.defaultTemplate", "Default")}` : ""}</option>)}</select></label>}
-          {facts.length > 0 && <p className="bv-faint">{facts.join(" · ")}</p>}
-          {plan.unmet.length > 0 && <p className="bv-faint">{t("bases.unmet", "It will show here once it also meets: {conditions}", { conditions: plan.unmet.map((node) => filterLabel(node, choices)).join("; ") })}</p>}
-        </NameForm>, { title: newLabel });
-      }
+      case "new": return object ? pop(newLabel, <div className="bv-menu" role="menu" aria-label={t("objects.templates", "Templates")}>
+        {templatesOf(object.type).map((path, index) => <button key={path} type="button" role="menuitem" className="row" data-start-from={path} autoFocus={index === 0} data-autofocus={index === 0 || undefined} onClick={() => void create(open.preset, path)}>
+          <Icon name={iconFor(object.type.icon)} color={typeColor(object.type)} /><span>{objectName(path)}{index === 0 && <small> · {t("objects.defaultTemplate", "Default")}</small>}</span></button>)}
+      </div>, { title: newLabel }) : null;
       case "bulk": return pop(t("bases.setPropertyOn", "Set a property…"), <BulkPanel host={host} choices={choices} flush={flush}
         onSet={(id, value) => { const paths = [...selected].filter(hasProperties); close(); setSelected(new Set()); void setValues(paths, id, value); }} />, { title: t("bases.setOn", "Set on {count} notes", { count: selected.size }) });
       case "cell": {

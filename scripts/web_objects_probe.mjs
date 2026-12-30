@@ -148,10 +148,11 @@ async function walk(browser, view) {
       const count = async () => Number(await nav.locator('[data-object-row="type:Book"] .count').textContent());
       const had = await count();
       await page.getByRole("button", { name: "New book", exact: true }).click();
-      await popover().getByRole("textbox", { name: "Name" }).fill("One more");
-      await popover().getByRole("button", { name: "Create", exact: true }).click();
+      // Nothing is asked: the book opens with its placeholder name chosen.
+      await until("the name chosen", async () => await page.evaluate(() => getSelection()?.toString().trim()) === "Untitled book");
+      assert.equal(await popover().count(), 0, `${label}: no name is asked for`);
       await until("the new book in the count", async () => await count() === had + 1);
-      await page.evaluate(() => window.pkmSpike.store.remove("Books/One more.md"));
+      await page.evaluate(() => window.pkmSpike.store.remove("Books/Untitled book.md"));
       await page.reload();
       await overview("Book");
     }
@@ -371,7 +372,6 @@ async function walk(browser, view) {
     await page.getByText("No teas yet").waitFor();
     await shot("new-type-empty");
     await page.getByRole("button", { name: "New tea", exact: true }).first().click();
-    if (!phone) { await popover().getByLabel("Name", { exact: true }).fill("Sencha"); await page.keyboard.press("Enter"); }
     await until("the tea", async () => (await page.evaluate(() => window.pkmSpike.store.list())).some((path) => /^Teas\/.+\.md$/.test(path)));
     assert.deepEqual(errors, [], `${label}: no page errors`);
     console.log(`PASS ${label}`);

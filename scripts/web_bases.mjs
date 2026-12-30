@@ -287,9 +287,11 @@ async function desktop(mode) {
     await undo(page);
     await until("undone", async () => await store.text(page, path) === before[path]);
     await page.locator('.bv-col[data-key="Idea"] .bv-col-new').click();
-    await pop(page).locator("input").fill("Garden shed");
+    // It is there and open, its placeholder name chosen: typing names it.
+    await until("the name chosen", async () => await page.evaluate(() => getSelection()?.toString().trim()) === "Untitled");
     await shot(page, "desktop-light-new-note");
-    await page.keyboard.press("Enter");
+    await page.keyboard.type("Garden shed");
+    await page.keyboard.press("Alt+ArrowLeft");
     const made = await until("created", async () => { const text = await store.text(page, "Projects/Garden shed.md"); return text?.includes("status") && text; });
     assert.match(made, /status: Idea/); assert.match(made, /type: Project/);
     await page.locator('.bv-col[data-key="Idea"] [data-path="Projects/Garden shed.md"]').waitFor();
@@ -425,9 +427,7 @@ async function phone(mode, size) {
   });
   await check(page, `${label}: a new note from the floating button`, async () => {
     await page.getByRole("button", { name: "New project" }).tap();
-    await pop(page).locator("input").fill("Balcony");
-    await pop(page).getByRole("button", { name: "Create" }).tap();
-    await until("created", () => store.text(page, "Projects/Balcony.md"));
+    await until("created", () => store.text(page, "Projects/Untitled.md"));
   });
   await check(page, `${label}: no script errors`, async () => { assert.deepEqual(errors, []); });
   await context.close();

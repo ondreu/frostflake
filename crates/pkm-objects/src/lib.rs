@@ -1825,7 +1825,7 @@ pub fn default_types() -> TypeSet {
             icon: "calendar".into(),
             plural: "Meetings".into(),
             folder: "Meetings".into(),
-            file_name: "{{date}} {{title}}".into(),
+            file_name: default_file_name(),
             template: "Templates/Meeting.md".into(),
             base: "Meetings.base".into(),
             properties: vec![
@@ -2168,9 +2168,19 @@ pub fn definition_yaml(kind: &ObjectType) -> String {
     out
 }
 
+/// Until 30 December 2026 the app wrote this into every vault's Meeting
+/// template, so a meeting was called otherwise than it was named. Nobody chose
+/// it there, so it counts as none. Who does choose it for meetings gets
+/// [`CHOSEN_MEETING_NAME`] written, which means the same.
+const OLD_MEETING_NAME: &str = "{{date}} {{title}}";
+const CHOSEN_MEETING_NAME: &str = "{{ date }} {{title}}";
+
 /// The type's file name pattern when it is more than the title.
 fn own_file_name(kind: &ObjectType) -> Option<&str> {
     let pattern = kind.file_name.trim();
+    if kind.name == "Meeting" && pattern == OLD_MEETING_NAME {
+        return Some(CHOSEN_MEETING_NAME);
+    }
     (!pattern.is_empty() && pattern != default_file_name()).then_some(pattern)
 }
 
@@ -2504,6 +2514,7 @@ fn compact_definition(
             }),
         }
     }
+    let is_meeting = name == "Meeting";
     Definition {
         name,
         plural: text("plural").unwrap_or_default(),
@@ -2513,7 +2524,9 @@ fn compact_definition(
         folder: None,
         base: None,
         // One typed by hand that names no file is as good as none.
-        file_name: text("file_name").filter(|pattern| valid_file_name_pattern(pattern)),
+        file_name: text("file_name").filter(|pattern| {
+            valid_file_name_pattern(pattern) && !(is_meeting && pattern == OLD_MEETING_NAME)
+        }),
         properties,
     }
 }
@@ -2885,7 +2898,6 @@ type: Meeting
 frostflake:
   plural: Meetings
   icon: calendar
-  file_name: \"{{date}} {{title}}\"
   links:
     attendees: Person
   many:

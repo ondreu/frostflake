@@ -85,7 +85,9 @@ test("a file with a name of its own still says it", () => {
 });
 
 test("a file named by the day and the title follows a changed title", async () => {
-  const { addsToTitle, retitledFile } = await import("../src/note-title.ts");
+  const { addsToTitle, datedForTitle, retitledFile } = await import("../src/note-title.ts");
+  assert.ok(datedForTitle("2026-12-20 Garden planning", "Garden planning"));
+  assert.ok(!datedForTitle("2026-12-20 Garden", "Garden planning") && !datedForTitle("Garden planning", "Garden planning"));
   assert.ok(addsToTitle("{{date}} {{title}}"));
   assert.ok(!addsToTitle("{{title}}") && !addsToTitle(undefined) && !addsToTitle("{{date}}"));
   assert.equal(retitledFile("2026-12-28 Untitled meeting", "Untitled meeting", "Budget $& 2027"), "2026-12-28 Budget $& 2027");
