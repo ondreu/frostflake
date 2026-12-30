@@ -236,9 +236,17 @@ async function run({ name, width, height, dark = false, objects = false }) {
       ok(await make.locator(".obj-row").count() > 0, `${name}: a person's properties are there as in a note`);
     } else {
       await make.getByRole("combobox", { name: "Folder" }).selectOption("Lists");
-      await make.getByRole("button", { name: "Add a property" }).click();
-      await make.getByRole("textbox", { name: "Property 1" }).fill("city");
-      await make.getByRole("textbox", { name: "Value 1" }).fill("Brno");
+      // The same rows and the same "Add property" as in a note.
+      await make.getByRole("button", { name: "Add property" }).click();
+      const add = page.getByRole("dialog", { name: "Add property" });
+      await add.getByRole("textbox", { name: "Property name" }).fill("city");
+      await add.getByRole("textbox", { name: "Property value" }).fill("Prague");
+      await add.locator("button[type=submit]").click();
+      await add.waitFor({ state: "detached" });
+      ok(await make.isVisible(), `${name}: adding a property does not make the note`);
+      await make.getByRole("textbox", { name: "city" }).fill("Brno");
+      await make.getByRole("textbox", { name: "city" }).press("Enter");
+      await make.locator(".prop-row", { hasText: "city" }).waitFor();
     }
     await sideways("the note window");
     await shot("make");

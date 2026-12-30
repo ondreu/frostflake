@@ -75,6 +75,8 @@ try {
       await window_.locator(choose).waitFor();
       await window_.locator('[data-pick-path]').first().waitFor();
       assert.equal(await window_.locator('[data-pick-path="Books/A.md"]').count(), 0, "a pinned note is offered once");
+      // The first round made today's note; it has its place at the top.
+      if (choose !== "[data-pick-today]") assert.equal(await window_.locator('[data-pick-path^="Daily/"]').count(), 0, "today's note is offered once");
       await page.screenshot({ path: join(evidence, `inbox-append-${shell}.png`) });
       await window_.locator(choose).click();
       await window_.waitFor({ state: "detached" });
