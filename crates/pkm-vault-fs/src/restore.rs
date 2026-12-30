@@ -21,9 +21,8 @@ use crate::{
 };
 
 const CHUNK: usize = 256 * 1024;
-/// A list of files larger than this is no notebook of ours.
-const MAX_DIRECTORY: u64 = 1024 * 1024 * 1024;
-const MAX_MANIFEST: u64 = 512 * 1024 * 1024;
+/// Deflate cannot make a file smaller than this part of it.
+const MOST_PACKED: u64 = 1032;
 
 /// What a ZIP holds, once all of it has been read and is right.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -71,7 +70,7 @@ pub fn check_archive<R: Read + Seek>(
     zip: &mut R,
     progress: Progress<'_>,
 ) -> io::Result<ArchiveInfo> {
-    let entries = open(zip)?;
+    let entries = open(zip, progress)?;
     let mut state = begin(&entries);
     state.checking = true;
     let mut info = ArchiveInfo::default();
@@ -107,11 +106,15 @@ pub fn restore_archive<R: Read + Seek>(
             "a folder cannot have that name",
         ));
     }
-    let entries = open(zip)?;
-    if !entries.iter().any(|entry| !entry.folder) {
+    let entries = open(zip, progress)?;
+    if !entries.iter().any(|entry| !entry.folder && !entry.link) {
         return Err(invalid("the archive holds no files"));
     }
     fs::create_dir_all(parent)?;
+    // Before anything is written: a small ZIP can unpack to a full disk.
+    if free_space(parent).is_some_and(|free| begin(&entries).total_bytes > free) {
+        return Err(io::ErrorKind::StorageFull.into());
+    }
     let staged_name = format!(".frostflake-restore-{:016x}", random());
     let staged = parent.join(&staged_name);
     fs::create_dir(&staged)?;
@@ -222,6 +225,31 @@ fn keep(folder: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// What is free for this user, or None where the system does not say.
+#[cfg(unix)]
+fn free_space(folder: &Path) -> Option<u64> {
+    let there = rustix::fs::statvfs(folder).ok()?;
+    // Some network folders say that they hold nothing at all.
+    (there.f_blocks > 0).then(|| there.f_bavail.saturating_mul(there.f_frsize))
+}
+
+#[cfg(windows)]
+fn free_space(folder: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let path: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0;
+    // SAFETY: the path ends with a zero and both outlive the call.
+    let said = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (said != 0).then_some(free)
+}
+
 fn cannot_hold(error: &io::Error) -> bool {
     matches!(
         error.kind(),
@@ -271,10 +299,19 @@ fn fits_here(name: &str) -> bool {
         .unwrap_or(name)
         .trim_end()
         .to_ascii_uppercase();
-    let device = matches!(&*stem, "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.ends_with(|last: char| last.is_ascii_digit()));
+    let numbered = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"));
+    let device = matches!(
+        &*stem,
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$"
+    ) || numbered.is_some_and(|number| {
+        let mut digits = number.chars();
+        digits
+            .next()
+            .is_some_and(|digit| digit.is_ascii_digit() || "¹²³".contains(digit))
+            && digits.next().is_none()
+    });
     !device
         && !name.ends_with(['.', ' '])
         && !name.contains(|c: char| c < ' ' || "<>:\"|?*\\".contains(c))
@@ -289,7 +326,7 @@ fn unpack<R: Read + Seek>(
     progress: Progress<'_>,
 ) -> io::Result<()> {
     let mut data = data_of(zip, entry)?;
-    let mut buffer = vec![0; CHUNK.min(entry.size as usize + 1)];
+    let mut buffer = vec![0; (CHUNK as u64).min(entry.size + 1) as usize];
     let mut crc = crc32fast::Hasher::new();
     let mut size = 0;
     loop {
@@ -338,9 +375,10 @@ fn data_of<'a, R: Read + Seek>(zip: &'a mut R, entry: &Entry) -> io::Result<Box<
 
 /// The files of the ZIP. A daily backup of before 2027 also has a list with
 /// their checksums; it is compared and then left out.
-fn open<R: Read + Seek>(zip: &mut R) -> io::Result<Vec<Entry>> {
+fn open<R: Read + Seek>(zip: &mut R, progress: Progress<'_>) -> io::Result<Vec<Entry>> {
     let mut entries = directory(zip)?;
     let mut seen = HashSet::new();
+    let mut names = 0;
     for entry in &entries {
         let name = entry.name.strip_suffix(b"/").unwrap_or(&entry.name);
         let safe = !name.is_empty()
@@ -350,6 +388,7 @@ fn open<R: Read + Seek>(zip: &mut R) -> io::Result<Vec<Entry>> {
         if !safe || !seen.insert(name.to_vec()) {
             return Err(invalid("the archive has an unsafe file name"));
         }
+        names += entry.name.len() as u64;
     }
     let Some(at) = entries
         .iter()
@@ -357,17 +396,16 @@ fn open<R: Read + Seek>(zip: &mut R) -> io::Result<Vec<Entry>> {
     else {
         return Ok(entries);
     };
-    if entries[at].size > MAX_MANIFEST {
-        return Err(damaged());
+    // The list has a line for each file, with its name (at most six times as
+    // long in JSON). Anything longer is somebody's own file, and is not read
+    // into memory.
+    if entries[at].size > 4096 + 512 * entries.len() as u64 + 6 * names {
+        return Ok(entries);
     }
+    let mut state = begin(&entries);
+    state.checking = true;
     let mut text = Vec::new();
-    unpack(
-        zip,
-        &entries[at],
-        &mut text,
-        &mut ExportProgress::default(),
-        &mut |_| true,
-    )?;
+    unpack(zip, &entries[at], &mut text, &mut state, progress)?;
     // Somebody's own file may have that name.
     let Ok(manifest) = serde_json::from_slice::<BackupManifest>(&text) else {
         return Ok(entries);
@@ -387,13 +425,7 @@ fn open<R: Read + Seek>(zip: &mut R) -> io::Result<Vec<Entry>> {
     for entry in &entries {
         let row = listed.get(&entry.name[..]).ok_or_else(damaged)?;
         let mut sum = Summed(Sha256::new());
-        unpack(
-            zip,
-            entry,
-            &mut sum,
-            &mut ExportProgress::default(),
-            &mut |_| true,
-        )?;
+        unpack(zip, entry, &mut sum, &mut state, progress)?;
         if row.size != entry.size || row.sha256 != format!("{:x}", sum.0.finalize()) {
             return Err(damaged());
         }
@@ -440,16 +472,19 @@ fn directory<R: Read + Seek>(zip: &mut R) -> io::Result<Vec<Entry>> {
         }
         (count, size, offset) = (wide(&large, 32), wide(&large, 40), wide(&large, 48));
     }
-    if size > MAX_DIRECTORY || offset.checked_add(size).is_none_or(|end| end > length) {
+    if offset.checked_add(size).is_none_or(|end| end > length) {
         return Err(damaged());
     }
     zip.seek(SeekFrom::Start(offset))?;
-    let mut list = Vec::new();
-    zip.take(size).read_to_end(&mut list)?;
+    // Read entry by entry: what the ZIP says about itself costs no memory
+    // until it is there.
+    let mut list = io::BufReader::with_capacity(CHUNK, zip.take(size));
     let mut entries = Vec::new();
-    let mut at = 0;
-    while at < list.len() {
-        let head = list.get(at..at + 46).ok_or_else(damaged)?;
+    let (mut at, mut total) = (0, 0_u64);
+    while at < size {
+        let mut head = [0; 46];
+        list.read_exact(&mut head).map_err(cut)?;
+        let head = &head[..];
         if long(head, 0) != 0x0201_4b50 {
             return Err(damaged());
         }
@@ -461,9 +496,9 @@ fn directory<R: Read + Seek>(zip: &mut R) -> io::Result<Vec<Entry>> {
             usize::from(short(head, 30)),
             usize::from(short(head, 32)),
         );
-        let rest = list
-            .get(at + 46..at + 46 + name + extra)
-            .ok_or_else(damaged)?;
+        let mut rest = vec![0; name + extra + comment];
+        list.read_exact(&mut rest).map_err(cut)?;
+        let rest = &rest[..name + extra];
         let (mut stored, extra_bytes) = (rest[..name].to_vec(), &rest[name..]);
         let made_on_unix = head[5] == 3;
         let mode = long(head, 38) >> 16;
@@ -487,8 +522,23 @@ fn directory<R: Read + Seek>(zip: &mut R) -> io::Result<Vec<Entry>> {
             offset: u64::from(long(head, 42)),
         };
         extras(extra_bytes, &mut entry)?;
+        // What cannot be true is not tried: the data lies before the list, and
+        // is not smaller than such a file can get.
+        let fits = entry
+            .offset
+            .checked_add(30)
+            .and_then(|start| start.checked_add(entry.packed))
+            .is_some_and(|end| end <= offset);
+        let holds = match entry.method {
+            0 => entry.size == entry.packed,
+            _ => entry.size / MOST_PACKED <= entry.packed,
+        };
+        total = total
+            .checked_add(entry.size)
+            .filter(|_| fits && holds)
+            .ok_or_else(damaged)?;
         entries.push(entry);
-        at += 46 + name + extra + comment;
+        at += 46 + (name + extra + comment) as u64;
     }
     // A count of 65,535 can also mean that there are more.
     if entries.len() as u64 != count && count != 0xffff {

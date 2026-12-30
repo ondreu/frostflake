@@ -27,8 +27,6 @@ pub struct BackupSettings {
     pub since: i64,
     /// The user does not want to be told that there is none.
     pub quiet: bool,
-    /// The file being written, where one cut off can stay behind.
-    pub unfinished: String,
 }
 
 impl Default for BackupSettings {
@@ -44,7 +42,6 @@ impl Default for BackupSettings {
             last_try: 0,
             since: 0,
             quiet: false,
-            unfinished: String::new(),
         }
     }
 }
@@ -56,7 +53,8 @@ impl Default for BackupSettings {
 struct Saved {
     #[serde(flatten)]
     all: BTreeMap<String, serde_json::Value>,
-    notebooks: BTreeMap<String, BackupSettings>,
+    /// Each by itself: one that cannot be read does not take the others along.
+    notebooks: BTreeMap<String, serde_json::Value>,
 }
 
 fn config_path(dir: &Path) -> PathBuf {
@@ -75,7 +73,7 @@ fn read(dir: &Path) -> io::Result<Saved> {
 pub fn load(dir: &Path, notebook: &str) -> BackupSettings {
     let saved = read(dir).unwrap_or_default();
     if let Some(own) = saved.notebooks.get(notebook) {
-        return own.clone();
+        return serde_json::from_value(own.clone()).unwrap_or_default();
     }
     let all = serde_json::Value::Object(saved.all.into_iter().collect());
     let all: BackupSettings = serde_json::from_value(all).unwrap_or_default();
@@ -92,9 +90,8 @@ pub fn load(dir: &Path, notebook: &str) -> BackupSettings {
 /// Written beside and renamed over: a power cut leaves the old file.
 pub fn save(dir: &Path, notebook: &str, settings: &BackupSettings) -> io::Result<()> {
     let mut saved = read(dir)?;
-    saved
-        .notebooks
-        .insert(notebook.to_owned(), settings.clone());
+    let settings = serde_json::to_value(settings).map_err(io::Error::other)?;
+    saved.notebooks.insert(notebook.to_owned(), settings);
     let bytes = serde_json::to_vec_pretty(&saved).map_err(io::Error::other)?;
     crate::durable_file::write_file_durably(&config_path(dir), &bytes, None)
 }
@@ -103,7 +100,7 @@ pub fn save(dir: &Path, notebook: &str, settings: &BackupSettings) -> io::Result
 pub fn safe_folder(folder: &Path, vault: Option<&Path>) -> bool {
     !folder.as_os_str().is_empty()
         && folder.is_absolute()
-        && !vault.is_some_and(|root| folder.starts_with(root) || root.starts_with(folder))
+        && !vault.is_some_and(|root| folder.starts_with(root))
 }
 
 /// Writes a compact UTC timestamp for the status line.
@@ -158,6 +155,14 @@ mod tests {
         assert_eq!(load(dir.path(), "a"), changed);
         assert_eq!(load(dir.path(), "b"), first, "the other one is as before");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        // One that cannot be read leaves the others alone.
+        let text = fs::read_to_string(config_path(dir.path())).unwrap();
+        let mut broken: serde_json::Value = serde_json::from_str(&text).unwrap();
+        broken["notebooks"]["b"] = serde_json::json!({ "keep": "many" });
+        fs::write(config_path(dir.path()), broken.to_string()).unwrap();
+        assert_eq!(load(dir.path(), "b"), BackupSettings::default());
+        save(dir.path(), "c", &first).unwrap();
+        assert_eq!(load(dir.path(), "a"), changed);
     }
 
     #[test]

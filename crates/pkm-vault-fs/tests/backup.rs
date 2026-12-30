@@ -235,7 +235,7 @@ fn notebooks_in_one_folder_never_take_each_others_backups() {
     let twice = backup(&folder, &vault, WORK, NOW + 12 * DAY);
     assert!(twice.name.ends_with("2026-12-27-1.zip"));
 
-    let pruned = prune_backups(&folder, WORK, 2).unwrap();
+    let pruned = prune_backups(&folder, WORK, 2, &twice.name).unwrap();
     assert_eq!(pruned.len(), 11);
     let left: Vec<_> = list_backups(&folder, WORK.id).unwrap();
     assert_eq!(left.len(), 2);
@@ -243,7 +243,10 @@ fn notebooks_in_one_folder_never_take_each_others_backups() {
         left[1].name, twice.name,
         "the second one of a day is the newer"
     );
-    assert_eq!(prune_backups(&folder, WORK, 0).unwrap().len(), 1);
+    assert_eq!(
+        prune_backups(&folder, WORK, 0, &twice.name).unwrap().len(),
+        1
+    );
     assert!(folder.join(&twice.name).exists(), "the newest always stays");
     assert_eq!(list_backups(&folder, other.id).unwrap()[0].name, first.name);
     assert!(folder.join("holiday.zip").exists());
@@ -377,4 +380,119 @@ fn a_stopped_restore_takes_its_folder_away() {
     let error = restore_archive(&mut Cursor::new(&zip), dir.path(), "back", &mut stop).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Interrupted);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// The same archive with other numbers for its one file, in both places.
+fn claiming(zip: &[u8], size: u32) -> Vec<u8> {
+    let mut zip = zip.to_vec();
+    let list = zip
+        .windows(4)
+        .position(|part| part == b"PK\x01\x02")
+        .unwrap();
+    zip[22..26].copy_from_slice(&size.to_le_bytes());
+    zip[list + 24..list + 28].copy_from_slice(&size.to_le_bytes());
+    zip
+}
+
+#[test]
+fn an_archive_that_claims_what_it_cannot_hold_is_refused_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let small = zip_of(&[("a.md", b"abc", true, 0)]);
+    let stored = zip_of(&[("a.md", b"abc", false, 0)]);
+    let mut wide = Vec::new();
+    // A size of 2^64 - 1, as the large form of the format can say it.
+    {
+        let list = small
+            .windows(4)
+            .position(|part| part == b"PK\x01\x02")
+            .unwrap();
+        let end = small.len() - 22;
+        wide.extend(&claiming(&small, u32::MAX)[..end]);
+        wide[list + 30..list + 32].copy_from_slice(&12_u16.to_le_bytes());
+        wide.extend([1, 0, 8, 0]);
+        wide.extend([0xff; 8]);
+        wide.extend(&small[end..]);
+        let at = wide.len() - 10;
+        let size = (end - list + 12) as u32;
+        wide[at..at + 4].copy_from_slice(&size.to_le_bytes());
+    }
+    for (what, zip) in [
+        ("4 GB in a few bytes", claiming(&small, u32::MAX - 1)),
+        ("more than is stored", claiming(&stored, 4000)),
+        ("all there is", wide),
+    ] {
+        let mut asked = 0;
+        let error = check_archive(&mut Cursor::new(&zip), &mut |_| {
+            asked += 1;
+            true
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData, "{what}");
+        assert_eq!(asked, 0, "{what}: refused before anything is unpacked");
+        assert!(restore(&zip, dir.path(), "back").is_err());
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_file_with_the_name_of_the_earlier_list_is_not_read_into_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let large = vec![b' '; 3_000_000];
+    let zip = zip_of(&[("frostflake-manifest.json", &large, true, 0)]);
+    let mut most = 0;
+    check_archive(&mut Cursor::new(&zip), &mut |now| {
+        most = most.max(now.bytes);
+        true
+    })
+    .unwrap();
+    assert_eq!(most, 3_000_000, "read once, as any other file");
+    let back = restore(&zip, dir.path(), "back").unwrap();
+    assert_eq!(back.files, 1);
+}
+
+#[test]
+fn an_archive_of_links_only_makes_no_empty_notebook() {
+    let dir = tempfile::tempdir().unwrap();
+    let zip = zip_of(&[("way", b"../..", false, 0o120_777)]);
+    assert!(restore(&zip, dir.path(), "back").is_err());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn the_backup_just_made_stays_when_the_clock_was_set_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path().join("vault");
+    put(&vault.join("a.md"), b"a");
+    let folder = dir.path().join("backups");
+    for day in 0..3 {
+        backup(&folder, &vault, WORK, NOW + day * DAY);
+    }
+    let made = create_backup(&vault, &folder, WORK, false, 3, NOW - 400 * DAY, &mut quiet).unwrap();
+    assert!(folder.join(&made.name).exists());
+    assert_eq!(made.pruned.len(), 1);
+    assert!(made.pruned[0].ends_with("2026-12-15.zip"));
+}
+
+#[test]
+fn what_a_power_cut_left_goes_after_a_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path().join("vault");
+    put(&vault.join("a.md"), b"a");
+    let folder = dir.path().join("backups");
+    let yesterday = std::time::SystemTime::now() - std::time::Duration::from_secs(25 * 60 * 60);
+    let names = [
+        (".frostflake-export-0123456789abcdef.tmp", true),
+        (".frostflake-export-fedcba9876543210.tmp", false),
+        (".frostflake-export-my own.tmp", true),
+    ];
+    for (name, old) in names {
+        put(&folder.join(name), b"half");
+        if old {
+            let file = fs::File::options().write(true).open(folder.join(name));
+            file.unwrap().set_modified(yesterday).unwrap();
+        }
+    }
+    backup(&folder, &vault, WORK, NOW);
+    let left = names.map(|(name, _)| folder.join(name).exists());
+    assert_eq!(left, [false, true, true]);
 }

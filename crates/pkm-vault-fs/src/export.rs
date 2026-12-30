@@ -97,6 +97,9 @@ struct Listing {
     links: usize,
 }
 
+/// The name while it is written; `backup.rs` takes one that was cut off away.
+pub(crate) const STAGED_PREFIX: &str = ".frostflake-export-";
+
 type Progress<'a> = &'a mut dyn FnMut(&ExportProgress) -> bool;
 
 /// Exports the vault at `root` to the new file `target`, outside the vault.
@@ -140,7 +143,7 @@ pub(crate) fn export_as(
             std::time::SystemTime::now()
         ))[..8],
     );
-    let staged_name = format!(".frostflake-export-{:016x}.tmp", u64::from_le_bytes(random));
+    let staged_name = format!("{STAGED_PREFIX}{:016x}.tmp", u64::from_le_bytes(random));
     let staged = folder.join(&staged_name);
     let result = (|| {
         let mut file = File::create_new(&staged)?;

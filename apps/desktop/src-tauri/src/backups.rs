@@ -182,6 +182,10 @@ fn back_up(app: &AppHandle, open: &Open) -> Result<ReportRow, CommandError> {
     let made = place::write(app, open, notebook, &settings, now);
     let good = made.is_ok();
     let _ = change(dir, &id, |saved| {
+        // Another folder was chosen meanwhile: there is none in that one yet.
+        if saved.folder != settings.folder {
+            return;
+        }
         saved.last_try = now;
         saved.last_result = if good { "Verified" } else { "Failed" }.into();
         if good {
@@ -255,12 +259,19 @@ pub async fn backup_configure(
     let open = session.current()?;
     if settings.enabled {
         place::usable(&settings.folder, &open.path)?;
+        outside_notebooks(&app, &settings.folder)?;
     }
     command_task(move || {
         let dir = &app.state::<AppConfig>().dir;
         change(dir, &vault_id(&open.path), |saved| {
             // Switched off on purpose: no reminder of it.
             saved.quiet |= saved.enabled && !settings.enabled;
+            if saved.folder != settings.folder {
+                // What was made is in the other folder.
+                saved.last_at.clear();
+                saved.last_result.clear();
+                saved.last_good = 0;
+            }
             if settings.enabled && (!saved.enabled || saved.folder != settings.folder) {
                 (saved.since, saved.last_try) = (now_ms(), 0);
             }
@@ -273,6 +284,41 @@ pub async fn backup_configure(
         Ok(status(&app, &open))
     })
     .await
+}
+
+/// Neither backups nor a restored notebook may land in a notebook: they would
+/// change it, and sync would carry them to every device.
+fn outside_notebooks(app: &AppHandle, place: &str) -> Result<(), CommandError> {
+    let mut notebooks: Vec<PathBuf> = app
+        .state::<AppConfig>()
+        .registry
+        .list()
+        .into_iter()
+        .map(|vault| vault.location)
+        .collect();
+    notebooks.extend(app.state::<Session>().get().map(|open| open.path.clone()));
+    if inside_any(Path::new(place), &notebooks) {
+        return Err(failed(
+            "inside_notebook",
+            "That folder belongs to a notebook. Choose one outside your notebooks.",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `place`, which need not be there yet, is one of the folders or
+/// below one, also through links.
+fn inside_any(place: &Path, folders: &[PathBuf]) -> bool {
+    let real = |path: &Path| {
+        path.ancestors()
+            .find_map(|above| {
+                let below = path.strip_prefix(above).ok()?;
+                Some(std::fs::canonicalize(above).ok()?.join(below))
+            })
+            .unwrap_or_else(|| path.to_path_buf())
+    };
+    let place = real(place);
+    folders.iter().any(|folder| place.starts_with(real(folder)))
 }
 
 /// The user knows that this notebook has no backup.
@@ -353,6 +399,13 @@ pub async fn restore_backup(
 ) -> Result<RestoredRow, CommandError> {
     STOP.store(false, Ordering::SeqCst);
     let target = crate::new_vault_path(&config, &folder)?;
+    if target
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err(explain(&io::ErrorKind::InvalidInput.into()));
+    }
+    outside_notebooks(&app, &target.display().to_string())?;
     let restored = command_task(move || {
         let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
             return Err(failed(
@@ -510,7 +563,7 @@ mod place {
         android::{load_class, with_env},
     };
     use jni::objects::{JClass, JObject, JString, JValue};
-    use std::io::{Seek, SeekFrom};
+    use std::io::{Read, Seek, SeekFrom, Write};
     use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
 
     const CLASS: &str = "dev.frostflake.Frostflake.BackupFolder";
@@ -577,15 +630,19 @@ mod place {
     }
 
     pub fn list(folder: &str, id: &str) -> Vec<FileRow> {
-        let files = all(folder).unwrap_or_default();
+        let mut files = all(folder).unwrap_or_default();
         pkm_vault_fs::backups_of(files.iter().map(|file| file.name.clone()), id)
             .into_iter()
-            .filter_map(|name| files.iter().find(|file| file.name == name).cloned())
+            .filter_map(|name| {
+                // Some folders hold two files of one name.
+                let at = files.iter().position(|file| file.name == name)?;
+                Some(files.swap_remove(at))
+            })
             .collect()
     }
 
-    /// There is no name that comes only at the end here, so the file being
-    /// written is noted first: one that was cut off is taken away next time.
+    /// It is written under a name that is no backup's and gets its own at the
+    /// end, as on a computer. One that was cut off goes away the next time.
     pub fn write(
         app: &AppHandle,
         open: &Open,
@@ -593,17 +650,14 @@ mod place {
         settings: &BackupSettings,
         now: i64,
     ) -> io::Result<ReportRow> {
-        let dir = &app.state::<AppConfig>().dir;
-        if !settings.unfinished.is_empty() {
-            let _ = ask("delete", &[&settings.unfinished]);
+        let half = format!("frostflake-unfinished-{}", notebook.id);
+        for file in all(&settings.folder)? {
+            if file.name.starts_with(&half) {
+                let _ = ask("delete", &[&file.source]);
+            }
         }
-        let there = all(&settings.folder)?;
-        let name = (0..10_000)
-            .map(|number| pkm_vault_fs::backup_name(notebook, now, number))
-            .find(|name| !there.iter().any(|file| file.name == *name))
-            .ok_or(io::ErrorKind::AlreadyExists)?;
-        let file = ask("create", &[&settings.folder, &name])?;
-        change(dir, notebook.id, |saved| saved.unfinished.clone_from(&file))?;
+        let file = ask("create", &[&settings.folder, &format!("{half}.zip")])?;
+        let mut now_at = file.clone();
         let made = (|| {
             let mut out = document(app, &file, true)?;
             let record = pkm_vault_fs::write_backup(
@@ -615,27 +669,31 @@ mod place {
             // Some folders of other apps cannot; reading it back decides.
             let _ = out.sync_all();
             drop(out);
-            let mut back = readable(app, &file)?;
-            pkm_vault_fs::check_export(&record, &mut back.0, &mut |_| true)
-        })();
-        let report = match made {
-            Ok(report) => report,
-            Err(error) => {
-                if ask("delete", &[&file]).is_ok() {
-                    let _ = change(dir, notebook.id, |saved| saved.unfinished.clear());
-                }
-                return Err(error);
+            let mut back = readable(app, &file, &|| true)?;
+            let report = pkm_vault_fs::check_export(&record, &mut back.0, &mut |_| true)?;
+            let there = all(&settings.folder)?;
+            let name = (0..10_000)
+                .map(|number| pkm_vault_fs::backup_name(notebook, now, number))
+                .find(|name| !there.iter().any(|file| file.name == *name))
+                .ok_or(io::ErrorKind::AlreadyExists)?;
+            now_at = ask("rename", &[&file, &name])?;
+            // The folder may have given it another name. One that is not found
+            // again as this notebook's would be no backup to anybody.
+            let name = ask("fileName", &[&now_at])?;
+            if pkm_vault_fs::backups_of([name.clone()], notebook.id).is_empty() {
+                return Err(io::Error::other("the folder changed the name"));
             }
-        };
-        change(dir, notebook.id, |saved| saved.unfinished.clear())?;
+            Ok((name, report))
+        })();
+        let (name, report) = made.inspect_err(|_| {
+            let _ = ask("delete", &[&now_at]);
+        })?;
         let mut pruned = Vec::new();
-        let kept = list(&settings.folder, notebook.id);
+        let mut kept = list(&settings.folder, notebook.id);
         let extra = kept.len().saturating_sub(settings.keep.max(1));
-        for old in kept
-            .into_iter()
-            .take(extra)
-            .filter(|old| old.source != file)
-        {
+        // Never the one just made, whatever its date says.
+        kept.retain(|old| old.name != name);
+        for old in kept.into_iter().take(extra) {
             if ask("delete", &[&old.source]).is_ok() {
                 pruned.push(old.name);
             }
@@ -657,7 +715,7 @@ mod place {
     }
 
     /// A file of a cloud drive comes as a stream; it is copied to be read.
-    fn readable(app: &AppHandle, source: &str) -> io::Result<Zip> {
+    fn readable(app: &AppHandle, source: &str, go: &dyn Fn() -> bool) -> io::Result<Zip> {
         let mut file = document(app, source, false)?;
         if file.seek(SeekFrom::End(0)).is_ok_and(|size| size > 0)
             && file.seek(SeekFrom::Start(0)).is_ok()
@@ -677,13 +735,23 @@ mod place {
                 .open(&copy)?,
             Some(copy),
         );
-        io::copy(&mut file, &mut zip.0)?;
+        let mut buffer = vec![0; 256 * 1024];
+        loop {
+            let read = file.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            zip.0.write_all(&buffer[..read])?;
+            if !go() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+        }
         zip.0.seek(SeekFrom::Start(0))?;
         Ok(zip)
     }
 
     pub fn open(app: &AppHandle, source: &str) -> io::Result<Zip> {
-        readable(app, source)
+        readable(app, source, &|| !STOP.load(Ordering::SeqCst))
     }
 }
 
@@ -716,6 +784,26 @@ mod tests {
         settings.last_at = now_text(NOW);
         assert!(!due(&settings, NOW + AGAIN));
         assert!(due(&settings, NOW + DAY));
+    }
+
+    #[test]
+    fn nothing_lands_in_a_notebook_also_not_through_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let notebook = dir.path().join("Work");
+        std::fs::create_dir_all(notebook.join("Sub")).unwrap();
+        let known = [notebook.clone(), dir.path().join("gone")];
+        for inside in [notebook.clone(), notebook.join("Sub/New/Work 2")] {
+            assert!(inside_any(&inside, &known), "{inside:?}");
+        }
+        for beside in [dir.path().join("Work 2"), dir.path().to_path_buf()] {
+            assert!(!inside_any(&beside, &known), "{beside:?}");
+        }
+        #[cfg(unix)]
+        {
+            let way = dir.path().join("way");
+            std::os::unix::fs::symlink(notebook.join("Sub"), &way).unwrap();
+            assert!(inside_any(&way.join("Work"), &known));
+        }
     }
 
     #[test]

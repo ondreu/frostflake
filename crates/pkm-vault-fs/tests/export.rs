@@ -110,7 +110,7 @@ fn an_export_replaces_nothing_and_prunes_no_backup() {
     export_vault(&vault, &target, false, &mut quiet).unwrap();
     assert_eq!(list_backups(&folder, notebook.id).unwrap(), before);
     // Nor does the daily backup ever count an export as one of its own.
-    prune_backups(&folder, notebook, 1).unwrap();
+    prune_backups(&folder, notebook, 1, "").unwrap();
     assert!(target.exists());
 
     let written = fs::read(&target).unwrap();

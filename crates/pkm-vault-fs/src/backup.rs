@@ -6,7 +6,7 @@ use std::{fs, io, io::Write, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use crate::export::{ExportProgress, ExportRecord, export_as, write_as};
+use crate::export::{ExportProgress, ExportRecord, STAGED_PREFIX, export_as, write_as};
 
 /// Prefix that marks a ZIP as a daily backup.
 pub const BACKUP_PREFIX: &str = "frostflake-backup-";
@@ -68,6 +68,7 @@ pub fn create_backup(
     progress: &mut dyn FnMut(&ExportProgress) -> bool,
 ) -> io::Result<BackupReport> {
     fs::create_dir_all(folder)?;
+    clear_cut_off(folder);
     let mut number = 0;
     let (name, report) = loop {
         let name = backup_name(notebook, now_ms, number);
@@ -85,12 +86,38 @@ pub fn create_backup(
         }
     };
     Ok(BackupReport {
-        name,
         size: report.size,
         entries: report.files,
         // The new backup is there whether or not an old one could go.
-        pruned: prune_backups(folder, notebook, keep).unwrap_or_default(),
+        pruned: prune_backups(folder, notebook, keep, &name).unwrap_or_default(),
+        name,
     })
+}
+
+/// Takes away what a backup or an export left when the computer went off in
+/// the middle of it. After a day nobody writes to it any more.
+fn clear_cut_off(folder: &Path) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let ours = name.to_str().is_some_and(|name| {
+            name.strip_prefix(STAGED_PREFIX)
+                .and_then(|rest| rest.strip_suffix(".tmp"))
+                .is_some_and(|id| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        });
+        let old = entry
+            .metadata()
+            .ok()
+            .filter(fs::Metadata::is_file)
+            .and_then(|metadata| metadata.modified().ok())
+            .and_then(|at| at.elapsed().ok())
+            .is_some_and(|age| age.as_secs() > 24 * 60 * 60);
+        if ours && old {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// The backup as a stream, for a place that is no folder of files (Android).
@@ -185,14 +212,18 @@ pub fn list_backups(folder: &Path, id: &str) -> io::Result<Vec<BackupFile>> {
         .collect()
 }
 
-/// Takes this notebook's oldest backups away, down to `keep`, never the newest.
+/// Takes this notebook's oldest backups away, down to `keep`. The one just
+/// made stays whatever its date says: the clock may have been set back.
 pub fn prune_backups(
     folder: &Path,
     notebook: Notebook<'_>,
     keep: usize,
+    made: &str,
 ) -> io::Result<Vec<String>> {
     let mut files = list_backups(folder, notebook.id)?;
-    files.truncate(files.len().saturating_sub(keep.max(1)));
+    let extra = files.len().saturating_sub(keep.max(1));
+    files.retain(|file| file.name != made);
+    files.truncate(extra);
     let mut removed = Vec::new();
     for file in files {
         fs::remove_file(folder.join(&file.name))?;

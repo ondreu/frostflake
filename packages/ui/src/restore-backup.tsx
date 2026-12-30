@@ -92,7 +92,8 @@ export function RestoreBackup({ host, files = [], onClose, onDone, mayOpen }: {
     }
   }
 
-  const folder = !name.trim() ? null : !host.folders ? name.trim() : parent ? host.folders.join(parent, name.trim()) : null;
+  const unfit = /[/\\]|^\.+$/.test(name.trim());
+  const folder = !name.trim() || unfit ? null : !host.folders ? name.trim() : parent ? host.folders.join(parent, name.trim()) : null;
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (step !== "name" || !folder || doing) return;
@@ -146,6 +147,7 @@ export function RestoreBackup({ host, files = [], onClose, onDone, mayOpen }: {
         <p className="instruction" data-restore-found>{foundText(found!)}</p>
         <label>{t("restore.name", "Name of the notebook")}
           <input value={name} onChange={(event) => setName(event.currentTarget.value)} required /></label>
+        {unfit && <p role="alert">{t("restore.badName", "A name cannot have / or \\ in it.")}</p>}
         {host.folders && <div className="welcome-where">
           <span className="welcome-label">{t("welcome.where", "Where")}</span>
           <button type="button" className="secondary" onClick={() => void chooseFolder()}>{parent ? t("welcome.chooseDifferentFolder", "Choose another folder…") : t("welcome.chooseFolder", "Choose a folder…")}</button>

@@ -53,12 +53,19 @@ object BackupFolder {
         }
     }
 
-    /** A new, empty file in it. The folder may give it another name; `list` then tells which. */
+    /** A new, empty file in it. */
     @JvmStatic
     fun create(context: Context, folder: String, name: String): String = quietly {
         val tree = Uri.parse(folder)
         val at = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         DocumentsContract.createDocument(context.contentResolver, at, "application/zip", name)?.toString()
+    }
+
+    /** Its address after that. The folder may give it another name; `fileName` tells which. */
+    @JvmStatic
+    fun rename(context: Context, file: String, name: String): String = quietly {
+        val at = Uri.parse(file)
+        (DocumentsContract.renameDocument(context.contentResolver, at, name) ?: at).toString()
     }
 
     @JvmStatic
