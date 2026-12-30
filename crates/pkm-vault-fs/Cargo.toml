@@ -17,6 +17,7 @@ cap-fs-ext = "4"
 cap-std = "4"
 cap-tempfile = "4"
 crc32fast = "1"
+flate2 = "1"
 hashbrown = { version = "0.17", optional = true }
 jiff = "1"
 pkm-core = { path = "../pkm-core" }
