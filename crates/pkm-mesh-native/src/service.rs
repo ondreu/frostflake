@@ -22,6 +22,7 @@ use pkm_mesh::{
     DeviceKey, MemberKey,
     ask::{self, Asked, Question},
     disk::Report,
+    guest::GuestView,
     handshake::PairError,
     map::NotRemoved,
     private::{self, Records},
@@ -32,6 +33,7 @@ use pkm_vault_fs::Vault;
 use crate::{
     contacts::{self, Via},
     discovery,
+    guests::GuestSide,
     internet::{Internet, InternetConn, OpenInternet, RelayState},
     mailbox::{self, Address, Courier, MailboxError, MailboxSide, MailboxStatus, Posting, Run},
     members::Members,
@@ -89,6 +91,8 @@ pub struct MeshStatus {
     /// A removal made here is not in the state folder yet: closing the app
     /// now would undo it.
     pub removal_unsaved: bool,
+    /// The private sessions that are let in now.
+    pub guests: Vec<GuestView>,
     /// Pending-conflict records at snapshot time (path, shown bytes and the
     /// other side are read from the replica; the list is just paths here).
     pub pending_conflicts: Vec<String>,
@@ -265,16 +269,16 @@ pub enum AskError {
 
 pub struct MeshService {
     /// This device's key, for the internet path (it is dialed by it).
-    key: Arc<DeviceKey>,
+    pub(crate) key: Arc<DeviceKey>,
     internet: Mutex<Option<Arc<dyn Internet>>>,
     dials: Mutex<BTreeMap<MemberKey, Dial>>,
-    state: Mutex<MeshState>,
+    pub(crate) state: Mutex<MeshState>,
     members: Arc<Members>,
-    vault: Vault,
+    pub(crate) vault: Vault,
     settings: LanSettings,
     log: Box<dyn Fn(&str) + Send + Sync>,
     listening: SocketAddr,
-    vault_id: String,
+    pub(crate) vault_id: String,
     instance: u64,
     announce: Option<(UdpSocket, SocketAddr)>,
     /// What a new device calling with the tag is answered, while a pairing
@@ -284,6 +288,7 @@ pub struct MeshService {
     /// Which device answered at an address of the local network.
     met_at: Mutex<BTreeMap<String, MemberKey>>,
     private: Mutex<Private>,
+    pub(crate) guests: GuestSide,
     mailbox: MailboxSide,
     snapshot: Mutex<MeshStatus>,
     /// Wakes [`MeshService::wait_for_writes`]; goes with `snapshot`.
@@ -358,8 +363,10 @@ impl MeshService {
             recent_writes: Vec::new(),
             writes: 0,
             removal_unsaved: false,
+            guests: Vec::new(),
             pending_conflicts: Vec::new(),
         };
+        let guests = GuestSide::load(state.dir());
         state.members.set(&state.device.roster);
         let service = Arc::new(Self {
             vault_id: state.device.roster.create_op().id().hex(),
@@ -378,6 +385,7 @@ impl MeshService {
             heard: Mutex::new(BTreeSet::new()),
             met_at: Mutex::new(BTreeMap::new()),
             private: Mutex::default(),
+            guests,
             mailbox: MailboxSide::default(),
             snapshot: Mutex::new(snapshot),
             written: Condvar::new(),
@@ -420,7 +428,7 @@ impl MeshService {
         Ok(service)
     }
 
-    fn log(&self, message: &str) {
+    pub(crate) fn log(&self, message: &str) {
         (self.log)(message);
     }
 
@@ -454,17 +462,25 @@ impl MeshService {
             };
             let purpose = Purpose::of(&first);
             let mut opened = Opened::new(&mut *conn, first);
-            if purpose == Purpose::Ask {
-                self.answer(&mut opened);
-                return None;
+            match purpose {
+                Purpose::Ask => {
+                    self.answer(&mut opened);
+                    return None;
+                }
+                Purpose::Guest => {
+                    self.serve_guest(&mut opened);
+                    return None;
+                }
+                Purpose::Sync => {}
             }
             self.sync_over(&mut opened, false, via)?
         };
         self.share_private(conn, initiator, peer);
+        self.share_guests(conn, initiator);
         Some(peer)
     }
 
-    fn is_member(&self, key: &MemberKey) -> bool {
+    pub(crate) fn is_member(&self, key: &MemberKey) -> bool {
         self.members.is_member(key)
     }
 
@@ -1096,11 +1112,17 @@ impl MeshService {
     }
 
     /// Notes the paths the mesh wrote to the folder.
-    fn wrote(&self, reports: &[Report]) {
+    pub(crate) fn wrote(&self, reports: &[Report]) {
+        let written = reports.iter().flat_map(|report| &report.written);
+        self.wrote_files(written);
+    }
+
+    /// [`Self::wrote`] for files that a guest changed.
+    pub(crate) fn wrote_files<'a>(&self, paths: impl Iterator<Item = &'a String>) {
         let now = contacts::now();
         let mut snapshot = lock(&self.snapshot);
         let before = snapshot.writes;
-        for path in reports.iter().flat_map(|report| &report.written) {
+        for path in paths {
             snapshot.recent_writes.push((now, path.clone()));
             snapshot.writes += 1;
         }
@@ -1126,7 +1148,8 @@ impl MeshService {
     }
 
     /// Takes a new snapshot of what the state shows (the caller holds it).
-    fn refresh(&self, state: &MeshState) {
+    pub(crate) fn refresh(&self, state: &MeshState) {
+        self.list_for_guests(state);
         let devices = state.devices();
         let discovered = lock(&self.heard).iter().cloned().collect();
         let pending: Vec<String> = state
@@ -1255,7 +1278,7 @@ impl MeshService {
             .ok_or(pkm_vault_fs::HistoryError::NotFound)
     }
 
-    fn stopped(&self) -> bool {
+    pub(crate) fn stopped(&self) -> bool {
         self.stopping.load(Ordering::SeqCst)
     }
 
@@ -1588,7 +1611,9 @@ impl MeshService {
 
     /// The latest snapshot; never waits for a session.
     pub fn status(&self) -> MeshStatus {
-        lock(&self.snapshot).clone()
+        let mut status = lock(&self.snapshot).clone();
+        status.guests = self.guests();
+        status
     }
 }
 

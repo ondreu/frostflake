@@ -30,6 +30,7 @@ use std::{
 
 use pkm_mesh::{
     Device, DeviceKey, MemberKey, Signer,
+    guest::{Pass, Terms},
     handshake::{self, Answer, Gift, GreetError, Host, Info, Notice, PairError, Say},
     session::Conn,
 };
@@ -110,6 +111,8 @@ pub enum PairingStatus {
         relay_added: Option<String>,
         /// This side's user has confirmed; the other one has not.
         confirmed: bool,
+        /// It asks for a private session: some hours, and no device.
+        guest: bool,
     },
     Syncing {
         name: String,
@@ -119,6 +122,8 @@ pub enum PairingStatus {
         /// The project's relay is used from now on, because it is the only
         /// way these two devices met and none was set.
         relay_added: Option<String>,
+        /// A private session was let in, not a device.
+        guest: bool,
     },
     /// Closed on this device.
     Ended,
@@ -276,6 +281,13 @@ impl From<PairError> for HostEnd {
     }
 }
 
+/// What a confirmed pairing gives.
+enum Admission {
+    /// The operation that made the group.
+    Device(pkm_mesh::membership::Op),
+    Guest(Pass),
+}
+
 enum Stage {
     Searching,
     Waiting {
@@ -287,6 +299,8 @@ enum Stage {
         way: Way,
         relay_added: Option<String>,
         answer: Option<bool>,
+        /// For a guest: what the user chose.
+        guest: Option<Terms>,
     },
     Done(PairingStatus),
 }
@@ -431,7 +445,20 @@ impl PairingHost {
         self.shared.status()
     }
 
-    /// The user confirms (`true`) or declines the named device.
+    /// The user lets the named guest in, on these terms. Anything but a guest
+    /// is left as it is.
+    pub fn answer_guest(&self, terms: Terms) {
+        if let Stage::Confirming {
+            answer,
+            guest: Some(chosen),
+            ..
+        } = &mut *lock(&self.shared.stage)
+        {
+            (*answer, *chosen) = (Some(true), terms);
+        }
+    }
+
+    /// The user confirms (`true`) or declines the named device, or guest.
     pub fn answer(&self, approve: bool) {
         if let Stage::Confirming { answer, .. } = &mut *lock(&self.shared.stage) {
             *answer = Some(approve);
@@ -581,7 +608,9 @@ impl Shared {
                 way,
                 relay_added,
                 answer,
+                guest,
             } => PairingStatus::Approve {
+                guest: guest.is_some(),
                 name: name.clone(),
                 fingerprint: fingerprint.clone(),
                 way: *way,
@@ -644,10 +673,21 @@ impl Shared {
                     .filter(|_| self.relay == RelayChoice::Unset)
                     .map(|link| link.host().to_owned()),
                 answer: None,
+                guest: host.guest.then(Terms::default),
             };
         }
         let result = self.confirm(&host, conn, through);
         let next = match result {
+            Ok(relay_added) if host.guest => {
+                if relay_added.is_some() {
+                    self.service.round_soon();
+                }
+                Stage::Done(PairingStatus::Added {
+                    name: host.name,
+                    relay_added,
+                    guest: true,
+                })
+            }
             Ok(adopted) => {
                 *lock(&self.stage) = Stage::Done(PairingStatus::Syncing {
                     name: host.name.clone(),
@@ -662,6 +702,7 @@ impl Shared {
                 Stage::Done(PairingStatus::Added {
                     name: host.name,
                     relay_added: adopted,
+                    guest: false,
                 })
             }
             Err(HostEnd::Declined) => {
@@ -710,15 +751,15 @@ impl Shared {
             .map_or_else(|| self.relay.clone(), RelayChoice::On);
         // Saving the approval waits for a sync in progress, so it runs aside
         // while the new device is still answered.
-        let mut admitting: Option<JoinHandle<Result<pkm_mesh::membership::Op, PairError>>> = None;
+        let mut admitting: Option<JoinHandle<Result<Admission, PairError>>> = None;
         let mut created = None;
         host.confirm(conn, &self.info, &mut |theirs| {
             if self.cancelled.load(Ordering::SeqCst) {
                 return Answer::Say(Say::No);
             }
-            let mine = match &*lock(&self.stage) {
-                Stage::Confirming { answer, .. } => *answer,
-                _ => Some(false),
+            let (mine, terms) = match &*lock(&self.stage) {
+                Stage::Confirming { answer, guest, .. } => (*answer, *guest),
+                _ => (Some(false), None),
             };
             match (mine, theirs) {
                 (Some(false), _) => Answer::Say(Say::No),
@@ -726,7 +767,12 @@ impl Shared {
                     let running = admitting.get_or_insert_with(|| {
                         let service = Arc::clone(&self.service);
                         let (key, name) = (host.key, host.name.clone());
-                        thread::spawn(move || service.admit(key, &name))
+                        // Never a member on the way of a guest: `terms` is
+                        // there exactly when it asked to be one.
+                        thread::spawn(move || match terms {
+                            Some(terms) => service.let_in(key, &name, terms).map(Admission::Guest),
+                            None => service.admit(key, &name).map(Admission::Device),
+                        })
                     });
                     if running.is_finished() {
                         created = admitting.take().map(JoinHandle::join);
@@ -740,22 +786,24 @@ impl Shared {
             }
         })
         .map_err(HostEnd::from)?;
-        let create = match created {
-            Some(Ok(Ok(create))) => create,
+        let admission = match created {
+            Some(Ok(Ok(admission))) => admission,
             Some(Ok(Err(PairError::NotAMember))) => {
                 return Err(HostEnd::Problem(HostProblem::NotAMember));
             }
             _ => return Err(HostEnd::Problem(HostProblem::NotSaved)),
         };
-        host.admit(
-            conn,
-            &create,
-            &Gift {
-                server_key: self.server_key,
-                relay: Some(relay.text()),
-                port: self.service.listening().port(),
-            },
-        )
+        match admission {
+            Admission::Device(create) => {
+                let gift = Gift {
+                    server_key: self.server_key,
+                    relay: Some(relay.text()),
+                    port: self.service.listening().port(),
+                };
+                host.admit(conn, &create, &gift)
+            }
+            Admission::Guest(pass) => host.grant(conn, &pass),
+        }
         .map_err(HostEnd::from)?;
         if let (Some(link), Some(adopt)) = (&adopted, &self.adopt) {
             adopt(link);

@@ -86,6 +86,8 @@ pub(crate) const QUESTION: u8 = 7;
 pub(crate) const ANSWER: u8 = 8;
 /// The hello of a connection for one question.
 const HELLO_ASK: u8 = 9;
+/// The hello of a guest ([`crate::guest`]).
+pub(crate) const HELLO_GUEST: u8 = 10;
 
 pub struct Hello {
     pub create: OpId,
@@ -283,7 +285,7 @@ pub fn parse_verdict(bytes: &[u8]) -> Option<bool> {
     }
 }
 
-fn random_challenge() -> [u8; 32] {
+pub(crate) fn random_challenge() -> [u8; 32] {
     let mut challenge = [0u8; 32];
     getrandom::fill(&mut challenge).expect("the system random generator works");
     challenge
@@ -678,6 +680,8 @@ pub enum Purpose {
     Sync = HELLO,
     /// One question, which waits for no session ([`crate::ask`]).
     Ask = HELLO_ASK,
+    /// A private session, which is with no member ([`crate::guest`]).
+    Guest = HELLO_GUEST,
 }
 
 impl Purpose {
@@ -686,6 +690,7 @@ impl Purpose {
     pub fn of(first: &[u8]) -> Self {
         match first.first() {
             Some(&HELLO_ASK) => Self::Ask,
+            Some(&HELLO_GUEST) => Self::Guest,
             _ => Self::Sync,
         }
     }
