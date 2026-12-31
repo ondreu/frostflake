@@ -5,11 +5,12 @@
 //! the vault's ordinary staged, revision-checked config writes; removing a
 //! file moves it to the vault's trash, where it can be restored.
 
-use std::io;
+use std::{io, path::Path};
 
 use cap_fs_ext::DirExt;
 use pkm_core::{
     Revision,
+    agent_rules::{MAX_RULE, RULES_FILE, add_rule, new_rules_file, rule_line, rules_text},
     ai_files::{
         CHATS_FOLDER, LIVE_FOLDER, Stored, is_ai_folder, is_ai_path, parse_event, split_event_path,
     },
@@ -99,7 +100,9 @@ impl Vault {
         text: &str,
         expected: Option<Revision>,
     ) -> Result<Revision, VaultError> {
-        if !is_ai_path(path) {
+        // The rules for every AI are an ordinary note: this only starts them.
+        let rules = path == RULES_FILE && expected.is_none();
+        if !rules && !is_ai_path(path) {
             return Err(VaultError::InvalidConfigPath);
         }
         if text.len() as u64 > MAX_BYTES {
@@ -109,6 +112,10 @@ impl Vault {
             });
         }
         let revision = Revision::of(text.as_bytes());
+        if rules {
+            self.create_rules(text)?;
+            return Ok(revision);
+        }
         // The picture of an answer under way is written every few seconds and
         // gone at its end; the answer itself is recorded.
         if path.starts_with(LIVE_FOLDER) {
@@ -132,6 +139,53 @@ impl Vault {
             |_| None,
         )?;
         Ok(revision)
+    }
+
+    /// The user's rules for every AI, as this client may read them.
+    pub fn agent_rules(&self) -> Option<String> {
+        let note = self.read_note(RULES_FILE).ok()?;
+        rules_text(note.source())
+    }
+
+    /// Adds one rule to `AGENTS.md`, which is made when it is not there.
+    /// Returns the line, and whether it was added: a rule is kept once.
+    pub fn add_agent_rule(&self, rule: &str) -> Result<(String, bool), VaultError> {
+        let line = rule_line(rule).ok_or_else(|| VaultError::Attachment {
+            code: "invalid_rule",
+            message: format!("a rule is one sentence of at most {MAX_RULE} characters"),
+        })?;
+        let note = match self.read_note(RULES_FILE) {
+            Ok(note) => note,
+            Err(error) if error.code() == "note_not_found" => {
+                self.create_rules(&new_rules_file(&line))?;
+                return Ok((line, true));
+            }
+            Err(error) => return Err(error),
+        };
+        let Some((at, text)) = add_rule(note.source(), &line) else {
+            return Ok((line, false));
+        };
+        self.edit_note_with_reason(
+            RULES_FILE,
+            note.revision(),
+            at..at,
+            &text,
+            Some("A rule for every AI"),
+        )?;
+        Ok((line, true))
+    }
+
+    fn create_rules(&self, text: &str) -> Result<(), VaultError> {
+        let path = Path::new(RULES_FILE);
+        self.check_write(path)?;
+        self.refuse_case_collision(RULES_FILE)?;
+        if self.root.symlink_metadata(path).is_ok() {
+            return Err(VaultError::Attachment {
+                code: "destination_exists",
+                message: format!("{RULES_FILE} is there already"),
+            });
+        }
+        self.create_file_bytes(RULES_FILE, text.as_bytes())
     }
 
     /// Moves an AI file to the vault's trash and returns where it went.

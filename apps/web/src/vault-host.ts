@@ -110,7 +110,7 @@ export function webVaultHost(
       dropKeptDrawings(vault.id);
       await forgetVectors(vault.id).catch(() => undefined);
     },
-    forgetDeletes: true,
+    forgetDeletes: () => true,
     ...(directoryPickerSupported() ? {
       folderAnswer: async (location: string) => {
         const directory = directoryById(location);

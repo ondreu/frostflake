@@ -208,6 +208,8 @@ type Env = {
 const SAVE_AFTER_MS = 1000;
 /** How soon a save that was due during an IME composition is tried again. */
 const COMPOSED_AFTER_MS = 100;
+/** Backspaces closer together than this are one key held down; a phone keyboard does not say so itself. */
+const HELD_MS = 400;
 /** How often a write that met yet another change made elsewhere starts over. */
 const MOST_ATTEMPTS = 8;
 /** On a slow device keys fall into every merge: after the first few they are waited for, this often, this long. */
@@ -1312,6 +1314,7 @@ class NoteController {
 
   // ---- Typed Markdown --------------------------------------------------------
 
+  private lastBackspace = -Infinity;
   /** The block a shortcut just changed; Backspace right after it gives the typed characters back. */
   private converted: { entry: Entry; doc: PMNode; attrs: BlockAttrs; typed: string } | null = null;
 
@@ -4924,6 +4927,9 @@ class NoteController {
 
   backspace(): boolean {
     if (!this.editor.isEditable) return false;
+    const now = performance.now();
+    const held = now - this.lastBackspace < HELD_MS;
+    this.lastBackspace = now;
     const { state } = this.editor;
     if (state.selection instanceof BlockSelection) {
       this.deleteSelection();
@@ -4962,6 +4968,9 @@ class NoteController {
       return true;
     }
     if (index === 0 || (index === 1 && this.titleHidden())) return true;
+    // The title is the note's name: the text of the first line never joins it,
+    // and a key that is held down to delete text stops before it.
+    if (index === this.bodyStart() && (held || node.content.size)) return true;
     this.join(index - 1, index, true);
     return true;
   }
@@ -4974,6 +4983,8 @@ class NoteController {
     }
     const at = this.caretAt();
     if (!at || at.offset < at.node.content.size) return false;
+    // Text of the first line does not join the title, which is the name of the note.
+    if (at.index + 1 === this.bodyStart() && this.editor.state.doc.child(at.index + 1)?.content.size) return true;
     if (at.index + 1 < this.entries.length) this.join(at.index, at.index + 1, false);
     return true;
   }

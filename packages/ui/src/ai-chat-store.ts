@@ -15,6 +15,7 @@ import type { Chart } from "./ai-chart-model.ts";
 import { ProviderError, streamChat, type ChatTurn } from "./ai-providers.ts";
 import { readPage, searchHost, searchReady, searchWeb, urlsIn } from "./ai-research.ts";
 import type { InboxDevice, LastChange } from "./ai-tool-kit.ts";
+import { RULE_TOOL, rulesPrompt, rulesText } from "./ai-rules.ts";
 import { loadedGroups, memorySpecs, resultCarriesVaultContent, runTool, toolSpecs, type ChangeDecision, type ChangePreview, type ProposedChange } from "./ai-tools.ts";
 import { announceWriting, cancelWriting } from "./ai-writing.ts";
 import { scopeOf, selectionRule, type ScopeBox, type SelectionScope } from "./ai-selection.ts";
@@ -61,7 +62,7 @@ export type Conversation = {
   links?: string[];
   /** The agent that answers here; none in chats from before there were several: Frosty. */
   agent?: string;
-  /** The lines of the agent's memory the user agreed to send to `address`. */
+  /** The lines of the agent's memory and of the rules for every AI the user agreed to send to `address`. */
   memory?: string[];
   /** The chat began on selected text: the only place it may write. */
   scope?: SelectionScope;
@@ -604,7 +605,7 @@ export async function sendMessage(options: SendOptions) {
   let conversation = currentConversation(vault);
   const wanted = conversation ? conversation.agent ?? FROSTY : options.agent ?? FROSTY;
   let assistant: Assistant = frosty();
-  let memory = "";
+  let memory = "", rules = "";
   let unread = "";
   const [list] = await Promise.all([
     loadAssistants(options.host).catch((error) => { unread = (error as Error)?.message || "its file could not be read"; return null; }),
@@ -622,6 +623,7 @@ export async function sendMessage(options: SendOptions) {
   if (!unread) {
     await loadAiKey(agentKey(assistant.id));
     memory = await readMemory(options.host, assistant.id).then((file) => file.text, (error) => { unread = (error as Error)?.message || "its memory could not be read"; return ""; });
+    rules = await rulesText(options.host);
   }
   const selected = attachments.find((item) => item.kind === "selection");
   const picked = selected?.kind === "selection" ? { scope: await Promise.resolve().then(() => options.host.readNote(selected.path)).then((note) => scopeOf({ ...note, path: selected.path }, selected),
@@ -684,13 +686,17 @@ export async function sendMessage(options: SendOptions) {
   // What the agent remembers is the user's too: a line goes to an address only after a yes for that line.
   const agreed = conversationOf(id)?.memory ?? [];
   const lines = memoryLines(memory);
+  const ruled = memoryLines(rules);
+  const newRules = ruled.filter((line) => !agreed.includes(line));
   const fresh = lines.filter((line) => !agreed.includes(line));
   const unasked = fresh.length > 0;
   const memoryItem: ShareItem[] = unasked ? [{ label: `What ${assistant.name} remembers`, paths: [], size: memory.trim().length, memory: true, lines: fresh, ...(fresh.length < lines.length ? { more: true } : {}) }] : [];
-  if (memoryItem.length || prepared.items.length) {
-    if (await askShare(id, assistant.id, address, [...memoryItem, ...prepared.items], signal)) {
-      if (unasked) update(id, (current) => ({ ...current, memory: lines }));
+  const rulesItem: ShareItem[] = newRules.length ? [{ label: "Your rules for every AI, from AGENTS.md", paths: [], size: rules.length, memory: true, lines: newRules, ...(newRules.length < ruled.length ? { more: true } : {}) }] : [];
+  if (memoryItem.length || rulesItem.length || prepared.items.length) {
+    if (await askShare(id, assistant.id, address, [...memoryItem, ...rulesItem, ...prepared.items], signal)) {
+      if (unasked || newRules.length) update(id, (current) => ({ ...current, memory: [...new Set([...lines, ...ruled])] }));
     } else {
+      if (newRules.length) rules = rules.split(/\r?\n/).filter((line) => agreed.includes(line.trim())).join("\n");
       if (unasked) memory = memory.split(/\r?\n/).filter((line) => agreed.includes(line.trim())).join("\n");
       if (prepared.items.length) patchEntry(id, userEntry.id, { attached: undefined, attachments: undefined });
       prepared = { items: [], documents: [], images: [] };
@@ -715,7 +721,7 @@ export async function sendMessage(options: SendOptions) {
   const keeps = scoped ? [] : memorySpecs(options.host, config.writeMode, !!memory.trim());
   const toolsFor = (history: ChatTurn[]) => [...toolSpecs(options.host, config.writeMode, searchReady(web), loadedGroups(history), scoped), ...keeps];
   const system = systemPrompt(config.writeMode, options.today ?? new Date().toISOString().slice(0, 10), toolsFor(conversationOf(id)?.turns ?? []),
-    assistant.name, [assistantPrompt(assistant, memory, keeps.length > 0), ...scoped ? [selectionRule(config.writeMode !== "read")] : []].filter(Boolean).join("\n\n"));
+    assistant.name, [assistantPrompt(assistant, memory, keeps.length > 0), rulesPrompt(rules, keeps.length > 0), ...scoped ? [selectionRule(config.writeMode !== "read")] : []].filter(Boolean).join("\n\n"));
   let assistantId: string | null = null;
   let answered = false;
   try {
@@ -808,7 +814,7 @@ export async function sendMessage(options: SendOptions) {
           }).then((decision) => {
             setPhase(id, { at: "tool", name: call.name });
             // The model wrote this line itself, so its next message may carry it.
-            if (decision.applied && call.name === "remember") update(id, (current) => ({ ...current, memory: [...current.memory ?? [], change.preview.after] }));
+            if (decision.applied && (call.name === "remember" || call.name === RULE_TOOL.name)) update(id, (current) => ({ ...current, memory: [...current.memory ?? [], change.preview.after] }));
             return decision;
           });
         },

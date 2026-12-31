@@ -12,11 +12,18 @@ export function historyTarget(tab: Tab, delta: number) {
 export const place = (tab: Pick<TabLocation, "path" | "files" | "tag">): string | undefined =>
   tab.path ?? (tab.files ? `files:${tab.files}` : tab.tag ? `tag:${tab.tag}` : undefined);
 
+/** The page a new tab starts with. Any number of tabs may show it; another view is known by its own name. */
+const HOME = /^(quick|hearth)(?=:|$)/;
+
 export function navigateTab(workspace: Workspace, target: Tab, index?: number): Workspace {
   const active = workspace.tabs.find((tab) => tab.id === workspace.active);
   if (!active) return activateTab(workspace, target);
   if (index === undefined && !place(active)) {
     const open = workspace.tabs.find((tab) => place(tab) === place(target) && !tab.workbook);
+    if (open) return activateTab(workspace, open);
+  }
+  if (index !== undefined && !place(target) && !HOME.test(target.id)) {
+    const open = workspace.tabs.find((tab) => tab !== active && tab.id === target.id);
     if (open) return activateTab(workspace, open);
   }
   const { history, ...location } = active;
@@ -28,7 +35,7 @@ export function navigateTab(workspace: Workspace, target: Tab, index?: number): 
     };
     return activateTab(workspace, { ...destination, id: active.id, history: updated });
   }
-  const entries = history ? history.entries.slice(0, history.index + 1) : place(location) ? [location] : [];
+  const entries = history ? history.entries.slice(0, history.index + 1) : [location];
   const next = index !== undefined && history
     ? { entries: history.entries, index }
     : { entries: [...entries, destination], index: entries.length };
@@ -36,7 +43,7 @@ export function navigateTab(workspace: Workspace, target: Tab, index?: number): 
   let { id } = destination;
   // A tab may still have the name of what it showed before. A view is known by
   // its own (Flake, Tasks): a file in its place must not keep that one.
-  if (taken(id) && place(active)) id = active.id;
+  if (taken(id) && place(active) && place(destination)) id = active.id;
   for (let count = 2; taken(id); count += 1) id = `${destination.id}:${count}`;
   return { tabs: workspace.tabs.map((tab) => tab === active ? { ...destination, id, history: next } : tab), active: id };
 }
@@ -67,6 +74,24 @@ export function replacePlace(workspace: Workspace, from: string, target: Tab): W
   const id = workspace.tabs.some((tab) => tab !== old && tab.id === target.id) ? old.id : target.id;
   const history = old.history && { ...old.history, entries: old.history.entries.map((entry, at) => at === old.history!.index ? location : entry) };
   return { tabs: workspace.tabs.map((tab) => tab === old ? { ...location, id, history } : tab), active: workspace.active === old.id ? id : workspace.active };
+}
+
+/**
+ * The file of the open tab is gone: the tab shows what came before it, or
+ * closes where that is open already. Null when nothing came before it.
+ */
+export function leaveGone(workspace: Workspace, path: string): Workspace | null {
+  const active = workspace.tabs.find((tab) => tab.id === workspace.active);
+  if (!active?.history || active.path !== path) return null;
+  const there = (entry: TabLocation) => entry.path !== path;
+  const before = active.history.entries.slice(0, active.history.index).filter(there);
+  const target = before.at(-1);
+  if (!target) return null;
+  const others = workspace.tabs.filter((tab) => tab !== active);
+  const open = others.find((tab) => !tab.workbook && (place(target) ? place(tab) === place(target) : !HOME.test(target.id) && tab.id === target.id));
+  if (open) return { tabs: others, active: open.id };
+  const history = { entries: [...before, ...active.history.entries.slice(active.history.index + 1).filter(there)], index: before.length - 1 };
+  return navigateTab({ ...workspace, tabs: workspace.tabs.map((tab) => tab === active ? { ...active, history } : tab) }, target, history.index);
 }
 
 /** The tab a file was opened from: the very one, or the one with the note its history names. */

@@ -43,6 +43,16 @@ type Props = {
 // Tab brings them back before the focus moves, the pointer puts them away again.
 if (typeof document !== "undefined") {
   const root = document.documentElement;
+  // A handle is there only while its block is pointed at, and a drag whose handle goes ends at once:
+  // it stays from the press on, since a quick hand has left the block before the drag begins.
+  let held: HTMLElement | null = null;
+  const letGo = () => { delete held?.dataset.pressed; held = null; };
+  document.addEventListener("pointerdown", (event) => {
+    letGo();
+    held = event.target instanceof Element ? event.target.closest<HTMLElement>(".block-grip, .table-handle-trigger") : null;
+    if (held) held.dataset.pressed = "";
+  }, true);
+  for (const end of ["pointerup", "dragend", "drop"]) document.addEventListener(end, letGo, true);
   document.addEventListener("keydown", (event) => { if (event.key === "Tab") root.dataset.tabbing = ""; }, true);
   document.addEventListener("pointermove", () => { if (root.dataset.tabbing !== undefined) delete root.dataset.tabbing; }, { capture: true, passive: true });
 }

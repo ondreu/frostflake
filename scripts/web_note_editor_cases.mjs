@@ -679,6 +679,40 @@ title.push({
     await r.saved("# Title\n\nPart\n\nText.\n");
   },
 });
+title.push({
+  name: "title: Backspace held down in the text stops before it, and the first line never joins it",
+  notes: { "H.md": "# Title\n\nab\n\nEnd.\n", "J.md": "# Title\n\nWords.\n" },
+  async run(r) {
+    await r.note("H.md");
+    await r.click(1, 2);
+    for (let i = 0; i < 12; i += 1) await r.press("Backspace");
+    await r.wait(1500);
+    assert.match(await r.source(), /^# Title\n\s*\nEnd\.\n$/);
+    await r.press("Backspace");
+    await r.saved("# Title\n\nEnd.\n");
+    await r.note("J.md");
+    await r.click(1, 0);
+    await r.press("Backspace");
+    await r.click(0, 5);
+    await r.press("Delete");
+    await r.wait(1500);
+    assert.equal(await r.source(), "# Title\n\nWords.\n");
+  },
+});
+title.push({
+  name: "toolbar: scrolled down it stands at the edge, with no text above it",
+  notes: { "L.md": `# Long\n\n${LONG}\n` },
+  async run(r) {
+    await r.note("L.md");
+    const room = () => r.page.evaluate(() => document.querySelector(".format-stack").getBoundingClientRect().top - document.querySelector(".doc-scroll").getBoundingClientRect().top);
+    assert.ok(await room() > 10, "it has room above it at the top of the note");
+    await r.page.mouse.move(700, 500);
+    await r.page.mouse.wheel(0, 900);
+    await r.wait(400);
+    assert.ok(Math.abs(await room()) < 1, `${await room()}`);
+    await r.shot("toolbar-scrolled");
+  },
+});
 
 const find = [
   ...[false, true].map((phone) => ({

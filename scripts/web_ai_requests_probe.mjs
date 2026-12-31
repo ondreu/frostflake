@@ -332,7 +332,8 @@ async function run(place) {
     }
   }
   try {
-    assert.ok(seen.first.length <= 12 && seen.first.includes("load_tools"), `the first request carried ${seen.first.length} tools`);
+    // The everyday tools, those for what lasts (memory and the rules for every AI), and the one that asks for the rest.
+    assert.ok(seen.first.length <= 13 && seen.first.includes("load_tools"), `the first request carried ${seen.first.length} tools`);
     assert.deepEqual(seen.errors, []);
     results.push(`PASS ${values.browser}/${place}/short first request, no page errors`);
   } catch (error) { results.push(`FAIL ${values.browser}/${place}: ${error.message}`); }
