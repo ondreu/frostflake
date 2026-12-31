@@ -4,6 +4,8 @@ What is known and not done, checked against the code on December 30, 2026. What 
 
 ## Still open
 
+- **Movements are not yet proved on a graphics card.** They were measured with software drawing. On the user's laptop the recorder (Settings, About) tells. A page that opens for the first time still loses pictures, and the wheel in WebKitGTK pushes notch by notch. Source: [movements](perf/2026-12-31-movements.md).
+- **`web_close_flush.mjs` and the "hundred changes" part of `web_base_fixes_probe.mjs` fail now and then on a loaded machine**, before and after December 31. Both guard the user's data, so the cause should be found: a slow check or a late save. Source: verification, December 31, 2026.
 - **Remaining UI jargon (partly).** Vault, object, Hearth, artifact, recovery words and similar terms remain in places. User triaged remaining jargon LATER; no fresh wording audit since Dana run 9, which listed 15 terms. Source: plan triage, Dana run 9 §(f); later wording fixes landed in PRs #65, #92 and #101.
 - **Web console/network noise on load and Excalidraw open (minor, by design).** Excalidraw asks esm.sh for fonts; the CSP blocks the requests, so the browser logs refusals; nothing leaves the app. Accepted cosmetic noise. Source: bug report `2026-12-11-web.md` §WEB-11, `docs/excalidraw.md`.
 - **Notes over 16 MiB cannot be read or edited through the vault API.** `MAX_NOTE_BYTES` caps reads at 16 MiB; the file is untouched; raising the cap is a product decision. Source: security hunt §Not fixed here; `crates/pkm-vault-fs/src/lib.rs:1313`.

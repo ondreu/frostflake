@@ -191,7 +191,7 @@
     z-index: 71; bottom: var(--keyboard-inset, 0px); min-height: 0; max-height: calc(85dvh - var(--keyboard-inset, 0px)); padding: 0 var(--space-3) calc(var(--space-4) + var(--safe-bottom));
     border-radius: 24px 24px 0 0; font-size: .9375rem; transition: transform var(--motion-normal) var(--ease-ui); animation: phone-sheet-in var(--motion-slow) var(--ease-ui);
   }
-  .phone-sheet-layer .phone-sheet[data-expandable] { height: 60dvh; max-height: calc(100dvh - var(--space-10) - var(--keyboard-inset, 0px)); transition: transform var(--motion-normal) var(--ease-ui), height var(--motion-normal) var(--ease-ui); }
+  .phone-sheet-layer .phone-sheet[data-expandable] { height: 60dvh; max-height: calc(100dvh - var(--space-10) - var(--keyboard-inset, 0px)); }
   .phone-sheet-layer .phone-sheet[data-size="full"] { height: calc(100dvh - var(--space-10) - var(--safe-top)); }
   .phone-sheet-grab { flex: none; display: grid; touch-action: none; }
   .phone-sheet .note-sheet-handle { justify-self: center; width: 100%; height: 28px; border-radius: 0; }
@@ -306,3 +306,6 @@
 .leave-hint { position: fixed; inset: auto auto calc(152px + var(--safe-bottom, 0px)) 50%; z-index: 60; width: max-content; max-width: calc(100vw - 2 * var(--space-5));
   translate: -50% 0; padding: var(--space-2) var(--space-4); border: 1px solid var(--color-border); border-radius: 999px;
   background: var(--color-surface); color: var(--color-text); box-shadow: var(--shadow); pointer-events: none; }
+
+/* How high the writing tools are, on what leaves room for them (phone-tools.tsx). Not inherited: each word of a long note would get its style anew. */
+@property --toolbar-h { syntax: "<length>"; inherits: false; initial-value: 0px; }

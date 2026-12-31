@@ -112,7 +112,7 @@
 
 /* The mark the card is about. */
 .annotate-lit { position: absolute; pointer-events: none; border-radius: 3px; box-shadow: 0 0 0 1px #fff, 0 0 0 4px var(--color-accent-strong); }
-@media (prefers-reduced-motion: no-preference) { .annotate-lit { animation: annotate-lit .5s ease-out 2; } }
-@keyframes annotate-lit { from { box-shadow: 0 0 0 1px #fff, 0 0 0 16px transparent; } }
+@media (prefers-reduced-motion: no-preference) { .annotate-lit::after { content: ""; position: absolute; inset: -4px; border-radius: 6px; box-shadow: 0 0 0 3px var(--color-accent-strong); animation: annotate-lit .5s ease-out 2 both; } }
+@keyframes annotate-lit { from { opacity: 0; transform: scale(1.2); } to { opacity: 0; transform: none; } 60% { opacity: .8; } }
 .annotate-card q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; color: var(--color-text-secondary); }
 

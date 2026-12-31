@@ -109,7 +109,7 @@ svg.icon {
   .phone-status { flex: none; max-width: none; margin: 2px var(--space-5) var(--space-3); white-space: normal; }
   .phone-doc .doc-scroll { flex: 1; overflow: auto; padding: 0 var(--space-4) calc(var(--toolbar-h, 0px) + var(--space-9) + var(--keyboard-inset, 0px)); }
   .phone-doc .doc-inner { max-width: none; }
-  .phone-doc .editor > label textarea { max-height: calc(100dvh - 166px - var(--toolbar-h, 64px) - var(--keyboard-inset, 0px)); }
+  .phone-doc .editor > label textarea { --toolbar-h: 64px; max-height: calc(100dvh - 166px - var(--toolbar-h) - var(--keyboard-inset, 0px)); }
   .phone-panel { padding: var(--space-4) var(--space-4) var(--space-5); }
   .phone-panel h2 { margin: 0 0 var(--space-3); font-size: 20px; letter-spacing: -.02em; }
   .mobile-sync { display: grid; gap: var(--space-3); align-content: start; }

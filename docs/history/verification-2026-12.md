@@ -2,6 +2,24 @@
 
 # Verification
 
+## Movements in the app (December 31, 2026)
+
+Branch `claude/amazing-faraday-ed5wyv`. Method, cause, each movement before and
+after, and what could not be measured: [docs/perf/2026-12-31-movements.md](../perf/2026-12-31-movements.md).
+
+- `web_movement_probe.mjs` on the build before: 4 panel movements, both side
+  edges and the AI dock's edge fail; on the new one all pass.
+- Found while looking at it: a closing right panel squeezed its text to one
+  letter a line (46 instead of 298 px), a phone sheet cast its shadow on itself,
+  opening the properties had no movement, and with the left panel closed Rename
+  from a tab opened its dialog out of sight. Each has a check that failed first,
+  but for the shadow.
+- Unsteady before this change, too, on a loaded machine: `web_base_fixes_probe.mjs`
+  "more than a hundred changes go back one by one" (2 of 3 runs on the build
+  before, 1 of 5 here), `web_close_flush.mjs` "the reopened editor shows the last
+  sentence" with four at once (3 of 8 before, 2 of 8 here), and
+  `web_block_editor_probe.mjs` "quick taps on two blocks" (1 of 24, 2 of 24).
+
 ## Seven fixes in bases (December 31, 2026)
 
 Branch `claude/sharp-ramanujan-sn0j7t`. `scripts/web_base_fixes_probe.mjs` writes

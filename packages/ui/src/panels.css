@@ -1,27 +1,60 @@
 /* The side panels open and close in one movement: the width is there at once
-   and its picture glides (motion.ts), what leaves fades out at its own width,
+   and its picture glides (motion.ts); what leaves fades out at its own width,
    and what comes fades in. What a panel is (open or not) is right from the
    first frame; only its look catches up. */
-.side-open { display: flex; flex: 1; flex-direction: column; gap: inherit; min-height: 0; min-width: calc(var(--side-w) - 2 * var(--space-3) - 2px); }
-.glacier-shell .ctx { min-width: var(--ctx-w); }
+.side-open { display: flex; flex: 1; flex-direction: column; gap: inherit; min-height: 0; }
 .glacier-shell .right-col { min-width: 0; }
-.glacier-shell .right-col > :is(.agent-dock, .ai-alone-head) { min-width: var(--ctx-w); }
 
-.side-open, .glacier-shell .ctx {
-  transition: opacity var(--motion-slow) var(--ease-ui), display var(--motion-slow) allow-discrete;
-}
-/* On its way out: over the rail that takes its place, and out of reach. */
-.side-open[hidden], .glacier-shell .ctx[hidden] { position: absolute; z-index: 1; opacity: 0; pointer-events: none; }
-.side-open[hidden] { inset-inline-start: var(--space-3); max-height: calc(100% - 96px); overflow: hidden; }
-.glacier-shell .ctx[hidden] { inset: 0 auto 0 0; }
-@starting-style {
-  .side-open:not([hidden]), .glacier-shell .ctx:not([hidden]) { opacity: 0; }
-}
-.side-rail-actions, .rail-space, .right-rail { animation: fade-in var(--motion-slow) var(--ease-ui); }
-/* Clipped only while it moves: a focus ring at the panel's edge stays whole. */
-.glacier-shell[data-moving] :is(.side, .right-col, .doc-scroll) { overflow-x: clip; }
-.glacier-shell[data-moving] :is(.side, .right-col) { overflow: clip; }
+/* Closed: out of sight and out of reach, over the rail that takes its place. It stays laid out, at its own width:
+   without that, opening it would first build it anew. */
+.side-open[hidden], .glacier-shell .ctx[hidden] { position: absolute; display: flex !important; z-index: 1; opacity: 0; visibility: hidden; pointer-events: none; }
+.side-open[hidden] { inset-inline-start: var(--space-3); width: calc(var(--side-w) - 2 * var(--space-3) - 2px); max-height: calc(100% - 96px); overflow: hidden; }
+.glacier-shell .ctx[hidden] { inset: 0 auto 0 0; width: var(--ctx-w); }
+/* While a panel opens or closes (motion.ts) only pictures move. Everything has its new size already; what got
+   smaller keeps the room it had by a margin of less than nothing, so nothing in it is laid out for that.
+   These sizes are not handed down: a property that is has the browser work out the style of a whole note again. */
+@property --side-more { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --right-more { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --page-left { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --page-right { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.glacier-shell[data-moving] { position: relative; }
 .glacier-shell[data-moving] .panel-grip { visibility: hidden; }
+/* A caret that blinks inside what moves keeps WebKit from moving it by itself, and each picture was made by the page. */
+:is([data-moving], [data-scrolling]) .smooth-caret { animation: none; }
+.glacier-shell[data-moving] > :is(.side, .right-col) { z-index: 2; }
+.glacier-shell[data-moving] > .side {
+  overflow: clip; box-shadow: var(--elevation-panel), 0 0 0 var(--panel-gap) var(--color-canvas);
+  flex-basis: calc(var(--side-w) + var(--side-more)); margin-inline-end: calc(-1 * var(--side-more)); padding-inline-end: calc(var(--space-3) + var(--side-more));
+}
+.glacier-shell[data-moving] > .side.rail { flex-basis: calc(var(--left-rail) + var(--side-more)); }
+.glacier-shell[data-moving] > .right-col { background: var(--color-canvas); margin-inline-end: calc(-1 * var(--right-more)); }
+.glacier-shell[data-moving] > .right-col.right-collapsed { flex-basis: calc(var(--right-rail) + var(--right-more)); }
+.glacier-shell[data-moving] > .right-col:not(.right-collapsed) { flex-basis: calc(var(--ctx-w) + var(--right-more)); }
+.glacier-shell[data-moving] > .right-col > :is(.ctx:not([hidden]), .agent-dock) { padding-inline-end: var(--right-more); }
+.glacier-shell[data-moving] .right-rail { padding-inline-end: calc(var(--space-2) + var(--right-more)); }
+/* Its sticky bar stays under the panel that passes over it. */
+.glacier-shell[data-moving] > .doc { isolation: isolate; margin-inline: calc(-1 * var(--page-left)) calc(-1 * var(--page-right)); }
+.glacier-shell[data-moving] > .doc > .doc-head { padding-inline: calc(var(--space-3) + var(--page-left)) calc(var(--space-3) + var(--page-right)); }
+.glacier-shell[data-moving] > .doc > :is(.doc-scroll, .settings-tabpanel) { margin-inline: var(--page-left) var(--page-right); }
+/* A board has no lines to break: it keeps its old room, and nothing bare shows beside it. */
+.glacier-shell[data-moving][data-board] > .doc > .doc-scroll { margin-inline-end: 0; }
+/* The end of the page beside a moving panel: its corners and line, and the gap. */
+.panel-seam { position: absolute; z-index: 3; inset-block: var(--panel-gap); width: calc(var(--panel-gap) + var(--radius-panel)); overflow: clip; pointer-events: none; }
+.panel-seam[data-edge="end"] { margin-inline-start: calc(-1 * (var(--panel-gap) + var(--radius-panel))); }
+.panel-seam::before {
+  content: ""; position: absolute; inset: 0 -40px 0 var(--panel-gap); border: 1px solid var(--color-border); border-radius: var(--radius-panel);
+  box-shadow: var(--elevation-panel), 0 0 0 40px var(--color-canvas);
+}
+.panel-seam[data-edge="end"]::before { inset: 0 var(--panel-gap) 0 -40px; }
+.panel-seam[data-edge="bottom"] { inset: auto 0 auto; height: calc(var(--panel-gap) + 2 * var(--radius-panel)); width: auto; margin-block-start: calc(-1 * var(--radius-panel)); }
+.panel-seam[data-edge="bottom"]::before { inset: -40px 0 calc(var(--panel-gap) + var(--radius-panel)); }
+/* The edge of the AI dock in the hand: it lies over the inspector, and what is under the messages lies over them. */
+.right-col[data-dock] > .ctx { min-height: 0; }
+.right-col[data-dock] > .agent-dock { position: relative; z-index: 2; }
+.right-col[data-dock] > .ai-grip { position: relative; z-index: 4; }
+.right-col[data-dock] > .agent-dock > :is(.agent-header, .ai-composer, .ai-doing) { position: relative; z-index: 1; }
+.right-col[data-dock] > .agent-dock > :is(.agent-header, .ai-doing) { background: var(--color-surface); }
+.right-col[data-dock] > .agent-dock > .ai-composer { box-shadow: 0 0 0 var(--space-2) var(--color-surface); }
 
 /* "New" is never cut: the buttons beside it go to the next line first. */
 .create-row > .new-object-row { flex: 1 0 max-content; max-width: 100%; margin: 0; }

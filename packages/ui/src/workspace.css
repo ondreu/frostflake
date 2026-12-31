@@ -39,7 +39,6 @@
   position: relative;
   min-height: 0;
 }
-.glacier-shell[data-resizing] { user-select: none; }
 .glacier-shell .side {
   flex: 0 0 var(--side-w);
   display: flex;
@@ -259,7 +258,7 @@
   width: max-content; max-width: calc(100% - var(--space-4)); padding: var(--space-1);
   background: color-mix(in srgb, var(--color-surface) 92%, transparent);
   border: 1px solid var(--color-border); border-radius: var(--radius-pill);
-  box-shadow: var(--elevation-popover); backdrop-filter: blur(8px);
+  box-shadow: var(--elevation-popover);
 }
 .graph-tools .base-count { margin-inline-start: 0; }
 
@@ -872,6 +871,8 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
   .block-tools { display: none; }
   .unit:is(:hover, :focus-within) > .block-controls > .block-tools, .block-tools:is([data-open], :has(> [data-pressed])), :root[data-tabbing] .block-tools { display: flex; }
   .unit:hover > .block-controls > .block-tools { animation: fade-in .12s ease; }
+  /* Nor while the note scrolls under a resting pointer (movement.ts). */
+  [data-scrolling] .unit:hover:not(:focus-within) > .block-controls > .block-tools:not([data-open]) { display: none; }
   .block-grip { opacity: 0; }
   .unit:is(:hover, :focus-within) > .block-controls > .block-tools > .block-grip,
   .block-grip:focus-visible, .block-grip[aria-expanded="true"] { opacity: 1; }
@@ -1281,7 +1282,7 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 .smooth-caret {
   position: absolute; left: 0; top: 0; z-index: 4; width: 2px; border-radius: 1px;
   background: var(--color-accent-ink); pointer-events: none;
-  transition: transform var(--motion-caret) var(--ease-ui), height var(--motion-caret) var(--ease-ui);
+  transform-origin: 0 0; transition: transform var(--motion-caret) var(--ease-ui);
   animation: smooth-caret-soft 1.6s ease-in-out infinite;
 }
 .smooth-caret.odd { animation-name: smooth-caret-soft-odd; }
@@ -1294,7 +1295,10 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 @keyframes smooth-caret-soft { 0%, 35%, 100% { opacity: 1; } 68% { opacity: .3; } }
 @keyframes smooth-caret-soft-odd { 0%, 35%, 100% { opacity: 1; } 68% { opacity: .3; } }
 @keyframes smooth-caret-blink-odd { 0%, 42% { opacity: 1; } 55%, 100% { opacity: 0; } }
-.preview .ProseMirror:focus { caret-color: transparent; }
+/* With or without the focus: every element of a note gets this from it, so a change on focus had the browser work out
+   the style of the whole note again at each click beside it. */
+.preview .ProseMirror { caret-color: transparent; }
+:where(.preview .ProseMirror) :where(input, textarea, [contenteditable="true"]:not(.ProseMirror)) { caret-color: auto; }
 @keyframes smooth-caret-blink {
   0%, 42% { opacity: 1; }
   55%, 100% { opacity: 0; }
@@ -1545,7 +1549,6 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
   max-height: 55dvh; min-height: 30dvh; padding: 0 var(--space-3) calc(var(--space-3) + var(--safe-bottom));
   border-radius: var(--radius-panel, 18px) var(--radius-panel, 18px) 0 0; background: var(--color-surface);
   box-shadow: var(--elevation-popover); outline: none; font-size: var(--type-ui);
-  transition: max-height var(--motion-normal, 180ms) ease;
 }
 .note-sheet[data-size="full"] { max-height: calc(100dvh - var(--space-6, 48px)); height: calc(100dvh - var(--space-6, 48px)); }
 .note-sheet-handle { align-self: center; display: grid; place-items: center; width: 64px; min-height: 28px; padding: 0; border: 0; background: none; touch-action: none; }

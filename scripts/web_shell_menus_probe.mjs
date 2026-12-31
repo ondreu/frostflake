@@ -109,7 +109,8 @@ const film = (panel, content, button) => page.evaluate(async ([panel, content, b
     frames.push({
       at: Math.round(note.getBoundingClientRect().left), page: note.offsetWidth,
       panel: Math.round(document.querySelector(panel).offsetWidth),
-      text: inside && getComputedStyle(inside).display !== "none" ? inside.offsetWidth : 0,
+      // A closed panel keeps its content laid out, out of sight and out of reach.
+      text: inside?.checkVisibility({ visibilityProperty: true }) ? inside.offsetWidth : 0,
     });
   }
   return frames;
@@ -149,7 +150,7 @@ await check("panels: no movement when the system asks for none", async () => {
 await check("New is whole in the narrowest left panel", async () => {
   const narrow = async (kind) => {
     for (const width of [180, 210, 260, 380]) {
-      await page.evaluate((wide) => document.querySelector(".glacier-shell").style.setProperty("--side-w", `${wide}px`), width);
+      await page.evaluate((wide) => document.querySelector(".glacier-shell .side").style.setProperty("--side-w", `${wide}px`), width);
       await page.waitForTimeout(320);
       const cut = await page.locator(".create-row .new-obj").first().evaluate((button) => {
         const word = button.querySelector("span"), panel = button.closest(".side").getBoundingClientRect(), box = button.closest(".create-row").getBoundingClientRect();

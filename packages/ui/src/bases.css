@@ -248,8 +248,10 @@ div.bv-day { display: flex; flex-direction: column; gap: var(--space-1); min-wid
 .bv-pop.bv-center { inset: 0; margin: auto; width: min(460px, calc(100vw - 32px)); max-width: none; }
 .bv-pop.bv-center::backdrop, .bv-pop.bv-sheet::backdrop { background: color-mix(in srgb, var(--brand-dark) 40%, transparent); }
 /* The small window round one field is the frame of that field. */
-.bv-pop:not(:has(button, select, [type="date"])) input:focus { border-color: transparent; background: none; }
-.bv-pop:has(input:focus):not(:has(button, select, [type="date"])) { border-color: var(--color-focus); }
+.bv-pop { --field-line: transparent; --field-ground: none; --field-frame: var(--color-focus); }
+.bv-pop:has(button, select, [type="date"]) { --field-line: var(--color-focus); --field-ground: var(--color-surface); --field-frame: var(--color-border); }
+:where(.bv-pop) input:not(:where([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])):focus { border-color: var(--field-line); background: var(--field-ground); }
+.bv-pop:has(input:focus) { border-color: var(--field-frame); }
 .bv-pop-in { display: grid; gap: var(--space-3); padding: var(--space-3); }
 .bv-center .bv-pop-in { padding: var(--pad-dialog); }
 .bv-pop-head { display: flex; align-items: center; gap: var(--space-3); }

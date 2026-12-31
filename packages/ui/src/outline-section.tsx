@@ -8,16 +8,29 @@ import { currentHeading, outlineOf, type OutlineItem } from "./outline";
 /** How far below the top of the document pane a heading still counts as being read. */
 const READING_LINE = 96;
 
-/** The heading being read in the Preview: the last rendered heading at or above the reading line. */
-function previewCurrent(count: number): number {
-  const pane = document.querySelector<HTMLElement>(".doc-scroll");
-  if (!pane) return -1;
-  const headings = Array.from(pane.querySelectorAll<HTMLElement>(".preview .unit[data-unit='heading']"));
-  if (headings.length !== count) return -1;
-  const line = pane.getBoundingClientRect().top + READING_LINE;
-  let current = -1;
-  headings.forEach((heading, index) => { if (heading.getBoundingClientRect().top <= line) current = index; });
-  return current === -1 && headings.length ? 0 : current;
+/**
+ * Tells the heading being read in the Preview: the last rendered one at or
+ * above the reading line. It is asked in each frame of a scroll, so a long note
+ * is not searched again while its headings are the same.
+ */
+function previewReader(count: number): () => number {
+  let headings: HTMLElement[] = [];
+  return () => {
+    const pane = document.querySelector<HTMLElement>(".doc-scroll");
+    if (!pane) return -1;
+    if (headings.length !== count || !headings.every((heading) => heading.isConnected)) {
+      headings = Array.from(pane.querySelectorAll<HTMLElement>(".preview .unit[data-unit='heading']"));
+      if (headings.length !== count) return -1;
+    }
+    const line = pane.getBoundingClientRect().top + READING_LINE;
+    // They stand one under another: half of what is left goes with each look.
+    let above = 0, below = headings.length;
+    while (above < below) {
+      const middle = (above + below) >> 1;
+      if (headings[middle]!.getBoundingClientRect().top <= line) above = middle + 1; else below = middle;
+    }
+    return headings.length ? Math.max(0, above - 1) : -1;
+  };
 }
 
 const sourceField = () => document.querySelector<HTMLTextAreaElement>(".source-editor textarea[data-markdown-source]");
@@ -65,12 +78,13 @@ export function OutlineSection({ host, source, view, onJump }: {
 
   useEffect(() => {
     let frame = 0;
+    const reading = previewReader(items.length);
     const update = () => {
       frame = 0;
       if (view === "source") {
         const field = sourceField();
         if (field && document.activeElement === field) setCurrent(currentHeading(items, field.selectionStart));
-      } else setCurrent(previewCurrent(items.length));
+      } else setCurrent(reading());
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
     schedule();

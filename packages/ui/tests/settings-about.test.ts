@@ -31,3 +31,9 @@ test("About says what the app is for, where it comes from, and how to reach its 
   assert.match(about, /"Suggest a feature"/);
   assert.match(about, /\$\{REPOSITORY\}\/issues\/new\?/, "both open a new issue in the project's repository");
 });
+
+test("About offers the recorder of movements, closed and loaded only when it is asked for", () => {
+  assert.match(about, /<details className="about-recorder">/, "nobody else needs it");
+  assert.match(about, /import\("\.\/movement-recorder"\)/);
+  assert.doesNotMatch(about, /^import .*movement-recorder/m);
+});

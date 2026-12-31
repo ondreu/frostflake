@@ -150,6 +150,9 @@ th:hover > .table-col-handle .table-handle-trigger, tr:hover > td > .table-row-h
     & :is(.table-handle, .table-edge-add) { display: none; }
     & :is(td, th) { position: static; }
   }
+  [data-scrolling] .note-table:hover:not(:focus-within) {
+    & :is(.table-handle, .table-edge-add):not([data-open], [data-pressed]) { display: none; }
+  }
 }
 .csv-table .num { text-align: end; font-variant-numeric: tabular-nums; }
 .csv-table [data-formula] { color: var(--color-accent-ink); }

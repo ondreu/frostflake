@@ -2,6 +2,8 @@
 // drag. HTML's own drag and drop does not start from a touch in the Android
 // app, and in a browser it would open the system's menu instead.
 
+import { holdStart } from "./motion.ts";
+
 /** How long the handle is held before the block lifts. */
 export const LIFT_MS = 300;
 /** A finger that wandered further before that is on its way elsewhere. */
@@ -57,7 +59,7 @@ export function liftBlock({ pointer, x, y, block, scroller, covered, over, drop,
     follow();
     // From its place in the text up to the finger.
     if (document.documentElement.dataset.motion !== "reduce" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      ghost.animate({ translate: [`0 ${box.top - (at.y - above)}px`, "0 0"] }, { duration: 140, easing: "ease-out" });
+      holdStart(ghost.animate({ translate: [`0 ${box.top - (at.y - above)}px`, "0 0"] }, { duration: 140, easing: "ease-out" }));
     }
   };
   const follow = () => {

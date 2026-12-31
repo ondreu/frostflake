@@ -50,6 +50,23 @@ function Updates({ on }: { on: UpdateHost }) {
   </>;
 }
 
+/** For someone whose app moves unevenly: a file of times that tells where. Closed, since nobody else needs it. */
+function Recorder() {
+  const [trouble, setTrouble] = useState("");
+  const name = t("movement.title", "Record how smoothly it moves");
+  const start = () => {
+    setTrouble("");
+    void import("./movement-recorder").then(({ recordMovements }) => recordMovements(VERSION))
+      .catch(() => setTrouble(t("movement.failed", "The recorder could not start.")));
+  };
+  return <details className="about-recorder">
+    <summary>{t("settings.about.trouble", "Does something move unevenly?")}</summary>
+    <SetCard><Row title={name} hint={trouble || t("movement.hint", "Press Record, then use the app for up to 30 seconds: open panels and menus, scroll. You get a text file with times to send us. It holds no text, names or paths.")}>
+      <button type="button" className="secondary" onClick={start}>{t("movement.record", "Record")}</button>
+    </Row></SetCard>
+  </details>;
+}
+
 /** Settings → About: who the app is, and the way to its source and its issues. */
 export function AboutPage() {
   const source = t("settings.about.source", "Source code"), bug = t("settings.about.bug", "Report a bug"), feature = t("settings.about.feature", "Suggest a feature");
@@ -76,6 +93,7 @@ export function AboutPage() {
         <a className="about-source-link" href={FEATURE} target="_blank" rel="noopener noreferrer">{feature}</a>
       </Row>
     </SetCard>
+    <Recorder />
     <footer className="about-foot">
       <p>{t("settings.about.love", "Built with ❤️ in 🇪🇺")}</p>
       <p className="about-license">{t("settings.about.license", "License: AGPL-3.0-or-later")}</p>

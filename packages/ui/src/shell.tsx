@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { focusLater } from "./focus-later";
 import { AgentDock, aiLabel, Attention, useAiAnswers, type AgentProps } from "./agent-dock";
 import { useAttention } from "./ai-view";
@@ -10,7 +11,7 @@ import { keepScroll } from "./keep-scroll";
 import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel, type PhoneApp } from "./mobile";
 import { SettingsProvider, SettingsWorkspace, useSettings, type SettingsSection } from "./settings";
 import { SIDE_ITEMS, useGlideList } from "./use-glide-list";
-import { drawnParts, glideParts, milliseconds } from "./motion.ts";
+import { drawnParts, glideParts, holdDock, holdEdge } from "./motion.ts";
 import "./panels.css";
 import { DOCUMENT_ROOM, LAYOUT_KEY, layoutForStorage, rightColumn, shownWidth, WIDTH_DEFAULTS, widthLimits } from "./panel-layout";
 
@@ -136,10 +137,9 @@ function Frame({ top, topRight, commandMenu, sidebar, sidebarTop, sidebarTop2, s
   const [customising, setCustomising] = useState(false);
   const customiseButton = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (!contextCustomise) setCustomising(false); }, [contextCustomise]);
-  const [dragging, setDragging] = useState<Size | null>(null);
   const [tabOver, setTabOver] = useState(false);
   const holdsTab = (event: DragEvent) => !!onTabToSide && event.dataTransfer.types.includes(TAB_DRAG);
-  const drag = useRef<{ pointer: number; position: number; initial: number; height: number } | null>(null);
+  const drag = useRef<{ pointer: number; position: number; value: number; initial: number; height: number; frame: number; draw: () => void; end: () => void } | null>(null);
   const side = useRef<HTMLElement>(null);
   // Rows, folds and sections of both side panels glide when something above them comes or goes.
   const glideSide = useGlideList(SIDE_ITEMS);
@@ -181,16 +181,6 @@ function Frame({ top, topRight, commandMenu, sidebar, sidebarTop, sidebarTop2, s
     glidedAt.current = width;
     if (app.current && parts && !resized) glideParts(app.current, parts);
   }, [panels, width]);
-  // While a panel opens or closes, what is wider than it for that moment is clipped.
-  const settled = useRef(false);
-  useLayoutEffect(() => {
-    const root = app.current;
-    if (!root || !settled.current) { settled.current = true; return; }
-    root.dataset.moving = "";
-    const timer = window.setTimeout(() => { delete root.dataset.moving; }, milliseconds(getComputedStyle(root).getPropertyValue("--motion-slow")));
-    return () => window.clearTimeout(timer);
-  }, [showSide, column]);
-
   useEffect(() => {
     const resize = () => setWidth(window.innerWidth);
     window.addEventListener("resize", resize);
@@ -221,8 +211,11 @@ function Frame({ top, topRight, commandMenu, sidebar, sidebarTop, sidebarTop2, s
   }, [shown]);
 
   function toggleSide() {
-    if (narrowSide) setNarrowOpen(showSide ? null : "side");
-    else setLayout((current) => ({ ...current, rail: !current.rail }));
+    // Drawn first: the focus asks for the layout, and a long note should be laid out once for both.
+    flushSync(() => {
+      if (narrowSide) setNarrowOpen(showSide ? null : "side");
+      else setLayout((current) => ({ ...current, rail: !current.rail }));
+    });
     // Focus the visible control synchronously. A requestAnimationFrame here
     // moves focus a frame later, which can swallow a resize key sent to
     // another separator in the same frame (web_shell CI flake, Dec 13).
@@ -230,9 +223,11 @@ function Frame({ top, topRight, commandMenu, sidebar, sidebarTop, sidebarTop2, s
   }
   /** Shows or hides the inspector; the AI dock keeps its own state. */
   function toggleContext() {
-    if (narrowContext) setNarrowOpen(showContext ? (layout.aiOpen ? "ai" : null) : "ctx");
-    else setLayout((current) => ({ ...current, context: !current.context }));
-    focusLater(() => right.current?.querySelector<HTMLElement>(".ctx:not([hidden]) .context-control button, .ai-alone-head button, .right-rail .context-control button"), { preventScroll: true });
+    flushSync(() => {
+      if (narrowContext) setNarrowOpen(showContext ? (layout.aiOpen ? "ai" : null) : "ctx");
+      else setLayout((current) => ({ ...current, context: !current.context }));
+    });
+    right.current?.querySelector<HTMLElement>(".ctx:not([hidden]) .context-control button, .ai-alone-head button, .right-rail .context-control button")?.focus({ preventScroll: true });
   }
   /** Opens or closes the AI dock; the inspector keeps its own state. */
   function toggleAi(open = !layout.aiOpen) {
@@ -271,9 +266,16 @@ function Frame({ top, topRight, commandMenu, sidebar, sidebarTop, sidebarTop2, s
     const horizontal = which === "ai";
     const position = (event: PointerEvent) => horizontal ? event.clientY : event.clientX;
     const finish = (event: PointerEvent) => {
-      if (drag.current?.pointer !== event.pointerId) return;
+      const held = drag.current;
+      if (held?.pointer !== event.pointerId) return;
       drag.current = null;
-      setDragging(null);
+      cancelAnimationFrame(held.frame);
+      held.draw();
+      const before = app.current && drawnParts(app.current);
+      if (held.value !== held.initial) flushSync(() => size(which, held.value));
+      held.end();
+      // The page has its lines anew, once, and goes to its place.
+      if (app.current && before && !horizontal) glideParts(app.current, before);
     };
     return <div role="separator" tabIndex={0} className={horizontal ? "ai-grip" : "panel-grip"}
       aria-orientation={horizontal ? "horizontal" : "vertical"} aria-label={label}
@@ -285,27 +287,39 @@ function Frame({ top, topRight, commandMenu, sidebar, sidebarTop, sidebarTop2, s
         event.preventDefault();
         event.currentTarget.focus();
         event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { pointer: event.pointerId, initial: value, position: position(event), height: right.current?.clientHeight || 1 };
-        setDragging(which);
-        if (horizontal) size(which, value);
+        const separator = event.currentTarget;
+        // A closed dock opens first.
+        if (horizontal) flushSync(() => size(which, value));
+        const edge = horizontal ? right.current && holdDock(right.current, limits(which)) : app.current && holdEdge(app.current, which === "side" ? "side" : "right", limits(which));
+        // Drawn without React: the panel alone follows the hand, and the rest hears of it at the end.
+        const held = { pointer: event.pointerId, initial: value, value, position: position(event), height: right.current?.clientHeight || 1, frame: 0,
+          draw: () => {
+            held.frame = 0;
+            separator.setAttribute("aria-valuenow", String(held.value));
+            edge?.to(held.value);
+          }, end: () => edge?.end() };
+        drag.current = held;
       }} onPointerMove={(event) => {
-        const start = drag.current;
-        if (start?.pointer !== event.pointerId) return;
-        const delta = position(event) - start.position;
-        size(which, start.initial + (horizontal ? -100 * delta / start.height : which === "side" ? delta : -delta));
+        const held = drag.current;
+        if (held?.pointer !== event.pointerId) return;
+        const delta = position(event) - held.position;
+        held.value = clamp(Math.round(held.initial + (horizontal ? -100 * delta / held.height : which === "side" ? delta : -delta)), limits(which));
+        held.frame ||= requestAnimationFrame(held.draw);
       }} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish} />;
   }
 
   const sidebarAction = showSide ? t("workspace.collapseSidebar", "Collapse sidebar") : t("workspace.expandSidebar", "Expand sidebar");
   const contextAction = showContext ? t("workspace.closeContext", "Close context") : t("workspace.showContext", "Show context");
   const settingsLabel = t("settings.title", "Settings");
-  const style = { "--side-w": `${sideWidth}px`, "--ctx-w": `${rightWidth}px`, "--ai-height": `${layout.ai}%` } as CSSProperties;
+  // On the panels themselves: on the window, each change would have the browser work out the style of the whole page.
+  const sideStyle = { "--side-w": `${sideWidth}px` } as CSSProperties;
+  const rightStyle = { "--ctx-w": `${rightWidth}px`, "--ai-height": `${layout.ai}%` } as CSSProperties;
   return (
     <div ref={app} onScroll={(event) => {
       // A focus in a panel that is on its way in would scroll the whole window to it; undone before it is painted.
       if (event.target === event.currentTarget) event.currentTarget.scrollTo(0, 0);
-    }} className="app glacier-shell" data-resizing={dragging ?? undefined} style={style}>
-      <nav ref={sidePanel} className={`side panel${showSide ? "" : " rail"}`} aria-label={t("workspace.vaultNavigation", "Vault")}>
+    }} className="app glacier-shell">
+      <nav ref={sidePanel} style={sideStyle} className={`side panel${showSide ? "" : " rail"}`} aria-label={t("workspace.vaultNavigation", "Vault")}>
         <header className="vault-row">
           {top}
           <button type="button" className="icobtn side-control" aria-expanded={showSide}
@@ -350,7 +364,7 @@ function Frame({ top, topRight, commandMenu, sidebar, sidebarTop, sidebarTop2, s
         </div>}
       </main>
       {context !== undefined && (
-        <div ref={right} data-tab-over={tabOver || undefined}
+        <div ref={right} style={rightStyle} data-tab-over={tabOver || undefined}
           onDragOver={(event) => { if (holdsTab(event)) { event.preventDefault(); setTabOver(true); } }}
           onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTabOver(false); }}
           onDrop={(event) => {

@@ -73,7 +73,8 @@ function explorerCaps(noteCount: number | null): ExplorerMenuCaps {
 /** The file's row in the Explorer, where it can be seen. */
 const explorerRow = (path: string) => {
   const row = document.querySelector<HTMLElement>(`[data-explorer-note="${CSS.escape(path)}"]`);
-  return row?.offsetParent ? row : null;
+  // A closed side panel keeps its rows laid out, out of sight.
+  return row?.checkVisibility({ visibilityProperty: true }) ? row : null;
 };
 /** Clicking the row is the Explorer's own way to select it; opening the file opens its folders. */
 function reveal(path: string) {

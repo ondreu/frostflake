@@ -25,6 +25,7 @@ import { collectCaptures, startPhoneNative, watchCaptures } from "./capture";
 import { startReminders, tauriReminders } from "./reminders";
 import { watchTasksWidget } from "./tasks-widget";
 import { startUpdates } from "./tauri-updates";
+import { offerMovements } from "./tauri-movements";
 import { listenForFileDrop } from "./drop";
 import { appPlatform, currentVault, mobileVaults, setVaultWritable, tauriVaults, vaultAtRest, type VaultInfo, phoneImportHost, tauriRestore } from "./tauri-vaults";
 import { setRestoreHost } from "../../../packages/ui/src/restore-model.ts";
@@ -40,6 +41,7 @@ import "../../../packages/ui/src/ui.css";
 import "../../../packages/ui/src/workspace.css";
 import "../../../packages/ui/src/phone.css";
 import "../../../packages/ui/src/motion.css";
+import "../../../packages/ui/src/movement.ts";
 import "../../../packages/ui/src/highlight.css";
 import "katex/dist/katex.min.css";
 
@@ -223,5 +225,6 @@ void Promise.all([currentVault(), appPlatform()]).then(async ([current, platform
   requestAnimationFrame(() => requestAnimationFrame(() => bootDone(true)));
   // After the first picture: a new version is never worth a slower start.
   void startUpdates().catch(() => undefined);
+  offerMovements();
   startReminders(platform.mobile);
 }).catch(bootFailed);

@@ -14,7 +14,7 @@ dialog.hearth-library {
   color: var(--text, var(--ink));
   box-shadow: 0 28px 80px rgba(0, 0, 0, .32);
 }
-dialog.hearth-library::backdrop { background: rgba(15, 20, 23, .62); backdrop-filter: blur(3px); }
+dialog.hearth-library::backdrop { background: rgba(15, 20, 23, .62); }
 .hearth-library__header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-5); padding: var(--pad-dialog) var(--pad-dialog) var(--space-4); }
 .hearth-library__header h2 { margin: 3px 0 0; font-size: 24px; line-height: 1.2; font-weight: 650; letter-spacing: -.025em; }
 .hearth-library__eyebrow { margin: 0; color: var(--text-muted, var(--muted)); font-size: 10px; font-weight: 700; letter-spacing: .14em; }
