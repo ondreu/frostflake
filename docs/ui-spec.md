@@ -413,12 +413,33 @@ is the advanced way, never the first one. Active filters show as chips.
 
 - **Saving.** Opening a base or a panel writes nothing. A change to a view or
   a value saves at once, as the smallest patch to one file, and offers Undo
-  (also Ctrl+Z). Undo is refused when the file has changed since. In the
+  (also Ctrl+Z, and "Undo the last change" under the base's options). Undo goes
+  back through the last 200 changes of a base, one by one, also after leaving it
+  and coming back; a paste, a fill or a change of many rows is one step. A step
+  is refused when the file has changed since. In the
   automatic base and a read-only vault changes last for the visit only; the
   automatic base can be saved as a file.
 - **Values.** A click edits the value with a control for its kind: date,
   choice, tags or list, link, number, text; a checkbox ticks at once. The
   editor floats over the cell, so columns and rows never move.
+- **Cells keep their place** (user, December 31). A copied column takes its empty
+  cells along, to another column, to Excel or LibreOffice and back; an empty
+  cell pasted on a value removes it.
+- **Renaming a property** (user, December 31). A new name in a column's settings
+  renames the property in every note the base lists. The window says how many
+  notes first. Filters, sorts, formulas and columns of this base follow, and
+  those of other bases whose notes were all renamed; a base that also lists
+  notes with the old name is named and left alone. A note that changed meanwhile
+  is skipped and named. One Undo takes it all back. "Only in this base" changes
+  the heading alone. A property of an object type is renamed in the whole type.
+- **A base written in a note** (user, December 31). A `base` block with filters
+  and views is drawn as a base, `this` being the note. Its text never shows;
+  "Edit source" in the block's menu opens it. A change to its view is written
+  into the block.
+- **A row's menu** has what the Explorer offers for the file and Delete, red,
+  which moves it to the Trash with Undo; with several rows selected, all of
+  them. A file the app has no view for opens in the system's app; in a browser
+  it is downloaded.
 - **New.** "New" makes a note that meets the view's filters and says what it
   still lacks. "New base" asks for a name and which notes, and starts with the
   properties those notes use.

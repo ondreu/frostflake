@@ -78,7 +78,7 @@ mod objects;
 pub use object_transactions::{
     ObjectOperationReceipt, SchemaChangeFile, SchemaChangePlan, TypeChangePlan,
 };
-pub use pkm_retrieval::bulk::{BulkChange, BulkPlan, Selection};
+pub use pkm_retrieval::bulk::{BulkChange, BulkPlan, RenameScope, Selection};
 mod pinned;
 #[cfg(any(target_os = "linux", windows))]
 mod recovery;

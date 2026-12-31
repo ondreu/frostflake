@@ -75,6 +75,19 @@ pub struct TypeChangePlan {
 pub struct ObjectOperationReceipt {
     pub id: String,
     pub files: Vec<String>,
+    /// Files an undo left as they are, because they changed since.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<String>,
+}
+
+impl ObjectOperationReceipt {
+    fn new(id: String, files: Vec<String>) -> Self {
+        Self {
+            id,
+            files,
+            kept: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -224,7 +237,7 @@ impl Vault {
     /// Restores the exact original bytes if all affected files are still at
     /// the revisions installed by the operation.
     pub fn undo_schema_change(&self, id: &str) -> Result<ObjectOperationReceipt, VaultError> {
-        self.undo_object_transaction(Operation::Schema, id)
+        self.undo_object_transaction(Operation::Schema, id, false)
     }
 
     fn require_object_notebook(&self) -> Result<(), VaultError> {
@@ -234,10 +247,23 @@ impl Vault {
                 "This operation requires an object notebook.",
             ));
         }
+        self.require_whole_vault()
+    }
+
+    fn require_whole_vault(&self) -> Result<(), VaultError> {
         if self.read_scope().is_some() || self.write_scope().is_some() {
             return Err(VaultError::OutOfScope);
         }
         Ok(())
+    }
+
+    /// A rename in the notes a base lists needs no types.
+    fn require_bulk(&self, change: &BulkChange) -> Result<(), VaultError> {
+        if matches!(change, BulkChange::RenameProperty { only: Some(_), .. }) {
+            self.require_whole_vault()
+        } else {
+            self.require_object_notebook()
+        }
     }
 
     fn build_schema_change(
@@ -616,6 +642,7 @@ impl Vault {
                     .filter(|change| change.before != change.after)
                     .map(|change| change.path.clone())
                     .collect(),
+                kept: Vec::new(),
             },
             changes,
         };
@@ -672,7 +699,7 @@ impl Vault {
     }
 
     pub fn undo_type_change(&self, id: &str) -> Result<ObjectOperationReceipt, VaultError> {
-        self.undo_object_transaction(Operation::Type, id)
+        self.undo_object_transaction(Operation::Type, id, false)
     }
 
     fn build_type_change(
@@ -807,7 +834,7 @@ impl Vault {
             plan,
             Transaction {
                 operation: Operation::Type,
-                receipt: ObjectOperationReceipt { id, files },
+                receipt: ObjectOperationReceipt::new(id, files),
                 changes,
                 relocation,
                 binary: None,
@@ -837,7 +864,7 @@ impl Vault {
         change: &BulkChange,
         id: &str,
     ) -> Result<ObjectOperationReceipt, VaultError> {
-        self.require_object_notebook()?;
+        self.require_bulk(change)?;
         validate_id(id)?;
         let store = self.object_store()?;
         let _guard = save_lock()?;
@@ -860,17 +887,22 @@ impl Vault {
         self.run_object_transaction(store, &transaction, None)
     }
 
-    /// Restores every file of the change, or nothing when one of them was
-    /// changed since.
-    pub fn undo_bulk_change(&self, id: &str) -> Result<ObjectOperationReceipt, VaultError> {
-        self.undo_object_transaction(Operation::Bulk, id)
+    /// Restores every file of the change. When one of them was changed since,
+    /// nothing is; with `keep` that file stays and is named, as long as the
+    /// change only edited files where they are.
+    pub fn undo_bulk_change(
+        &self,
+        id: &str,
+        keep: bool,
+    ) -> Result<ObjectOperationReceipt, VaultError> {
+        self.undo_object_transaction(Operation::Bulk, id, keep)
     }
 
     fn build_bulk_change(
         &self,
         change: &BulkChange,
     ) -> Result<(BulkPlan, Transaction), VaultError> {
-        self.require_object_notebook()?;
+        self.require_bulk(change)?;
         let (notes, paths) = self.folder_documents()?;
         let read = |extension: &str| -> Result<Vec<(String, String)>, VaultError> {
             let mut found = Vec::new();
@@ -977,10 +1009,10 @@ impl Vault {
         }
         let transaction = Transaction {
             operation: Operation::Bulk,
-            receipt: ObjectOperationReceipt {
-                id: plan.id.clone(),
-                files: changes.iter().map(|change| change.path.clone()).collect(),
-            },
+            receipt: ObjectOperationReceipt::new(
+                plan.id.clone(),
+                changes.iter().map(|change| change.path.clone()).collect(),
+            ),
             changes,
             relocation: None,
             binary: None,
@@ -1088,10 +1120,7 @@ impl Vault {
             store,
             &Transaction {
                 operation: Operation::File,
-                receipt: ObjectOperationReceipt {
-                    id,
-                    files: vec![attachment.into(), wrapper.clone()],
-                },
+                receipt: ObjectOperationReceipt::new(id, vec![attachment.into(), wrapper.clone()]),
                 changes: vec![Change {
                     path: wrapper,
                     before: None,
@@ -1202,10 +1231,10 @@ impl Vault {
             .to_owned();
         let transaction = Transaction {
             operation: Operation::Task,
-            receipt: ObjectOperationReceipt {
+            receipt: ObjectOperationReceipt::new(
                 id,
-                files: vec![planned.path.clone(), planned.note_path.clone()],
-            },
+                vec![planned.path.clone(), planned.note_path.clone()],
+            ),
             task: Some(TaskMove {
                 inputs,
                 line,
@@ -1339,8 +1368,14 @@ impl Vault {
         &self,
         operation: Operation,
         id: &str,
+        keep: bool,
     ) -> Result<ObjectOperationReceipt, VaultError> {
-        self.require_object_notebook()?;
+        if operation == Operation::Bulk {
+            // A rename from a base works in any notebook.
+            self.require_whole_vault()?;
+        } else {
+            self.require_object_notebook()?;
+        }
         let store = self.object_store()?;
         validate_id(id)?;
         let _guard = save_lock()?;
@@ -1365,6 +1400,23 @@ impl Vault {
         }
         for change in &mut transaction.changes {
             std::mem::swap(&mut change.before, &mut change.after);
+        }
+        let edits = |change: &Change| change.before.is_some() && change.after.is_some();
+        if keep && transaction.relocation.is_none() && transaction.changes.iter().all(edits) {
+            let mut back = Vec::new();
+            for change in std::mem::take(&mut transaction.changes) {
+                // A file that cannot be read any more is not this change's to replace.
+                if self.read_change(&change.path).ok().flatten() == change.before {
+                    back.push(change);
+                } else {
+                    transaction.receipt.kept.push(change.path);
+                }
+            }
+            if back.is_empty() {
+                return Err(stale());
+            }
+            transaction.receipt.files = back.iter().map(|change| change.path.clone()).collect();
+            transaction.changes = back;
         }
         self.run_object_transaction(store, &transaction, None)
     }

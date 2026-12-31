@@ -113,6 +113,7 @@ fn every_change() -> Vec<BulkChange> {
         BulkChange::RenameProperty {
             key: "author".into(),
             to: "written_by".into(),
+            only: None,
         },
         BulkChange::ChangeKind {
             key: "author".into(),
@@ -154,7 +155,7 @@ fn every_change_applies_once_and_undo_restores_every_byte() {
         // A repeated answer writes nothing again.
         assert_eq!(vault.apply_bulk_change(&change, &plan.id).unwrap(), receipt);
         assert_eq!(tree(dir.path()), after);
-        vault.undo_bulk_change(&plan.id).unwrap();
+        vault.undo_bulk_change(&plan.id, false).unwrap();
         assert_eq!(tree(dir.path()), before, "{change:?}");
     }
 }
@@ -251,7 +252,7 @@ fn a_changed_notebook_is_never_written_over() {
         fs::write(&path, format!("{} ", fs::read_to_string(&path).unwrap())).unwrap();
         let before = tree(dir.path());
         assert_eq!(
-            vault.undo_bulk_change(&plan.id).unwrap_err().code(),
+            vault.undo_bulk_change(&plan.id, false).unwrap_err().code(),
             "conflict"
         );
         assert_eq!(tree(dir.path()), before);
@@ -371,7 +372,7 @@ fn ten_thousand_objects() {
             }
         }
         let undone = std::time::Instant::now();
-        vault.undo_bulk_change(&plan.id).unwrap();
+        vault.undo_bulk_change(&plan.id, false).unwrap();
         println!(
             "{:?}: preview {previewed:?}, apply {applied:?}, undo {:?}",
             std::mem::discriminant(&change),
@@ -406,4 +407,79 @@ fn a_new_object_starts_from_the_default_template() {
     assert!(!two.contains("default"), "the mark stays in the template");
     // The type's own template can still be asked for by name.
     assert!(!make("Three", Some("Templates/Book.md")).contains("A story."));
+}
+
+/// A vault without types, as another app left it.
+fn folder(root: &Path) -> Vault {
+    let write = |path: &str, text: &str| {
+        let path = root.join("vault").join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    fs::create_dir_all(root.join("state")).unwrap();
+    write("Work/A.md", "---\nstav: open\n---\nA\n");
+    write("Work/B.md", "---\r\nstav: done # yes\r\n---\r\nB\r\n");
+    write("Work/C.md", "---\nstav: late\n---\nC\n");
+    write(
+        "Work.base",
+        "filters: stav != \"x\"\nviews:\n  - type: table\n    order: [stav]\n",
+    );
+    open(root)
+}
+
+fn from_base(skip: &[&str]) -> BulkChange {
+    BulkChange::RenameProperty {
+        key: "stav".into(),
+        to: "state".into(),
+        only: Some(Box::new(pkm_vault_fs::RenameScope {
+            base: "Work.base".into(),
+            notes: ["A", "B", "C"]
+                .iter()
+                .map(|name| format!("Work/{name}.md"))
+                .collect(),
+            skip: skip.iter().map(|path| (*path).to_owned()).collect(),
+            ..Default::default()
+        })),
+    }
+}
+
+#[test]
+fn a_rename_from_a_base_in_a_plain_folder_never_writes_over_a_change() {
+    let root = tempfile::tempdir().unwrap();
+    let vault = folder(root.path());
+    let at = |name: &str| root.path().join("vault").join(name);
+    let before = tree(root.path());
+    let plan = vault.preview_bulk_change(&from_base(&[])).unwrap();
+    assert_eq!(plan.objects.len(), 3);
+    assert_eq!(tree(root.path()), before);
+
+    // Somebody writes in one of them after the person agreed.
+    let theirs = "---\nstav: open\n---\nA, theirs\n";
+    fs::write(at("Work/A.md"), theirs).unwrap();
+    let written = tree(root.path());
+    let refused = vault
+        .apply_bulk_change(&from_base(&[]), &plan.id)
+        .unwrap_err();
+    assert_eq!(refused.code(), "conflict");
+    assert_eq!(tree(root.path()), written);
+
+    let change = from_base(&["Work/A.md"]);
+    let plan = vault.preview_bulk_change(&change).unwrap();
+    vault.apply_bulk_change(&change, &plan.id).unwrap();
+    assert_eq!(fs::read_to_string(at("Work/A.md")).unwrap(), theirs);
+    assert_eq!(
+        fs::read_to_string(at("Work/B.md")).unwrap(),
+        "---\r\nstate: done # yes\r\n---\r\nB\r\n"
+    );
+
+    // Undo leaves what was changed since, and puts back the rest.
+    let later = "---\nstate: later\n---\nC\n";
+    fs::write(at("Work/C.md"), later).unwrap();
+    assert!(vault.undo_bulk_change(&plan.id, false).is_err());
+    let undone = vault.undo_bulk_change(&plan.id, true).unwrap();
+    assert_eq!(undone.kept, ["Work/C.md"]);
+    assert_eq!(fs::read_to_string(at("Work/C.md")).unwrap(), later);
+    for path in ["Work/B.md", "Work.base"] {
+        assert_eq!(fs::read(at(path)).unwrap(), before[&at(path)], "{path}");
+    }
 }

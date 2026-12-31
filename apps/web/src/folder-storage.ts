@@ -39,6 +39,49 @@ export interface FolderSession {
   commit(transaction: FolderWrite): Promise<void>;
 }
 
+/** What `editSession` needs of a store. */
+type EditStore = {
+  files(): Promise<{ path: string }[]>;
+  readBytes(path: string): Promise<Uint8Array | null>;
+  writeIf(path: string, bytes: Uint8Array, expected: string | null): Promise<void>;
+};
+
+/**
+ * Edits of many files in a folder that has no journal, one the user picked.
+ * Every file is checked before the first write and again as it is written; a
+ * refusal puts back what was written. Receipts last as long as the page.
+ */
+export function editSession(store: EditStore, revision: (bytes: Uint8Array) => string): FolderSession {
+  const receipts = new Map<string, FolderTransaction>();
+  const revisionOf = (value: FolderValue) => value instanceof Uint8Array ? revision(value) : null;
+  return {
+    inventory: async () => (await store.files()).map(({ path }) => ({ path, directory: false })),
+    readBytes: (path) => store.readBytes(path),
+    receipt: async (id) => receipts.get(id) ?? null,
+    commit: async (transaction) => {
+      const conflict = () => Object.assign(new Error("A file changed since it was read."), { code: "conflict" });
+      const edits = transaction.changes.map(({ path, before, after }) => {
+        if (!(before instanceof Uint8Array && after instanceof Uint8Array)) throw new Error("This folder cannot create, move or remove files together.");
+        return { path, before, after };
+      });
+      for (const { path, before } of edits) if (!sameValue(await store.readBytes(path), before)) throw conflict();
+      const written: typeof edits = [];
+      try {
+        for (const edit of edits) {
+          await store.writeIf(edit.path, edit.after, revisionOf(edit.before));
+          written.push(edit);
+        }
+      } catch (failure) {
+        const left: string[] = [];
+        for (const { path, before, after } of written.reverse()) await store.writeIf(path, before, revisionOf(after)).catch(() => left.push(path));
+        if (left.length) throw new Error(`Not everything could be put back: ${left.join(", ")}`, { cause: failure });
+        throw failure;
+      }
+      receipts.set(transaction.receipt.id, { ...transaction, generation: "" });
+    },
+  };
+}
+
 export function sameValue(left: FolderValue, right: FolderValue): boolean {
   if (left === right) return true;
   return left instanceof Uint8Array && right instanceof Uint8Array

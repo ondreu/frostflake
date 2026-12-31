@@ -10,6 +10,8 @@
 [data-at][data-edge] { --t: 0; --b: 0; --l: 0; --r: 0; box-shadow: inset 0 var(--t) var(--color-focus), inset 0 var(--b) var(--color-focus),
   inset var(--l) 0 var(--color-focus), inset var(--r) 0 var(--color-focus); }
 .bv-table [data-at][data-edge] { overflow: clip; overflow-clip-margin: 7px; }
+/* At the end of a table there is no room for the handle: outside it, the table would scroll by those few pixels. */
+.bv-table tbody tr:last-child > [data-at][data-edge], .bv-table [data-at][data-edge]:is(:last-child, :has(+ .bv-fill)) { overflow-clip-margin: 0px; }
 [data-at][data-edge~="top"] { --t: 2px; }
 [data-at][data-edge~="bottom"] { --b: -2px; }
 [data-at][data-edge~="left"] { --l: 2px; }
@@ -25,6 +27,8 @@ button.cell-fill { position: absolute; right: -4px; bottom: -4px; z-index: 6; wi
   border: 1px solid var(--color-surface); border-radius: 0; box-shadow: none; background: var(--color-focus); cursor: crosshair; touch-action: none; }
 /* The last column has no room beside it, so the handle stays inside. */
 .note-table [data-at] > button.cell-fill { right: 0; bottom: 0; }
+.bv-table tbody tr:last-child > [data-at] > button.cell-fill { bottom: 0; }
+.bv-table [data-at]:is(:last-child, :has(+ .bv-fill)) > button.cell-fill { right: 0; }
 @media (pointer: coarse) {
   /* The phone makes every button tall; this one stays a dot. */
   button.cell-fill { width: 14px; height: 14px; min-width: 0 !important; min-height: 0 !important; border-width: 2px; border-radius: 50%; }

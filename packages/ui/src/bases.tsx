@@ -14,18 +14,24 @@ import { baseViews, pathsNow, sameQuestion, stillThere } from "./base-rows.ts";
 import { GROUPS, PRINTED, useBaseRows } from "./use-base-rows.ts";
 import { ColumnPanel, FilterChips, FilterPanel, GroupPanel, layoutEdit, LayoutPanel, LayoutPicker, PropertiesPanel, SortPanel, SummarySelect, type Change } from "./base-panels";
 import { noteEdits, type CellEdit } from "./base-cells.ts";
+import { addAct, actsOf, dropDrafts, type Act, type Reverted } from "./base-undo.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import { ValueEditor } from "./base-values";
 import { ValuePopover } from "./value-popover";
 import { companionOwner, hasProperties } from "./companion.ts";
 import { applyPatch, composeBase, createRow, definitionEdit, notePaths, named, undoNotice, partlyDone, notConfirmed, undoSteps, forMany, writeProperties, writeProperty, writeView, type UndoStep } from "./base-write.ts";
 import { errorMessage, type BaseLayout, type BaseResult, type BaseViewEdit, type Json, type NoteHost, type ObjectType, type PropertyEdit } from "./host";
+import { opensHere } from "./display-copy.ts";
+import { movesAsNote } from "./context-menu-model.ts";
+import { folderBlockMessage } from "./explorer-model.ts";
 import { csvText, downloadGrid } from "./grid-controls";
 import { t } from "./i18n";
 import { showInStrip } from "./keep-scroll.ts";
 import { PrintContext } from "./print-context";
 import { Icon, iconFor } from "./icons";
 import type { Box } from "./menu-anchor.ts";
+import { rowMenus } from "./menu-targets";
+import type { PopItem } from "./pop-menu";
 import { useIsMobile } from "./mobile";
 import { firstTimeHere, firstViewEdit } from "./first-views.ts";
 import { fileBaseName, fileBaseSource } from "./file-bases.ts";
@@ -42,6 +48,7 @@ export { columnProperty, writeProperty };
 const SplitType = lazy(() => import("./bulk-change").then((module) => ({ default: module.SplitType })));
 const MergeObjects = lazy(() => import("./bulk-change").then((module) => ({ default: module.MergeObjects })));
 const RenameProperty = lazy(() => import("./bulk-change").then((module) => ({ default: module.RenameProperty })));
+const RenameHere = lazy(() => import("./bulk-change").then((module) => ({ default: module.RenameHere })));
 const ChangeKind = lazy(() => import("./bulk-change").then((module) => ({ default: module.ChangeKind })));
 const ChangeTypeDialog = lazy(() => import("./type-change").then((module) => ({ default: module.ChangeTypeDialog })));
 
@@ -50,18 +57,17 @@ const ChangeTypeDialog = lazy(() => import("./type-change").then((module) => ({ 
 // view saves at once, as the smallest patch to one file, and can be undone.
 
 /** Which base is open: a `.base` file, or the automatic base (null). */
-export type BaseTarget = { base: string | null; view: number; /** The app's own list of one kind of file, until it is saved as a base. */ files?: FileKind; /** Every note with this tag, until it is saved as a base. */ tag?: string };
+export type BaseTarget = { base: string | null; view: number; /** The app's own list of one kind of file, until it is saved as a base. */ files?: FileKind; /** Every note with this tag, until it is saved as a base. */ tag?: string; /** The text of a base that is written in a note. */ fence?: string };
 
 type Setting = "filter" | "sort" | "group" | "properties" | "layout";
 type Panel = { at?: Box } & (
   | { kind: Setting; back?: boolean } | { kind: "settings" | "more" | "view" | "add" | "find" | "bulk" | "save" | "newBase" | "changeType" | "splitType" | "mergeObjects" }
   | { kind: "column"; id: string; back?: boolean } | { kind: "summary"; id: string }
   | { kind: "newFile" } | { kind: "new"; preset: Record<string, Json> } | { kind: "rename" | "kind"; key: string; name: string }
+  | { kind: "renameHere"; key: string; id: string; name: string; to: string }
   | { kind: "cell"; row: Row; id: string }
 );
-/** What an undo could not take back, and what is to be said beside "Undone." */
-type Reverted = { problem?: unknown; doubt?: string };
-type Notice = { text: string; /** Many files are being written: this ends it after the one under way. */ stop?: () => void; undo?: UndoStep[]; /** An undo of more than values. */ revert?: () => Promise<Reverted | void>; open?: string; problem?: boolean; /** Until it is closed: many notes changed at once. */ stays?: boolean };
+type Notice = { text: string; /** Many files are being written: this ends it after the one under way. */ stop?: () => void; /** What it says can be taken back, and what was done before it. */ undoes?: boolean; /** It tells that something was taken back: the step before that can follow. */ undone?: boolean; open?: string; problem?: boolean; /** Until it is closed: many notes changed at once. */ stays?: boolean };
 /** Changes that are only on screen: the base cannot be saved, or has no file yet. */
 type Draft = { base: string | null; view: number; source: string };
 
@@ -84,12 +90,18 @@ export type FileOverview = { kind: FileKind; label: string; icon: string; /** Ma
 /** Properties the app or the format gives a meaning of their own. */
 const FIXED = /^(type|frostflake|tags|aliases|cssclasses)$/;
 
+const isUndo = (event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; key: string }) =>
+  (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "z";
+
 /** Rows a table on the clipboard has. */
 const COPIED = 20_000;
 /** From this many files on, a change says how far it is and can be stopped. */
 const MANY = 25;
 
-export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, applyProperty, embedded = false, documentTitle, thisPath, object, files, vault, onChanged }: {
+/** How the core begins what it says of a base it cannot read. */
+const NOT_VALID = "The base file is not valid: ";
+
+export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, applyProperty, onFence, embedded = false, documentTitle, thisPath, object, files, vault, onChanged }: {
   host: NoteHost;
   target: BaseTarget;
   canWrite: boolean;
@@ -99,6 +111,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   onTarget: (target: BaseTarget) => void;
   /** Writes through the note that embeds the base, which keeps its own undo. */
   applyProperty?: (path: string, edit: PropertyEdit) => Promise<UndoStep | null>;
+  /** Writes the text of a base that stands in a note; false when it is not `was` any more. */
+  onFence?: (source: string, was: string) => Promise<boolean>;
   embedded?: boolean;
   documentTitle?: ReactNode;
   /** The note the base is embedded in: `this` in its formulas. */
@@ -135,9 +149,11 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const creating = useRef(false);
 
   /** What is open: a file, the app's own list of a kind of file or of a tag, or the automatic base (null). */
-  const opened = target.files ? `:${target.files}` : target.tag ? `#${target.tag}` : target.base;
-  const own = target.files ? fileBaseSource(target.files) : target.tag ? tagBaseSource(target.tag, objects) : null;
+  const opened = target.fence !== undefined ? ":fence" : target.files ? `:${target.files}` : target.tag ? `#${target.tag}` : target.base;
+  const own = target.fence !== undefined ? target.fence : target.files ? fileBaseSource(target.files) : target.tag ? tagBaseSource(target.tag, objects) : null;
   const activeDraft = draft && draft.base === opened && (draft.base !== null || draft.view === target.view) ? draft : null;
+  // What was written is what the note says from then on.
+  useEffect(() => { if (target.fence !== undefined) setDraft(null); }, [target.fence]);
   const canPlan = !!host.planBaseViewEdit;
   const search = query.trim();
   const source = activeDraft?.source ?? own;
@@ -145,6 +161,19 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const saves = canPlan && canWrite && target.base !== null && !host.cardOnly;
 
   const { loaded, error, again: refreshRows, withRows, question } = useBaseRows(host, { opened, base: target.base, view: target.view, at: activeDraft && opened === null ? 0 : target.view, search, source, thisPath, refresh, print });
+  // A change in the open note is taken back through its editor, which is gone when the note is left.
+  const ownActs = useRef<Act[]>([]);
+  // A step is undone renders later, when the block stands elsewhere in its note.
+  const fenceNow = useRef(onFence);
+  fenceNow.current = onFence;
+  const acts = applyProperty || onFence ? ownActs.current : actsOf(host, `${opened ?? ""}\n${thisPath ?? ""}`);
+  // Steps of a draft mean nothing once it is gone.
+  useEffect(() => { if (!draft) dropDrafts(acts); }, [draft, acts]);
+  /** Says what was done, and keeps it for Undo. */
+  function did({ undo, revert, ...said }: Notice & Act) {
+    addAct(acts, { undo, revert });
+    setNotice({ ...said, ...(undo?.length || revert ? { undoes: true } : {}) });
+  }
   const asked = useRef({ question, withRows });
   asked.current = { question, withRows };
   /** The change of the view that is being made: until it is, nothing newer is asked. */
@@ -215,13 +244,26 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       let source: string | null = null;
       if (saves) {
         const step = await inOrder(() => writeView(host, target.base!, edit));
-        if (step) setNotice({ text: said, undo: [step] });
+        if (step) did({ text: said, undo: [step] });
       } else {
         const automatic = opened === null;
         const old = activeDraft?.source ?? own ?? (automatic ? await composeBase(host, definitionEdit(fresh!)) : await host.readText(target.base!));
         source = (await host.planBaseViewEdit!(old, automatic ? { ...edit, view: 0 } : edit)).reduce(applyPatch, old);
         // The evaluator must take it before it replaces what is shown.
         await baseViews(host, target.base, { source, ...(thisPath ? { thisPath } : {}) });
+        if (onFence) {
+          const next = source;
+          const write = async (to: string, was: string) => {
+            if (!await fenceNow.current!(to, was)) throw Object.assign(new Error(t("bases.fenceChanged", "This base was changed in the note meanwhile. Look at it again and repeat the change.")), { code: "changed" });
+          };
+          if (next !== old) {
+            await inOrder(() => write(next, old));
+            did({ text: said, revert: () => write(old, next) });
+          }
+        } else {
+          const before = activeDraft;
+          addAct(acts, { draft: true, revert: async () => { setDraft(before); } });
+        }
       }
       // At once, so whoever waited for this change asks by it.
       flushSync(() => {
@@ -292,7 +334,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       doubt = notConfirmed(answers, steps.length);
     });
     const stopped = left ? t("bases.stoppedAt", "Stopped: {count} notes were not changed.", { count: left }) : "";
-    if (failed.length || steps.length || left) setNotice({ text: partlyDone(steps.length ? said(steps.length) : "", failed, stopped, doubt), problem: !!failed.length || !!doubt || undefined,
+    if (failed.length || steps.length || left) did({ text: partlyDone(steps.length ? said(steps.length) : "", failed, stopped, doubt), problem: !!failed.length || !!doubt || undefined,
       undo: steps.length ? steps : undefined, stays: stays || !!left || !!doubt });
     refreshRows(edits.map((item) => item.path));
     return !failed.length;
@@ -307,6 +349,25 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       : t("bases.cellsChanged", "Changed {count} cells in {notes} notes.", { count: cells.length, notes }), left].filter(Boolean).join(" "), true);
   }
 
+  /** Takes back the last change that is still there, however long ago it was made. */
+  function undoLast() {
+    const act = acts.pop();
+    if (!act) return;
+    void (act.revert ? revert(act.revert) : undo(act.undo!));
+  }
+  // After an undo the focus may be on nothing: the key still means this base, when it is the page.
+  const undoKey = useRef(undoLast);
+  undoKey.current = undoLast;
+  useEffect(() => {
+    if (embedded || print) return;
+    const key = (event: globalThis.KeyboardEvent) => {
+      if (event.target !== document.body || event.defaultPrevented || !isUndo(event) || !acts.length) return;
+      event.preventDefault();
+      undoKey.current();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [embedded, print, acts]);
   function undo(steps: UndoStep[]) {
     const ofView = steps.some((step) => step.path === target.base);
     const work = undoNow(steps, ofView);
@@ -320,7 +381,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         const going = progress(steps.length, (done, all) => t("bases.undoing", "Undoing {done} of {all}…", { done, all }));
         return undoSteps(host, steps, going);
       });
-      setNotice(undoNotice(outcome, errorMessage));
+      did({ ...undoNotice(outcome, errorMessage), undone: true });
     } catch (problem) {
       setNotice({ text: errorMessage(problem), problem: true });
     }
@@ -335,52 +396,94 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     try {
       const { problem, doubt } = await inOrder(work) ?? {};
       const text = [problem ? operationProblem(problem, t) : t("bases.undone", "Undone."), doubt].filter(Boolean).join(" ");
-      setNotice({ text, ...(problem || doubt ? { problem: true, stays: true } : {}), ...(problem ? { revert: work } : {}) });
+      did({ text, undone: true, ...(problem || doubt ? { problem: true, stays: true } : {}), ...(problem ? { revert: work } : {}) });
     }
-    catch (problem) { setNotice({ text: operationProblem(problem, t), problem: true, revert: work }); }
+    catch (problem) { did({ text: operationProblem(problem, t), problem: true, revert: work }); }
     (object?.onChanged ?? onChanged)?.();
     refreshRows(null);
   }
 
-  /** Puts objects in the trash; one that is refused is named, and what went there can come back. */
+  /** Whether the files of rows can go to the trash and come back. */
+  const canTrash = canWrite && !host.cardOnly && !!host.deleteNote && !!host.restoreFromTrash;
+  /** Puts the files of rows in the trash; one that is refused is named, and what went there can come back. */
   async function trash(paths: string[]) {
     let gone: string[] = [];
+    /** Files no note's move reads, like pictures: each went as a folder of one file. */
+    let whole: string[] = [];
     let left = 0;
     let doubt = "";
     const failed: string[] = [];
     await inOrder(async () => {
-      const notes = notePaths(paths);
-      const going = progress(notes.length, (done, all) => t("objects.trashing", "Moving {done} of {all} to the trash…", { done, all }));
+      const notes = paths.filter(movesAsNote);
+      const others = paths.filter((path) => !movesAsNote(path));
+      const going = progress(paths.length, (done, all) => t("objects.trashing", "Moving {done} of {all} to the trash…", { done, all }));
       const answers = await forMany(notes, async (path) => (await host.deleteNote!({ path, expectedRevision: (await host.readNote(path)).revision })).trashPath,
         host.trashMany && ((batch) => host.trashMany!(batch)), going);
-      left = notes.length - answers.length;
+      const moved = left || answers.length < notes.length ? [] : await forMany(others, async (path) => {
+        if (!host.planFolder || !host.deleteFolder || !host.undoFolder) throw new Error(t("bases.trashNotHere", "Files of other apps cannot be moved to the trash here."));
+        const plan = await host.planFolder({ kind: "delete", path });
+        if (plan.problems.length || plan.collisions.length) throw new Error(folderBlockMessage(plan));
+        return (await host.deleteFolder(plan)).id;
+      }, undefined, (done) => going(notes.length + done));
+      left = paths.length - answers.length - moved.length;
       for (const [index, answer] of answers.entries()) {
         if ("problem" in answer) failed.push(`${rowTitle({ path: notes[index], cells: [] })}: ${errorMessage(answer.problem)}`);
         else if (answer.done) gone.push(answer.done);
       }
+      for (const [index, answer] of moved.entries()) {
+        if ("problem" in answer) failed.push(`${others[index].split("/").pop()}: ${errorMessage(answer.problem)}`);
+        else whole.push(answer.done);
+      }
       doubt = notConfirmed(answers, gone.length);
     });
     setSelected(new Set());
-    const text = gone.length ? t("objects.trashed", "Moved {count} to the trash.", { count: countOf(gone.length, object!.type) }) : "";
+    const all = gone.length + whole.length;
+    const text = !all ? "" : t("objects.trashed", "Moved {count} to the trash.", { count: object ? countOf(all, object.type)
+      : !whole.length && paths.every((path) => notePaths([path]).length) ? all === 1 ? t("bases.oneNote", "1 note") : t("bases.notes", "{count} notes", { count: all })
+        : all === 1 ? t("bases.oneFile", "1 file") : t("bases.files", "{count} files", { count: all }) });
     /** What does not come back stays to be tried again. */
     const revert = async () => {
       const back = [...gone].reverse();
       const answers = await forMany<string, unknown>(back, (path) => host.restoreFromTrash!(path), host.restoreMany && ((batch) => host.restoreMany!(batch)));
       const problems = answers.flatMap((answer) => "problem" in answer ? [answer.problem] : []);
       gone = back.filter((_, index) => "problem" in answers[index]).reverse();
+      const files = await forMany([...whole].reverse(), (id) => host.undoFolder!(id));
+      whole = [...whole].reverse().filter((_, index) => "problem" in files[index]).reverse();
+      problems.push(...files.flatMap((answer) => "problem" in answer ? [answer.problem] : []));
       return { problem: problems[0], doubt: notConfirmed(answers, answers.length) };
     };
     const stopped = left ? t("objects.trashStopped", "Stopped: {count} were not moved.", { count: left }) : "";
-    setNotice({ text: partlyDone(text, failed, stopped, doubt), problem: !!failed.length || !!doubt || undefined, stays: !!left || !!doubt,
-      ...(gone.length ? { revert } : {}) });
-    object?.onChanged();
+    did({ text: partlyDone(text, failed, stopped, doubt), problem: !!failed.length || !!doubt || undefined, stays: !!left || !!doubt,
+      ...(all ? { revert } : {}) });
+    (object?.onChanged ?? onChanged)?.();
     refreshRows(null);
   }
 
-  if (!fresh || !drawn || !loaded) return <section className={error ? "base-view" : "base-view-loading"} aria-label={t("bases.base", "Base")}>
+  /** Opens the file of a row: here when the app shows it, else in the system's app; a browser downloads it. */
+  async function openRow(path: string) {
+    try {
+      if (!opensHere(path) && !["media", "image", "pdf"].includes((await host.fileKind(path)).kind)) {
+        if (await host.openExternal(path) === "downloaded") setNotice({ text: t("bases.downloaded", "“{name}” was downloaded: this app cannot show it.", { name: path.split("/").pop()! }) });
+      } else onOpen(path);
+    } catch (problem) { setNotice({ text: errorMessage(problem), problem: true }); }
+  }
+  /** What can be done with the row under the pointer, or with all that are selected when it is one of them. */
+  function rowItems(path: string): PopItem[] {
+    // The note this stands in is not deleted from inside it.
+    if (!canTrash || path === thisPath) return [];
+    const paths = selected.has(path) ? [...selected] : [path];
+    return [
+      ...(mobile && !embedded && !selected.size ? [{ id: "row-select", icon: "tasks" as const, label: t("explorer.select", "Select"), run: () => setSelected(new Set([path])) }] : []),
+      { id: "row-delete", icon: "trash", danger: true, run: () => void trash(paths),
+        label: paths.length > 1 ? t("explorer.deletePicked", "Delete {count} (to Trash)", { count: paths.length }) : t("explorer.moveToTrash", "Delete (to Trash)") },
+    ];
+  }
+
+  if (!fresh || !drawn || !loaded) return <section className={`${error ? "base-view" : "base-view-loading"}${embedded ? " bv-embedded" : ""}`} aria-label={t("bases.base", "Base")}>
     {/* Where it stays once the rows are there: a name being typed goes on. */}
     {!embedded && documentTitle && <header className="bv-top">{documentTitle}</header>}
-    {error ? <p className="notice" role="alert">{error}</p> : <p className="instruction" role="status">{t("common.loading", "Loading…")}</p>}
+    {error ? <p className="notice" role="alert">{target.fence !== undefined && error.startsWith(NOT_VALID)
+      ? t("bases.blockBroken", "This base has a mistake in its text ({why}). Edit source to correct it.", { why: error.slice(NOT_VALID.length) }) : error}</p> : <p className="instruction" role="status">{t("common.loading", "Loading…")}</p>}
   </section>;
 
   const views = opened === null && activeDraft ? autoTabs : fresh.views;
@@ -438,7 +541,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     host, result: drawn, rows: loaded.rows, print, choices, canWrite, canArrange: canArrange && !embedded, mobile, relative: settings.relativeDates, loadRemote: settings.loadRemote,
     selected: canWrite && !embedded && (!mobile || selected.size > 0) ? selected : null,
     onSelect: (path, on) => setSelected((now) => { const next = new Set(now); if (on) next.add(path); else next.delete(path); return next; }),
-    onOpen, onEdit: (row, id, element) => setPanel({ kind: "cell", row, id, at: boxOf(element) }),
+    onOpen, onOpenRow: (path) => void openRow(path), rowItems, onEdit: (row, id, element) => setPanel({ kind: "cell", row, id, at: boxOf(element) }),
     onSet: (row, id, value) => void setValues([row.path], id, value),
     onCells: canWrite && !host.cardOnly ? setCells : undefined,
     onColumn: (id, event) => setPanel({ kind: "column", id, at: at(event) }),
@@ -474,6 +577,15 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     if (!key || FIXED.test(key) || !objects || embedded || !canWrite || !host.previewBulkChange || object?.type.properties.find((item) => item.key === key)?.auto) return undefined;
     const name = choice?.name ?? key;
     return { rename: () => setPanel({ kind: "rename", key, name }), kind: () => setPanel({ kind: "kind", key, name }) };
+  }
+
+  /** The name of a property is the notes': it is renamed in every one this base lists. */
+  function renameHere(id: string): ((to: string) => void) | undefined {
+    const key = columnProperty(id);
+    if (!key || FIXED.test(key) || !canWrite || !canPlan || host.cardOnly || !host.renameListed || !host.previewBulkChange || activeDraft
+      || (target.fence !== undefined && !onFence) || object?.type.properties.find((item) => item.key === key)?.auto) return undefined;
+    const name = choices.find((item) => sameColumn(item.id, id))?.name ?? key;
+    return (to) => setPanel({ kind: "renameHere", key, id, name, to });
   }
 
   /** Saves what an editor gave, unless the value changed elsewhere while it was open. */
@@ -543,9 +655,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   const find = <button type="button" className="icobtn" ref={findButton} aria-label={t("bases.find", "Find in this view")} title={t("bases.find", "Find in this view")} aria-expanded={finding}
           onClick={() => { setFinding(!finding); setQuery(""); }}><Icon name="search" /></button>;
   return (
-    <section className={`base-view${embedded ? " bv-embedded" : ""}`} aria-label={t("bases.base", "Base")} onKeyDown={(event) => {
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z" && (notice?.undo || notice?.revert)
-        && !(event.target as HTMLElement).closest("input, textarea, dialog")) { event.preventDefault(); void (notice.revert ? revert(notice.revert) : undo(notice.undo!)); }
+    <section className={`base-view${embedded ? " bv-embedded" : ""}`} aria-label={t("bases.base", "Base")} ref={(element) => { if (element) rowMenus.set(element, rowItems); }} onKeyDown={(event) => {
+      if (isUndo(event) && acts.length && !(event.target as HTMLElement).closest("input:not([type=checkbox]), textarea, dialog")) { event.preventDefault(); event.stopPropagation(); undoLast(); }
     }}>
       {!embedded && <header className="bv-top">
         {object ? <><span className="bv-tile" data-type-color={typeColor(object.type)} aria-hidden="true"><Icon name={iconFor(object.type.icon)} /></span>
@@ -599,7 +710,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       {finding && <div className="bv-find"><Icon name="search" /><input autoFocus data-autofocus aria-label={t("bases.find", "Find in this view")} placeholder={t("bases.findRow", "Find a note or a value…")}
         value={query} onChange={(event) => setQuery(event.currentTarget.value)}
         onKeyDown={(event) => { if (event.key === "Escape") { setFinding(false); setQuery(""); findButton.current?.focus(); } }} /></div>}
-      {activeDraft && <p className="bv-bar" role="status"><span>{target.base === null
+      {activeDraft && !onFence && <p className="bv-bar" role="status"><span>{target.base === null
         ? t("bases.draftAuto", "These changes are only on this screen.") : t("bases.draftReadOnly", "This base is read-only, so these changes last only until you leave it.")}</span>
         {target.files && canWrite && host.createBaseFile && <button type="button" className="secondary" data-save-files onClick={() => void saveFiles()}>{t("bases.keepChanges", "Keep them")}</button>}
         {(opened === null || target.tag) && canWrite && host.createBaseFile && <button type="button" className="secondary" onClick={(event) => setPanel({ kind: "save", at: at(event) })}>{t("bases.saveAsBase", "Save as a base")}</button>}
@@ -609,7 +720,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         {object && host.previewTypeChange && <button type="button" className="secondary" data-bulk-type onClick={() => setPanel({ kind: "changeType" })}>{t("objects.changeTypeCommand", "Change type…")}</button>}
         {object && host.previewBulkChange && <button type="button" className="secondary" data-bulk-split onClick={() => setPanel({ kind: "splitType" })}>{t("bulk.newTypeFrom", "New type from these…")}</button>}
         {object && host.previewBulkChange && selected.size === 2 && <button type="button" className="secondary" data-bulk-merge onClick={() => setPanel({ kind: "mergeObjects" })}>{t("bulk.mergeTwoCommand", "Merge the two…")}</button>}
-        {object && host.deleteNote && host.restoreFromTrash && <button type="button" className="secondary" data-bulk-trash onClick={() => void trash([...selected])}>{t("objects.moveToTrash", "Move to trash")}</button>}
+        {canTrash && <button type="button" className="secondary" data-bulk-trash onClick={() => void trash([...selected])}>{t("objects.moveToTrash", "Move to trash")}</button>}
         <button type="button" className="ghost" onClick={() => setSelected(new Set())}>{t("common.clear", "Clear")}</button></p>}
       {fresh.unsupported.length > 0 && <details className="bv-unsupported"><summary>{t("bases.notShown", "Part of this base is not shown")}</summary>
         <p>{fresh.unsupported.join("; ")}</p><p>{t("bases.notShownKept", "It stays in the file as it is.")}</p></details>}
@@ -631,7 +742,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
 
       {notice && <div className="bv-toast" role={notice.problem ? "alert" : "status"} data-problem={notice.problem || undefined}><span className={notice.stop && "bv-progress"}>{notice.text}</span>
         {notice.stop && <button type="button" className="ghost" data-stop onClick={notice.stop}>{t("common.stop", "Stop")}</button>}
-        {(notice.undo || notice.revert) && <button type="button" className="ghost" data-undo onClick={() => void (notice.revert ? revert(notice.revert) : undo(notice.undo!))}>{t("common.undo", "Undo")}</button>}
+        {notice.undoes && acts.length > 0 && <button type="button" className="ghost" data-undo onClick={undoLast}>{t("common.undo", "Undo")}</button>}
+        {notice.undone && !notice.undoes && acts.length > 0 && <button type="button" className="ghost" data-undo-more onClick={undoLast}>{t("bases.undoMore", "Undo one more")}</button>}
         {notice.open && <button type="button" className="ghost" onClick={() => onOpen(notice.open!)}>{t("common.open", "Open")}</button>}
         <button type="button" className="icobtn" aria-label={t("common.close", "Close")} onClick={() => setNotice(null)}><Icon name="x" /></button></div>}
       {panel && renderPanel(panel)}
@@ -640,9 +752,12 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
 
   function renderPanel(open: Panel): ReactNode {
     if (open.kind === "changeType") return <Suspense fallback={null}><ChangeTypeDialog host={host} types={object!.types} paths={notePaths([...selected])} onClose={close}
-      onChanged={({ text, undo: run }) => { close(); setSelected(new Set()); setNotice({ text, revert: run }); object!.onChanged(); refreshRows(null); }} /></Suspense>;
-    const bulkDone = ({ text, undo: run }: { text: string; undo?: () => Promise<void> }) => { close(); setSelected(new Set()); setNotice({ text, revert: run, stays: true }); (object?.onChanged ?? onChanged)?.(); refreshRows(null); };
+      onChanged={({ text, undo: run }) => { close(); setSelected(new Set()); did({ text, revert: run }); object!.onChanged(); refreshRows(null); }} /></Suspense>;
+    const bulkDone = ({ text, undo: run }: { text: string; undo?: () => Promise<Reverted | void> }) => { close(); setSelected(new Set()); did({ text, revert: run, stays: true }); (object?.onChanged ?? onChanged)?.(); refreshRows(null); };
     if (open.kind === "rename") return <Suspense fallback={null}><RenameProperty host={host} propertyKey={open.key} name={open.name} onClose={close} onDone={bulkDone} /></Suspense>;
+    if (open.kind === "renameHere") return <Suspense fallback={null}><RenameHere host={host} objects={objects} propertyKey={open.key} name={open.name} to={open.to}
+      base={{ base: target.base, ...(own !== null ? { source: own } : {}), ...(target.fence !== undefined ? { fence: target.fence } : {}), ...(thisPath ? { thisPath } : {}) }}
+      onLabel={canArrange ? async (label) => { const refused = await change({ displayNames: { [fileColumn(open.id)]: label } }); if (!refused) close(); return refused; } : undefined} onClose={close} onDone={bulkDone} /></Suspense>;
     if (open.kind === "kind") return <Suspense fallback={null}><ChangeKind host={host} propertyKey={open.key} name={open.name} onClose={close} onDone={bulkDone} /></Suspense>;
     if (open.kind === "splitType") return <Suspense fallback={null}><SplitType host={host} type={object!.type} paths={notePaths([...selected])} onMoved={object!.onMoved} onClose={close} onDone={bulkDone} /></Suspense>;
     if (open.kind === "mergeObjects") return <Suspense fallback={null}><MergeObjects host={host} types={object!.types} paths={notePaths([...selected])} onClose={close}
@@ -668,7 +783,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
         } catch (problem) { return errorMessage(problem); }
       } : undefined} onColumn={(id) => setPanel({ kind: "column", id, at: open.at })} />);
       case "column": return pop(choices.find((choice) => sameColumn(choice.id, open.id))?.name ?? open.id, <ColumnPanel {...shared} id={open.id} onDone={close}
-        onFilter={() => setPanel({ kind: "filter", at: open.at })} onAll={forAll(open.id)} />);
+        onFilter={() => setPanel({ kind: "filter", at: open.at })} onAll={forAll(open.id)} onRename={renameHere(open.id)} />);
       case "summary": {
         const kind = choices.find((choice) => sameColumn(choice.id, open.id))?.kind ?? "text";
         return pop(t("bases.summary", "Summary"), <div className="bv-form"><SummarySelect kind={kind} custom={definition.customSummaries}
@@ -712,6 +827,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           onClick={() => { close(); void changeOrSay({ view: target.view, op: "delete" }, () => onTarget({ ...target, view: Math.max(0, target.view - 1) }), t("bases.viewDeleted", "View “{name}” deleted.", { name: view.name })); }} />}
       </ViewMenu>);
       case "more": return pop(t("bases.options", "Base options"), <div className="bv-menu">
+        {acts.length > 0 && <div data-undo-last><MenuItem icon="undo" label={t("bases.undoLast", "Undo the last change")} onClick={() => { close(); undoLast(); }} /></div>}
         {(opened === null || target.tag) && canWrite && canPlan && host.createBaseFile && <MenuItem icon="file" label={t("bases.saveAsBase", "Save as a base")} onClick={() => setPanel({ kind: "save", at: open.at })} />}
         {host.createBaseFile && canPlan && canWrite && <div data-new-base><MenuItem icon="plus" label={t("bases.newBase", "New base")} onClick={() => setPanel({ kind: "newBase" })} /></div>}
         {canWrite && <div data-select-all><MenuItem icon="tasks" label={t("bases.selectAll", "Select every note here")} onClick={() => { close(); void selectAll(); }} /></div>}

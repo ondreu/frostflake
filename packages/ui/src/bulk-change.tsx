@@ -3,9 +3,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import "./type-editor.css";
 import "./bulk-change.css";
 import { Popover } from "./base-popover";
-import { bulkProblem, DATE_KEYS, mergeTypesChange, missingDates, movesOf, noticeSentences, placeProperty, startingPlaces, undated, withoutCreated, type Moves, type Place } from "./bulk-model.ts";
+import { applyRename, listedByOthers, listedNotes } from "./base-rename.ts";
+import type { Reverted } from "./base-undo.ts";
+import { namesOf, bulkProblem, DATE_KEYS, mergeTypesChange, missingDates, movesOf, noticeSentences, placeProperty, startingPlaces, undated, withoutCreated, type Moves, type Place } from "./bulk-model.ts";
 import { isStopped, rowsOf, someRows } from "./base-rows.ts";
-import type { BulkChange, BulkPick, BulkPlan, BulkSelection, NoteHost, ObjectType } from "./host";
+import type { BulkChange, BulkPick, BulkPlan, BulkSelection, NoteHost, ObjectType, RenameScope } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { AllowSeveral } from "./kind-tiles";
@@ -58,14 +60,20 @@ function Names({ paths }: { paths: readonly string[] }) {
 }
 
 /** The frame of every bulk change: the fields, what will happen, and one button that does it. */
-function BulkWindow({ host, title, from, change, wide, action, children, summary, ready = true, onPlan, onMoved, onClose, onDone }: {
+function BulkWindow({ host, title, from, change, wide, action, children, summary, ready = true, settled, onPlan, onMoved, apply, extra, onClose, onDone }: {
   host: NoteHost; title: string; from: string; change: BulkChange | null; wide?: boolean; action: string; children: ReactNode;
   /** What the plan does, in plain words. */
   summary: (plan: BulkPlan) => ReactNode;
   ready?: boolean;
+  /** Not before is a plan shown: what is agreed to is read before the person sees it, not after. */
+  settled?: (plan: BulkPlan) => boolean;
   onPlan?: (plan: BulkPlan) => void;
   /** Objects are at other paths now; called again when that is undone. */
   onMoved?: (moves: Moves) => void;
+  /** Writes a change that can leave out what changed since; its undo leaves out the same. */
+  apply?: (change: BulkChange, plan: BulkPlan) => Promise<void>;
+  /** Another way out of the window, before its own button. */
+  extra?: ReactNode;
   onClose: () => void;
   onDone: (plan: BulkPlan, undo: () => Promise<void>) => void;
 }) {
@@ -73,16 +81,21 @@ function BulkWindow({ host, title, from, change, wide, action, children, summary
   const [round, setRound] = useState(0);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState("");
-  const { plan, problem } = usePlan(host, change, round);
+  const { plan: made, problem } = usePlan(host, change, round);
+  const plan = made && (!settled || settled(made)) ? made : null;
   const wanted = change ? JSON.stringify(change) : "";
   useEffect(() => setRefused(""), [wanted]);
-  useEffect(() => { if (plan) onPlan?.(plan); }, [plan]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (made) onPlan?.(made); }, [made]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function confirm() {
     if (!plan || !change || busy) return;
     setBusy(true);
     setRefused("");
     try {
+      if (apply) {
+        await apply(change, plan);
+        return;
+      }
       const receipt = await host.applyBulkChange!(change, plan.id);
       const moves = movesOf(plan);
       if (moves.size) onMoved?.(moves);
@@ -107,7 +120,7 @@ function BulkWindow({ host, title, from, change, wide, action, children, summary
       </div>
       {said && <p className="bv-problem" role="alert">{said}</p>}
       {busy && (plan?.files.length ?? 0) > MANY && <p className="bv-faint" role="status">{t("bulk.long", "This many notes can take a minute or two. Leave the app open.")}</p>}
-      <div className="type-foot"><span className="grow" /><button type="button" className="ghost" disabled={busy} onClick={onClose}>{t("common.cancel", "Cancel")}</button>
+      <div className="type-foot">{extra}<span className="grow" /><button type="button" className="ghost" disabled={busy} onClick={onClose}>{t("common.cancel", "Cancel")}</button>
         <button type="submit" className="primary" data-bulk-confirm disabled={busy || !plan || !ready}>{busy ? t("bulk.working", "Working…") : action}</button></div>
     </form></Popover>;
 }
@@ -343,6 +356,69 @@ export function RenameProperty({ host, propertyKey: key, name, onClose, onDone }
     onDone={(plan, undo) => onDone({ text: t("bulk.renameDone", "{name} is now {to} in {count} notes.", { name, to: text.trim(), count: plan.objects.length }), undo })}>
     <label className="bulk-field">{t("bulk.newName", "New name")}<input data-autofocus autoFocus data-rename-property value={text} onFocus={(event) => event.currentTarget.select()} onChange={(event) => setText(event.currentTarget.value)} /></label>
     {problem && <p className="bv-problem" role="alert">{problem}</p>}
+  </BulkWindow>;
+}
+
+/** A property gets another name in every note a base lists, and in the bases that read it there. */
+export function RenameHere({ host, objects, propertyKey: key, name, to: wanted, base, onLabel, onClose, onDone }: {
+  host: NoteHost; objects: boolean; propertyKey: string; name: string; to: string;
+  base: { base: string | null; source?: string; fence?: string; thisPath?: string };
+  /** Changes only what this base calls the column. */
+  onLabel?: (label: string) => Promise<string | null>;
+  onClose: () => void; onDone: (said: { text: string; undo: () => Promise<Reverted | void> }) => void;
+}) {
+  const [text, setText] = useState(wanted);
+  const [listed, setListed] = useState<{ notes: string[]; cut: boolean } | null>(null);
+  const [others, setOthers] = useState<{ asked: string; found: NonNullable<RenameScope["listed"]> }>({ asked: "", found: [] });
+  const [failed, setFailed] = useState("");
+  const [unsure, setUnsure] = useState("");
+  useEffect(() => {
+    let live = true;
+    listedNotes(host, base.base, { ...(base.source !== undefined ? { source: base.source } : {}), ...(base.thisPath ? { thisPath: base.thisPath } : {}) })
+      .then((found) => { if (live) setListed(found); }, (failure) => { if (live) setFailed(bulkProblem(failure, t)); });
+    return () => { live = false; };
+  }, [host]); // eslint-disable-line react-hooks/exhaustive-deps
+  // What other bases that read the property list is found out only for those that do.
+  useEffect(() => {
+    if (!unsure || others.asked === unsure) return;
+    let live = true;
+    void listedByOthers(host, JSON.parse(unsure) as string[]).then((found) => { if (live) setOthers({ asked: unsure, found }); });
+    return () => { live = false; };
+  }, [host, unsure, others.asked]);
+  const clean = text.trim().replace(/\s+/g, " ");
+  const to = objects && !/^\p{Lu}/u.test(key) ? propertyKey(clean) : clean;
+  const problem = objects && clean && to !== key ? propertyKeyProblem(to, [], t) : "";
+  const home = base.base ?? base.thisPath;
+  const change: BulkChange | null = listed && home && clean && to !== key && !problem ? { action: "rename_property", key, to,
+    only: { base: home, ...(base.fence !== undefined ? { fence: base.fence } : {}), notes: listed.notes, ...(others.found.length ? { listed: others.found } : {}) } } : null;
+  const count = (plan: BulkPlan) => plan.objects.length === 1 ? t("bulk.renameOne", "Rename in 1 note") : t("bulk.renameMany", "Rename in {count} notes", { count: plan.objects.length });
+  const [action, setAction] = useState("");
+  const unsureOf = (plan: BulkPlan) => [...new Set(plan.notices.flatMap((notice) => notice.code === "view_unsure" && notice.path ? [notice.path] : []))];
+  const settled = (plan: BulkPlan) => !!others.asked || !unsureOf(plan).length;
+  return <BulkWindow host={host} title={t("bulk.renameHereTitle", "Rename {name} in the notes of this base", { name })} from={name} change={change}
+    action={action || t("bulk.renameHere", "Rename")} settled={settled} onClose={onClose}
+    onPlan={(plan) => {
+      setAction(settled(plan) && plan.objects.length ? count(plan) : "");
+      const paths = unsureOf(plan);
+      if (paths.length && !others.asked) setUnsure(JSON.stringify(paths));
+    }}
+    apply={async (what, agreed) => {
+      const { plan, id } = await applyRename(host, what as Extract<BulkChange, { action: "rename_property" }>, agreed);
+      const skipped = plan.notices.flatMap((notice) => notice.code === "changed_meanwhile" && notice.path ? [notice.path] : []);
+      onDone({ text: [plan.objects.length === 1 ? t("bulk.renamedOne", "{name} is now {to} in 1 note.", { name, to }) : t("bulk.renameDone", "{name} is now {to} in {count} notes.", { name, to, count: plan.objects.length }),
+        ...(skipped.length ? [t("bulk.skipped", "Skipped, because they changed meanwhile: {names}.", { names: namesOf(skipped, t) })] : [])].join(" "),
+      undo: async () => {
+        const { kept } = await host.undoBulkChange!(id, true);
+        return kept?.length ? { doubt: t("bulk.keptChanged", "Changed since, so left as they are: {names}.", { names: namesOf(kept, t) }) } : undefined;
+      } });
+    }}
+    extra={onLabel && <button type="button" className="ghost" data-label-only disabled={!clean} onClick={() => void onLabel(clean).then((refused) => setFailed(refused ?? ""))}>{t("bulk.labelOnly", "Only in this base")}</button>}
+    summary={(plan) => <><p><strong>{inNotes(plan)}</strong> {t("bulk.renameHereHint", "Filters, sorts, formulas and other bases follow, and the values stay as they are.")}</p>
+      {listed?.cut && <p className="bv-problem">{t("bulk.renameCut", "This base lists more notes than can be changed at once. Only the first {count} are looked at.", { count: listed.notes.length })}</p>}
+      <Names paths={plan.objects} /></>}
+    onDone={() => {}}>
+    <label className="bulk-field">{t("bulk.newName", "New name")}<input data-autofocus autoFocus data-rename-property value={text} onFocus={(event) => event.currentTarget.select()} onChange={(event) => { setText(event.currentTarget.value); setFailed(""); }} /></label>
+    {(problem || failed) && <p className="bv-problem" role="alert">{problem || failed}</p>}
   </BulkWindow>;
 }
 

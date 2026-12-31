@@ -61,6 +61,12 @@ function plainValue(json: string | undefined): string {
   return text.length > 24 ? `${text.slice(0, 24)}…` : text;
 }
 
+/** The names of files for a sentence, and how many more there are. */
+export function namesOf(paths: readonly string[], t: Translate): string {
+  const unique = [...new Set(paths.map(objectName))];
+  return unique.slice(0, LISTED).join(", ") + (unique.length > LISTED ? t("objects.andMore", " and {count} more", { count: unique.length - LISTED }) : "");
+}
+
 /** What a person should know before agreeing, in plain sentences. */
 export function noticeSentences(plan: BulkPlan, from: string, t: Translate, action?: BulkChange["action"]): string[] {
   const by = new Map<string, { path?: string; name?: string }[]>();
@@ -86,6 +92,11 @@ export function noticeSentences(plan: BulkPlan, from: string, t: Translate, acti
   if (by.has("link_unwritten")) said.push(t("bulk.linkUnwritten", "A link in the properties of these cannot be changed and stays as it is: {names}.", { names: paths("link_unwritten") }));
   if (by.has("view_in_note")) said.push(action === "change_kind" ? t("bulk.viewInNoteCheck", "A view written in these notes uses {from}. Check it: {names}.", { from, names: paths("view_in_note") }) : t("bulk.viewInNote", "A view written in these notes asks for {from} and has to be changed by hand: {names}.", { from, names: paths("view_in_note") }));
   if (by.has("same_heading")) said.push(t("bulk.sameHeading", "Both have the heading {names}. A link to it will open the first one.", { names: names("same_heading") }));
+  if (by.has("not_renamed")) said.push(t("bulk.notRenamed", "Written in a way that cannot be changed safely, so {from} stays in: {names}.", { from, names: paths("not_renamed") }));
+  if (by.has("changed_meanwhile")) said.push(t("bulk.skipped", "Skipped, because they changed meanwhile: {names}.", { names: paths("changed_meanwhile") }));
+  if (by.has("view_mixed")) said.push(t("bulk.viewMixed", "These bases also list notes that keep {from}, so they still ask for it: {names}.", { from, names: paths("view_mixed") }));
+  if (by.has("view_unsure")) said.push(t("bulk.viewUnsure", "It is not clear which notes these bases list, so they still ask for {from}: {names}.", { from, names: paths("view_unsure") }));
+  if (by.has("type_follows")) said.push(t("bulk.typeFollows", "{from} belongs to a type, so all objects of that type follow, also those this base does not list: {names}.", { from, names: names("type_follows", (name) => name) }));
   if (by.has("not_read")) said.push(t("bulk.notRead", "Could not be read as text and is left alone: {names}.", { names: paths("not_read") }));
   return said;
 }
@@ -114,6 +125,9 @@ export function bulkProblem(error: unknown, t: Translate): string {
     case "property_exists": return t("bulk.propertyExists", "“{name}” already has a property of that name. Choose another name. Nothing was changed.", { name });
     case "reserved_property": case "automatic_property": return t("bulk.fixedProperty", "Frostflake uses {name} itself, so it stays as it is. Nothing was changed.", { name: propertyLabel(failure.related_path ?? "") });
     case "unknown_property": return t("bulk.unknownProperty", "No note has the property {name} any more. Nothing was changed.", { name: propertyLabel(failure.related_path ?? "") });
+    case "invalid_property": return t("bulk.badProperty", "A property cannot have this name. Choose another one.");
+    case "view_not_found": return t("bulk.viewGone", "This base is not there as it was any more. Open it again and repeat the change. Nothing was changed.");
+    case "view_not_changed": return t("bulk.viewFixed", "“{name}” is written in a way that cannot be changed safely, so nothing was changed.", { name });
     case "invalid_property_key": return t("objects.keyChars", "Use letters, numbers, spaces, - or _ in a property name.");
     case "missing_link_target": return t("bulk.linkTarget", "Choose the type it links to.");
     case "missing_template": return t("bulk.templateGone", "This template is not there any more. Nothing was changed.");

@@ -2762,7 +2762,10 @@ struct PreviewBulkChange {
     /// the preview's `differences` needs a choice: keep, other, or both
     /// (lists). Ask the user which; do not choose for them.
     /// {"action":"rename_property","key":"writer","to":"author"} renames a
-    /// property in every note, template and saved view.
+    /// property in every note, template and saved view. With
+    /// "only":{"base":"Work.base","notes":["Work/A.md"]} it does so in the
+    /// notes that base lists, and in the base; the notices name other bases
+    /// that then read a name some of their notes no longer have.
     /// {"action":"change_kind","key":"pages","kind":"number"} makes a
     /// property text, number, date, checkbox, list, or link (with the
     /// "target" type) everywhere. Values that do not fit stay as written and
@@ -8277,7 +8280,7 @@ impl Server {
         }
         let vault = Arc::clone(&self.vault);
         let result = tokio::task::spawn_blocking(move || {
-            vault.undo_bulk_change(&input.id).map(bulk_receipt)
+            vault.undo_bulk_change(&input.id, false).map(bulk_receipt)
         })
         .await
         .map_err(|_| ErrorData::internal_error("Object notebook operation failed", None))?;
