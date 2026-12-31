@@ -111,6 +111,7 @@ rest4() {
   probe node scripts/web_tasks_probe.mjs
   probe node scripts/web_new_tasks_probe.mjs
   probe node scripts/web_links_probe.mjs
+  probe node scripts/web_missing_links_probe.mjs
   # Panels, focus rings, menus, dropdowns, dates, About, the day strip and the start.
   probe node scripts/web_shell_menus_probe.mjs
   probe node scripts/web_everyday_probe.mjs

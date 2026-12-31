@@ -239,8 +239,10 @@ export type DailyNotePage = { notes: DailyNoteEntry[]; next?: string };
 export type ObjectProperty = {
   key: string;
   kind: "text" | "number" | "date" | "checkbox" | "list" | "link";
-  /** The type a `link` property points at. */
+  /** The type a `link` property points at; without one, any note. */
   target?: string;
+  /** The type says this kind itself: elsewhere in the vault the key is something else. */
+  own?: boolean;
   /** A `link` property that holds several links; a note keeps them as a list. */
   many?: boolean;
   /** The value a property takes when the caller and the template set none. */

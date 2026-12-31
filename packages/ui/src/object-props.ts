@@ -47,7 +47,8 @@ export function propertyDetail(property: ObjectProperty): string {
   if (property.auto) return t("objects.autoDate", "Filled in for you");
   const look = lookOf(property);
   if (look === "choice") return t("objects.choiceCount", "Choice · {count}", { count: property.choices!.length });
-  if (look === "link" && property.target) return property.many ? t("objects.linksTo", "Links to {type}", { type: property.target }) : t("objects.linkTo", "Link to {type}", { type: property.target });
+  if (look === "link" && !property.target) return property.many ? t("objects.linksToAny", "Links to anything") : t("objects.linkToAny", "Link to anything");
+  if (look === "link") return property.many ? t("objects.linksTo", "Links to {type}", { type: property.target! }) : t("objects.linkTo", "Link to {type}", { type: property.target! });
   return lookLabel(look);
 }
 
@@ -169,7 +170,7 @@ export function changedObjects(type: ObjectType, plan: SchemaChangePlan): number
 /** `starts` marks the option picked for new objects: it stays that option whatever it is called next. */
 export type OptionDraft = { from: string | null; name: string; starts?: true };
 export type PropertyDraft = {
-  label: string; look: PropertyLook; target: string; /** Of a link: it holds several. */ many: boolean; options: OptionDraft[]; stars: number;
+  label: string; look: PropertyLook; /** The type a link leads to; empty for any note. */ target: string; /** Of a link: it holds several. */ many: boolean; options: OptionDraft[]; stars: number;
   /** The value a new object starts with. Of an option, the name it had before this edit, unless one is marked `starts`. */
   preset: Json;
 };
@@ -177,7 +178,7 @@ export type PropertyDraft = {
 export function draftOf(property: ObjectProperty | null, types: readonly ObjectType[]): PropertyDraft {
   return {
     label: property ? propertyLabel(property.key) : "", look: property ? lookOf(property) : "text",
-    target: property?.target ?? types.find((type) => type.name === "Person")?.name ?? types[0]?.name ?? "",
+    target: property?.kind === "link" ? property.target ?? "" : types.find((type) => type.name === "Person")?.name ?? types[0]?.name ?? "",
     // A list that becomes links keeps all of its values.
     many: property?.many ?? property?.kind === "list",
     options: (property?.choices ?? []).map((name) => ({ from: name, name })), stars: property?.stars ?? 5,
@@ -216,7 +217,7 @@ function definition(draft: PropertyDraft) {
   return {
     kind: (look === "choice" ? "text" : look === "stars" ? "number" : look) as ObjectProperty["kind"],
     ...(look === "choice" ? { choices } : {}), ...(look === "stars" ? { stars: draft.stars } : {}),
-    ...(look === "link" ? { target: draft.target, ...(draft.many ? { many: true } : {}) } : {}),
+    ...(look === "link" ? { ...(draft.target ? { target: draft.target } : {}), ...(draft.many ? { many: true } : {}) } : {}),
   };
 }
 
@@ -287,7 +288,7 @@ export type Relation = Linked & { type: ObjectType; property: ObjectProperty };
 /** Every link property that can point at `type`, with the type that has it. */
 export function incoming(type: ObjectType, types: readonly ObjectType[]): { type: ObjectType; property: ObjectProperty }[] {
   return types.flatMap((other) => other.properties
-    .filter((property) => property.kind === "link" && property.target === type.name).map((property) => ({ type: other, property })));
+    .filter((property) => property.kind === "link" && (!property.target || property.target === type.name)).map((property) => ({ type: other, property })));
 }
 
 const inExpression = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\//g, "\\x2F");

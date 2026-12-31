@@ -9,10 +9,13 @@ use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use pkm_core::Revision;
 use pkm_objects::value_kind;
 use pkm_objects::{
+    PropertyKind,
     notebook::NotebookKind,
+    property_kind_from_registry,
     schema::{
         ByteSplice, SchemaChange, TypeChangeMode, plan_base_schema_edit, plan_link_retarget,
-        plan_schema_edit, plan_template_schema_edit, plan_type_frontmatter,
+        plan_schema_edit, plan_template_schema_edit, plan_template_schema_edit_as,
+        plan_type_frontmatter,
     },
 };
 use pkm_retrieval::bulk::{BulkChange, BulkPlan, BulkVault};
@@ -351,6 +354,7 @@ impl Vault {
                 Some((
                     key.as_str(),
                     property_kind_registry_word(value_kind(*kind, *many)),
+                    *kind,
                 ))
             }
             SchemaChange::Rename { to, .. } => {
@@ -370,18 +374,25 @@ impl Vault {
                         "This type already declares the destination property.",
                     ));
                 }
-                Some((
-                    to.as_str(),
-                    kind_at_key(action.key())
-                        .or_else(|| {
-                            (property.target.is_none() && property.preset.is_none())
-                                .then(|| self.infer_property_type(action.key()))
-                                .flatten()
-                        })
-                        .unwrap_or_else(|| {
-                            property_kind_registry_word(value_kind(property.kind, property.many))
-                        }),
-                ))
+                let says = property.own || property.kind == PropertyKind::Link;
+                let word = kind_at_key(action.key())
+                    .or_else(|| {
+                        property
+                            .preset
+                            .is_none()
+                            .then(|| self.infer_property_type(action.key()))
+                            .flatten()
+                    })
+                    .filter(|_| !says)
+                    .unwrap_or_else(|| {
+                        property_kind_registry_word(value_kind(property.kind, property.many))
+                    });
+                let kind = if says {
+                    property.kind
+                } else {
+                    property_kind_from_registry(word)
+                };
+                Some((to.as_str(), word, kind))
             }
             SchemaChange::Move { .. } => {
                 declared.ok_or_else(|| {
@@ -408,68 +419,54 @@ impl Vault {
                     } => Some((
                         key.as_str(),
                         property_kind_registry_word(value_kind(*kind, *many)),
+                        *kind,
                     )),
                     _ => None,
                 }
             }
         };
-        let registry_after = if let Some((key, word)) = entry {
-            if let Some(existing) = registry.get(key) {
-                let same = existing.as_str().is_some_and(|existing| {
+        // The kind this type has to say itself, since the rest of the vault
+        // means something else by the key. A link says it anyway.
+        let mut own = None;
+        let registry_after = if let Some((key, word, kind)) = entry {
+            let defines = matches!(action, SchemaChange::Define { .. });
+            let shared = definitions
+                .iter()
+                .any(|(_, other)| other.properties.iter().any(|property| property.key == key));
+            let differs = if let Some(existing) = registry.get(key) {
+                !existing.as_str().is_some_and(|existing| {
                     existing == word
-                        || (matches!(action, SchemaChange::Define { .. })
-                            && property_kind_registry_word(
-                                pkm_objects::property_kind_from_registry(existing),
-                            ) == word)
-                });
-                // Kinds are vault-wide: a property only this type has may
-                // change its kind, a shared one may not.
-                let own = matches!(action, SchemaChange::Define { .. })
-                    && !definitions.iter().any(|(_, other)| {
-                        other.properties.iter().any(|property| property.key == key)
-                    });
-                if !same && own {
-                    Some(set_property_type_text(
-                        registry_before.as_deref(),
-                        key,
-                        Some(word),
-                    ))
-                } else if !same {
-                    return Err(error(
-                        "property_kind_conflict",
-                        "The vault already uses this key with another property kind.",
-                    ));
-                } else {
-                    registry_before.clone()
-                }
+                        || property_kind_registry_word(property_kind_from_registry(existing))
+                            == word
+                })
             } else {
                 // Not registered yet: another type may still read the same
                 // key as something else.
-                if let (SchemaChange::Define { .. }, Some(property)) = (action, declared)
-                    && definitions
-                        .iter()
-                        .any(|(_, other)| other.properties.iter().any(|p| p.key == key))
-                {
-                    let current = if property.target.is_none() && property.preset.is_none() {
-                        self.infer_property_type(key)
-                    } else {
-                        Some(property_kind_registry_word(value_kind(
-                            property.kind,
-                            property.many,
-                        )))
-                    };
-                    if current.is_some_and(|current| current != word) {
-                        return Err(error(
-                            "property_kind_conflict",
-                            "The vault already uses this key with another property kind.",
-                        ));
-                    }
-                }
+                shared
+                    && declared.filter(|_| defines).is_some_and(|property| {
+                        let current = if property.target.is_none() && property.preset.is_none() {
+                            self.infer_property_type(key)
+                        } else {
+                            Some(property_kind_registry_word(value_kind(
+                                property.kind,
+                                property.many,
+                            )))
+                        };
+                        current.is_some_and(|current| current != word)
+                    })
+            };
+            // A property only this type has takes its kind along.
+            if differs && (shared || !defines) {
+                own = (kind != PropertyKind::Link).then_some(kind);
+                registry_before.clone()
+            } else if differs || !registry.contains_key(key) {
                 Some(set_property_type_text(
                     registry_before.as_deref(),
                     key,
                     Some(word),
                 ))
+            } else {
+                registry_before.clone()
             }
         } else {
             registry_before.clone()
@@ -519,7 +516,9 @@ impl Vault {
                 }
                 continue;
             }
-            let edit = if is_template {
+            let edit = if is_template && entry.is_some() {
+                plan_template_schema_edit_as(note.source(), action, own)
+            } else if is_template {
                 plan_template_schema_edit(note.source(), action)
             } else {
                 plan_schema_edit(note.source(), action)
@@ -568,6 +567,7 @@ impl Vault {
                 "The type's template is unavailable.",
             ));
         }
+        let is_object = |change: &Change| change.after.is_some();
         let mut base_revision = None;
         if let Ok(mut kind) = definition.into_type(&template, &[]) {
             let path = NotebookKind::Objects.type_base(&kind);
@@ -589,7 +589,15 @@ impl Vault {
                     to: (to != path).then(|| to.clone()),
                 });
                 base_revision = Some(revision);
-                if to != path {
+                if removes_type && !changes.iter().any(is_object) {
+                    // With no object left it is a list of nothing, and would
+                    // be in the way of a new type of this name.
+                    changes.push(Change {
+                        path,
+                        before: Some(before),
+                        after: None,
+                    });
+                } else if to != path {
                     // The overview is named after the type, so its saved
                     // views move along.
                     if self.read_change(&to)?.is_some() {
@@ -1090,7 +1098,12 @@ impl Vault {
         let _guard = save_lock()?;
         let _file = store.lock()?;
         self.recover_object_locked(store)?;
-        for path in [attachment, &wrapper] {
+        // The object of a file that was deleted: it has the file back.
+        let kept = self
+            .read_change(&wrapper)?
+            .filter(|kept| pkm_objects::notebook::is_object_of(kept, attachment));
+        let new = [Some(attachment), kept.is_none().then_some(&*wrapper)];
+        for path in new.into_iter().flatten() {
             if let Some((_, code)) = self.case_collision(Path::new(path), None)? {
                 return Err(error(code, "The File object path is already taken."));
             }
@@ -1115,7 +1128,13 @@ impl Vault {
         let metadata = staged.as_file().metadata()?;
         let identity = (metadata.dev(), metadata.ino());
         let revision = revision.to_string();
-        let id = batch_fingerprint(&("file", attachment, &revision, &wrapper))?;
+        // The same file may come again after it was deleted.
+        let mut id = batch_fingerprint(&("file", attachment, &revision, &wrapper))?;
+        let mut again = 1;
+        while self.object_receipt(store, &id, Operation::File)?.is_some() {
+            again += 1;
+            id = batch_fingerprint(&("file", attachment, &revision, &wrapper, again))?;
+        }
         self.run_object_transaction(
             store,
             &Transaction {
@@ -1123,8 +1142,8 @@ impl Vault {
                 receipt: ObjectOperationReceipt::new(id, vec![attachment.into(), wrapper.clone()]),
                 changes: vec![Change {
                     path: wrapper,
-                    before: None,
-                    after: Some(source),
+                    after: Some(kept.clone().unwrap_or(source)),
+                    before: kept,
                 }],
                 relocation: None,
                 binary: Some(BinaryCreate {

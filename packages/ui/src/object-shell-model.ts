@@ -6,6 +6,7 @@
 // Nothing here reads or writes the vault: the views gather paths and
 // properties through the host and apply the plans through its methods.
 
+import { dateLink } from "./units.ts";
 import { typeColor } from "./type-color.ts";
 import type { Json, NotebookKind, ObjectProperty, ObjectType, PathAsk, PathsFound, TypeChangeMode } from "./host";
 import { findIn, MOST } from "./vault-paths.ts";
@@ -136,13 +137,13 @@ export function objectRowsOf(types: readonly ObjectType[], found: (ask: PathAsk)
 export const isCounted = (row: ObjectRow, knows: (ask: PathAsk) => boolean): boolean => knows(row.type ? objectAsk(row.type) : LOOSE);
 /**
  * The rows with something in them, and the empty ones that wait in a fold.
- * Which row is open has no say: a click must not move what was clicked. The
- * types stay in sight as long as nothing else would show.
+ * Which row is open has no say: a click must not move what was clicked. A
+ * notebook with nothing in it yet has no fold: all of it is empty.
  */
 export function foldedRows(rows: readonly ObjectRow[], counted: (row: ObjectRow) => boolean): { filled: ObjectRow[]; empty: ObjectRow[] } {
   const waiting = (row: ObjectRow) => counted(row) && row.count === 0;
   const bare = rows.every((row) => row.kind === "files" || waiting(row));
-  const filled = rows.filter((row) => !waiting(row) || (bare && row.kind === "type"));
+  const filled = rows.filter((row) => !waiting(row) || bare);
   return { filled, empty: rows.filter((row) => !filled.includes(row)) };
 }
 export const objectRows = (types: readonly ObjectType[], paths: readonly string[], t: Translate = plain): ObjectRow[] =>
@@ -193,6 +194,31 @@ export function linkTypes(paths: readonly string[], types: readonly ObjectType[]
   }
   return (target) => found.get(linkKey(target));
 }
+
+const named = (text: string) => text.normalize("NFC").toLowerCase();
+const leafOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+/** The names to ask the vault for, to know what these links lead to. */
+export const linkNames = (keys: readonly string[]): string[] => [...new Set(keys.flatMap((key) => [key, leafOf(key)]))].filter(Boolean);
+
+/** Which of these links lead to no file. A day is never one: its note is made when it is opened. */
+export function missingLinks(keys: readonly string[], paths: readonly string[]): Set<string> {
+  const files = new Map<string, string[]>();
+  for (const path of paths) {
+    const full = named(path), leaf = leafOf(full);
+    for (const name of new Set([leaf, leaf.replace(/\.[^.]*$/, "")])) files.set(name, [...(files.get(name) ?? []), full]);
+  }
+  return new Set(keys.filter((key) => {
+    const target = named(key).replace(/^\/+/, "");
+    if (!target || dateLink(target)) return false;
+    const found = files.get(leafOf(target)) ?? [];
+    return !(target.includes("/") ? found.some((path) => [target, `${target}.md`].some((name) => path === name || path.endsWith(`/${name}`))) : found.length);
+  }));
+}
+
+/** Files a link can name that are no notes: they cannot be made from a link. */
+export const linksFile = (target: string): boolean =>
+  /\.(png|jpe?g|gif|webp|svg|avif|pdf|canvas|csv|tsv|xlsx?|docx?|pptx?|base|excalidraw|html?|txt|json|zip|mp3|m4a|wav|ogg|flac|mp4|webm|mov|mkv)$/i.test(target.split("#")[0].trim());
 
 /** The type of the object at `path`, by its folder, or the type whose overview it is. A template is neither. */
 export function objectTypeOf(path: string, types: readonly ObjectType[]): ObjectType | undefined {

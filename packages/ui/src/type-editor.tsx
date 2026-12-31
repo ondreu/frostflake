@@ -94,7 +94,7 @@ function LookSelect({ value, types, target, disabled, onChange }: {
       onChange(look as PropertyLook, to ?? target);
     }}>
       {LOOKS.filter(({ look }) => look !== "link").map(({ look }) => <option key={look} value={look}>{lookLabel(look)}</option>)}
-      <optgroup label={t("objects.linkGroup", "Link to")}>{types.map((type) => <option key={type.name} value={`link:${type.name}`}>{type.name}</option>)}</optgroup>
+      <optgroup label={t("objects.linkGroup", "Link to")}><option value="link:">{t("objects.anyNote", "Anything")}</option>{types.map((type) => <option key={type.name} value={`link:${type.name}`}>{type.name}</option>)}</optgroup>
     </select></span>;
 }
 
@@ -165,7 +165,7 @@ export function PropertyForm({ host, types, type, property, usage, onSave, onRem
       onPick={(look) => change({ look, ...(look === draft.look ? {} : { preset: null }) })} />
     {draft.look === "link" && <><div className="type-line"><span>{t("objects.linkGroup", "Link to")}</span>
         <select aria-label={t("objects.linkGroup", "Link to")} value={draft.target} disabled={busy} onChange={(event) => change({ target: event.currentTarget.value, preset: null })}>
-          {types.map((item) => <option key={item.name}>{item.name}</option>)}</select></div>
+          <option value="">{t("objects.anyNote", "Anything")}</option>{types.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}</select></div>
       <AllowSeveral value={draft.many} disabled={busy} onChange={(many) => change(withMany(draft, many))} /></>}
     {draft.look === "stars" && <div className="type-line"><span>{t("objects.starCount", "Out of")}</span>
       <select aria-label={t("objects.starCount", "Out of")} value={draft.stars} onChange={(event) => change({ stars: Number(event.currentTarget.value) })}>
@@ -453,7 +453,7 @@ function RemoveType({ host, type, total, onClose, onRemoved }: { host: NoteHost;
   return <Popover label={title} title={title} sheet={mobile} onClose={onClose}><div className="bv-form">
     <p>{total ? t("objects.removeTypeKeeps", "{count} stay, with everything written in them. You find them in the list {plural}.", { count: countOf(total, type), plural: typePlural(type) })
       : t("objects.removeTypeEmpty", "You have no {types}, so nothing you wrote is touched.", { types: pluralWord(type) })}</p>
-    <p className="bv-faint">{templates > 1 ? t("objects.removeTypeTemplates", "Its {count} templates go with it. You can undo it right after.", { count: templates }) : t("objects.removeTypeTemplate", "Its template goes with it. You can undo it right after.")}</p>
+    <p className="bv-faint">{!total ? t("objects.removeTypeAll", "Its template and its list go with it. You can undo it right after.") : templates > 1 ? t("objects.removeTypeTemplates", "Its {count} templates go with it. You can undo it right after.", { count: templates }) : t("objects.removeTypeTemplate", "Its template goes with it. You can undo it right after.")}</p>
     {problem && <p className="bv-problem" role="alert">{problem}</p>}
     <div className="type-foot"><span className="grow" /><button type="button" className="ghost" data-autofocus onClick={onClose}>{t("common.cancel", "Cancel")}</button>
       <button type="button" className="danger" data-remove-type-confirm disabled={busy} onClick={() => {

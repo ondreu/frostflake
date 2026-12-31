@@ -192,12 +192,13 @@ impl Vault {
                 kind.folder.clone_from(&kind.plural);
                 kind.base = notebook.type_base(&kind);
             }
-            // Kinds come vault-wide: an explicit registry entry wins;
+            // Kinds come vault-wide unless the type says its own: an explicit
+            // registry entry wins;
             // otherwise a variable's kind is inferred from that key's values
             // in other notes. Presets already carry their own value, so only
             // unregistered variables infer.
             for property in &mut kind.properties {
-                if property.kind == PropertyKind::Link {
+                if property.kind == PropertyKind::Link || property.own {
                     continue;
                 }
                 if let Some(word) = registry.get(&property.key).and_then(Json::as_str) {
@@ -299,9 +300,6 @@ impl Vault {
             updates = self.inferred_type_updates(&kind)?;
             let registry = self.property_types()?;
             for property in &mut kind.properties {
-                if property.kind == PropertyKind::Link {
-                    continue;
-                }
                 let word = registry
                     .get(&property.key)
                     .and_then(Json::as_str)
@@ -309,9 +307,7 @@ impl Vault {
                         let (_, word) = updates.iter().find(|(key, _)| *key == property.key)?;
                         Some(word)
                     });
-                if let Some(word) = word {
-                    property.take_kind(property_kind_from_registry(word));
-                }
+                property.settle_kind(word);
             }
         }
         types.push(kind.clone());
@@ -402,7 +398,9 @@ impl Vault {
             .collect();
         // A caller that lists the properties without saying who keeps the
         // dates does not take them away from the app.
+        let registry = self.property_types()?;
         for property in &mut next.properties {
+            property.settle_kind(registry.get(&property.key).and_then(Json::as_str));
             property.auto |= property.kind == PropertyKind::Date
                 && pkm_objects::dates::keeps(&before, &property.key);
         }
@@ -1124,7 +1122,7 @@ impl Vault {
         let mut out = Vec::new();
         for kind in set.types() {
             for property in &kind.properties {
-                if property.kind == PropertyKind::Link {
+                if property.kind == PropertyKind::Link || property.own {
                     continue;
                 }
                 if let Some(registered) = registry.get(&property.key).and_then(Json::as_str) {

@@ -1,5 +1,6 @@
+import { OfferNote } from "./follow-link.ts";
 import { bytesOf } from "./file-upload";
-import {
+import { useContext,
   lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState,
   type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject,
 } from "react";
@@ -417,8 +418,9 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
 
   // The cards are drawn again only when what they show changes, not with every
   // move of the view: what they call stays the same.
-  const calls = useRef({ onOpen, onStatus, onVaultChanged, onOpenTasks });
-  calls.current = { onOpen, onStatus, onVaultChanged, onOpenTasks };
+  const offerNote = useContext(OfferNote);
+  const calls = useRef({ onOpen, onStatus, onVaultChanged, onOpenTasks, offerNote });
+  calls.current = { onOpen, onStatus, onVaultChanged, onOpenTasks, offerNote };
   const cardFiles = useMemo(() => {
     let timer = 0;
     return watchedHost(host, () => { window.clearTimeout(timer); timer = window.setTimeout(() => calls.current.onVaultChanged?.(), 300); });
@@ -431,9 +433,10 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     taskRefresh: refresh,
     settings: { relativeDates: settings.relativeDates, loadRemote: settings.loadRemote },
     follow: (target: string) => {
-      const { onOpen, onStatus } = calls.current;
+      const { onOpen, onStatus, offerNote } = calls.current;
       void host.resolveLink(latest.current.path, target).then((found) => {
         if (found) onOpen(found.path + (found.heading ? `#${found.heading}` : ""));
+        else if (offerNote) offerNote(target, latest.current.path, (path) => onOpen(path));
         else onStatus(t("canvas.noLinkTarget", "No file named {target} yet.", { target }));
       }, (error) => onStatus(errorMessage(error)));
     },

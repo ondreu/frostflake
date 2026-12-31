@@ -115,8 +115,16 @@ fn existing_types_get_dates_without_a_guess() {
     // Same request, same files, same ID; another request, another ID.
     assert_eq!(plan(&vault, &change).unwrap().id, made.id);
     vault.registry = Some("{\"created\":\"number\"}".into());
-    let flat = refused(&vault, &change).0;
-    assert_eq!(flat, "property_kind_conflict");
+    // Something else by this name elsewhere: the type says it is a date here.
+    let after = apply(&vault, &plan(&vault, &change).unwrap());
+    let book = pkm_objects::definition_of(&after["Templates/Book.md"]).unwrap();
+    let own = |key| {
+        let mut all = book.properties.iter();
+        all.any(|p| p.key == key && p.auto && p.own)
+    };
+    assert!(own("created") && !own("updated"));
+    let registry = &after[".obsidian/types.json"];
+    assert!(registry.contains("\"created\":\"number\""), "{registry}");
 }
 
 #[test]
@@ -735,8 +743,12 @@ fn a_rename_that_would_lose_or_mix_values_is_refused() {
         code(&vault, "odd", "even"),
         ("unreadable_note", Some("Broken.md".into()))
     );
+    // What the registry says about a name nobody has is left over.
     vault.registry = Some("{\"pages\":\"number\",\"when\":\"date\"}".into());
-    assert_eq!(code(&vault, "pages", "when").0, "property_kind_conflict");
+    let made = plan(&vault, &rename("pages", "when")).unwrap();
+    let registry = &apply(&vault, &made)[".obsidian/types.json"];
+    let registry: serde_json::Value = serde_json::from_str(registry).unwrap();
+    assert_eq!(registry, serde_json::json!({"when": "number"}));
     vault.notes[0].1 = BOOK.replace(
         "frostflake:\n",
         "created:\nfrostflake:\n  auto:\n    created: true\n",
@@ -868,14 +880,17 @@ fn a_changed_kind_restates_every_definition() {
         [(Some("Templates/Novel.md"), None)]
     );
     assert!(made.objects.is_empty());
-    // A link needs the type it points at, and only a link has one.
+    // A link may point at one type or at any note, and only a link has one.
     let link = |target: Option<&str>| BulkChange::ChangeKind {
         key: "author".into(),
         kind: PropertyKind::Link,
         target: target.map(str::to_owned),
         many: false,
     };
-    assert_eq!(refused(&vault, &link(None)).0, "missing_link_target");
+    let any = apply(&vault, &plan(&vault, &link(None)).unwrap());
+    let book = pkm_objects::definition_of(&any["Templates/Book.md"]).unwrap();
+    assert_eq!(book.properties[0].kind, PropertyKind::Link);
+    assert_eq!(book.properties[0].target, None);
     assert_eq!(refused(&vault, &link(Some("Nobody"))).0, "unknown_type");
     let linked = apply(&vault, &plan(&vault, &link(Some("Paper"))).unwrap());
     let book = pkm_objects::definition_of(&linked["Templates/Book.md"]).unwrap();

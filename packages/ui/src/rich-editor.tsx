@@ -1,3 +1,4 @@
+import { OfferNote } from "./follow-link.ts";
 import { createContext, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, lazy, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { BASES } from "./object-shell-model.ts";
 import { findPaths, PathFinder, pathsOf, linkTargetOf } from "./vault-paths.ts";
@@ -6001,6 +6002,7 @@ export default function RichEditor(props: PreviewProps) {
 
   finishBlock.current = finishBlockSource;
 
+  const offerNote = useContext(OfferNote);
   /** Follows a wikilink as the core resolves it: by name, path, heading, or block. */
   async function follow(target: string) {
     try {
@@ -6011,6 +6013,7 @@ export default function RichEditor(props: PreviewProps) {
         openPath((await host.dailyNote(day, daily)).path);
         return;
       }
+      if (!found && offerNote) { offerNote(target, note.path, openPath); return; }
       if (!found) {
         onStatus(`No file named “${target.split("#")[0] || target}” yet.`);
         return;

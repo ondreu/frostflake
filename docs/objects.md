@@ -42,7 +42,8 @@ the type and every object of it: objects of a type always share its properties
 (user, December 22). Removing a property removes it everywhere, after a warning
 that names the notes and what is written there. Renaming a type follows into
 its objects, templates, overview and the links of other types; the objects keep
-their paths. Removing a type keeps the objects and the overview, and is refused
+their paths. Removing a type keeps the objects and the overview; a type without
+objects takes its overview along, so a new type can have the name. It is refused
 with `type_in_use` while another type links to it.
 
 In a type change with a mapping, a property that the mapping does not name
@@ -177,12 +178,26 @@ further templates: notes in the templates folder with the type and
 `frostflake: {template: true}`. They hold no definition; `ObjectType.templates`
 lists their paths, and `create_object` takes one as `template`.
 
-Property **kinds are not in the template**: they are vault-wide, one type per
-key in `.obsidian/types.json` (see below). A preset's own value implies its
+A link without a line in `links` may lead to any note. It says so in `kinds`,
+which also holds a kind this type gives a key that the rest of the vault uses
+for something else:
+
+```yaml
+frostflake:
+  plural: Books
+  kinds:
+    context: link
+    size: number
+```
+
+Other property **kinds are not in the template**: they are vault-wide, one type
+per key in `.obsidian/types.json` (see below), and the app writes a kind into
+`kinds` only where it differs from that file. An app from before `kinds` passes
+over it and reads the vault-wide kind. A preset's own value implies its
 kind when the type is first defined; a variable's kind comes from the registry
 or is inferred from that key's values in other notes. Link targets are the one
 exception, because a plain value cannot name a target type, so they stay in
-`frostflake.links`.
+`frostflake.links` (or `frostflake.kinds`, for any note).
 
 There is no reader for the old, larger block (`name`, `folder`, `base`,
 `file_name`, `properties[]` with `key`/`kind`/`target`/`preset`): before real
@@ -244,8 +259,8 @@ for its own notes until the person fixes one side.
    block is stripped, and every declared property the template does not set
    is added with its caller-supplied value, its default, or the empty value
    of its kind (`""`, `0`, `false`, `[]`). The kind used to check a value comes
-   from `.obsidian/types.json`, not from the template (a link target comes
-   from `frostflake.links`).
+   from `frostflake.kinds`, then from `.obsidian/types.json` (a link target
+   comes from `frostflake.links`).
    Every caller value for a declared property is checked against its kind
    before the first write: a number (decimal allowed), an ISO date or
    date-time with an offset, `true`/`false`, or a comma-separated or array
@@ -394,7 +409,7 @@ The codes are stable for MCP, desktop, and web:
 | `unsafe_path` | the folder or name would leave the vault or hide the note |
 | `exists` / `case_collision` | the note path is taken in this folder |
 | `equivalent_folder_exists` | a folder differs only by case or Unicode form |
-| `property_kind_conflict` | another type declares the property with another kind (kinds are vault-wide) |
+| `property_kind_conflict` | a change of a kind in all notes meets a type that needs another one |
 | `type_in_use` | another type links to the type being removed |
 | `out_of_scope` | the client may not write there (read-only vault or scope) |
 | `property_kind_mismatch` | a caller value does not match its property's declared kind; the error names the property, the kind and the given value |

@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { NoteHost, ObjectType } from "./host";
 import { Icon, iconFor, type IconName } from "./icons";
-import { fileKindLabel, fileKindOf, type FileKind, linkKey, linkTypes, objectTypeOf } from "./object-shell-model.ts";
+import { fileKindLabel, fileKindOf, type FileKind, linkKey, linkNames, linkTypes, missingLinks, objectTypeOf } from "./object-shell-model.ts";
 import { findPaths, listAt, MOST } from "./vault-paths.ts";
 import { fileLook, kindLook } from "./object-look.ts";
 import type { Arranging } from "./use-arrangement.ts";
@@ -9,43 +9,44 @@ import { typeColor } from "./type-color.ts";
 import { isShared, sharedNames } from "./link-name.ts";
 import { t } from "./i18n";
 
-type Known = Partial<Arranging> & { types: readonly ObjectType[]; /** The type of the object a link names, by what is written in the link. */ linked: (target: string) => ObjectType | undefined };
-const NONE: Known = { types: [], linked: () => undefined };
+type Known = Partial<Arranging> & { types: readonly ObjectType[]; /** The type of the object a link names, by what is written in the link. */ linked: (target: string) => ObjectType | undefined; /** The vault has nothing by this name; false while nobody knows. */ missing: (target: string) => boolean };
+const NONE: Known = { types: [], linked: () => undefined, missing: () => false };
+type Lead = { type: ObjectType | undefined; missing: boolean };
 
-/** The types of an object notebook and what its links lead to; empty in a plain one. */
+/** What links lead to, and the types of an object notebook; it has none in a plain one. */
 export const KnownObjects = createContext<Known>(NONE);
 
 /**
- * Knows the types of the objects that links on the screen lead to. A link asks
+ * Knows which links on the screen lead to a file, and the types of the objects among them. A link asks
  * when it is drawn; all that ask together get one answer. After files changed
- * the known ones are asked again, and only another type draws anything again.
+ * the known ones are asked again, and only another answer draws anything again.
  */
 export function useKnownObjects(host: Pick<NoteHost, "listPaths" | "findPaths" | "pathsThere">, types: readonly ObjectType[] | null, refresh: number, arranging: Arranging): Known {
-  const [known, setKnown] = useState<ReadonlyMap<string, ObjectType | undefined>>(new Map());
+  const [known, setKnown] = useState<ReadonlyMap<string, Lead>>(new Map());
   const wanted = useRef(new Set<string>());
   const timer = useRef(0);
   const again = useRef(0);
   const asking = useRef(async (_keys: string[], _tries?: number) => {});
   asking.current = async (keys, tries = 3) => {
-    if (!types?.length || !keys.length) return;
-    const answer = await findPaths(host, [{ names: keys, endings: [".md"], limit: MOST }], listAt(host, refresh)).catch(() => null);
+    if (!keys.length) return;
+    const answer = await findPaths(host, [{ names: linkNames(keys), limit: MOST }], listAt(host, refresh)).catch(() => null);
     if (!answer) {
       // Nothing draws again on its own: without this the icons stay away until the app starts anew.
       if (tries > 0) again.current = window.setTimeout(() => void asking.current([...new Set([...known.keys(), ...keys])], tries - 1), 1_500);
       return;
     }
-    const [{ paths }] = answer;
-    const of = linkTypes(paths, types);
-    setKnown((now) => keys.every((key) => now.has(key) && now.get(key) === of(key)) ? now : new Map([...now, ...keys.map((key) => [key, of(key)] as const)]));
+    const [{ paths, total }] = answer;
+    const of = linkTypes(paths.filter((path) => /\.md$/i.test(path)), types ?? []);
+    const missing = total > paths.length ? new Set() : missingLinks(keys, paths);
+    setKnown((now) => keys.every((key) => now.get(key)?.type === of(key) && now.get(key)?.missing === missing.has(key)) ? now
+      : new Map([...now, ...keys.map((key) => [key, { type: of(key), missing: missing.has(key) }] as const)]));
   };
-  const on = !!types?.length;
   useEffect(() => {
-    if (on) void asking.current([...known.keys()]);
-  }, [host, on, types, refresh]); // eslint-disable-line react-hooks/exhaustive-deps
+    void asking.current([...known.keys()]);
+  }, [host, types, refresh]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { window.clearTimeout(timer.current); window.clearTimeout(again.current); }, []);
   return useMemo(() => {
-    if (!types?.length) return NONE;
-    const linked = (target: string) => {
+    const lead = (target: string) => {
       const key = linkKey(target);
       if (key && !known.has(key) && !wanted.current.has(key)) {
         wanted.current.add(key);
@@ -56,7 +57,7 @@ export function useKnownObjects(host: Pick<NoteHost, "listPaths" | "findPaths" |
       }
       return known.get(key);
     };
-    return { types, linked, ...arranging };
+    return { types: types ?? [], linked: (target) => lead(target)?.type, missing: (target) => lead(target)?.missing ?? false, ...(types?.length ? arranging : {}) };
   }, [known, types, arranging]);
 }
 
@@ -78,6 +79,12 @@ export function FileIcon({ path, name = "file", files }: { path?: string; name?:
 export function LinkIcon({ target }: { target: string }) {
   const type = useContext(KnownObjects).linked(target);
   return type ? <Icon name={iconFor(type.icon)} color={typeColor(type)} className="link-icon" /> : null;
+}
+
+/** The words of a link that leads nowhere are greyed, and say so. */
+export function useMissing(): (target: string) => { "data-missing": true; title: string } | undefined {
+  const { missing } = useContext(KnownObjects);
+  return (target) => missing(target) ? { "data-missing": true, title: t("link.notYet", "{name} is not there yet", { name: target.split("#")[0].split("/").pop()!.replace(/\.md$/i, "") }) } : undefined;
 }
 
 /**

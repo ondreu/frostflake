@@ -4,7 +4,8 @@
 //! frontmatter holds the type name and its properties: a preset carries its
 //! value, a variable carries an empty one. Only what plain frontmatter cannot
 //! say sits in a tiny `frostflake:` block: plural (the folder), icon, and
-//! link targets. Property kinds live vault-wide in `.obsidian/types.json`.
+//! link targets. Property kinds live vault-wide in `.obsidian/types.json`; the
+//! block names one only where the type means something else by the same key.
 //! Only this tiny block is read. This crate does no I/O:
 //! the vault layer reads the files and writes through its batch path, so the
 //! same rules serve desktop, web, Android, and MCP.
@@ -84,7 +85,8 @@ pub struct ObjectType {
 pub struct Property {
     pub key: String,
     pub kind: PropertyKind,
-    /// The declared type a `link` property points at.
+    /// The declared type a `link` property points at; without one it points at
+    /// any note.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
     #[serde(default, alias = "preset", skip_serializing_if = "Option::is_none")]
@@ -102,9 +104,20 @@ pub struct Property {
     /// A link that holds several: a note keeps a plain list of links.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub many: bool,
+    /// The type says the kind itself: the rest of the vault means something
+    /// else by this key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
 }
 
 impl Property {
+    /// Compares the kind with the one the vault has for this key, and says it
+    /// in the type itself when they differ.
+    pub fn settle_kind(&mut self, word: Option<&str>) {
+        self.own = self.kind != PropertyKind::Link
+            && word.is_some_and(|word| property_kind_from_registry(word) != self.kind);
+    }
+
     /// The default as a value on its own; one with variables has none until
     /// an object is made.
     pub(crate) fn plain_default(&self) -> Option<&Json> {
@@ -236,6 +249,19 @@ pub enum PropertyKind {
 }
 
 impl PropertyKind {
+    fn named(name: &str) -> Option<Self> {
+        [
+            Self::Text,
+            Self::Number,
+            Self::Date,
+            Self::Checkbox,
+            Self::List,
+            Self::Link,
+        ]
+        .into_iter()
+        .find(|kind| kind.as_str() == name)
+    }
+
     /// The kind's name in a definition; Obsidian's registry uses a slightly
     /// different vocabulary (see [`property_kind_from_registry`]).
     pub fn as_str(self) -> &'static str {
@@ -746,14 +772,9 @@ impl TypeSet {
                 }
                 match property.kind {
                     PropertyKind::Link => {
-                        let Some(target) = property.target.as_deref() else {
-                            return Err(invalid(
-                                &kind.name,
-                                "properties",
-                                format!("the link {:?} has no target type", property.key),
-                            ));
-                        };
-                        if !names.contains(target) {
+                        if let Some(target) = property.target.as_deref()
+                            && !names.contains(target)
+                        {
                             return Err(invalid(
                                 &kind.name,
                                 "properties",
@@ -2136,8 +2157,7 @@ pub fn definition_yaml(kind: &ObjectType) -> String {
             .properties
             .iter()
             .filter_map(|property| {
-                section_value(section, property, &kind.name)
-                    .map(|value| (property.key.as_str(), value))
+                section_value(section, property).map(|value| (property.key.as_str(), value))
             })
             .collect();
         if entries.is_empty() {
@@ -2168,13 +2188,19 @@ fn own_file_name(kind: &ObjectType) -> Option<&str> {
 }
 
 /// The maps of the `frostflake:` block that describe single properties.
-pub(crate) const SECTIONS: [&str; 5] = ["links", "many", "choices", "stars", "auto"];
+pub(crate) const SECTIONS: [&str; 6] = ["links", "kinds", "many", "choices", "stars", "auto"];
 
 /// What `property` says in one of the [`SECTIONS`], as inline YAML.
-pub(crate) fn section_value(section: &str, property: &Property, own_type: &str) -> Option<String> {
+pub(crate) fn section_value(section: &str, property: &Property) -> Option<String> {
     match section {
         "links" if property.kind == PropertyKind::Link => {
-            Some(yaml_scalar(property.target.as_deref().unwrap_or(own_type)))
+            property.target.as_deref().map(yaml_scalar)
+        }
+        // A link to any note has no target to name.
+        "kinds" => {
+            let any = property.kind == PropertyKind::Link && property.target.is_none();
+            (any || property.own && property.kind != PropertyKind::Link)
+                .then(|| property.kind.as_str().into())
         }
         "many" => (property.many && property.kind == PropertyKind::Link).then(|| "true".into()),
         "choices" => property.choices.as_ref().map(|choices| {
@@ -2421,6 +2447,7 @@ fn compact_definition(
             stars: None,
             auto: false,
             many: false,
+            own: false,
         });
     }
     if let Some(links) = get("links").and_then(|value| value.as_hash()) {
@@ -2444,10 +2471,12 @@ fn compact_definition(
                     stars: None,
                     auto: false,
                     many: false,
+                    own: false,
                 });
             }
         }
     }
+    // An app that does not know this section reads the property as text.
     let hints = |section: &str| {
         get(section)
             .and_then(|value| value.as_hash())
@@ -2455,11 +2484,22 @@ fn compact_definition(
             .flatten()
             .filter_map(|(key, value)| Some((key.as_str()?.to_owned(), value)))
     };
+    for (key, value) in hints("kinds") {
+        let Some(kind) = value.as_str().and_then(PropertyKind::named) else {
+            continue;
+        };
+        if let Some(property) = properties.iter_mut().find(|property| property.key == key)
+            && property.target.is_none()
+        {
+            property.kind = kind;
+            property.own = kind != PropertyKind::Link;
+        }
+    }
     for (key, value) in hints("many") {
         if value.as_bool() == Some(true)
             && let Some(property) = properties.iter_mut().find(|property| property.key == key)
         {
-            property.many = property.target.is_some();
+            property.many = property.kind == PropertyKind::Link;
         }
     }
     for (key, value) in hints("choices") {
@@ -2473,14 +2513,16 @@ fn compact_definition(
             .iter()
             .map(|item| json_text(&yaml_to_json(item)))
             .collect();
-        if valid_hints(PropertyKind::Text, Some(&choices), None) && property.target.is_none() {
+        if valid_hints(PropertyKind::Text, Some(&choices), None)
+            && property.kind != PropertyKind::Link
+        {
             property.choices = Some(choices);
         }
     }
     for (key, value) in hints("stars") {
         let stars = value.as_i64().and_then(|stars| u8::try_from(stars).ok());
         if let Some(property) = properties.iter_mut().find(|property| property.key == key)
-            && property.target.is_none()
+            && property.kind != PropertyKind::Link
             && valid_hints(PropertyKind::Number, None, stars)
         {
             property.stars = stars;
@@ -2494,7 +2536,7 @@ fn compact_definition(
         // The value is the app's to write, so a template's own value (often
         // `{{date}}`, which is no YAML text) is not a preset.
         match properties.iter_mut().find(|property| property.key == key) {
-            Some(property) if property.target.is_some() => {}
+            Some(property) if property.kind == PropertyKind::Link => {}
             Some(property) => {
                 property.auto = true;
                 property.kind = PropertyKind::Date;
@@ -2509,7 +2551,21 @@ fn compact_definition(
                 stars: None,
                 auto: true,
                 many: false,
+                own: false,
             }),
+        }
+    }
+    // A value written for another kind is no start for a new object.
+    for property in &mut properties {
+        if (property.own || property.kind == PropertyKind::Link)
+            && property.preset.as_ref().is_some_and(|preset| {
+                !check_default(
+                    value_kind(property.kind, property.many),
+                    &yaml_to_json(preset),
+                )
+            })
+        {
+            property.preset = None;
         }
     }
     let is_meeting = name == "Meeting";
@@ -2581,6 +2637,8 @@ pub struct DefinitionProperty {
     pub stars: Option<u8>,
     pub auto: bool,
     pub many: bool,
+    /// The type says the kind itself, whatever the vault says.
+    pub own: bool,
 }
 
 impl Definition {
@@ -2623,6 +2681,7 @@ impl Definition {
                     stars: property.stars,
                     auto: property.auto,
                     many: property.many,
+                    own: property.own,
                 })
                 .collect(),
             view: BaseView::default(),
@@ -2803,7 +2862,7 @@ fn sync_block(
             }
         }
         for property in &next.properties {
-            let value = section_value(section, property, &next.name);
+            let value = section_value(section, property);
             text = block::set(&text, Some(section), &property.key, value.as_deref())?;
         }
     }

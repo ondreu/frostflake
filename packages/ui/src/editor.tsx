@@ -25,7 +25,8 @@ import { ExplorerPanel } from "./explorer";
 import { useArrangement } from "./use-arrangement.ts";
 import { renamedRow, typesInOrder } from "./object-look.ts";
 import { chosenFileView, fileKindOfBase, keepFileView } from "./file-bases.ts";
-import { FollowLink } from "./follow-link.ts";
+import { FollowLink, OfferNote } from "./follow-link.ts";
+import { MissingNote } from "./missing-note";
 import { OpenTag, TagLink } from "./open-tag";
 import { chosenTagView, keepTagView, plainTag } from "./tag-bases.ts";
 import { NewNoteDialog, NewObjectButton, NewObjectDialog, entryId } from "./new-object";
@@ -40,7 +41,7 @@ import { typeWord } from "./object-props.ts";
 import { TypeChip } from "./object-chip";
 import { Popover } from "./base-popover";
 import { Toast, type Said } from "./said";
-import { isArtifactPath, newFileSeed, newMenuEntries, newFileEntries, objectTypeLabel, fileKindLabel, objectFileTitle, type FileKind as ListedKind, type NewEntry } from "./object-shell-model.ts";
+import { isArtifactPath, linksFile, newFileSeed, newMenuEntries, newFileEntries, objectTypeLabel, fileKindLabel, objectFileTitle, type FileKind as ListedKind, type NewEntry } from "./object-shell-model.ts";
 import { propertyValues, startingInputs } from "./objects-model";
 import { ArtifactPermissionsSettingsSection } from "./artifact-permissions-settings";
 import { MediaAttachment, ExternalFile, FilePreview, TextView, baseName, type PdfPlace } from "./attachments";
@@ -1033,13 +1034,39 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }
   const tagOpener = useRef(openTag);
   tagOpener.current = openTag;
+  /** The note a link names that is not there: it can be made. */
+  const [unmade, setUnmade] = useState<{ target: string; name: string; from: string; open: (path: string) => void } | null>(null);
+  const noteOffer = useRef<FollowLink>(() => {});
+  noteOffer.current = (target, from, open) => {
+    const words = target.split("#")[0].trim().replace(/\.md$/i, "");
+    if (!words || busy || !canWrite || linksFile(words) || !(objectShell ? canCreateObject : canCreateNote)) {
+      setStatus(t("link.missing", "There is no note named {target}.", { target: words || target }));
+      return;
+    }
+    setUnmade({ target, name: words.slice(words.lastIndexOf("/") + 1), from: from ?? note?.path ?? "", open });
+  };
+  const offerNow = useCallback<FollowLink>((...link) => noteOffer.current(...link), []);
+  async function makeMissing(typeName: string | null) {
+    if (!unmade) return;
+    const { target, name, from, open } = unmade;
+    const words = target.split("#")[0].trim();
+    const type = objects.types.find((candidate) => candidate.name === typeName);
+    const { path } = type ? await host.createObject!({ type: type.name, title: name, properties: propertyValues(type, startingInputs(type)) })
+      : await host.createNote!({ title: name, folder: words.includes("/") ? words.slice(0, words.lastIndexOf("/")).replace(/^\/+/, "") : "" });
+    if (type) rememberObjectType(type.name);
+    setUnmade(null);
+    refreshFiles();
+    open(path);
+    // A type that names its objects by a pattern gives another name than the link has.
+    if (!await host.resolveLink(from, target)) setStatus(t("link.otherName", "{name} is made. The link says another name, so it does not lead there yet.", { name: noteName(path) }));
+  }
   const linkFollower = useRef<FollowLink>(() => {});
   linkFollower.current = (target, from, open) => void host.resolveLink(from ?? note?.path ?? "", target).then((found) => {
     if (found) { open(found.path, { heading: found.heading, block: found.block }); return; }
     const words = target.split("#")[0].replace(/\.md$/i, "");
     const day = dateLink(words);
     if (day && host.dailyNote) openDaily(day);
-    else setStatus(t("link.missing", "There is no note named {target}.", { target: words || target }));
+    else offerNow(target, from, open);
   }).catch((error) => setStatus(errorMessage(error)));
   const followNow = useCallback<FollowLink>((...link) => linkFollower.current(...link), []);
   const openTagNow = useCallback((tag: string) => tagOpener.current(tag), []);
@@ -2079,12 +2106,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         if (!link) { openBehind(target); return; }
         void host.resolveLink(from ?? note?.path ?? "", target).then((found) => {
           if (found) openBehind(found.path);
-          else setStatus(t("link.missing", "There is no note named {target}.", { target }));
+          else offerNow(target, from, openBehind);
         }).catch((error) => setStatus(errorMessage(error)));
       },
       openLinkBeside: mobile ? undefined : (target, from) => void host.resolveLink(from ?? note?.path ?? "", target).then((found) => {
         if (found) return openBeside(found.path);
-        setStatus(t("link.missing", "There is no note named {target}.", { target }));
+        offerNow(target, from, (path) => void openBeside(path));
       }).catch((error) => setStatus(errorMessage(error))),
       tab: ({ id, path }) => {
         const type = objectShell && objects.types.some((entry) => entry.template === path);
@@ -2127,7 +2154,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion, changed: fileChangedByPage }}>
     <NotebookKindContext.Provider value={notebook}>
     <TaskStoreContext.Provider value={taskStore}>
-    <KnownObjects.Provider value={known}><OpenTag.Provider value={openTagNow}><FollowLink.Provider value={followNow}><FileOpening.Provider value={showFileNow}>
+    <KnownObjects.Provider value={known}><OpenTag.Provider value={openTagNow}><FollowLink.Provider value={followNow}><OfferNote.Provider value={offerNow}><FileOpening.Provider value={showFileNow}>
     <Shell
       explorerLabel={objectShell ? t("objects.title", "Objects") : undefined}
       mobileDock={phoneDock}
@@ -2864,7 +2891,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </section>
       )}
     </Shell>
-    </FileOpening.Provider></FollowLink.Provider></OpenTag.Provider></KnownObjects.Provider>
+    {unmade && <MissingNote name={unmade.name} onCreate={makeMissing} onClose={() => setUnmade(null)}
+      types={objectShell ? objectEntries().flatMap((entry) => entry.kind === "type" && !entry.template ? [entry] : []) : null} />}
+    </FileOpening.Provider></OfferNote.Provider></FollowLink.Provider></OpenTag.Provider></KnownObjects.Provider>
     </TaskStoreContext.Provider>
     </NotebookKindContext.Provider>
     </ArtifactRuntimeContext.Provider>

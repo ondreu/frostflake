@@ -15,3 +15,6 @@ export const linksFrom = (element: Element): string | undefined => {
   const place = element.closest<HTMLElement>("[data-links-from], .base-view [data-path]");
   return place?.dataset.linksFrom ?? place?.dataset.path;
 };
+
+/** Offers to make the note a link names, when the vault has none: `open` gets it. Null where nothing can be made. */
+export const OfferNote = createContext<FollowLink | null>(null);

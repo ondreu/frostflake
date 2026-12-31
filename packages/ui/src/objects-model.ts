@@ -383,11 +383,11 @@ export function kindLabel(kind: PropertyKind): string {
     case "date": return "Date";
     case "checkbox": return "Yes/no";
     case "list": return "List";
-    case "link": return "Link to a type";
+    case "link": return "Link";
   }
 }
 
-/** A link property without a target type that exists, caught before the core runs. */
+/** A link property to a type that does not exist, caught before the core runs. */
 export function precheckLinkTarget(form: TypeForm, types: ObjectType[]): string | null {
   const known = new Set(types.map((type) => type.name));
   // The type being edited keeps its own name available as a target.
@@ -395,8 +395,7 @@ export function precheckLinkTarget(form: TypeForm, types: ObjectType[]): string 
   for (const property of form.properties) {
     if (property.kind !== "link") continue;
     const target = property.target.trim();
-    if (!target) return `Property ${property.key.trim() || "(no key yet)"} needs a target type.`;
-    if (!known.has(target)) return `Property ${property.key.trim() || "(no key yet)"} points at ${target}, which is not a declared type.`;
+    if (target && !known.has(target)) return `Property ${property.key.trim() || "(no key yet)"} points at ${target}, which is not a declared type.`;
   }
   return null;
 }

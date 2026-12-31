@@ -1,7 +1,8 @@
 import { useApart } from "./file-icon";
 import { filledPattern, hasVariables, type Sample } from "./template-variables.ts";
 import { VariableField, VariableRows, VariableText } from "./variable-field";
-import { LinkIcon } from "./file-icon";
+import { LinkIcon, useMissing } from "./file-icon";
+import { useLinkOffers } from "./link-offers";
 import { usePaths } from "./use-paths.ts";
 import { noteLink } from "./vault-paths.ts";
 import { FollowLink, linksFrom } from "./follow-link.ts";
@@ -42,6 +43,7 @@ export function Value({ value, kind, relative, onOpen, onUrl, stars, tags = fals
   value: Json | undefined; kind: ValueKind; relative: boolean; onOpen: (path: string) => void; onUrl?: (url: string) => void;
 }): ReactNode {
   const follow = useContext(FollowLink);
+  const missing = useMissing();
   if (isBlank(value)) return null;
   if (Array.isArray(value)) {
     return <span className="bv-chips">{value.map((item, index) => typeof item === "string" && item.includes("[[")
@@ -63,7 +65,7 @@ export function Value({ value, kind, relative, onOpen, onUrl, stars, tags = fals
       ? onUrl ? <button key={index} type="button" className="bv-link" title={part.target} onClick={(event) => { event.stopPropagation(); onUrl(part.target); }}>{part.text}</button>
         : <span key={index} title={part.target}>{part.text}</span>
       : part.kind === "link"
-      ? <button key={index} type="button" className="bv-link base-wikilink" data-menu-link={part.path.replace(/\.md$/i, "")}
+      ? <button key={index} type="button" className="bv-link base-wikilink" data-menu-link={part.path.replace(/\.md$/i, "")} {...missing(part.path)}
           onClick={(event) => { event.stopPropagation(); if (follow) follow(part.path, linksFrom(event.currentTarget), (path) => onOpen(path)); else onOpen(part.path); }}><LinkIcon target={part.path} />{part.text === part.path.replace(/\.md$/i, "") ? plainLink(`[[${part.text}]]`) : part.text}</button>
       : <span key={index}>{part.text}</span>)}</span>;
   }
@@ -153,7 +155,7 @@ export function ValueEditor({ host, choice, kind, value: current, onSave: saved,
         <PickRow label={t("common.yes", "Yes")} on={value === true} onClick={() => onSave(true)} />
         <PickRow label={t("common.no", "No")} on={value === false} onClick={() => onSave(false)} />
       </div>;
-    default: return <TextEditor name={choice.name} number={kind === "number"} options={kind === "text" ? choice.values : []} value={value} onSave={onSave} flush={flush} />;
+    default: return <TextEditor host={host} name={choice.name} number={kind === "number"} options={kind === "text" ? choice.values : []} value={value} onSave={onSave} flush={flush} />;
   }
 }
 
@@ -173,14 +175,16 @@ function TextWithVariables({ name, value, sample, onSave, flush }: {
     {hasVariables(text) && filledPattern(text, sample) && <p className="bv-faint var-example">{t("variables.gives", "For example: {example}", { example: filledPattern(text, sample)! })}</p>}</div>;
 }
 
-function TextEditor({ name, number, options, value, onSave, flush }: {
+function TextEditor({ host, name, number, options, value, onSave, flush }: {
   /** What other notes have here. */
   options: readonly string[];
-  name: string; number: boolean; value: Json | undefined; onSave: (value: Json) => void; flush: { current: (() => void) | null };
+  host: NoteHost; name: string; number: boolean; value: Json | undefined; onSave: (value: Json) => void; flush: { current: (() => void) | null };
 }) {
   const initial = isBlank(value) ? "" : String(value);
   const [text, setText] = useState(initial);
   const done = useRef(false);
+  const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  const links = useLinkOffers(number ? undefined : host, field, text, setText);
   const save = () => {
     if (done.current || text === initial) return;
     const trimmed = text.trim();
@@ -191,13 +195,14 @@ function TextEditor({ name, number, options, value, onSave, flush }: {
   };
   flush.current = save;
   const query = text === initial ? "" : text.trim().toLowerCase();
-  const offered = /\n/.test(initial) ? [] : options.filter((option) => option !== text && !/\n/.test(option) && plainLink(option).toLowerCase().includes(query)).slice(0, 8);
+  const offered = links.list || /\n/.test(initial) ? [] : options.filter((option) => option !== text && !/\n/.test(option) && plainLink(option).toLowerCase().includes(query)).slice(0, 8);
   return <div className="bv-form" onKeyDown={offered.length ? arrows : undefined}>
     {number || !/\n/.test(initial)
-      ? <input aria-label={name} autoFocus data-autofocus value={text} inputMode={number ? "decimal" : undefined} placeholder={name}
-          onFocus={(event) => event.currentTarget.select()} onChange={(event) => setText(event.currentTarget.value)}
-          onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); save(); if (text === initial) onSave(value ?? null); } }} />
-      : <textarea aria-label={name} autoFocus data-autofocus rows={5} value={text} onChange={(event) => setText(event.currentTarget.value)} />}
+      ? <input ref={field} aria-label={name} autoFocus data-autofocus value={text} inputMode={number ? "decimal" : undefined} placeholder={name}
+          onFocus={(event) => event.currentTarget.select()} onChange={(event) => { setText(event.currentTarget.value); links.typed(event.currentTarget); }}
+          onKeyDown={(event) => { if (!links.key(event) && event.key === "Enter") { event.preventDefault(); save(); if (text === initial) onSave(value ?? null); } }} />
+      : <textarea ref={field} aria-label={name} autoFocus data-autofocus rows={5} value={text} onKeyDown={links.key} onChange={(event) => { setText(event.currentTarget.value); links.typed(event.currentTarget); }} />}
+    {links.list}
     {number && text.trim() && !Number.isFinite(Number(text.trim().replace(",", ".")))
       && <p className="bv-problem" role="alert">{t("bases.notNumber", "That is not a number.")}</p>}
     {offered.length > 0 && <div className="bv-list" data-used-values>{offered.map((option) => <button key={option} type="button" className="bv-item"

@@ -435,7 +435,7 @@ export function ChangeKind({ host, propertyKey: key, name, onClose, onDone }: {
     host.objectTypes?.().then((set) => { if (live) setTypes(set.types.map((type) => type.name)); }, () => {});
     return () => { live = false; };
   }, [host]);
-  const change: BulkChange | null = !kind || (kind === "link" && !target) ? null : { action: "change_kind", key, kind, ...(kind === "link" ? { target, ...(many ? { many: true } : {}) } : {}) };
+  const change: BulkChange | null = !kind ? null : { action: "change_kind", key, kind, ...(kind === "link" ? { ...(target ? { target } : {}), ...(many ? { many: true } : {}) } : {}) };
   return <BulkWindow host={host} title={t("bulk.kindTitle", "What {name} holds in all notes", { name })} from={name} change={change} action={t("bulk.kindAction", "Change everywhere")} onClose={onClose}
     summary={(plan) => <><p><strong>{inNotes(plan)}</strong> {t("bulk.kindHint", "A value that reads the same as the new kind is written that way. Nothing you wrote is removed.")}</p><Names paths={plan.objects} /></>}
     onDone={(plan, undo) => onDone({ text: plan.objects.length ? t("bulk.kindDone", "{name} is now {kind}. Changed {count} notes.", { name, kind: kindLabel(kind!), count: plan.objects.length })
@@ -444,6 +444,6 @@ export function ChangeKind({ host, propertyKey: key, name, onClose, onDone }: {
       {PROPERTY_KINDS.map((item) => <button key={item} type="button" className="secondary" data-kind={item} aria-pressed={kind === item} onClick={() => setKind(item)}>
         <Icon name={KIND_ICONS[item]} />{kindLabel(item)}</button>)}</div>
     {kind === "link" && <><label className="bulk-field">{t("bulk.linksTo", "Links to")}<select data-kind-target value={target} onChange={(event) => setTarget(event.currentTarget.value)}>
-      <option value="">{t("bulk.chooseType", "Choose a type")}</option>{types.map((type) => <option key={type}>{type}</option>)}</select></label><AllowSeveral value={many} onChange={setMany} /></>}
+      <option value="">{t("objects.anyNote", "Anything")}</option>{types.map((type) => <option key={type}>{type}</option>)}</select></label><AllowSeveral value={many} onChange={setMany} /></>}
   </BulkWindow>;
 }

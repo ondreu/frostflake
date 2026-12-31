@@ -475,18 +475,56 @@ fn property_edits_reach_objects_templates_and_overview_and_undo_exactly() {
 }
 
 #[test]
-fn a_shared_property_keeps_its_kind_and_a_link_needs_a_known_type() {
-    let (_dir, _state, vault) = fixture();
+fn a_shared_property_may_be_another_kind_and_a_link_needs_a_known_type() {
+    let (dir, _state, vault) = fixture();
     let code = |value| {
         vault
             .preview_schema_change("Book", &change(value))
             .unwrap_err()
             .code()
     };
+    let kind = |name: &str, key: &str| {
+        let types = vault.object_types().unwrap();
+        let mut all = types.get(name).unwrap().properties.clone().into_iter();
+        all.find(|property| property.key == key).unwrap().kind
+    };
+    let run = |name: &str, value| {
+        let action = change(value);
+        let plan = vault.preview_schema_change(name, &action).unwrap();
+        vault.apply_schema_change(name, &action, &plan.id).unwrap();
+    };
+    let start = tree(dir.path());
+    let registry = vault.property_types().unwrap();
+    let other = kind("Project", "status");
+    let define = change(json!({"action": "define", "key": "status", "kind": "date"}));
+    let plan = vault.preview_schema_change("Book", &define).unwrap();
+    vault
+        .apply_schema_change("Book", &define, &plan.id)
+        .unwrap();
+    assert_eq!(kind("Book", "status"), PropertyKind::Date);
+    assert_eq!(kind("Project", "status"), other);
     assert_eq!(
-        code(json!({"action": "define", "key": "status", "kind": "date"})),
-        "property_kind_conflict"
+        vault.property_types().unwrap().get("status"),
+        registry.get("status")
     );
+    vault.undo_schema_change(&plan.id).unwrap();
+    assert_eq!(tree(dir.path()), start);
+    // The same name in a second type, from the start.
+    run(
+        "Book",
+        json!({"action": "add", "key": "size", "kind": "number"}),
+    );
+    run(
+        "Idea",
+        json!({"action": "add", "key": "size", "kind": "text"}),
+    );
+    run(
+        "Person",
+        json!({"action": "add", "key": "size", "kind": "link"}),
+    );
+    assert_eq!(kind("Book", "size"), PropertyKind::Number);
+    assert_eq!(kind("Idea", "size"), PropertyKind::Text);
+    assert_eq!(kind("Person", "size"), PropertyKind::Link);
     assert_eq!(
         code(json!({"action": "add", "key": "x", "kind": "link", "target": "Nobody"})),
         "unknown_type"
@@ -711,6 +749,27 @@ fn a_refused_file_object_leaves_old_properties_where_they_are() {
     );
 }
 
+/// Its File object was in the way of a file that had been deleted.
+#[test]
+fn a_deleted_file_can_be_added_again() {
+    let (dir, _state, vault) = fixture();
+    let add = |bytes: &[u8]| vault.create_file_object("Attachments/a.pdf", bytes);
+    add(b"pdf").unwrap();
+    let object = dir.path().join("Files/a.pdf.md");
+    let mine = fs::read_to_string(&object).unwrap() + "my words\n";
+    fs::write(&object, &mine).unwrap();
+    assert!(add(b"pdf").is_err(), "it is still there");
+    for bytes in [b"pdf", b"new"] {
+        fs::remove_file(dir.path().join("Attachments/a.pdf")).unwrap();
+        add(bytes).unwrap();
+        assert_eq!(
+            fs::read(dir.path().join("Attachments/a.pdf")).unwrap(),
+            bytes
+        );
+        assert_eq!(fs::read_to_string(&object).unwrap(), mine);
+    }
+}
+
 #[test]
 fn a_new_day_starts_from_the_template_of_its_type() {
     let (dir, _state, vault) = fixture();
@@ -752,4 +811,62 @@ fn a_new_day_starts_from_the_template_of_its_type() {
         )
         .unwrap();
     assert!(made.created);
+}
+
+/// Another kind for the same property was dropped without a word, and the
+/// overview left behind kept a new type from taking the name.
+#[test]
+fn a_removed_type_can_be_made_again() {
+    let (dir, _state, vault) = fixture();
+    let gadget = |name: &str, kind| pkm_objects::ObjectType {
+        name: name.into(),
+        icon: "star".into(),
+        properties: vec![pkm_objects::Property {
+            key: "power".into(),
+            kind,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let remove = |name: &str| {
+        let action = SchemaChange::RemoveType {};
+        let plan = vault.preview_schema_change(name, &action).unwrap();
+        vault.apply_schema_change(name, &action, &plan.id).unwrap();
+        plan.id
+    };
+    let overview = dir.path().join("Views/Gadgets.base");
+    vault
+        .create_type(gadget("Gadget", PropertyKind::Number), false)
+        .unwrap();
+    note(
+        dir.path(),
+        "Gadgets/Drill.md",
+        b"---\ntype: Gadget\npower: 3\n---\n",
+    );
+    remove("Gadget");
+    assert!(vault.object_types().unwrap().get("Gadget").is_none());
+    assert!(overview.exists(), "the objects that stay keep their list");
+    let made = vault
+        .create_type(gadget("Gadget", PropertyKind::Text), false)
+        .unwrap();
+    assert_eq!(made.warnings, Vec::<String>::new());
+    let types = vault.object_types().unwrap();
+    let power = &types.get("Gadget").unwrap().properties[0];
+    assert_eq!(power.kind, PropertyKind::Text);
+
+    fs::remove_file(dir.path().join("Gadgets/Drill.md")).unwrap();
+    let removed = remove("Gadget");
+    assert!(!overview.exists());
+    vault.undo_schema_change(&removed).unwrap();
+    assert!(overview.exists());
+    remove("Gadget");
+    vault
+        .create_type(gadget("Tool", PropertyKind::Date), false)
+        .unwrap();
+    let rename = change(json!({"action": "rename_type", "to": "Gadget", "plural": "Gadgets"}));
+    let plan = vault.preview_schema_change("Tool", &rename).unwrap();
+    vault
+        .apply_schema_change("Tool", &rename, &plan.id)
+        .unwrap();
+    assert!(overview.exists());
 }

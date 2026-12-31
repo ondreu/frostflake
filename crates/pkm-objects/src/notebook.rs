@@ -108,6 +108,17 @@ pub fn file_wrapper(attachment: &str) -> Option<(String, String)> {
     Some((path, format!("---\ntype: File\nfile: {link}\n---\n")))
 }
 
+/// Whether a note is the File object of the attachment.
+pub fn is_object_of(source: &str, attachment: &str) -> bool {
+    let fields = crate::frontmatter_block(source)
+        .and_then(|(_, _, inner)| yaml_rust2::YamlLoader::load_from_str(inner).ok())
+        .and_then(|documents| documents.into_iter().next());
+    fields.is_some_and(|fields| {
+        fields["type"].as_str() == Some("File")
+            && fields["file"].as_str() == Some(&format!("[[{attachment}]]"))
+    })
+}
+
 /// The File object of an attachment as the type's template has it: its presets
 /// and its text. Whatever is wrong with the template, the file gets its object.
 pub fn file_object(
@@ -131,16 +142,7 @@ pub fn file_object(
             }
             object.source
         })
-        .filter(|source| {
-            // The object is found by these two.
-            let fields = crate::frontmatter_block(source)
-                .and_then(|(_, _, inner)| yaml_rust2::YamlLoader::load_from_str(inner).ok())
-                .and_then(|documents| documents.into_iter().next());
-            fields.is_some_and(|fields| {
-                fields["type"].as_str() == Some("File")
-                    && fields["file"].as_str() == Some(&link["file"])
-            })
-        });
+        .filter(|source| is_object_of(source, attachment));
     Some((path, made.unwrap_or(plain)))
 }
 

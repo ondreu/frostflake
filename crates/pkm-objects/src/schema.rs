@@ -144,7 +144,7 @@ impl SchemaChange {
                 many,
                 ..
             } => {
-                if (*kind == PropertyKind::Link) != target.is_some()
+                if target.is_some() && *kind != PropertyKind::Link
                     || *many && *kind != PropertyKind::Link
                 {
                     Err("missing_link_target")
@@ -1032,6 +1032,24 @@ pub fn plan_template_schema_edit(
     source: &str,
     action: &SchemaChange,
 ) -> Result<SchemaEdit, &'static str> {
+    plan_template_edit(source, action, None)
+}
+
+/// [`plan_template_schema_edit`] for a property that is `own` here and
+/// something else in the rest of the vault, or, without one, the same.
+pub fn plan_template_schema_edit_as(
+    source: &str,
+    action: &SchemaChange,
+    own: Option<PropertyKind>,
+) -> Result<SchemaEdit, &'static str> {
+    plan_template_edit(source, action, Some(own))
+}
+
+fn plan_template_edit(
+    source: &str,
+    action: &SchemaChange,
+    own: Option<Option<PropertyKind>>,
+) -> Result<SchemaEdit, &'static str> {
     let mut edit = plan_schema_edit(source, action)?;
     if matches!(action, SchemaChange::RemoveType {}) {
         return Ok(edit);
@@ -1069,6 +1087,7 @@ pub fn plan_template_schema_edit(
         property.stars = known.stars;
         property.auto = known.auto;
         property.many = known.many;
+        property.own = known.own;
     }
     if let SchemaChange::Add { auto, .. } = action {
         property.auto = *auto;
@@ -1095,6 +1114,7 @@ pub fn plan_template_schema_edit(
             property.target.clone_from(target);
             property.choices.clone_from(choices);
             property.stars = *stars;
+            property.own = false;
         }
         // Under another name nothing would keep it any more.
         SchemaChange::Rename { .. } if property.auto => return Err("automatic_property"),
@@ -1125,6 +1145,12 @@ pub fn plan_template_schema_edit(
         | SchemaChange::RemoveType {}
         | SchemaChange::Move { .. }
         | SchemaChange::RenameType { .. } => {}
+    }
+    if let Some(own) = own
+        && property.kind != PropertyKind::Link
+    {
+        property.own = own.is_some();
+        property.kind = own.unwrap_or(property.kind);
     }
     if let SchemaChange::Define {
         key,
@@ -1160,7 +1186,7 @@ pub fn plan_template_schema_edit(
             updated = crate::block::set(&updated, Some(section), action.key(), None)?;
         }
         if !matches!(action, SchemaChange::Remove { .. }) {
-            let value = crate::section_value(section, &property, "");
+            let value = crate::section_value(section, &property);
             updated = crate::block::set(&updated, Some(section), &property.key, value.as_deref())?;
         }
     }
@@ -1181,6 +1207,8 @@ pub fn plan_template_schema_edit(
                     && landed.choices == property.choices
                     && landed.stars == property.stars
                     && landed.many == property.many
+                    && landed.own == property.own
+                    && (landed.kind == PropertyKind::Link) == (property.kind == PropertyKind::Link)
                     && landed.auto == (property.auto && property.kind == PropertyKind::Date)
             }) && (property.key == action.key()
                 || after.properties.iter().all(|p| p.key != action.key()))

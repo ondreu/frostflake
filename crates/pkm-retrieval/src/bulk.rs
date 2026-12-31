@@ -19,9 +19,9 @@ use pkm_objects::{
     rename::{self, Reach},
     schema::{
         ByteSplice, SchemaChange, TypeChangeMode, difference, plan_base_schema_edit,
-        plan_link_retarget, plan_schema_edit, plan_template_schema_edit, plan_type_frontmatter,
-        property_kind_registry_word, property_type_text, set_property_type_beside,
-        set_property_type_text,
+        plan_link_retarget, plan_schema_edit, plan_template_schema_edit,
+        plan_template_schema_edit_as, plan_type_frontmatter, property_kind_registry_word,
+        property_type_text, set_property_type_beside, set_property_type_text,
     },
     value_kind,
 };
@@ -857,13 +857,11 @@ impl<'a> Planner<'a> {
         {
             return Err(at("property_exists", path));
         }
+        // Nobody has the new name, so what the registry says about it is left
+        // over from a property that is gone.
         let target = self.registered(to)?;
         let kind = |word: &String| pkm_objects::property_kind_from_registry(word);
-        if let (Some(known), Some(target)) = (&known, &target)
-            && kind(known) != kind(target)
-        {
-            return Err(at("property_kind_conflict", to));
-        }
+        let fits = |known| target.as_ref().is_some_and(|to| kind(to) == kind(known));
         for (path, source, _) in holding {
             let edit = if self.is_definition(path) {
                 plan_template_schema_edit(source, &rename)
@@ -879,7 +877,7 @@ impl<'a> Planner<'a> {
         }
         if let Some(word) = &known {
             let mut next = set_property_type_text(self.vault.registry.as_deref(), key, None);
-            if target.is_none() {
+            if !fits(word) {
                 next = set_property_type_text(Some(&next), to, Some(word));
             }
             self.write_registry(Some(next));
@@ -1158,7 +1156,7 @@ impl<'a> Planner<'a> {
         many: bool,
     ) -> Result<(), BulkError> {
         self.own_property(key)?;
-        if (kind == PropertyKind::Link) != target.is_some() || many && kind != PropertyKind::Link {
+        if kind != PropertyKind::Link && target.is_some() || many && kind != PropertyKind::Link {
             return Err("missing_link_target".into());
         }
         if let Some(target) = target {
@@ -1309,12 +1307,12 @@ impl<'a> Planner<'a> {
         let (template, definition) = self.definition(name)?;
         let template = *template;
         let fits = |kind| matches!(kind, PropertyKind::Text | PropertyKind::Link);
-        if let Some(property) = definition.properties.iter().find(|p| p.key == key)
-            && !fits(property.kind)
-        {
+        let property = definition.properties.iter().find(|p| p.key == key);
+        if property.is_some_and(|property| !fits(property.kind)) {
             return Err(at("property_kind_conflict", key));
         }
-        if self.registered(key)?.is_some_and(|word| word != "text") {
+        let own = property.is_some_and(|p| p.own || p.kind == PropertyKind::Link && !p.many);
+        if !own && self.registered(key)?.is_some_and(|word| word != "text") {
             return Err(at("property_kind_conflict", key));
         }
         let held = |path: &str| -> Result<Value, BulkError> {
@@ -1365,6 +1363,27 @@ impl<'a> Planner<'a> {
         {
             return Err("invalid_request".into());
         }
+        // What the rest of the vault means something else by: there the types
+        // that get it say themselves that it is a date.
+        let mut own = Vec::new();
+        for key in dates::DATES {
+            let kind = |word: String| pkm_objects::property_kind_from_registry(&word);
+            let other = |property: &pkm_objects::DefinitionProperty| {
+                property.key == key
+                    && property.kind != PropertyKind::Date
+                    && !property.own
+                    && property.preset.is_some()
+            };
+            if match self.registered(key)? {
+                Some(word) => kind(word) != PropertyKind::Date,
+                None => self
+                    .types
+                    .iter()
+                    .any(|(_, d)| d.properties.iter().any(other)),
+            } {
+                own.push(key);
+            }
+        }
         let mut wanted: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for name in types {
             let (template, definition) = self.definition(name)?;
@@ -1402,19 +1421,10 @@ impl<'a> Planner<'a> {
                         }
                     }
                 }
-                missing.push(key);
-            }
-            // Another type may read the same key as something else.
-            for (_, other) in &self.types {
-                for property in &other.properties {
-                    if missing.contains(&property.key.as_str())
-                        && property.kind != PropertyKind::Date
-                        && !property.auto
-                        && property.preset.is_some()
-                    {
-                        return Err(at("property_kind_conflict", &property.key));
-                    }
+                if own.contains(&key) {
+                    text = join::say_date(&text, key).map_err(|e| at(e, template))?;
                 }
+                missing.push(key);
             }
             let before = self.texts[template];
             self.write(template, before, &text);
@@ -1422,7 +1432,7 @@ impl<'a> Planner<'a> {
         }
         let kinds: Vec<(&str, &str)> = dates::DATES
             .into_iter()
-            .filter(|key| keys.iter().any(|wanted| wanted == key))
+            .filter(|key| keys.iter().any(|wanted| wanted == key) && !own.contains(key))
             .map(|key| (key, "datetime"))
             .collect();
         self.register(&kinds)?;
@@ -1638,8 +1648,9 @@ impl<'a> Planner<'a> {
                 auto: property.auto,
             };
             add.validate().map_err(|code| at(code, key))?;
-            let edit =
-                plan_template_schema_edit(&into_text, &add).map_err(|code| at(code, template))?;
+            let own = property.own.then_some(property.kind);
+            let edit = plan_template_schema_edit_as(&into_text, &add, own)
+                .map_err(|code| at(code, template))?;
             if let Some(splice) = edit.splice {
                 into_text = apply(&into_text, &splice);
             }
@@ -1666,7 +1677,8 @@ impl<'a> Planner<'a> {
                 preset: None,
             };
             define.validate().map_err(|code| at(code, to))?;
-            let edit = plan_template_schema_edit(&into_text, &define)
+            let own = known.own.then_some(known.kind);
+            let edit = plan_template_schema_edit_as(&into_text, &define, own)
                 .map_err(|code| at(code, template))?;
             if let Some(splice) = edit.splice {
                 into_text = apply(&into_text, &splice);

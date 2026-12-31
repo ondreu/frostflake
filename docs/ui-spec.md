@@ -284,6 +284,11 @@ event itself (the canvas, tasks).
   `create_object`) and inserts its link. A daily or object note that does not
   exist yet is created through the core first; the link is inserted as one
   patch.
+- **Links to what is not there** (user, December 31). A link that leads to no
+  file is greyed, with a dashed line; a date is not, since its note is made when
+  it is opened. A click offers to make the note: with a choice of the type in an
+  object notebook, with one button in a folder notebook, in the folder the link
+  names. In a text property `@` and `[[` offer notes the same way as in the text.
 - **Look of both menus** (user, December 10): visual and easy to use,
   inspired by Capacities: a floating card with icons and short labels,
   grouped sections, live filtering as you type, keyboard and pointer
