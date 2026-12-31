@@ -14,7 +14,7 @@ const evidence = process.env.FROSTFLAKE_TEST_EVIDENCE ?? join(root, "test-result
 await mkdir(evidence, { recursive: true });
 const NOTES = {
   ".frostflake/notebook.json": '{"version":1,"kind":"objects"}', "Start.md": "# Start\n",
-  "Templates/Daily.md": "---\ntype: Daily\nfrostflake:\n  plural: Daily\n  icon: calendar\n  auto:\n    created: true\n    updated: true\n---\n# {{title}}\n",
+  "Templates/Daily.md": "---\ntype: Daily\nfrostflake:\n  plural: Daily\n  icon: calendar\n  auto:\n    created: true\n    updated: true\n---\n# {{title}}\n\nMorning of {{date}}.\n",
   "Daily/2026-01-02.md": "---\ntype: Daily\n---\n# 2026-01-02\n\nOld day.\n",
 };
 const server = await serve(), browser = await browserType().launch();
@@ -50,7 +50,8 @@ try {
     await shot("new");
     // It is a Daily, with the dates the app keeps, and they stand among its properties.
     const made = await r.source("Daily/2026-03-04.md");
-    for (const line of [/^type: Daily$/m, /^created: .*\d{4}-/m, /^updated: .*\d{4}-/m]) assert.match(made, line);
+    for (const line of [/^type: Daily$/m, /^created: .*\d{4}-/m, /^updated: .*\d{4}-/m, /^Morning of 2026-03-04\.$/m]) assert.match(made, line);
+    assert.doesNotMatch(made, /frostflake:/, "a day is no template");
     // The view says the day, and the app keeps the rest: folded until they are asked for.
     assert.equal(await page.locator(".obj-row").count(), 0, "nothing stands between the day and its text");
     await page.getByRole("button", { name: "Show details" }).click();

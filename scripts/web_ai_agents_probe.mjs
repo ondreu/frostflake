@@ -107,7 +107,9 @@ async function model(request, response, path) {
   if (/slow/.test(text)) {
     for (let count = 0; count < 7; count++) { chunk({ reasoning_content: "hm" }); await wait(100); }
     for (const part of PLAN.match(/[^]{1,24}/g)) { chunk({ content: part }); await wait(25); }
-  } else if (/remember/.test(text) && !done) call("remember", { text: "Never eats meat" });
+  } else if (/From now on/.test(text) && !done) call("add_rule", { text: "Name meetings by date" });
+  else if (/From now on/.test(text)) chunk({ content: "Every AI knows it now." }, "stop");
+  else if (/remember/.test(text) && !done) call("remember", { text: "Never eats meat" });
   else if (/remember/.test(text)) chunk({ content: "I will keep that in mind." }, "stop");
   else chunk({ content: "Here you are." }, "stop");
   response.end("data: [DONE]\n\n");
@@ -344,6 +346,29 @@ const places = [
       assert.doesNotMatch(JSON.stringify(log.at(-1)), /eats meat|probe-key/, "neither its memory nor its key goes with Frosty");
       assert.equal(log.at(-1).path, "/main/v1/chat/completions");
       return "asked first, kept apart";
+    });
+    await attempt("desktop a rule for every AI is asked about, kept in AGENTS.md and known to every agent", async () => {
+      await send(ws, "From now on name meetings by date");
+      const card = ws.locator(".ai-change:not(.done)").last();
+      await card.getByRole("button", { name: "Apply" }).click();
+      await lastAnswer(ws, "Every AI knows it now.");
+      assert.match((await filesIn(page, "AGENTS.md"))["AGENTS.md"], /^# AGENTS\.md\n[^]*## Rules\n\n- Name meetings by date\n$/);
+      await ws.locator(".ai-history-foot").getByRole("button", { name: "Agents", exact: true }).click();
+      await ws.getByRole("button", { name: "New chat with Editor" }).click();
+      await send(ws, "Hello");
+      const ask = ws.locator(".ai-share.pending");
+      await ask.getByText("Your rules for every AI, from AGENTS.md").waitFor();
+      await shot(page, "rules-consent");
+      await ask.getByRole("button", { name: "Send", exact: true }).click();
+      await lastAnswer(ws, "Here you are.");
+      assert.match(system(), /<rules>[^]*- Name meetings by date\n<\/rules>/);
+      await ws.locator(".ai-history-foot").getByRole("button", { name: "Agents", exact: true }).click();
+      await shot(page, "rules-agents");
+      await ws.getByRole("button", { name: "Open the rules" }).click();
+      await page.locator(".ProseMirror", { hasText: "Name meetings by date" }).waitFor();
+      await page.evaluate(async () => { const { store } = window.pkmSpike; const { revision } = await store.read("AGENTS.md"); await store.renameIf("AGENTS.md", "old-rules.txt", revision); });
+      await workspace(page);
+      return "one file for all of them";
     });
     await attempt("desktop memory is read, edited and deleted", async () => {
       await ws.locator(".ai-history-foot").getByRole("button", { name: "Agents", exact: true }).click();

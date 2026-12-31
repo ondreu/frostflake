@@ -15,6 +15,7 @@ import { askedGroups, GROUPS, groupOf, MORE_TOOLS, type Area, type GroupName } f
 import { json, proposeVaultWrite, runVaultRead, taskRows, VAULT_READS, VAULT_WRITES } from "./ai-vault-tools.ts";
 import type { DailySettings } from "./host.ts";
 import { MEMORY_TOOLS, proposeMemory } from "./ai-assistants.ts";
+import { proposeRule, RULE_TOOL } from "./ai-rules.ts";
 import { insideSelection, locate, ONLY_SELECTION, OutsideSelection, SELECTION_LOST, SELECTION_WRITES, selectionHost, sliceBytes, type ScopeBox } from "./ai-selection.ts";
 import { findTasks } from "./task-list.ts";
 import { findPaths, isThere, MOST } from "./vault-paths.ts";
@@ -137,7 +138,7 @@ ${ARTIFACT_RULES}`,
 /** What a tool takes, whoever offers it. */
 export const toolSpec = (name: string): ToolSpec | undefined => [...READ_TOOLS, ...WRITE_TOOLS].find((tool) => tool.name === name);
 
-const WRITE_NAMES = new Set([...WRITE_TOOLS, ...MEMORY_TOOLS].map((tool) => tool.name));
+const WRITE_NAMES = new Set([...WRITE_TOOLS, ...MEMORY_TOOLS, RULE_TOOL].map((tool) => tool.name));
 
 const OWN_RESULTS = new Set([...WEB_TOOLS, ...SHOW_TOOLS].map((tool) => tool.name).concat("load_tools"));
 
@@ -193,9 +194,9 @@ function allowed(host: NoteHost, mode: AiWriteMode, web: boolean, selection = fa
 const saidFor = (tool: ToolSpec, mode: AiWriteMode) => mode === "auto"
   ? { ...tool, description: tool.description.replace(/ The user sees (it|the change)[^.]*\./, " It is written at once; the user can undo it.") } : tool;
 
-/** The tools for the agent's own memory; none where nothing can be kept. */
+/** The tools for the agent's own memory and the rules for every AI; none where nothing can be kept. */
 export const memorySpecs = (host: NoteHost, mode: AiWriteMode, remembers: boolean): ToolSpec[] => host.aiFiles && mode !== "read"
-  ? MEMORY_TOOLS.filter((tool) => remembers || tool.name !== "forget").map((tool) => saidFor(tool, mode)) : [];
+  ? [...MEMORY_TOOLS.filter((tool) => remembers || tool.name !== "forget"), RULE_TOOL].map((tool) => saidFor(tool, mode)) : [];
 
 /**
  * The tools sent with a request: the everyday ones and those of the groups the
@@ -376,13 +377,13 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
   const { host } = context;
   const args = call.args;
   try {
-    const spec = [...allowed(host, context.mode, !!context.web), ...context.agent ? MEMORY_TOOLS : []].find((tool) => tool.name === call.name);
+    const spec = [...allowed(host, context.mode, !!context.web), ...context.agent ? [...MEMORY_TOOLS, RULE_TOOL] : []].find((tool) => tool.name === call.name);
     checkArguments(call, spec);
     if (WRITE_NAMES.has(call.name)) {
       if (context.mode === "read") return WRITES_OFF;
       if (context.selection && !SELECTION_WRITES.has(call.name)) return ONLY_SELECTION;
       let change = context.agent && MEMORY_TOOLS.some((tool) => tool.name === call.name)
-        ? await proposeMemory(call, host, context.agent) : await proposeWrite(call, context.selection
+        ? await proposeMemory(call, host, context.agent) : context.agent && call.name === RULE_TOOL.name ? await proposeRule(call, host) : await proposeWrite(call, context.selection
           ? { ...context, host: selectionHost(host, context.selection.get) } : context);
       if (context.selection && call.name === "replace_in_note") change = insideSelection(change, context.selection, host);
       if (change.page !== undefined) {

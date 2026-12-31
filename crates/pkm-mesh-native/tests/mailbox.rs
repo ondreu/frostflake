@@ -378,6 +378,10 @@ fn a_removal_during_a_visit_stops_the_list() {
     std::thread::sleep(Duration::from_millis(300));
     drop(held);
     until("the server knows", || !listed(&host, &at, &lost));
+    // The server has the list a moment before its answer is back and noted.
+    until("the answer is back", || {
+        !stop.lists.lock().unwrap().is_empty()
+    });
     let lists = stop.lists.lock().unwrap().clone();
     assert!(!lists.is_empty() && !lists.contains(&true), "{lists:?}");
     service.stop();

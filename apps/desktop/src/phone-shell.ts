@@ -24,7 +24,11 @@ const timing: ((exact: boolean) => void)[] = [];
 /** Waiting for the folder chosen in the system's dialog. */
 let choosing: ((folder: string | null) => void) | null = null;
 
-const ask = (what: "folder" | "reminders" | "allow-reminders" | "exact" | "allow-exact" | "try-reminder" | "import-folder" | "import-zip" | "stop-import" | "import-over" | "watch" | "tick" | "leave" | "network" | "awake" | "asleep") => native?.postMessage(JSON.stringify({ do: what }));
+/** Waiting for the notebook's folder, and to hear whether the app may work in the phone's folders. */
+let opening: ((answer: { path?: string; problem?: string }) => void) | null = null;
+const allowing: ((allowed: boolean) => void)[] = [];
+
+const ask = (what: "folder" | "vault" | "files" | "reminders" | "allow-reminders" | "exact" | "allow-exact" | "try-reminder" | "import-folder" | "import-zip" | "stop-import" | "import-over" | "watch" | "tick" | "leave" | "network" | "awake" | "asleep") => native?.postMessage(JSON.stringify({ do: what }));
 
 /** Since Android 17 an app needs the user's word to reach devices on the local
  *  network. Settles once it is answered, either way; at once everywhere else. */
@@ -76,6 +80,21 @@ export function choosePhoneFolder(): Promise<string | null> {
   choosing?.(null);
   return new Promise((resolve) => { choosing = resolve; ask("folder"); });
 }
+/** Whether the app may already work in the folders the phone's apps share. */
+export function phoneFilesAllowed(): Promise<boolean> {
+  if (!native) return Promise.resolve(false);
+  return new Promise((resolve) => { allowing.push(resolve); ask("files"); });
+}
+/** The system's dialog for a folder to open as a notebook where it is, after its question whether the app may; null when none was chosen. */
+export async function choosePhoneVault(): Promise<string | null> {
+  if (!native) throw new Error(t("import.phoneOld", "This phone's WebView is too old for this. Update Android System WebView in the Play Store."));
+  opening?.({});
+  const { path, problem } = await new Promise<{ path?: string; problem?: string }>((resolve) => { opening = resolve; ask("vault"); });
+  if (problem) throw new Error(problem === "refused"
+    ? t("welcome.filesRefused", "Android did not let the app into the phone's folders, so nothing was opened.")
+    : t("welcome.folderElsewhere", "That folder is not on this phone itself. Choose one in its own storage or on its card."));
+  return path ?? null;
+}
 /** Whether this is a phone whose window can be talked to. */
 export const hasPhoneShell = (): boolean => native !== undefined;
 
@@ -87,12 +106,14 @@ export function startPhoneShell(): void {
   // An old WebView: the window itself then keeps clear of the system's bars and the keyboard.
   if (!native) return;
   native.onmessage = (event) => {
-    const message = JSON.parse(event.data) as PhoneInsets | { network: boolean } | { folder: string } | { reminders: boolean } | { exact: boolean } | { importing: number } | { imported: Partial<PhoneImport> };
+    const message = JSON.parse(event.data) as PhoneInsets | { network: boolean } | { folder: string } | { vault: { path?: string; problem?: string } } | { files: boolean } | { reminders: boolean } | { exact: boolean } | { importing: number } | { imported: Partial<PhoneImport> };
     if ("network" in message) asked.splice(0).forEach((done) => done());
     else if ("reminders" in message) telling.splice(0).forEach((done) => done(message.reminders));
     else if ("exact" in message) timing.splice(0).forEach((done) => done(message.exact));
     else if ("importing" in message) importing?.files(message.importing);
     else if ("imported" in message) { const waits = importing; importing = null; waits?.done(message.imported); }
+    else if ("vault" in message) { opening?.(message.vault); opening = null; }
+    else if ("files" in message) allowing.splice(0).forEach((done) => done(message.files));
     else if ("folder" in message) { choosing?.(message.folder || null); choosing = null; }
     else setPhoneInsets(message);
   };

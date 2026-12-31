@@ -466,7 +466,7 @@ impl Vault {
         })
     }
 
-    /// Renames a type: notes' `type:` fields as one revision-checked batch,
+    /// Renames a type: notes' `type:` fields in revision-checked batches,
     /// the folder followed by batch moves with link updates when it was the
     /// plural, the new template at its conventional path (the old file
     /// stays), link targets in other definitions following, and the base
@@ -566,23 +566,40 @@ impl Vault {
             });
         }
         if !items.is_empty() && self.can_batch() {
-            let request = BatchRequest {
-                batch_id: batch_id.to_owned(),
-                items,
-                reason: Some(format!("rename the {from} type to {to}")),
-                now: None,
-                time_zone: None,
-            };
-            let result = self.apply_batch(request)?;
-            for item in result.items {
-                match item.outcome {
-                    BatchOutcome::Applied { .. } => receipt.notes_updated += 1,
-                    BatchOutcome::Skipped { reason, .. } => receipt
-                        .notes_skipped
-                        .push(format!("{}: {reason}", item.path)),
-                    BatchOutcome::Rejected { reason, .. } => receipt
-                        .notes_skipped
-                        .push(format!("{}: {reason}", item.path)),
+            for (part, items) in items.chunks(crate::batch::MOST_ITEMS).enumerate() {
+                let request = BatchRequest {
+                    batch_id: if part == 0 {
+                        batch_id.to_owned()
+                    } else {
+                        format!("{batch_id}-{part}")
+                    },
+                    items: items.to_vec(),
+                    reason: Some(format!("rename the {from} type to {to}")),
+                    now: None,
+                    time_zone: None,
+                };
+                let result = match self.apply_batch(request) {
+                    Ok(result) => result,
+                    // Nothing has changed yet.
+                    Err(error) if part == 0 => return Err(error),
+                    // Some notes have the new name already, so the type gets it too.
+                    Err(error) => {
+                        for item in items {
+                            receipt
+                                .notes_skipped
+                                .push(format!("{}: {error}", item.path));
+                        }
+                        continue;
+                    }
+                };
+                for item in result.items {
+                    match item.outcome {
+                        BatchOutcome::Applied { .. } => receipt.notes_updated += 1,
+                        BatchOutcome::Skipped { reason, .. }
+                        | BatchOutcome::Rejected { reason, .. } => receipt
+                            .notes_skipped
+                            .push(format!("{}: {reason}", item.path)),
+                    }
                 }
             }
         }

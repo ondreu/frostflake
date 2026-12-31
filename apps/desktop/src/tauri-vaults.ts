@@ -7,7 +7,7 @@ import { phoneImport, type Preview, type RunResult, type Suggested } from "../..
 import { t } from "../../../packages/ui/src/i18n";
 import type { FoundBackup, RestoredBackup, RestoreHost } from "../../../packages/ui/src/restore-model";
 import type { ExportProgress } from "../../../packages/ui/src/vault-export-model";
-import { choosePhoneImport, endPhoneImport, keepAwake, stopPhoneImport } from "./phone-shell";
+import { choosePhoneImport, choosePhoneVault, endPhoneImport, keepAwake, phoneFilesAllowed, stopPhoneImport } from "./phone-shell";
 import type { KnownVault, VaultHost } from "../../../packages/ui/src/welcome";
 
 /** The open vault, as the desktop reports it; null on the welcome screen. */
@@ -75,11 +75,13 @@ export const tauriVaults: VaultHost = {
   },
 };
 
+/** Whether a vault is in a folder the phone's apps share, not in the app's own storage. */
+const shared = (location: string) => /^\/(storage|sdcard|mnt)\//.test(location);
+
 /**
- * Mobile vaults live in the app's own storage; there is no folder picker
- * (Android's storage access framework is a separate task), so the shared
- * welcome screen marks "Open a folder" as planned. Removing a vault deletes its folder,
- * because the user cannot reach it any other way.
+ * New vaults of a phone live in the app's own storage. Removing one of them
+ * deletes its folder, because the user cannot reach it any other way. A folder
+ * of the phone the user opened stays where it is and only leaves the list.
  */
 export const mobileVaults: VaultHost = {
   joining: phoneJoin,
@@ -88,9 +90,12 @@ export const mobileVaults: VaultHost = {
   copyHearthArtifact: tauriVaults.copyHearthArtifact,
   openFolder: tauriVaults.openFolder,
   showWelcome,
+  openExternalFolder: choosePhoneVault,
+  folderAccess: phoneFilesAllowed,
+  folderAnswer: tauriVaults.folderAnswer,
   // Deletes for good: a phone has no trash for folders.
-  forgetVault: tauriVaults.trashVault!,
-  forgetDeletes: true,
+  forgetVault: (location) => shared(location) ? tauriVaults.forgetVault(location) : tauriVaults.trashVault!(location),
+  forgetDeletes: (location) => !shared(location),
   join: tauriVaults.join,
 };
 

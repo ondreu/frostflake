@@ -58,7 +58,7 @@ if you are an agent, a script or a tool working on vault files, and with
 ## Agents
 
 - [Vault file format](format/README.md) — the canonical document, served read-only as `frostflake://format`.
-- [Optional vault `AGENTS.md` template](format/AGENTS.md.template) — opt-in, never written automatically.
+- [More lines for a vault's `AGENTS.md`](format/AGENTS.md.template) — optional; what the app does with that file is in the [format contract](format/README.md).
 - [Working rules](../AGENTS.md) and [plan / decisions](../plan.md) — repository-side context, not vault files.
 - [Project README](../README.md) — what the app does, how to get it and build it.
 
