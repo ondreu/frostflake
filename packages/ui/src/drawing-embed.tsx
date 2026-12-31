@@ -16,7 +16,7 @@ const isEmpty = (scene: string) => {
 };
 
 /** Excalidraw's picture; until it is there, or when it fails, the plain one. */
-function Picture({ scene }: { scene: string }) {
+export function Picture({ scene }: { scene: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"plain" | "drawn" | "failed">("plain");
   useEffect(() => {

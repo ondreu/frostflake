@@ -39,14 +39,16 @@ function useCanvas(host: NoteHost, path: string, refresh?: number) {
 /** Room around a picture for the lines and shadows at its edge. */
 const EDGE = 8;
 
-function Drawing({ host, canvas, own = false }: { host: NoteHost; canvas: Canvas; own?: boolean }) {
+export function Drawing({ host, canvas, own = false, marks }: { host: NoteHost; canvas: Canvas; own?: boolean;
+  /** What became of its cards, beside another version of it. */
+  marks?: ReadonlyMap<string, string> }) {
   const box = pictureBounds(canvas);
   if (!box) return null;
   const byId = new Map(canvas.nodes.map((node) => [node.id, node]));
   const paint = (color?: string) => { const found = canvasColor(color); return found ? { "--card": found } as CSSProperties : undefined; };
   const [width, height] = [box.width + 2 * EDGE, box.height + 2 * EDGE];
   return <svg className="canvas-mini" viewBox={`${box.x - EDGE} ${box.y - EDGE} ${width} ${height}`} aria-hidden="true" style={own ? { maxWidth: width } : undefined}>
-    {groupsInOrder(canvas.nodes).map((node) => <g key={node.id} className={node.color ? "group colored" : "group"} style={paint(node.color)}>
+    {groupsInOrder(canvas.nodes).map((node) => <g key={node.id} className={node.color ? "group colored" : "group"} data-mark={marks?.get(node.id)} style={paint(node.color)}>
       <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={10} />
       {node.type === "group" && node.label && <text x={node.x + 4} y={node.y - 12}>{node.label}</text>}
     </g>)}
@@ -60,7 +62,7 @@ function Drawing({ host, canvas, own = false }: { host: NoteHost; canvas: Canvas
         {edge.label && <text className="label" x={middle.x} y={middle.y} textAnchor="middle" dominantBaseline="middle">{edge.label}</text>}
       </g>;
     })}
-    {canvas.nodes.filter((node) => node.type !== "group").map((node) => <g key={node.id} className={node.color ? `${node.type} colored` : node.type} style={paint(node.color)}>
+    {canvas.nodes.filter((node) => node.type !== "group").map((node) => <g key={node.id} className={node.color ? `${node.type} colored` : node.type} data-mark={marks?.get(node.id)} style={paint(node.color)}>
       <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={10} />
       <foreignObject x={node.x} y={node.y} width={node.width} height={node.height}><div className={node.type === "text" && node.textSize === "large" ? "canvas-mini-words large" : "canvas-mini-words"}><Words host={host} node={node} /></div></foreignObject>
     </g>)}

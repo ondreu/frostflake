@@ -417,11 +417,13 @@ try {
   const domBefore = await page.evaluate(() => document.documentElement.outerHTML);
   for (const needle of needles) assert.ok(!domBefore.includes(needle), "a secret is in the DOM");
   await page.getByTestId("server-logout").click();
+  assert.match(await page.getByTestId("server-logout-confirm").innerText(), /End this session\?/);
+  await page.getByTestId("server-end").click();
   await page.waitForURL(/signed-out\.html$/, { timeout: 15_000 });
   const signedOut = served.filter((entry) => entry.pathname === "/signed-out.html").pop();
   assert.equal(signedOut?.headers["clear-site-data"], "\"cache\", \"cookies\", \"storage\"");
   assert.ok(served.every((entry) => entry.headers["cache-control"] === "no-store"), "a session response was cacheable");
-  assert.match(await page.locator("body").innerText(), /Session ended\. This tab no longer has your vault\./);
+  assert.match(await page.locator("body").innerText(), /The session has ended[^]*Nothing of your notes is in this browser\./);
   // Logout replaced the session's history entry: going back shows no vault,
   // at most a fresh login.
   await page.goBack();
@@ -445,10 +447,10 @@ try {
   const warned = await sessionState(expiring.page);
   assert.equal(warned.warning, 5);
   assert.equal(await expiring.page.getByTestId("server-warning").getAttribute("data-minutes"), "5");
-  assert.match(await expiring.page.getByTestId("server-countdown").innerText(), /^0:[0-2]\d$/);
+  assert.match(await expiring.page.getByTestId("server-countdown").innerText(), /^less than a minute left$/);
   await until("the expiry", async () => (await sessionState(expiring.page)).kind === "expired", 40_000);
   assert.equal((await sessionState(expiring.page)).pending.length, 0);
-  assert.match(await expiring.page.getByTestId("server-ended").innerText(), /Session ended\. Nothing was left on this computer\./);
+  assert.match(await expiring.page.getByTestId("server-ended").innerText(), /Its time is up\.[^]*Nothing of your notes is in this browser\./);
   assert.equal(await bytesIn(expiring.page, "Plain.md"), null, "the vault is still in the tab after expiry");
   // The tab locks on its own clock; the server's lease ends within a second.
   await until("the server to end the lease", async () => {
@@ -464,7 +466,7 @@ try {
     "--device", remote.grant.device_id]);
   assert.ok(!(await devices()).some((device) => device.device === remote.grant.device_id), "the removed session is listed");
   await until("the removed state", async () => (await sessionState(remote.page)).kind === "removed", 30_000);
-  assert.match(await remote.page.getByTestId("server-ended").innerText(), /This session was ended from another device\./);
+  assert.match(await remote.page.getByTestId("server-ended").innerText(), /It was ended on one of your devices\./);
   assert.equal(await bytesIn(remote.page, "Plain.md"), null, "the vault is still in the tab after removal");
   await remote.page.close();
   console.log("remove: the tab wiped after removal from another device");
@@ -478,7 +480,7 @@ try {
     const value = await sessionState(offline.page);
     return value.connection === "disconnected" && value.save === "not_saved";
   }, 30_000);
-  assert.match(await offline.page.getByTestId("server-disconnected").innerText(), /Not connected\./);
+  assert.match(await offline.page.getByTestId("server-disconnected").innerText(), /Your server cannot be reached\./);
   assert.equal(await offline.page.getByTestId("server-save").innerText(), "Not saved");
   const pending = await offline.page.evaluate(() => window.frostflakeServer.pending());
   assert.equal(pending.join(","), "Plain.md");
@@ -487,7 +489,7 @@ try {
   assert.equal((await violations(offline.page)).length, 0, "a storage API was used during the failed write");
   assert.ok(syncRequests.length > before, "the tab did not retry");
   await sync.start(sync.address);
-  await offline.page.getByRole("button", { name: "Retry now" }).click();
+  await offline.page.getByRole("button", { name: "Try again" }).click();
   await waitSaved(offline.page);
   laptopSync();
   assertBytes(await readFile(join(laptop, "Plain.md")), "# Plain\n\nLinks to [[BOM note]]. #garden\nWritten while offline.\n",

@@ -45,10 +45,24 @@ dialog.private-question { width: min(480px, calc(100vw - 32px)); }
   .private-bar button, .private-question button { min-height: 44px; }
 }
 
-/* The session through the user's own server, when the app leads to it. */
-.server-start > * { display: grid; justify-items: start; gap: var(--space-4); }
-.server-start h1 { font-size: 1.75rem; }
-.server-start p { margin: 0; max-width: 60ch; color: var(--color-text-secondary); font-size: .875rem; line-height: 1.5; }
-.server-start label { display: grid; gap: var(--space-2); width: min(100%, 420px); font-weight: 600; }
-.server-start button { min-height: 44px; padding-inline: var(--space-6); }
-.server-start a { color: var(--color-text-primary); }
+/* The session through the user's own server: a link and a code, and files on their way. */
+.server-form { justify-self: stretch; gap: var(--space-5); max-width: 460px; }
+.server-form label { display: grid; gap: var(--space-2); font-weight: 600; }
+.private-start .server-form input, .private-question .server-form input { width: 100%; min-height: 44px; }
+.server-form input.server-code { max-width: 200px; font-size: 1.125rem; letter-spacing: .08em; font-variant-numeric: tabular-nums; }
+.server-form p { margin: 0; }
+.server-form button { min-height: 44px; padding-inline: var(--space-6); }
+.server-progress { display: grid; gap: var(--space-3); justify-self: stretch; max-width: 460px; }
+.server-progress progress { width: 100%; height: 6px; accent-color: var(--color-accent-strong); }
+.server-progress p { margin: 0; font-variant-numeric: tabular-nums; }
+.private-bar-note { white-space: nowrap; color: var(--color-text-muted); }
+.private-words button:not(.ghost) { background: var(--color-surface-3); }
+.private-words button { flex: none; min-height: 32px; margin-block: calc(-1 * var(--space-1)); }
+.private-words p:has(> button) { align-items: center; }
+.private-words p:has(> button) > .icon { margin-block-start: 0; }
+@media (max-width: 820px) {
+  .private-bar-note { display: none; }
+  .private-words p:has(> button) { flex-wrap: wrap; }
+  .private-words p:has(> button) > span { flex-basis: calc(100% - var(--space-8)); }
+  .private-words button { min-height: 44px; margin: 0 0 0 auto; }
+}

@@ -73,7 +73,7 @@ import { loadRichEditor, Preview, type Anchor } from "./preview";
 import { isTitleHeading, namedForTitle, titleRenameTarget, addsToTitle, datedForTitle, retitledFile } from "./note-title";
 import { titleHeading, unitsOf } from "./note-parts.ts";
 import { useNoteReading } from "./note-reading.ts";
-import { NoteHistory } from "./note-history";
+import { restoreUndoProblem, undoRestore } from "./history-undo.ts";
 import { Shell, type SettingsBridge } from "./shell";
 import { decideDraftAsync, unansweredDraftKey } from "./draft-store";
 import { refusedTexts } from "./refused-text";
@@ -188,6 +188,7 @@ export type EditorProps = {
 // The drawing editor (and Excalidraw behind it) loads when a drawing opens.
 // The canvas editor is its own chunk, loaded when a canvas opens.
 const FileProperties = lazy(() => import("./file-properties"));
+const NoteHistory = lazy(() => import("./note-history"));
 const InboxRules = lazy(() => import("./rules-settings").then((module) => ({ default: module.InboxRules })));
 const CanvasView = lazy(() => import("./canvas-view").then((module) => ({ default: module.CanvasView })));
 const ArtifactPage = lazy(() => import("./artifact-page"));
@@ -2656,15 +2657,19 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           <button type="button" className="secondary" onClick={() => selectView(SEARCH)}><Icon name="search" />{SEARCH.label}</button>
         </div>} />}
 
-      {historyPath && <NoteHistory key={historyPath} host={host} path={historyPath}
-        canWrite={canWrite && !blockDrafts[historyPath]?.length}
-        onClose={() => setHistoryPath(null)} onRestore={(saved) => {
-          acceptNote(saved);
-          if (saved.recovery_id) setRecoveryId(saved.recovery_id);
-          refreshFiles();
+      {historyPath && <Suspense><NoteHistory key={historyPath} host={host} path={historyPath}
+        canWrite={canWrite} unfinished={!!blockDrafts[historyPath]?.length}
+        onClose={() => setHistoryPath(null)} onRestore={(saved, before, when) => {
+          const adopt = (next: Snapshot) => {
+            acceptNote(next);
+            if (next.recovery_id) setRecoveryId(next.recovery_id);
+            refreshFiles();
+          };
+          adopt(saved);
           setHistoryPath(null);
-          setStatus(t("history.restored", "Version restored."));
-        }} />}
+          setSaid({ text: t("history.restoredFrom", "Restored the version from {when}.", { when }), undo: async () => adopt(await undoRestore(host, saved, before)),
+            failed: restoreUndoProblem });
+        }} /></Suspense>}
       {base && !overlay && (
         <BaseView host={host} target={base} canWrite={canWrite} refresh={filesVersion}
           onOpen={(next) => void openPath(next)} onTarget={pickBaseView} onChanged={refreshFiles} files={filesOverview} vault={vaultKey}

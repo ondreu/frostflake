@@ -1,14 +1,16 @@
 import type { LocalVersion, NoteVersion } from "./host";
-import { mergeTimeline, type DeviceVersions } from "./timeline.ts";
+import { mergeTimeline, moment, type DeviceVersions } from "./timeline.ts";
 
 export function historyRows(local: LocalVersion[], sync: NoteVersion[], devices: readonly DeviceVersions[] = []) {
   const merged = mergeTimeline(local, sync, devices);
-  const times = new Map(merged.map((row) => [row.revision, Date.parse(row.time) || 0]));
+  const times = new Map(merged.map((row) => [row.revision, moment(row.time) || 0]));
   // A version without a time comes right after the older one next to it in the
   // sync list, which is in order; the first there is the text now.
   let older = 0;
   for (const { revision } of [...sync].reverse()) {
-    if (times.get(revision)) older = times.get(revision)!;
+    // To the minute only, a time can lie before that of the version it followed.
+    if (times.get(revision) && revision === sync[0].revision && !Date.parse(sync[0].time)) times.set(revision, Infinity);
+    else if (times.get(revision)) times.set(revision, older = Math.max(older, times.get(revision)!));
     else times.set(revision, revision === sync[0].revision ? Infinity : older);
   }
   // Equal times keep the sync list's order.

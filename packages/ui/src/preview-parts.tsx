@@ -253,7 +253,7 @@ function EmbeddedTable({ unit, ctx }: { unit: Unit; ctx: PartsContext }) {
 }
 
 /** The read-only units of an embedded note, drawn with the same inline parts as the note itself. */
-function EmbeddedBlocks({ units, source, ctx, insideCallout = false, setMark }: {
+export function EmbeddedBlocks({ units, source, ctx, insideCallout = false, setMark }: {
   units: Unit[]; source: string; ctx: PartsContext; insideCallout?: boolean;
   /** Writes an ordinary checkbox's mark; left out where only the place of the block can (a callout). */
   setMark?: (unit: Unit, mark: string) => void;
