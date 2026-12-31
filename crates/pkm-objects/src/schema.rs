@@ -847,8 +847,8 @@ pub fn set_property_type_text(current: Option<&str>, property: &str, kind: Optio
 
 /// The word a registry has for a property. Obsidian keeps them under `types`,
 /// this app beside each other; both are read.
-pub fn property_type_text(text: &str, property: &str) -> Result<Option<String>, ()> {
-    let registry: Value = serde_json::from_str(text).map_err(|_| ())?;
+pub fn property_type_text(text: &str, property: &str) -> serde_json::Result<Option<String>> {
+    let registry: Value = serde_json::from_str(text)?;
     let word = |value: &Value| value.get(property)?.as_str().map(str::to_owned);
     Ok(word(&registry).or_else(|| word(registry.get("types")?)))
 }

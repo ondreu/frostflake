@@ -1021,8 +1021,7 @@ impl<'a> Planner<'a> {
         let Some(text) = self.vault.registry.as_deref() else {
             return Ok(());
         };
-        let word =
-            |key| property_type_text(text, key).map_err(|()| BulkError::from("invalid_json"));
+        let word = |key| property_type_text(text, key).map_err(|_| BulkError::from("invalid_json"));
         let Some(known) = word(key)? else {
             return Ok(());
         };
