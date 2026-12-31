@@ -1,26 +1,29 @@
-// Web server mode's page (`?mode=server`). The elements are bare and
-// unstyled: the redesign provides the visuals (see "UI hooks" in
-// docs/web-server-mode.md). The storage guard is already installed by
-// entry.ts. `window.frostflakeServer` is a test hook and holds no secret.
+// Web server mode's page (`?mode=server`): server-pages.tsx draws each state
+// of the session. The storage guard is already installed by entry.ts. `window.frostflakeServer` is a test hook and holds no secret.
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { Editor } from "../../../packages/ui/src/editor.tsx";
 import { AtRestSection, webAtRest } from "../../../packages/ui/src/at-rest.tsx";
 import { keepAiKeyInMemory } from "../../../packages/ui/src/ai-config.ts";
 import { closeCopiesEndWithTab } from "../../../packages/ui/src/draft-store.ts";
 import type { NoteHost } from "../../../packages/ui/src/host.ts";
+import { t } from "../../../packages/ui/src/i18n.ts";
+import { handOver, typedNotTaken, watchTyping } from "../../../packages/ui/src/leave-safely.ts";
 import { PrivatePage } from "../../../packages/ui/src/private-session.tsx";
 import { SettingsProvider } from "../../../packages/ui/src/settings.tsx";
 import "../../../packages/ui/src/tokens.css";
 import "../../../packages/ui/src/ui.css";
 import "../../../packages/ui/src/workspace.css";
 import "../../../packages/ui/src/phone.css";
+import "../../../packages/ui/src/motion.css";
 import "../../../packages/ui/src/highlight.css";
 import "katex/dist/katex.min.css";
 import { askBeforeClose } from "./ask-before-close.ts";
+import { WELCOME_URL } from "./boot-choice.ts";
 import { browserHost } from "./browser-host.ts";
 import { loadCore, type Core } from "./core.ts";
+import { ServerBar, ServerOver, ServerStart, ServerTooLarge, ServerWait, type Extend } from "./server-pages.tsx";
 import { COPY, ServerSession, type ServerState } from "./server-session.ts";
 import { storageProblem } from "./storage-guard.ts";
 import { TIMING } from "./sync.ts";
@@ -28,6 +31,7 @@ import { TIMING } from "./sync.ts";
 // No-trace mode: the AI key stays in this tab's memory; IndexedDB is never tried.
 keepAiKeyInMemory();
 closeCopiesEndWithTab();
+watchTyping(document);
 
 const params = new URLSearchParams(location.search);
 // Test hooks that can only make things stricter or faster: a lower memory
@@ -41,6 +45,9 @@ const session = new ServerSession({
   core, budget,
   timing: fast ? { ...TIMING, intervalMs: 2000, minBackoffMs: 200, maxBackoffMs: 1000, pollSeconds: 2 } : TIMING,
 });
+
+/** What is typed in any field, on its way to the server. */
+const takeOver = (): Promise<boolean> => handOver(() => session.pending().join("\n"));
 
 /** One tab per browser holds a session (design section 4). */
 async function holdTabLock(): Promise<boolean> {
@@ -58,7 +65,7 @@ if (problem) session.problem(problem);
 
 // Leaving the page ends the session in this tab: a page restored from the
 // back/forward cache must not show the vault again.
-askBeforeClose(() => session.hasUnsent());
+askBeforeClose(() => !leaving && (session.hasUnsent() || (session.state.kind === "ready" && typedNotTaken())));
 addEventListener("pagehide", () => void session.wipe());
 addEventListener("pageshow", (event) => {
   if (event.persisted) location.replace(location.href);
@@ -71,111 +78,35 @@ function useSessionState(): ServerState {
   return useSyncExternalStore((listener) => session.subscribe(listener), () => session.state);
 }
 
-function Login({ problemText }: { problemText: string | null }) {
-  const [address, setAddress] = useState("");
-  const [code, setCode] = useState("");
-  return (
-    <form data-testid="server-login" onSubmit={(event) => {
-      event.preventDefault();
-      void session.start(address.trim(), code.trim());
-    }}>
-      <h1>{COPY.loginTitle}</h1>
-      <p>{COPY.loginBody}</p>
-      <label>Pairing link <input name="address" value={address} onChange={(event) => setAddress(event.target.value)}
-        autoComplete="off" /></label>
-      <p>{COPY.enterCode}</p>
-      <label>Code <input name="code" value={code} onChange={(event) => setCode(event.target.value)}
-        autoComplete="off" inputMode="numeric" /></label>
-      <button type="submit">{COPY.loginAction}</button>
-      {problemText && <p role="alert" data-testid="server-problem">{problemText}</p>}
-      <p>{COPY.loginHelp}</p>
-      {shared && <p><a href="?mode=private">Back to private session</a></p>}
-    </form>
-  );
-}
-
-function Ended({ title, pending }: { title: string; pending: string[] }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <section data-testid="server-ended" role="alertdialog">
-      <p>{title}</p>
-      {pending.length > 0 && (
-        <>
-          <ul data-testid="server-pending">{pending.map((path) => <li key={path}>{path}</li>)}</ul>
-          <p>Copying the changes puts them on the clipboard, which leaves this browser.</p>
-          <button onClick={async () => {
-            await navigator.clipboard.writeText(await session.changesText());
-            setCopied(true);
-          }}>Copy changes</button>
-          <button onClick={() => void session.discard()}>Discard and end</button>
-          {copied && <p>Copied.</p>}
-        </>
-      )}
-    </section>
-  );
-}
-
-function Countdown({ secondsLeft }: { secondsLeft: number }) {
-  const minutes = Math.floor(secondsLeft / 60);
-  const seconds = String(secondsLeft % 60).padStart(2, "0");
-  return <span data-testid="server-countdown">{minutes}:{seconds}</span>;
-}
+/** The page goes on its own way now: nobody is asked again. */
+let leaving = false;
+const go = (url: string) => { leaving = true; void session.wipe(); location.assign(url); };
+const again = () => { leaving = true; void session.wipe(); location.reload(); };
+/** The link typed last, for another try; the code works only once. */
+const kept = { link: "" };
+const copyChanges = async () => navigator.clipboard.writeText(await session.changesText());
+const extend: Extend = async (link, code) => {
+  const result = await session.extend(link, code);
+  return result.ok ? null : result.problem;
+};
 
 function Ready({ state, host }: { state: Extract<ServerState, { kind: "ready" }>; host: NoteHost }) {
-  const [confirming, setConfirming] = useState<string[] | null>(null);
-  const save = state.save === "saved" ? COPY.saved : state.save === "saving" ? COPY.saving : COPY.notSaved;
   return (
-    <>
-      <header data-testid="server-bar">
-        <span data-testid="server-save" data-state={state.save}>{save}</span>{" "}
-        <Countdown secondsLeft={state.secondsLeft} />{" "}
-        {state.readOnly && <span>Read-only</span>}{" "}
-        <span data-testid="server-search" data-ready={String(state.searchReady)}>
-          {state.searchReady ? "Search ready" : "Building search index…"}
-        </span>{" "}
-        <button data-testid="server-logout" onClick={async () => {
-          const result = await session.logout(false);
-          if (!result.ended) setConfirming(result.pending);
-        }}>End session</button>
-      </header>
-      {state.warning !== null && (
-        <p role="status" data-testid="server-warning" data-minutes={state.warning}>
-          {state.warning === 5 ? COPY.warning5 : COPY.warning15}
-        </p>
-      )}
-      {state.connection === "disconnected" && (
-        <div role="alertdialog" data-testid="server-disconnected">
-          <p>{COPY.disconnected}</p>
-          <button onClick={() => session.retryNow()}>Retry now</button>
-        </div>
-      )}
-      {confirming && (
-        <div role="alertdialog" data-testid="server-logout-confirm">
-          <p>{confirming.length ? COPY.logoutPending : COPY.logoutTitle}</p>
-          {!confirming.length && <p>{COPY.logoutBody}</p>}
-          {confirming.length > 0 && (
-            <button onClick={async () => navigator.clipboard.writeText(await session.changesText())}>Copy changes</button>
-          )}
-          <button onClick={() => void session.logout(true)}>
-            {confirming.length ? "End and lose changes" : "End session"}
-          </button>
-          <button onClick={() => setConfirming(null)}>Keep working</button>
-        </div>
-      )}
-      <Editor host={host} subtitle="Web session"
-        settings={() => [{
-          id: "vault", name: "Vault", icon: "folder" as const,
-          render: () => (
-            <section className="vault-settings-view" aria-label="Vault">
-              <section className="vault-about">
-                <h3>Web session</h3>
-                <p className="instruction">Nothing is kept on this computer.</p>
-              </section>
-              <AtRestSection status={webAtRest()} vaultKey="server-session" />
+    <Editor host={host} subtitle={COPY.title} syncedVault titleBarSaysSaved
+      titleBar={<ServerBar state={state} pending={session.pending().length} onSave={takeOver} onRetry={() => session.retryNow()}
+        onExtend={extend} onCopy={copyChanges} onEnd={() => { leaving = true; void session.logout(true); }} />}
+      settings={() => [{
+        id: "vault", name: COPY.title, icon: "shield" as const,
+        render: () => (
+          <section className="vault-settings-view" aria-label={COPY.title}>
+            <section className="vault-about">
+              <h3>{COPY.title}</h3>
+              <p className="instruction">{t("server.about", "The notes are on your server. This tab holds them in its memory, and nothing is kept in this browser.")}</p>
             </section>
-          ),
-        }]} />
-    </>
+            <AtRestSection status={webAtRest()} vaultKey="server-session" />
+          </section>
+        ),
+      }]} />
   );
 }
 
@@ -200,36 +131,38 @@ function sessionHost(coreModule: Core, readOnly: boolean): NoteHost {
 
 function App() {
   const state = useSessionState();
-  const readOnly = state.kind === "ready" && state.readOnly;
-  const host = useMemo(() => (state.kind === "ready" ? sessionHost(core, readOnly) : null),
+  // The notes stay open while another device allows a longer session.
+  const open = useRef<Extract<ServerState, { kind: "ready" }> | null>(null);
+  if (state.kind === "ready") open.current = state;
+  else if (state.kind !== "extending") open.current = null;
+  const ready = open.current;
+  const readOnly = ready !== null && ready.readOnly;
+  const host = useMemo(() => (ready ? sessionHost(core, readOnly) : null),
     // One host for the whole session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state.kind === "ready", readOnly]);
-  useEffect(() => {
-    document.title = state.kind === "ready" ? "Web session – Frostflake" : "Frostflake";
-  }, [state.kind]);
+    [ready !== null, readOnly]);
+  useEffect(() => { document.title = t("private.pageTitle", "Private session – Frostflake"); }, []);
   useEffect(() => {
     // The signed-out page carries Clear-Site-Data from the session origin.
     if (state.kind === "logged_out" && !shared) location.replace(new URL("signed-out.html", location.href).href);
   }, [state.kind]);
-  // Beside the app, its pages look like the app's own private session.
-  return shared && state.kind !== "ready"
-    ? <PrivatePage><div className="private-start server-start">{page(state, host)}</div></PrivatePage> : page(state, host);
+  return ready && host ? <Ready state={ready} host={host} /> : <PrivatePage><Page state={state} /></PrivatePage>;
 }
 
-function page(state: ServerState, host: NoteHost | null) {
+function Page({ state }: { state: ServerState }) {
+  const over = (why: "expired" | "removed" | "ended", pending: string[], busy = false) =>
+    <ServerOver why={why} pending={pending} busy={busy} onExtend={why === "expired" ? extend : null} onCopy={copyChanges} onDiscard={() => void session.discard()}
+      onAgain={again} onHome={shared ? () => go(WELCOME_URL) : null} />;
   switch (state.kind) {
-    case "login": return <Login problemText={state.problem} />;
-    case "pairing": return <p data-testid="server-pairing">{COPY.enterCode}</p>;
-    case "extending": return <p data-testid="server-extending">{COPY.enterCode}</p>;
-    case "estimating": return <p data-testid="server-estimating">Checking the vault size…</p>;
-    case "too_large": return <p role="alert" data-testid="server-too-large">{COPY.tooLarge}</p>;
-    case "bootstrapping":
-      return <p data-testid="server-bootstrapping">Opening the vault: {state.received} of {state.expected} files…</p>;
-    case "ready": return host ? <Ready state={state} host={host} /> : null;
-    case "expired": return <Ended title={state.pending.length ? COPY.expiredPending : COPY.expired} pending={state.pending} />;
-    case "removed": return <Ended title={COPY.removed} pending={state.pending} />;
-    case "logged_out": return <p data-testid="server-logged-out">{COPY.loggedOut}</p>;
+    case "login": return <ServerStart problem={state.problem} kept={kept} onBack={shared ? () => go("?mode=private") : null}
+      // A session that ended before the notes came takes a new page to start again.
+      onStart={(link, code) => void session.start(link, code).catch(again)} />;
+    case "pairing": case "estimating": case "bootstrapping": return <ServerWait state={state} onCancel={again} />;
+    case "too_large": return <ServerTooLarge onAgain={again} />;
+    case "extending": return over("expired", state.pending, true);
+    case "expired": case "removed": return over(state.kind, state.pending);
+    case "logged_out": return over("ended", []);
+    default: return null;
   }
 }
 

@@ -30,7 +30,7 @@ export function PrivatePage({ children }: { children: ReactNode }) {
   );
 }
 
-function Back({ onBack }: { onBack: () => void }) {
+export function Back({ onBack }: { onBack: () => void }) {
   return <button type="button" className="ghost welcome-back" onClick={onBack}><Icon name="chevron" />{t("common.back", "Back")}</button>;
 }
 
@@ -166,7 +166,7 @@ export function PrivateBar({ state, notice, onNoticeClose, onSave, onEnd, onCopy
   );
 }
 
-function CopyChanges({ onCopy }: { onCopy: () => Promise<void> }) {
+export function CopyChanges({ onCopy }: { onCopy: () => Promise<void> }) {
   const [copied, setCopied] = useState<"" | "yes" | "no">("");
   return <>
     <button type="button" className="secondary" onClick={() => void onCopy().then(() => setCopied("yes"), () => setCopied("no"))}>{t("private.copy", "Copy the changes")}</button>

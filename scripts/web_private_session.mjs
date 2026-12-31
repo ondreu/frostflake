@@ -563,7 +563,7 @@ const parts = {
     await page.getByRole("button", { name: "New private session" }).click();
     await guestCode(page);
     await page.getByRole("button", { name: "Open a session with the server" }).click();
-    await page.getByText("Back to private session").waitFor();
+    await page.getByRole("textbox", { name: "6-digit code" }).waitFor();
     await shot(page, "15-server");
     assert.deepEqual(await kept(web), NOTHING);
     say(part, "the same page leads to the session of the user's own server");
