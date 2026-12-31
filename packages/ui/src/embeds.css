@@ -146,7 +146,7 @@ th:hover > .table-col-handle .table-handle-trigger, tr:hover > td > .table-row-h
 .note-table:hover .table-edge-add, .table-edge-add:focus-visible { opacity: 1; }
 /* As with the handles of blocks: a table nobody points at has none, and its cells need no place of their own. */
 @media (hover: hover) and (pointer: fine) {
-  :root:not([data-tabbing]) .note-table:not(:hover, :focus-within, :has(.table-handle-trigger[data-open])) {
+  :root:not([data-tabbing]) .note-table:not(:hover, :focus-within, :has(.table-handle-trigger:is([data-open], [data-pressed]))) {
     & :is(.table-handle, .table-edge-add) { display: none; }
     & :is(td, th) { position: static; }
   }

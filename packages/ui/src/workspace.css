@@ -870,7 +870,7 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
   /* Not there at all until needed: WebKit goes through everything with a place of its own whenever the note
      moves, and with hundreds of handles a long note scrolled and slid beside a panel at half the speed. */
   .block-tools { display: none; }
-  .unit:is(:hover, :focus-within) > .block-controls > .block-tools, .block-tools[data-open], :root[data-tabbing] .block-tools { display: flex; }
+  .unit:is(:hover, :focus-within) > .block-controls > .block-tools, .block-tools:is([data-open], :has(> [data-pressed])), :root[data-tabbing] .block-tools { display: flex; }
   .unit:hover > .block-controls > .block-tools { animation: fade-in .12s ease; }
   .block-grip { opacity: 0; }
   .unit:is(:hover, :focus-within) > .block-controls > .block-tools > .block-grip,
