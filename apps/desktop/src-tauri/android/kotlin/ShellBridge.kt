@@ -107,6 +107,29 @@ object ShellBridge {
         }
     }
 
+    private var opening: ActivityResultLauncher<Uri?>? = null
+
+    /** A folder of the phone to open as a notebook where it is, once the app may work in it. */
+    private fun chooseVault(activity: Activity, tell: (JSONObject) -> Unit) {
+        fun said(path: String? = null, problem: String? = null) = tell(JSONObject().put("vault", JSONObject().put("path", path).put("problem", problem)))
+        SharedFiles.allow(activity) { allowed ->
+            FrostflakeCore.tellFiles()
+            if (!allowed) return@allow said(problem = "refused")
+            val registry = (activity as ComponentActivity).activityResultRegistry
+            opening?.unregister()
+            opening = registry.register("frostflake-vault", ActivityResultContracts.OpenDocumentTree()) { folder ->
+                opening?.unregister()
+                opening = null
+                if (folder == null) said() else SharedFiles.path(folder)?.let { said(path = it) } ?: said(problem = "elsewhere")
+            }
+            try {
+                opening?.launch(null)
+            } catch (_: ActivityNotFoundException) {
+                said(problem = "elsewhere")
+            }
+        }
+    }
+
     private var importing: ActivityResultLauncher<*>? = null
     private val copying = Executors.newSingleThreadExecutor()
     private var started = false
@@ -157,6 +180,7 @@ object ShellBridge {
         // What an import left behind when the app was closed in the middle of it.
         if (!started) copying.execute { ImportSource.clear(activity.applicationContext) }
         started = true
+        FrostflakeCore.tellFiles()
         // Android forgets the alarm when the app is stopped by force.
         Reminders.arm(activity)
         if (talks) {
@@ -175,6 +199,8 @@ object ShellBridge {
                     "allow-exact" -> { allowExact(activity); reply.postMessage(JSONObject().put("exact", Reminders.exact(activity)).toString()) }
                     "try-reminder" -> Reminders.sample(activity)
                     "folder" -> chooseFolder(activity) { reply.postMessage(JSONObject().put("folder", it).toString()) }
+                    "vault" -> chooseVault(activity) { reply.postMessage(it.toString()) }
+                    "files" -> reply.postMessage(JSONObject().put("files", SharedFiles.allowed()).toString())
                     "import-folder", "import-zip" -> chooseImport(activity, what == "import-folder") { reply.postMessage(it.toString()) }
                     "stop-import" -> ImportSource.stop()
                     "import-over" -> copying.execute { ImportSource.clear(activity.applicationContext) }

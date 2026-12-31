@@ -41,6 +41,12 @@ permissions = "".join(
     for name in ("CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE", "RECORD_AUDIO",
                  "POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED", "SCHEDULE_EXACT_ALARM")
 )
+# A notebook in a folder other apps use too (SharedFiles.kt). Asked for only
+# when the user opens one. The two old names are what it was called before Android 11.
+permissions += '''
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />'''
 text = re.sub(r"\s*<application\b", f'''
     {start}{permissions}
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -52,6 +58,10 @@ text = re.sub(r"\s*<application\b", f'''
     </queries>
     {end}
     <application''', text, count=1)
+
+# Android 10 lets an app work with files by their path only with this.
+text = re.sub(r'\s*android:requestLegacyExternalStorage="[^"]*"', "", text)
+text = re.sub(r"<application\b", '<application\n        android:requestLegacyExternalStorage="true"', text, count=1)
 
 shortcuts = f'''
             {start}

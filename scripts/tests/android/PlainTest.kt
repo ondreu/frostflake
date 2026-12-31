@@ -115,6 +115,18 @@ fun main() {
         same(of(0, 1, 1), 1 to 0)
         same(of(0, 5, 5), 1 to 4)
     }
+    test("a chosen folder has a path only on the phone itself") {
+        val files = "com.android.externalstorage.documents"
+        val own = "/storage/emulated/0"
+        same(pathOf(files, "primary:Documents/My notes", own), "$own/Documents/My notes")
+        same(pathOf(files, "primary:", own), own)
+        same(pathOf(files, "home:Notes", own), "$own/Documents/Notes")
+        same(pathOf(files, "1A2B-3C4D:Notes", own), "/storage/1A2B-3C4D/Notes")
+        same(pathOf("com.android.providers.downloads.documents", "raw:$own/Download/Notes", own), "$own/Download/Notes")
+        same(pathOf("com.android.providers.downloads.documents", "msd:12", own), null)
+        same(pathOf("com.google.android.apps.docs.storage", "primary:Notes", own), null)
+        same(pathOf(files, "Notes", own), null)
+    }
     if (failed > 0) {
         println("$failed failed")
         kotlin.system.exitProcess(1)

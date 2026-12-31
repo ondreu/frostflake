@@ -12,7 +12,7 @@ What is known and not done, checked against the code on December 30, 2026. What 
 - **Automatic merge still prompts in 7 of 36 corpus cases** (same word/heading word/cell/frontmatter key, same-line inline code/math, delete-words versus edit). Source: `docs/sync-auto-merge.md`, `crates/pkm-core/src/merge.rs`.
 - **Windows manual checklist not run** on a real Windows machine. Source: `docs/windows.md`, known limitations, bug audit KL-WINDOWS.
 - **macOS/iOS builds and signing not verified locally** (no Mac or iPhone; signing needs an Apple Developer account). Source: known limitations, bug audit KL-MAC.
-- **Android opens no folder outside the app's own storage**, and pairing, camera, dictation, widgets and exports are little tried on a real phone. Source: [phone list](testing/android-phone-2026-12-25.md).
+- **A notebook in a phone's own folder needs "All files access".** Google Play wants that declared and may refuse it; a build for Play would then leave it out. On such storage only upper and lower case of a name cannot be changed, and a very large change takes longer. Pairing, camera, dictation, widgets and exports are little tried on a real phone. Source: [phone list](testing/android-phone-2026-12-25.md), `apps/desktop/src-tauri/android/README.md`.
 - **Direct sync and the private session are not tried between two real networks**, and no power cut on real storage. Source: [p2p](p2p.md).
 - **`SECURITY.md` has no contact yet**, and private vulnerability reports are not switched on at GitHub.
 - **The web app holds the whole file list and all tasks in the page**, and a vault of 1,000,000 files was measured on Linux only. Source: [large vault](perf/2026-12-26-large-vault.md).
