@@ -1,0 +1,598 @@
+[
+ {
+  "name": "CRLF line endings",
+  "source": "---\r\ntags: [home, travel]\r\ntype: Note\r\n---\r\n# Winter trip\r\n\r\nSee [[Hut]] and #snow.\r\n\r\n- [ ] book\r\n- [x] wax\r\n\r\n| a | b |\r\n| --- | --- |\r\n| 1 | [[Two]] |\r\n\r\n```csv\r\nx,y\r\n1,2\r\n```\r\n",
+  "expect": {
+   "properties": {
+    "tags": [
+     "home",
+     "travel"
+    ],
+    "type": "Note"
+   },
+   "title": "Winter trip",
+   "headings": [
+    {
+     "level": 1,
+     "text": "Winter trip"
+    }
+   ],
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "Hut"
+    },
+    {
+     "kind": "wiki",
+     "target": "Two"
+    }
+   ],
+   "tags": [
+    "snow"
+   ],
+   "tasks": [
+    {
+     "mark": " ",
+     "text": "book"
+    },
+    {
+     "mark": "x",
+     "text": "wax"
+    }
+   ],
+   "tables": [
+    [
+     [
+      "a",
+      "b"
+     ],
+     [
+      "1",
+      "Two"
+     ]
+    ]
+   ],
+   "fences": [
+    {
+     "info": "csv",
+     "code": "x,y\n1,2"
+    }
+   ]
+  }
+ },
+ {
+  "name": "byte order mark before properties",
+  "source": "﻿---\ntype: Meeting\n---\n# Budget\n\nText #money\n",
+  "expect": {
+   "properties": {
+    "type": "Meeting"
+   },
+   "title": "Budget",
+   "headings": [
+    {
+     "level": 1,
+     "text": "Budget"
+    }
+   ],
+   "tags": [
+    "money"
+   ]
+  }
+ },
+ {
+  "name": "byte order mark before a heading",
+  "source": "﻿# Budget\n\nText\n",
+  "expect": {
+   "title": "Budget",
+   "headings": [
+    {
+     "level": 1,
+     "text": "Budget"
+    }
+   ]
+  }
+ },
+ {
+  "name": "properties that end with three dots",
+  "source": "---\ntype: Note\n...\n# After\n\nA rule follows.\n\n---\n\nEnd [[One]]\n",
+  "expect": {
+   "properties": {
+    "type": "Note"
+   },
+   "title": "After",
+   "headings": [
+    {
+     "level": 1,
+     "text": "After"
+    }
+   ],
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "One"
+    }
+   ]
+  }
+ },
+ {
+  "name": "properties that never end",
+  "source": "---\ntype: Note\n\n# Heading\n\n[[One]] #tag\n",
+  "expect": {
+   "headings": [
+    {
+     "level": 1,
+     "text": "Heading"
+    }
+   ],
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "One"
+    }
+   ],
+   "tags": [
+    "tag"
+   ]
+  }
+ },
+ {
+  "name": "properties of every shape",
+  "source": "---\n# a comment\n\"type\": 'Note' # says what it is\ntags:\n  - one\n  - \"two\"\nrelated:\n- \"[[Čaj|tea]]\"\n---\nBody\n",
+  "expect": {
+   "properties": {
+    "type": "Note",
+    "tags": [
+     "one",
+     "two"
+    ],
+    "related": [
+     "[[Čaj|tea]]"
+    ]
+   }
+  }
+ },
+ {
+  "name": "no properties, a rule first",
+  "source": "Text\n\n---\ntype: Note\n---\n",
+  "expect": {
+   "headings": [
+    {
+     "level": 2,
+     "text": "type: Note"
+    }
+   ]
+  }
+ },
+ {
+  "name": "nested lists",
+  "source": "- [ ] top\n  - [x] inner\n    1. [/] deep\n  - plain [[Note]]\n\n    more #inside\n- ## Heading in a list\n\t- [ ] tabbed\n",
+  "expect": {
+   "headings": [
+    {
+     "level": 2,
+     "text": "Heading in a list"
+    }
+   ],
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "Note"
+    }
+   ],
+   "tags": [
+    "inside"
+   ],
+   "tasks": [
+    {
+     "mark": " ",
+     "text": "top"
+    },
+    {
+     "mark": "x",
+     "text": "inner"
+    },
+    {
+     "mark": "/",
+     "text": "deep"
+    },
+    {
+     "mark": " ",
+     "text": "tabbed"
+    }
+   ]
+  }
+ },
+ {
+  "name": "links in tables",
+  "source": "| what | where |\n| :--- | ---: |\n| [[Note\\|words]] | ![[pic.png\\|100]] |\n| [a](b.md) | `x \\| [[no]]` |\n| **[[Bold note]]** | #cell |\n",
+  "expect": {
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "Note",
+     "alias": "words"
+    },
+    {
+     "kind": "embed",
+     "target": "pic.png",
+     "alias": "100"
+    },
+    {
+     "kind": "link",
+     "target": "b.md",
+     "alias": "a"
+    },
+    {
+     "kind": "wiki",
+     "target": "Bold note"
+    }
+   ],
+   "tags": [
+    "cell"
+   ],
+   "pictures": [
+    "pic.png"
+   ],
+   "tables": [
+    [
+     [
+      "what",
+      "where"
+     ],
+     [
+      "words",
+      ""
+     ],
+     [
+      "a",
+      "x | [[no]]"
+     ],
+     [
+      "Bold note",
+      "#cell"
+     ]
+    ]
+   ]
+  }
+ },
+ {
+  "name": "code with brackets",
+  "source": "`[[no]]` and ``a ` [[no]] #no`` but [[yes]]\n\n```js\nconst a = [[1]]; // #no\n# no heading\n- [ ] no task\n![[no.png]]\n```\n\n~~~\n```\n[[no]]\n```\n~~~\n\n    [[no]] #no\n\nEnd #yes\n",
+  "expect": {
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "yes"
+    }
+   ],
+   "tags": [
+    "yes"
+   ],
+   "fences": [
+    {
+     "info": "js",
+     "code": "const a = [[1]]; // #no\n# no heading\n- [ ] no task\n![[no.png]]"
+    },
+    {
+     "info": "",
+     "code": "```\n[[no]]\n```"
+    }
+   ]
+  }
+ },
+ {
+  "name": "a fence inside a longer fence",
+  "source": "````md\n```csv\na,b\n```\n# no\n[[no]]\n````\n\n```csv\nc,d\n```\n\n# Yes\n",
+  "expect": {
+   "headings": [
+    {
+     "level": 1,
+     "text": "Yes"
+    }
+   ],
+   "fences": [
+    {
+     "info": "md",
+     "code": "```csv\na,b\n```\n# no\n[[no]]"
+    },
+    {
+     "info": "csv",
+     "code": "c,d"
+    }
+   ]
+  }
+ },
+ {
+  "name": "a fence that never ends",
+  "source": "[[yes]]\n\n```\n# no\n[[no]] #no\n- [ ] no\n",
+  "expect": {
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "yes"
+    }
+   ],
+   "fences": [
+    {
+     "info": "",
+     "code": "# no\n[[no]] #no\n- [ ] no"
+    }
+   ]
+  }
+ },
+ {
+  "name": "code in a quote",
+  "source": "> ```\n> [[no]] #no\n> # no\n> ```\n> [[yes]] #yes\n",
+  "expect": {
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "yes"
+    }
+   ],
+   "tags": [
+    "yes"
+   ]
+  }
+ },
+ {
+  "name": "escaped characters",
+  "source": "\\# no heading\n\n\\[\\[no\\]\\] \\#no \\*no\\* \\`[[yes]]\\`\n\n\\- [ ] no task\n\n[a\\]b](c.md) and \\![[shown]]\n",
+  "expect": {
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "yes"
+    },
+    {
+     "kind": "link",
+     "target": "c.md",
+     "alias": "a\\]b"
+    },
+    {
+     "kind": "wiki",
+     "target": "shown"
+    }
+   ]
+  }
+ },
+ {
+  "name": "names that are not ASCII",
+  "source": "# Žluťoučký kůň 🐎\n\n[[Čaj/Žlutý kůň|kůň]] a [moře](Cesta%20k%20mo%C5%99i.md) #štítek/žlutý 🎉[[日本語]]\n\n- [ ] úkol č. 1 [[Přítel]]\n",
+  "expect": {
+   "title": "Žluťoučký kůň 🐎",
+   "headings": [
+    {
+     "level": 1,
+     "text": "Žluťoučký kůň 🐎"
+    }
+   ],
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "Čaj/Žlutý kůň",
+     "alias": "kůň"
+    },
+    {
+     "kind": "link",
+     "target": "Cesta%20k%20mo%C5%99i.md",
+     "alias": "moře"
+    },
+    {
+     "kind": "wiki",
+     "target": "日本語"
+    },
+    {
+     "kind": "wiki",
+     "target": "Přítel"
+    }
+   ],
+   "tags": [
+    "štítek/žlutý"
+   ],
+   "tasks": [
+    {
+     "mark": " ",
+     "text": "úkol č. 1 Přítel"
+    }
+   ]
+  }
+ },
+ {
+  "name": "comments",
+  "source": "Seen %%[[no]] #no%% [[yes]]\n\n<!--\n# no\n[[no]] #no\n- [ ] no\n-->\n\n%%\n[[no]]\n#no\n%%\n\n# Yes\n",
+  "expect": {
+   "headings": [
+    {
+     "level": 1,
+     "text": "Yes"
+    }
+   ],
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "yes"
+    }
+   ]
+  }
+ },
+ {
+  "name": "math",
+  "source": "Inline $[[a]] #no$ and [[yes]]\n\n$$\n[[no]] #no\n$$\n\nCosts $5 and $6 #yes\n",
+  "expect": {
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "yes"
+    }
+   ],
+   "tags": [
+    "yes"
+   ]
+  }
+ },
+ {
+  "name": "addresses of links",
+  "source": "[a](b(c).md \"title\") [d](<e f.md>) [g](h.md#part) ![i](j.png) [**k**](l.md)\n\n[[m#n#o|p]] [[#here]] ![[q.pdf#page=3]] [r](https://example.com/#no)\n",
+  "expect": {
+   "links": [
+    {
+     "kind": "link",
+     "target": "b(c).md",
+     "alias": "a"
+    },
+    {
+     "kind": "link",
+     "target": "e f.md",
+     "alias": "d"
+    },
+    {
+     "kind": "link",
+     "target": "h.md",
+     "alias": "g",
+     "subpath": "part"
+    },
+    {
+     "kind": "image",
+     "target": "j.png",
+     "alias": "i"
+    },
+    {
+     "kind": "link",
+     "target": "l.md",
+     "alias": "**k**"
+    },
+    {
+     "kind": "wiki",
+     "target": "m",
+     "subpath": "n#o",
+     "alias": "p"
+    },
+    {
+     "kind": "wiki",
+     "target": "",
+     "subpath": "here"
+    },
+    {
+     "kind": "embed",
+     "target": "q.pdf",
+     "subpath": "page=3"
+    },
+    {
+     "kind": "link",
+     "target": "https://example.com/",
+     "alias": "r",
+     "subpath": "no"
+    }
+   ],
+   "pictures": [
+    "j.png",
+    "q.pdf#page=3"
+   ]
+  }
+ },
+ {
+  "name": "headings of every kind",
+  "source": "Big\n===\n\nSmall\n---\n\n## Closed ##\n\n### C#\n\n#nospace\n\n####### seven\n\n   ### indented\n\n## [[Note|words]] and *em* `code`\n",
+  "expect": {
+   "title": "Big",
+   "headings": [
+    {
+     "level": 1,
+     "text": "Big"
+    },
+    {
+     "level": 2,
+     "text": "Small"
+    },
+    {
+     "level": 2,
+     "text": "Closed"
+    },
+    {
+     "level": 3,
+     "text": "C#"
+    },
+    {
+     "level": 3,
+     "text": "indented"
+    },
+    {
+     "level": 2,
+     "text": "words and em code"
+    }
+   ],
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "Note",
+     "alias": "words"
+    }
+   ],
+   "tags": [
+    "nospace"
+   ]
+  }
+ },
+ {
+  "name": "a heading right after text",
+  "source": "Text\n# One\nmore\n## Two\n- item\n# Three\n",
+  "expect": {
+   "headings": [
+    {
+     "level": 1,
+     "text": "One"
+    },
+    {
+     "level": 2,
+     "text": "Two"
+    },
+    {
+     "level": 1,
+     "text": "Three"
+    }
+   ]
+  }
+ },
+ {
+  "name": "callouts",
+  "source": "> [!tip]- Read *this*\n> A [[Note]] and #tag\n>\n> - [ ] in a quote\n\n> only a quote\n",
+  "expect": {
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "Note"
+    }
+   ],
+   "tags": [
+    "tag"
+   ],
+   "callouts": [
+    {
+     "name": "tip",
+     "title": "Read *this*",
+     "folding": "closed"
+    }
+   ]
+  }
+ },
+ {
+  "name": "tags and what is none",
+  "source": "#one, (#two) x#no #123 #4a [[#no]] https://example.com/#no\n\n#three/four\n",
+  "expect": {
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "",
+     "subpath": "no"
+    }
+   ],
+   "tags": [
+    "one",
+    "two",
+    "4a",
+    "three/four"
+   ]
+  }
+ }
+]
