@@ -1238,3 +1238,30 @@ async fn the_new_tools_stay_out_of_hidden_folders() {
         assert!(!fixture.root.path().join(made).exists(), "{made}");
     }
 }
+
+#[tokio::test]
+async fn an_agent_is_told_the_rules_for_every_ai_and_adds_one() {
+    let told = |vault: Vault, write: bool| Server::new(vault, write, None, None).instructions();
+    let root = tempfile::tempdir().unwrap();
+    let open = || Vault::open(root.path()).unwrap();
+    assert!(!told(open(), true).contains("<rules>"));
+    let mut client = Client::connect(Server::new(open(), true, None, None)).await;
+    let added = client
+        .ok("add_agent_rule", json!({"rule": "Name meetings by date"}))
+        .await;
+    assert_eq!(added["added"], true, "{added}");
+    let again = client
+        .ok("add_agent_rule", json!({"rule": "name meetings by date"}))
+        .await;
+    assert_eq!(again["added"], false, "{again}");
+    assert!(told(open(), true).contains("- Name meetings by date\n</rules>"));
+    // A reader knows the rules and cannot add one; a client of one folder knows nothing of them.
+    let reader = Server::new(open(), false, None, None);
+    assert!(reader.instructions().contains("Name meetings by date"));
+    assert!(!reader.tool_router.has_route("add_agent_rule"));
+    std::fs::create_dir(root.path().join("Work")).unwrap();
+    let mut scoped = open();
+    let work = || Some(pkm_vault_fs::FolderScope::new(&["Work"]).unwrap());
+    scoped.set_scopes(work(), work()).unwrap();
+    assert!(!told(scoped, true).contains("<rules>"));
+}

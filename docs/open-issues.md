@@ -18,9 +18,7 @@ What is known and not done, checked against the code on December 30, 2026. What 
 - **The web app holds the whole file list and all tasks in the page**, and a vault of 1,000,000 files was measured on Linux only. Source: [large vault](perf/2026-12-26-large-vault.md).
 - **Web server mode has no visual UI; WebKit OPFS unverified.** Source: known limitations, `docs/web-server-mode.md`, bug audit KL-WEBSERVER.
 - **Cryptography has no external audit**, and open issues in `docs/crypto.md` §7 remain. Source: known limitations, `docs/crypto.md`.
-- **Optional vault `AGENTS.md` is a manual template**; no Settings action writes it. Source: known limitations, `docs/format/AGENTS.md.template`.
 - **OKF-style provenance fields** have no convention and no badges. Source: known limitations, bug audit KL-PROV.
-- **Object notebooks ignore a saved daily template path, and the Daily type's own template is not applied to new daily notes yet.** Source: plan decision December 23, 2026; `packages/ui/src/daily-model.ts` still blanks the template in an object vault.
 - **Mesh rename+edit concurrency keeps a second note.** A file moved and changed at once plus an edit elsewhere is not paired, so the edit stays in a second note at the old place. Source: plan open note December 22, 2026; no later fix found.
 - **The device map is the first, simple one.** The continuous fading of links and the node panel of the approved design are not built. Source: [sync graph](design/sync-mesh-graph.md).
 

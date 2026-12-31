@@ -1,6 +1,7 @@
 // The AI workspace's files in a browser vault: the same folders, names
 // and trash as `Vault::*_ai_file*` in `crates/pkm-vault-fs`.
 import { isAiFolder, isAiPath } from "../../../packages/ui/src/ai-files.ts";
+import { RULES_FILE } from "../../../packages/ui/src/ai-rules.ts";
 import type { AiFiles, CommandError } from "../../../packages/ui/src/host.ts";
 import { trashMetaPath, trashMetaText, trashPathFor } from "../../../packages/ui/src/trash.ts";
 import type { NoteStore } from "./storage.ts";
@@ -44,7 +45,9 @@ export function aiFiles({ store, revision, hash, writable, onWrite }: {
       } catch { return null; }
     })); },
     async write(path, text, expected) {
-      change(path);
+      // The rules for every AI are an ordinary note: this only starts them.
+      if (path !== RULES_FILE || expected !== null) check(path);
+      if (!writable()) throw refused("read_only", "This vault is read-only.");
       const bytes = new TextEncoder().encode(text);
       if (bytes.length > MAX_BYTES) throw refused("too_large", "That is too large to save here. Nothing was changed.");
       try { await store.writeIf(path, bytes, expected); } catch (error) {

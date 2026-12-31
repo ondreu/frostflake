@@ -459,7 +459,7 @@ async def smoke(command, root, *, batches=False, recovery=False):
                     "set_property_type",
                     "list_versions", "read_version", "recently_deleted", "restore_version",
                     "preview_schema_change", "preview_type_change", "preview_bulk_change",
-                    "create_canvas", "create_base", "edit_base", "move_note", "find_broken_links",
+                    "create_canvas", "add_agent_rule", "create_base", "edit_base", "move_note", "find_broken_links",
                     "move_done_tasks", "move_task", "search_by_date", "help"}
         if batches:
             expected.update({"apply_batch", "create_note", "capture", "create_object", "create_object_type", "create_type_template", "update_object_type", "rename_object_type", "remove_object_type", "adopt_object_candidate", "set_property_type",

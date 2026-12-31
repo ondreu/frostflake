@@ -723,7 +723,12 @@ fn a_new_day_starts_from_the_template_of_its_type() {
     ) + "\n## Plan for {{date}}\n\n- [ ] Water the plants\n";
     fs::write(&template, own).unwrap();
     let made = vault
-        .daily_note("2026-12-30", &settings, Some("2026-12-31T07:15:00+01:00"), true)
+        .daily_note(
+            "2026-12-30",
+            &settings,
+            Some("2026-12-31T07:15:00+01:00"),
+            true,
+        )
         .unwrap();
     let source = fs::read_to_string(dir.path().join(&made.path)).unwrap();
     for wanted in [
@@ -739,7 +744,12 @@ fn a_new_day_starts_from_the_template_of_its_type() {
     // A template nobody can use does not keep the user from the day.
     fs::write(&template, "---\ntype: Daily\nbroken: [\n---\n").unwrap();
     let made = vault
-        .daily_note("2026-12-31", &settings, Some("2026-12-31T07:15:00+01:00"), true)
+        .daily_note(
+            "2026-12-31",
+            &settings,
+            Some("2026-12-31T07:15:00+01:00"),
+            true,
+        )
         .unwrap();
     assert!(made.created);
 }
