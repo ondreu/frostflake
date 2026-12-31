@@ -61,3 +61,12 @@ export function mergeTimeline(local: LocalVersion[], sync: NoteVersion[], device
     return true;
   });
 }
+
+/**
+ * When a version was written, or NaN. A server's versions come with the time as
+ * file names have it, "2026-12-31 14.03", in UTC and to the minute.
+ */
+export function moment(time: string): number {
+  const named = /^(\d{4}-\d{2}-\d{2}) (\d{2})\.(\d{2})$/.exec(time);
+  return Date.parse(named ? `${named[1]}T${named[2]}:${named[3]}:00Z` : time);
+}

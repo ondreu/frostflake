@@ -233,14 +233,13 @@ try {
           await page.getByRole(phone ? "menuitem" : "button", { name: "Version history", exact: true }).click();
           const dialog = page.getByRole("dialog", { name: "Version history" });
           const version = dialog.locator(".history-timeline button").first();
-          await version.waitFor();
+          await version.click();
           const preview = dialog.locator(".history-preview");
+          await preview.getByRole("list", { name: "Differences" }).getByText("Original", { exact: true }).waitFor();
+          await preview.getByRole("button", { name: "Whole version" }).click();
           await preview.getByRole("heading", { name: "Original", exact: true }).waitFor();
           assert.equal(await preview.locator('[contenteditable="true"]').count(), 0);
-          await preview.getByRole("button", { name: "Show differences" }).click();
-          await preview.getByRole("list", { name: "Differences" }).waitFor();
-          await preview.getByRole("button", { name: "Restore as new version" }).click();
-          await preview.getByRole("button", { name: "Yes, restore this version" }).click();
+          await preview.getByRole("button", { name: "Restore this version" }).click();
           await dialog.waitFor({ state: "hidden" });
           assert.match(await page.evaluate(() => window.pkmSpike.host.readNote("Alpha.md").then((note) => note.source)), /# Original/);
         });
