@@ -4,9 +4,9 @@ Notes, tasks, tables, drawings and a daily journal in one fast app, for your
 computer, your phone and your browser. Your notes are plain files on your own
 disk. No account, no subscription, no lock-in.
 
-> **Alpha software.** Frostflake changes every day and has rough edges. Keep a
-> backup of any vault you open with it. What to expect is in
-> [Known limitations](docs/releases/known-limitations.md).
+> **Frostflake is in beta.** It still has a few rough edges, so keep a backup of
+> your notes. [Feedback is welcome](https://github.com/ondreu/frostflake/issues),
+> and the [known limitations](docs/releases/known-limitations.md) are listed.
 
 ![A trip with its properties and tasks, and the notes that link to it](docs/images/note.webp)
 
