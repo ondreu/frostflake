@@ -36,5 +36,5 @@ export function useRead<T>(host: NoteHost | undefined, source: string | null, re
     readOnce(host, source, read).then((value) => { if (live) setFound({ source, value }); }, () => {});
     return () => { live = false; };
   }, [host, source, read]);
-  return now ?? (found && found.source === source ? found.value : undefined);
+  return now !== undefined ? now : (found && found.source === source ? found.value : undefined);
 }
