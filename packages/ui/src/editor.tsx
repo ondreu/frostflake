@@ -25,6 +25,7 @@ import { ExplorerPanel } from "./explorer";
 import { useArrangement } from "./use-arrangement.ts";
 import { renamedRow, typesInOrder } from "./object-look.ts";
 import { chosenFileView, fileKindOfBase, keepFileView } from "./file-bases.ts";
+import { FollowLink } from "./follow-link.ts";
 import { OpenTag, TagLink } from "./open-tag";
 import { chosenTagView, keepTagView, plainTag } from "./tag-bases.ts";
 import { NewNoteDialog, NewObjectButton, NewObjectDialog, entryId } from "./new-object";
@@ -74,7 +75,7 @@ import { restoreUndoProblem, undoRestore } from "./history-undo.ts";
 import { Shell, type SettingsBridge } from "./shell";
 import { decideDraftAsync, unansweredDraftKey } from "./draft-store";
 import { refusedTexts } from "./refused-text";
-import { wholeNotePatches } from "./units";
+import { dateLink, wholeNotePatches } from "./units";
 import { ConflictBanner } from "./conflict-banner";
 import { openerOf, replacePlace } from "./workspace-navigation";
 
@@ -1032,6 +1033,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }
   const tagOpener = useRef(openTag);
   tagOpener.current = openTag;
+  const linkFollower = useRef<FollowLink>(() => {});
+  linkFollower.current = (target, from, open) => void host.resolveLink(from ?? note?.path ?? "", target).then((found) => {
+    if (found) { open(found.path, { heading: found.heading, block: found.block }); return; }
+    const words = target.split("#")[0].replace(/\.md$/i, "");
+    const day = dateLink(words);
+    if (day && host.dailyNote) openDaily(day);
+    else setStatus(t("link.missing", "There is no note named {target}.", { target: words || target }));
+  }).catch((error) => setStatus(errorMessage(error)));
+  const followNow = useCallback<FollowLink>((...link) => linkFollower.current(...link), []);
   const openTagNow = useCallback((tag: string) => tagOpener.current(tag), []);
 
   /** A view chosen in a list the app makes is kept: no base holds it. */
@@ -2087,7 +2097,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion, changed: fileChangedByPage }}>
     <NotebookKindContext.Provider value={notebook}>
     <TaskStoreContext.Provider value={taskStore}>
-    <KnownObjects.Provider value={known}><OpenTag.Provider value={openTagNow}><FileOpening.Provider value={showFileNow}>
+    <KnownObjects.Provider value={known}><OpenTag.Provider value={openTagNow}><FollowLink.Provider value={followNow}><FileOpening.Provider value={showFileNow}>
     <Shell
       explorerLabel={objectShell ? t("objects.title", "Objects") : undefined}
       mobileDock={phoneDock}
@@ -2827,7 +2837,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </section>
       )}
     </Shell>
-    </FileOpening.Provider></OpenTag.Provider></KnownObjects.Provider>
+    </FileOpening.Provider></FollowLink.Provider></OpenTag.Provider></KnownObjects.Provider>
     </TaskStoreContext.Provider>
     </NotebookKindContext.Provider>
     </ArtifactRuntimeContext.Provider>

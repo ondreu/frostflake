@@ -1010,6 +1010,12 @@ pub(crate) fn visit_files_and_companions(
     visit_shown(directory, "", access, false, true, visit)
 }
 
+/// Deleted or renamed after its folder was read. It is no longer there, and
+/// the rest of the vault still is: one such file must not fail every link.
+pub(crate) fn is_gone(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::NotFound
+}
+
 fn visit_shown(
     directory: &Dir,
     prefix: &str,
@@ -1018,8 +1024,16 @@ fn visit_shown(
     companions: bool,
     visit: &mut impl FnMut(&Dir, &str, &str) -> Result<(), VaultError>,
 ) -> Result<(), VaultError> {
-    for entry in directory.entries()? {
-        let entry = entry?;
+    let entries = match directory.entries() {
+        // Only the vault itself has to be there.
+        Err(error) if is_gone(&error) && !prefix.is_empty() => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = match entry {
+            Err(error) if is_gone(&error) && !prefix.is_empty() => return Ok(()),
+            entry => entry?,
+        };
         let name = entry.file_name();
         let Some(name) = name.to_str().filter(|name| {
             !name.starts_with('.')
@@ -1027,7 +1041,10 @@ fn visit_shown(
         }) else {
             continue;
         };
-        let kind = entry.file_type()?;
+        let kind = match entry.file_type() {
+            Err(error) if is_gone(&error) => continue,
+            kind => kind?,
+        };
         if kind.is_dir() && name.starts_with('.') {
             continue;
         }
@@ -1036,7 +1053,10 @@ fn visit_shown(
             if !access.may_enter(&path) {
                 continue;
             }
-            let child = directory.open_dir_nofollow(name)?;
+            let child = match directory.open_dir_nofollow(name) {
+                Err(error) if is_gone(&error) => continue,
+                child => child?,
+            };
             let prefix = format!("{path}/");
             visit_shown(&child, &prefix, access, notes_only, companions, visit)?;
         } else if kind.is_file()
@@ -1057,6 +1077,35 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[test]
+    fn a_folder_deleted_meanwhile_does_not_hide_the_others() {
+        let vault = tempfile::tempdir().unwrap();
+        for folder in ["A", "B", "C"] {
+            fs::create_dir(vault.path().join(folder)).unwrap();
+            fs::write(vault.path().join(folder).join("n.md"), "").unwrap();
+        }
+        let root = Dir::open_ambient_dir(vault.path(), cap_std::ambient_authority()).unwrap();
+        let mut found = Vec::new();
+        visit_files(
+            &root,
+            "",
+            &crate::access::Access::default(),
+            false,
+            &mut |_, _, path| {
+                // The folder's names were read before this.
+                for folder in ["A", "B", "C"] {
+                    if !path.starts_with(folder) {
+                        fs::remove_dir_all(vault.path().join(folder)).unwrap();
+                    }
+                }
+                found.push(path.to_owned());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
 
     #[test]
     fn utf8_citations_and_cursors_survive_only_their_original_results()
