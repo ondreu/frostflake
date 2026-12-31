@@ -7,6 +7,7 @@ import { Icon, type IconName } from "./icons";
 import type { Anchor, OpenFile } from "./open-files";
 import { usePhoneLayer } from "./phone-sheet";
 import { PopMenu, type MenuPoint, type PopItem } from "./pop-menu";
+import { Toast, type Said } from "./said";
 import { t } from "./i18n";
 
 // What the page of a picture and the page of a PDF share, in the middle panel:
@@ -54,6 +55,7 @@ export function FileFrame<T extends string>(props: {
   const page = useRef<HTMLDivElement>(null);
   const [menuAt, setMenuAt] = useState<MenuPoint | null>(null);
   const [versions, setVersions] = useState(false);
+  const [said, setSaid] = useState<Said | null>(null);
   const { host } = tools;
   const items: PopItem[] = host.attachmentVersions && host.readAttachmentVersion && !isRemoteSource(file.state.path)
     ? [{ id: "versions", icon: "history", label: t("versions.open", "Version history"), run: () => setVersions(true) }, "-", ...menu] : menu;
@@ -112,7 +114,8 @@ export function FileFrame<T extends string>(props: {
         aria-label={t("embed.more", "More for {name}", { name: title })} title={t("embed.moreShort", "More")}
         onClick={(event) => setMenuAt(event.currentTarget.getBoundingClientRect())}><Icon name="dots" /></button>
       {menuAt && <PopMenu at={menuAt} items={items} label={title} onClose={() => setMenuAt(null)} />}
-      {versions && <Suspense><FileVersions file={file} tools={tools} canWrite={canWrite} onClose={() => setVersions(false)} /></Suspense>}
+      {versions && <Suspense><FileVersions file={file} tools={tools} canWrite={canWrite} onClose={() => setVersions(false)} onRestored={setSaid} /></Suspense>}
+      {said && <div className="said-floating"><Toast key={said.text} said={said} onClose={() => setSaid(null)} onUndone={setSaid} /></div>}
     </header>
     <div className="annotate-body">
       <div className="annotate-notices">

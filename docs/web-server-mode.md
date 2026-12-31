@@ -526,101 +526,24 @@ privacy page.
 
 ## 5. UI copy
 
-No restyling is approved. These are strings and states for the existing
-components; visual design waits for the user.
+Drawn on December 31, 2026 (user), in the words and with the components of the
+[private session](private-session.md) that needs no server. The strings are
+`COPY` in `apps/web/src/server-rules.ts`; the screens are
+`apps/web/src/server-pages.tsx`; before and after are in
+[testing](testing/history-and-server-session-2026-12-31/README.md).
 
-### Login
-
-Title: **Open a vault for one session**
-
-Body:
-
-> This computer will not keep a copy. The vault stays in this tab and is erased
-> when you close it, end the session, or after 8 hours. You need your phone to
-> approve access. This mode protects a shared browser profile, not a compromised
-> computer, browser extension, or screenshot.
-
-Primary action: **Start a session**
-
-After starting:
-
-> Enter the 6-digit code shown on your phone.
-
-Then:
-
-> Waiting for approval on **[phone name]**…
-
-Footer/help:
-
-> Use a private window if this computer is shared. Do not save the code in a
-> password manager.
-
-Errors:
-
-- “That code is wrong or has expired. Ask your phone for a new one.”
-- “This browser cannot open a private session. Close other tabs of this app
-  and try again.” (when a controlling service worker or an unsupported browser
-  is detected)
-- “This vault is too large for no-trace mode on this browser. Open it in the
-  installed app on your own computer, or use a machine with more memory.”
-
-### Expiry warning
-
-At 15 minutes:
-
-> **Your session ends in 15 minutes.** Send your changes before then. After
-> that, this tab locks and you'll need your phone to open it again.
-
-At 5 minutes:
-
-> **Your session ends in 5 minutes.** Any changes that are not sent will stay
-> in this tab only until it closes.
-
-At expiry:
-
-> **Session ended.** Nothing was left on this computer. Start again from your
-> phone.
-
-If pending edits exist at expiry:
-
-> **Session ended — some changes were not sent.** Copy them before closing this
-> tab, or reconnect from your phone. They are not saved on the server.
-
-### Logout
-
-Title: **End this session?**
-
-Body:
-
-> This tab will erase the vault and its key. Anything not sent to the server
-> will be lost. You'll need your phone to open it again.
-
-Actions: **End session** / **Keep working**
-
-If unsent edits exist:
-
-> **End this session and lose the changes?** These changes have not reached the
-> server. You can copy them first.
-
-Actions: **Copy changes** / **End and lose changes** / **Keep working**
-
-After logout:
-
-> **Session ended.** This tab no longer has your vault. You can close it.
-
-### Disconnected
-
-Banner:
-
-> **Not connected.** Your changes are still in this tab, but they are not saved
-> to the server. Keep this tab open and reconnect.
-
-Action: **Retry now**
-
-### Removed remotely
-
-> **This session was ended from another device.** The vault was erased from
-> this tab. Start again from your phone if you still need access.
+| Screen | What it says and offers |
+| --- | --- |
+| Start | "Private session", one sentence, two steps (allow a new web session on a device that syncs with the server; enter its link and code), Link, 6-digit code, **Start a session**, and what a session cannot protect from |
+| Something wrong | One plain sentence in the form: the code is wrong or expired, the link is not complete, the server cannot be reached, the device did not let this browser in, too many tries. The link stays filled in. The worker's own messages are never shown |
+| Waiting, opening | "Waiting for your other device…", then "Opening your notes…" with the files on their way; **Cancel** |
+| Too large | "This notebook is too large to open here", and what to do instead |
+| Running | The bar: saved on your server / Saving… / Not saved, the time left, **End session** |
+| Server away | A line under the bar: changes stay in this tab until it is back; **Try again** |
+| Last 15 and last 5 minutes | A line under the bar with **Stay longer**, which asks for a new link and code while the notes stay open |
+| End session | Always asks. With changes the server does not have: how many files, **Copy the changes**, **Keep working**, **End and lose them** |
+| Ended | "The session has ended", why (its time is up; it was ended on one of your devices), and that nothing is in this browser. With changes held: their names, **Start again** (only after the time ran out), **Copy the changes**, **Remove them** |
+| `signed-out.html` | The same words, on a page without a script |
 
 ## 6. Open questions
 
@@ -763,35 +686,34 @@ exists, by layer:
   (`server-rules.ts`), the save state, the countdown and warnings, expiry,
   removal, disconnection, logout, and wipe. The full-text index is built in
   `search-worker.ts` from the notes as they arrive (`FindIndex` in
-  `pkm-retrieval`, exported through the core module). `server-main.tsx` is a
-  bare, unstyled page for the checks, with the section 5 copy as plain text.
+  `pkm-retrieval`, exported through the core module). `server-main.tsx` is the
+  page and `server-pages.tsx` its screens (section 5).
   `public/signed-out.html` is where logout lands; the session origin serves it
   with `Clear-Site-Data` (`deploy/web/Caddyfile`).
 
-### UI hooks the redesign must provide
+### How the screens use the session
 
 The host API is `ServerSession` (`apps/web/src/server-session.ts`); the copy
-is `COPY` in `apps/web/src/server-rules.ts`. The redesign renders one view per
+is `COPY` in `apps/web/src/server-rules.ts`. The page renders one view per
 `ServerState.kind`:
 
-| State | What the UI shows | Actions it calls |
-| --- | --- | --- |
-| `login` (`problem`: text or null) | `COPY.loginTitle`, `loginBody`, `loginHelp`; a pairing link (or server address) field and a 6-digit code field; `problem` as an error | `start(address, code)` |
-| `pairing` | `COPY.enterCode` / `COPY.waiting(phone)` | none |
-| `estimating` | a short "checking the vault size" line | none |
-| `too_large` (`estimate`, `peak`, `budget`) | `COPY.tooLarge` | none (the session is already ended) |
-| `bootstrapping` (`received`, `expected`) | progress | none; `store` is readable as files arrive |
-| `ready` | the editor (`store` as a `NoteStore`, `search()` as the host's search); the global save state (`save`: `saved` / `saving` / `not_saved`, copy `COPY.saved` / `saving` / `notSaved`); the countdown (`secondsLeft`); the warning banner when `warning` is 15 or 5 (`COPY.warning15` / `warning5`); a non-dismissible banner when `connection` is `disconnected` (`COPY.disconnected`); a read-only marker when `readOnly`; "search index building" until `searchReady` | `retryNow()` on the banner; `logout(false)`, which returns `{ended: false, pending}` when unsent edits exist so the UI asks with `COPY.logoutPending` (Copy changes / End and lose changes / Keep working) or `COPY.logoutTitle` + `logoutBody`; then `logout(true)`; `changesText()` for Copy changes (with a one-line warning that it leaves the browser); `objectUrl(path, type)` to show an attachment (revoked on wipe); `extend(address, code)` under `COPY.extendAction` / `extendBody` (for example next to the 15- and 5-minute warnings), with a pairing link and code field as at login |
-| `extending` (`pending`) | `COPY.enterCode` / `COPY.waiting(phone)`, and the pending paths if any; the vault stays readable and editable | none; `extend` resolves `{ok: true}` (back to `ready` with the new `expiresAt`) or `{ok: false, problem}` (back to the previous state; show `problem`) |
-| `expired` (`pending`) | `COPY.expired`, or `COPY.expiredPending` with the pending paths | `changesText()`, `discard()`; with pending paths also `extend(address, code)` ("reconnect from your phone") |
-| `removed` (`pending`) | `COPY.removed`, with the pending paths if any | `changesText()`, `discard()` |
-| `logged_out` | the page moves to `signed-out.html` | none |
+| State | Actions the screen calls |
+| --- | --- |
+| `login` (`problem`: text or null) | `start(link, code)` |
+| `pairing`, `estimating`, `bootstrapping` (`received`, `expected`) | Cancel wipes and loads the page again |
+| `too_large` | none; the session has ended |
+| `ready` (`save`, `secondsLeft`, `warning` 15 or 5, `connection`, `readOnly`, `searchReady`) | `retryNow()`, `extend(link, code)`, `changesText()`, `logout(true)` after the question; `objectUrl(path, type)` shows an attachment, revoked on wipe |
+| `extending` (`pending`) | none; from `ready` the editor stays open. `extend` resolves `{ok: true}` (back to `ready`) or `{ok: false, problem}` (back to the state before, `problem` in the form) |
+| `expired` (`pending`) | `changesText()`, `discard()`, and with changes held `extend(link, code)` |
+| `removed` (`pending`) | `changesText()`, `discard()` |
+| `logged_out` | on its own address the page moves to `signed-out.html`; on the app's address it shows the end |
 
 Also: `hasUnsent()` for the tab-close confirmation (the page registers
 `beforeunload`); `document.body.dataset.curtain` is `on` while the tab is
-hidden, for a privacy curtain over the content; the approval screen on the
-phone or desktop needs a read-only switch (off by default) and should show
-that the request is a web session (`MemberStatus::Approve { session: true }`).
+hidden, for a privacy curtain over the content. **Missing:** no app offers to
+allow a web session yet, only `pkm-sync-client add-session`. That screen needs a
+read-only switch (off by default) and should show that the request is a web
+session (`MemberStatus::Approve { session: true }`).
 
 ### Decisions made without the user
 

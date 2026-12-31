@@ -211,9 +211,10 @@ event itself (the canvas, tasks).
     app says why. So do marks on a picture that cannot be written again without
     loss of what it is (GIF, animated, HEIC and the like).
   - **Version history** in the three dots of a picture or a PDF lists the
-    versions kept on this device, the first one as Original, shows each, and
-    restores one byte for byte after a question. A restore can be undone the
-    same way. It is refused over a file that changed meanwhile.
+    versions kept on this device, the first one as Original, shows each beside
+    the file as it is now, and restores one byte for byte with one press. Undo
+    stands in the message after it. It is refused over a file that changed
+    meanwhile.
   - *Picture*: pen, arrow, box, text, highlighter, blur and crop; PNG, JPEG and
     WebP. The marks are kept in the file, so Annotate has them back as long as
     the original is on this device. Taking them all away brings the original's
@@ -239,6 +240,18 @@ event itself (the canvas, tasks).
   on every device: a list with time and device, a compare view, and restore
   as a new version. It reads the versions sync already keeps (the server keeps
   every version; the mesh keeps append-only logs), not git.
+  *Look and flow* (user, December 31): the same for notes, tables, canvases and
+  drawings, and for pictures and PDFs. The list stands by day, and each version
+  says when, which device and what changed in a few words ("Ticked off “Tent”
+  and 1 more change"). Beside it is the comparison with the file as it is now,
+  drawn as the file is drawn, never as Markdown, CSV or JSON: **Then** and
+  **Now** in a note, changed cells in a table, the two pictures of a canvas or a
+  drawing. **Whole version** shows it alone. Below stands what a restore does and
+  one button, **Restore this version**; there is no second question, because the
+  message after it has **Undo**, which writes only over the restored text. A
+  note with unsaved typing is not restored. On a phone the list comes first and a
+  version takes its place, with All versions to go back. The times of a server's
+  versions are shown in the time of the device; an unknown one is called that.
   With direct sync it also lists what the other devices of the group keep
   (December 27): each version names its device, one that several keep shows once,
   and a text is fetched when it is chosen. A device that does not answer is named
@@ -1146,6 +1159,13 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   to copy it. The page after the end says why it ended, and keeps unsaved
   changes to copy until they are removed. Sessions are listed under the devices
   with End now and are not counted as devices.
+- **Private session through an own server** ([web-server-mode.md](web-server-mode.md#ui-copy),
+  December 31). The same page, bar, questions and words as the private session
+  above, with "your server" where that says "your devices". It adds the fields
+  for the link and the code, the files on their way, a notebook that is too
+  large, Try again when the server cannot be reached, and **Stay longer** in the
+  last 15 minutes, which takes a new link and code while the notes stay open.
+  Changes held after the time ran out can be sent by starting again.
 - **Restore from the recovery kit** takes the 24 words or the passphrase; only
   kits from before December 24, 2026 with a passphrase need both.
 - **Saved settings** keep their keys when a setting moves to another page.
