@@ -1826,7 +1826,9 @@ async function scenario(kind, url, workspace) {
   await page.locator(".att-external .att-name", { hasText: "doc.docx" }).waitFor();
   await openNote(page, LINKS, "preview");
   await page.getByRole("button", { name: "Missing" }).click();
-  await page.waitForFunction(() => document.querySelector("p.status").textContent === "No file named “Missing” yet.");
+  await page.locator("[data-missing-note]").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("[data-missing-note]").waitFor({ state: "detached" });
   await page.getByRole("button", { name: "#Local" }).click();
   await page.locator(".preview .unit.anchored").waitFor();
   assert.equal((await page.locator(".preview .unit.anchored").textContent()).trim(), "Local");
