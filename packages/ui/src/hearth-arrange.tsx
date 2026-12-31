@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { HEARTH_ROW, layoutWithPlaces, movePhoneCard, phoneCards, placeCard, projectCards, stepCard, mayPutDown, type Places } from "./hearth-grid.ts";
 import type { HearthCard, HearthGridRect, HearthLayout } from "./hearth-types.ts";
 import { t } from "./i18n";
-import { milliseconds, stillness } from "./motion";
+import { holdStart, milliseconds, stillness } from "./motion";
 
 const GAP = 8;
 /** A press that moves less than this is a click. */
@@ -240,10 +240,12 @@ function settle(item: HTMLElement, was: DOMRect) {
   const now = item.getBoundingClientRect();
   if (stillness()) { delete item.dataset.held; return; }
   item.dataset.held = "down";
-  const animation = item.animate([
-    { translate: `${was.left - now.left}px ${was.top - now.top}px`, width: `${was.width}px`, height: `${was.height}px` },
-    { translate: "0px 0px", width: `${now.width}px`, height: `${now.height}px` },
-  ], { duration: milliseconds(getComputedStyle(item).getPropertyValue("--motion-normal")), easing: "cubic-bezier(.2,.8,.2,1)" });
+  // Of another size it has that at once, with its lines broken once for it, and comes in softly.
+  const sized = Math.abs(was.width - now.width) >= 1 || Math.abs(was.height - now.height) >= 1;
+  const animation = holdStart(item.animate([
+    { translate: `${was.left - now.left}px ${was.top - now.top}px`, ...(sized ? { opacity: .4 } : {}) },
+    { translate: "0px 0px" },
+  ], { duration: milliseconds(getComputedStyle(item).getPropertyValue("--motion-normal")), easing: "cubic-bezier(.2,.8,.2,1)" }));
   const done = () => { if (item.dataset.held === "down") delete item.dataset.held; };
   animation.finished.then(done, done);
 }

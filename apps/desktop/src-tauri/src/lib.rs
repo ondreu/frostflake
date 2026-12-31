@@ -28,6 +28,7 @@ mod imports;
 mod media_server;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod memory;
+mod movement_pictures;
 mod outside;
 mod pairing;
 pub mod panic_log;
@@ -5546,6 +5547,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         vault_at_rest,
         tag_tree,
         tag_notes,
+        movement_pictures::movement_pictures_start,
+        movement_pictures::movement_pictures_stop,
         platform_info,
         known_vaults,
         remember_canvas,

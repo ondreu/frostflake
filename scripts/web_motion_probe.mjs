@@ -128,7 +128,11 @@ for (const still of [false, true]) {
       const until = performance.now() + 600;
       const look = () => {
         const [side, doc, right] = [".side", "main.doc", ".right-col"].map((part) => document.querySelector(part).getBoundingClientRect());
-        gaps.push(Math.round(doc.left - side.right), Math.round(right.left - doc.right));
+        // While a panel moves, the page lies under it and its edge is drawn by itself (motion.ts).
+        const seam = (edge) => [...document.querySelectorAll(`.panel-seam[data-edge="${edge}"]`)].at(-1);
+        const gap = parseFloat(getComputedStyle(document.querySelector(".app")).getPropertyValue("--panel-gap"));
+        const [start, end] = [seam("start"), seam("end")];
+        gaps.push(Math.round((start ? start.getBoundingClientRect().left + gap : doc.left) - side.right), Math.round(right.left - (end ? end.getBoundingClientRect().right - gap : doc.right)));
         if (performance.now() < until) requestAnimationFrame(look);
       };
       look();
@@ -137,7 +141,7 @@ for (const still of [false, true]) {
     const widths = await page.evaluate(() => window.widths);
     const gaps = await page.evaluate(() => window.gaps);
     if (Math.max(...gaps) - Math.min(...gaps) > 2) failures.push(say(`a hole between the page and a panel when ${name}: ${Math.min(...gaps)} to ${Math.max(...gaps)}`));
-    if (widths.length > 3) failures.push(say(`the lines were broken again and again when ${name}: ${widths}`));
+    if (widths.length > 2) failures.push(say(`the lines were broken again and again when ${name}: ${widths}`));
   }
   await row("Board.canvas").click();
   const b = page.locator('.canvas-node[data-id="b"]');

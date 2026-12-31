@@ -149,7 +149,7 @@ await check("panels: no movement when the system asks for none", async () => {
 await check("New is whole in the narrowest left panel", async () => {
   const narrow = async (kind) => {
     for (const width of [180, 210, 260, 380]) {
-      await page.evaluate((wide) => document.querySelector(".glacier-shell").style.setProperty("--side-w", `${wide}px`), width);
+      await page.evaluate((wide) => document.querySelector(".glacier-shell .side").style.setProperty("--side-w", `${wide}px`), width);
       await page.waitForTimeout(320);
       const cut = await page.locator(".create-row .new-obj").first().evaluate((button) => {
         const word = button.querySelector("span"), panel = button.closest(".side").getBoundingClientRect(), box = button.closest(".create-row").getBoundingClientRect();

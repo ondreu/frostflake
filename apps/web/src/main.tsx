@@ -21,6 +21,7 @@ import "../../../packages/ui/src/ui.css";
 import "../../../packages/ui/src/workspace.css";
 import "../../../packages/ui/src/phone.css";
 import "../../../packages/ui/src/motion.css";
+import "../../../packages/ui/src/movement.ts";
 import "../../../packages/ui/src/highlight.css";
 import "katex/dist/katex.min.css";
 

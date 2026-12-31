@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, ty
 import { createPortal } from "react-dom";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
+import { slideHeight } from "./motion.ts";
 import { phoneHistory, type CloseLayer } from "./phone-history.ts";
 
 /** Lets Android's back gesture close what is open before it leaves the screen. */
@@ -27,11 +28,32 @@ export function PhoneSheet({ title, label = title, onClose, expandable = false, 
   expandable?: boolean; full?: boolean; className?: string; actions?: ReactNode; children: ReactNode;
 }) {
   const [full, setFull] = useState(startFull);
-  const [offset, setOffset] = useState(0);
   const sheet = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointer: number; y: number; moved: boolean } | null>(null);
   const swiped = useRef(false);
+  /** Where its upper edge was before it got its other size. */
+  const edge = useRef<number | null>(null);
   usePhoneLayer(true, onClose);
+  useLayoutEffect(() => {
+    const node = sheet.current, was = edge.current;
+    edge.current = null;
+    if (!node || was === null) return;
+    node.style.transition = "none";
+    node.style.transform = "";
+    slideHeight(node, was - node.getBoundingClientRect().top);
+    node.style.transition = "";
+  }, [full]);
+  function resize(next: boolean) {
+    edge.current = sheet.current?.getBoundingClientRect().top ?? null;
+    setFull(next);
+  }
+  /** Follows the finger, without a render; null lets it go back. */
+  function pull(by: number | null) {
+    const node = sheet.current;
+    if (!node) return;
+    node.style.transition = by === null ? "" : "none";
+    node.style.transform = by ? `translateY(${by}px)` : "";
+  }
 
   useEffect(() => {
     const trigger = document.activeElement;
@@ -56,18 +78,19 @@ export function PhoneSheet({ title, label = title, onClose, expandable = false, 
     const by = event.clientY - start.y;
     if (!start.moved && Math.abs(by) < 6) return;
     if (!start.moved) { start.moved = true; (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId); }
-    setOffset(Math.max(0, by));
+    pull(Math.max(0, by));
   }
   function up(event: PointerEvent) {
     const start = drag.current;
     if (!start || start.pointer !== event.pointerId) return;
     drag.current = null;
-    setOffset(0);
     if (!start.moved) return;
     swiped.current = true;
     const by = event.clientY - start.y;
-    if (by < -DRAG && expandable) setFull(true);
-    else if (by > DRAG) { if (full && expandable && !startFull) setFull(false); else onClose(); }
+    if (by < -DRAG && expandable && !full) { resize(true); return; }
+    if (by > DRAG && full && expandable && !startFull) { resize(false); return; }
+    pull(null);
+    if (by > DRAG) onClose();
   }
   function keys(event: KeyboardEvent) {
     if (event.defaultPrevented) return;
@@ -98,11 +121,11 @@ export function PhoneSheet({ title, label = title, onClose, expandable = false, 
       <div className="note-sheet-backdrop" aria-hidden="true" onClick={() => onClose()} />
       <div ref={sheet} className={`note-sheet phone-sheet ${className}`.trim()} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}
         data-size={full ? "full" : "half"} data-expandable={expandable || undefined}
-        style={offset ? { transform: `translateY(${offset}px)`, transition: "none" } : undefined} onKeyDown={keys}>
+        onKeyDown={keys}>
         <div className="phone-sheet-grab" onPointerDown={down} onPointerMove={move} onPointerUp={up}
-          onPointerCancel={() => { drag.current = null; setOffset(0); }}>
+          onPointerCancel={() => { drag.current = null; pull(null); }}>
           <button type="button" className="note-sheet-handle" aria-label={handleLabel} aria-expanded={expandable ? full : undefined}
-            onClick={() => { if (swiped.current) { swiped.current = false; return; } if (expandable) setFull(!full); else onClose(); }}><i aria-hidden="true" /></button>
+            onClick={() => { if (swiped.current) { swiped.current = false; return; } if (expandable) resize(!full); else onClose(); }}><i aria-hidden="true" /></button>
           {title && <header className="note-sheet-head">
             <h2>{title}</h2>
             {actions}

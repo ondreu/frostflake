@@ -235,6 +235,10 @@ rest6() {
   probe node scripts/web_side_panel_probe.mjs "$@"
   probe node scripts/web_spacing_probe.mjs
   probe node scripts/web_motion_probe.mjs
+  # What moves is not laid out: no width or height is animated, and the lines of a long note are broken once.
+  probe node scripts/web_movement_probe.mjs
+  # The recorder in Settings, About: a file of times, and nothing of the vault in it.
+  probe node scripts/web_movement_recorder_probe.mjs
   probe node scripts/web_headers.mjs
   probe node scripts/web_startup_perf.mjs --budget --only=load --vault=empty --net=fast --cpu=1 --cache=cold
   probe node scripts/web_startup_perf.mjs --budget --only=create --net=fast --cpu=1

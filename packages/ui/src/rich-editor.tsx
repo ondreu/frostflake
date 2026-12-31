@@ -5737,6 +5737,8 @@ function anchorTarget(root: HTMLElement, controller: NoteController, anchor: Anc
 }
 
 /** The note editor: the Tiptap document, its writes, and the parts shared with the read-only views. */
+/** The caret is laid out in one height, and drawn in that of its line. */
+const CARET = 20;
 /** A quiet 2 px caret that glides between positions instead of blinking harshly. */
 function SmoothCaret({ editor, root }: { editor: Editor; root: React.RefObject<HTMLDivElement | null> }) {
   const [at, setAt] = useState<{ left: number; top: number; height: number } | null>(null);
@@ -5782,7 +5784,7 @@ function SmoothCaret({ editor, root }: { editor: Editor; root: React.RefObject<H
   }, [editor, root]);
   if (!at) return null;
   return <span className={turn.current.odd ? "smooth-caret odd" : "smooth-caret"} aria-hidden="true"
-    style={{ transform: `translate(${at.left}px, ${at.top}px)`, height: at.height }} />;
+    style={{ transform: `translate(${at.left}px, ${at.top}px) scaleY(${at.height / CARET})`, height: CARET }} />;
 }
 
 export default function RichEditor(props: PreviewProps) {

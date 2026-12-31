@@ -1,3 +1,4 @@
+import { slideHeight } from "./motion.ts";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { revealCaret, scrollerOf } from "./caret-view";
 import { t } from "./i18n";
@@ -159,24 +160,20 @@ export function PhoneTools({ label, rows: all, source = false }: { label: string
   // The toolbar's height, so the text above it can leave room as it grows.
   useLayoutEffect(() => {
     const node = toolbar.current;
-    const root = document.documentElement;
     if (!node) return;
-    let sliding: Animation | undefined;
-    const measure = () => { if (sliding?.playState !== "running") root.style.setProperty("--toolbar-h", `${node.offsetHeight}px`); };
-    measure();
+    const around = document.querySelectorAll<HTMLElement>(".doc-scroll, .phone-tab, .editor > label textarea");
+    const room = (height: number) => { for (const each of around) each.style.setProperty("--toolbar-h", `${height}px`); };
+    const measure = () => room(node.offsetHeight);
     // More rows slide out from under the handle, and back, instead of jumping.
     const [from, to] = [tall.current, node.offsetHeight];
+    room(to);
     tall.current = to;
-    if (from && from !== to && !calm()) {
-      sliding = node.animate({ height: [`${from}px`, `${to}px`] }, { duration: 220, easing: "cubic-bezier(.2, 0, 0, 1)" });
-      sliding.onfinish = measure;
-    }
+    if (from) slideHeight(node, to - from, 220);
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
     observer?.observe(node);
     return () => {
       observer?.disconnect();
-      sliding?.cancel();
-      root.style.removeProperty("--toolbar-h");
+      for (const each of around) each.style.removeProperty("--toolbar-h");
     };
   }, [state]);
 
