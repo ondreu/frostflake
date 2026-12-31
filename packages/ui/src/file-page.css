@@ -116,10 +116,3 @@
 @keyframes annotate-lit { from { box-shadow: 0 0 0 1px #fff, 0 0 0 16px transparent; } }
 .annotate-card q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; color: var(--color-text-secondary); }
 
-/* The version history of a picture or a PDF. */
-.file-versions .history-preview > button, .file-versions .conflict-actions { flex: none; align-self: flex-start; }
-.file-versions .history-preview > img { max-width: 100%; height: auto; align-self: flex-start; border: 1px solid var(--color-border); }
-.file-versions .history-revision { justify-content: start; }
-.file-versions .pdf-embed { flex: none; }
-.file-versions .pdf-stage { height: auto; cursor: auto; }
-.file-versions .pdf-head .pdf-steps { margin-inline: auto; }

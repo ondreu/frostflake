@@ -214,6 +214,8 @@ rest3() {
 rest6() {
   probe node scripts/web_embeds_look_probe.mjs "$@"
   probe node scripts/web_annotate_probe.mjs
+  # What each version changed, compared as the file is drawn; Restore and Undo give back every byte.
+  strict node scripts/web_version_history_probe.mjs
   strict node scripts/web_canvas_conflict_probe.mjs --browser chromium "$@"
   probe node scripts/web_inbox_look_probe.mjs
   probe node scripts/web_inbox_suggest_probe.mjs
@@ -242,6 +244,8 @@ rest6() {
   probe node scripts/web_ai_devices.mjs target/debug
   strict node scripts/web_ai_outside_probe.mjs target/debug
   strict env NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_mode.mjs target/debug
+  # Every screen of a session through the own server: words, focus, room on a phone.
+  probe node scripts/web_server_look_probe.mjs target/debug
   strict env NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_rotation.mjs target/debug
   strict env NODE_OPTIONS=--max-old-space-size=4096 node scripts/web_server_large.mjs target/debug --notes 2000
   probe node scripts/web_offline.mjs "$@"

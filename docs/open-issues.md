@@ -16,7 +16,7 @@ What is known and not done, checked against the code on December 30, 2026. What 
 - **Direct sync and the private session are not tried between two real networks**, and no power cut on real storage. Source: [p2p](p2p.md).
 - **`SECURITY.md` has no contact yet**, and private vulnerability reports are not switched on at GitHub.
 - **The web app holds the whole file list and all tasks in the page**, and a vault of 1,000,000 files was measured on Linux only. Source: [large vault](perf/2026-12-26-large-vault.md).
-- **Web server mode has no visual UI; WebKit OPFS unverified.** Source: known limitations, `docs/web-server-mode.md`, bug audit KL-WEBSERVER.
+- **No app can allow a private session through an own server.** The link and the code come only from the command `pkm-sync-client add-session`; Add a device makes an ordinary device, which the session refuses. WebKit OPFS unverified. Source: `docs/web-server-mode.md`, bug audit KL-WEBSERVER.
 - **Cryptography has no external audit**, and open issues in `docs/crypto.md` §7 remain. Source: known limitations, `docs/crypto.md`.
 - **OKF-style provenance fields** have no convention and no badges. Source: known limitations, bug audit KL-PROV.
 - **Mesh rename+edit concurrency keeps a second note.** A file moved and changed at once plus an edit elsewhere is not paired, so the edit stays in a second note at the old place. Source: plan open note December 22, 2026; no later fix found.

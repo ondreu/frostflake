@@ -3726,3 +3726,30 @@ window and the Flatpak.
 - **PR #54 + #56 merge records, PR #57 (December 17, 2026, head `cd46259aa7`)**: docs only, 4 files (+8/-1: `README.md`, `plan.md`, `docs/verification.md`, `docs/history/plan-2026-12.md`), one linear commit on `5448dc9579`; CI run 49964617142 (pull_request, exact head SHA) all 20 jobs green — check, web, desktop, docker, windows, supply-chain; Reviewer GO naming `cd46259aa7` (card `t_87bf8acc`); rebased merge `7708efbabe`. Push CI on main `7708efbabe` is run 49968577690.
 - **PR #57 merge records, PR #58 (December 17, 2026, head `b4047d16ae`)**: docs only, 3 files (+3/-0: `plan.md`, `docs/verification.md`, `docs/history/plan-2026-12.md`), one linear commit on `7708efbabe`; CI run 49968945363 attempt 1 (pull_request, exact head SHA) all 20 jobs green — check, web, desktop, docker, windows, supply-chain; Reviewer GO naming `b4047d16ae` (card `t_ddea3f18`); rebased merge `ef02f2ae15`. Push CI on main `ef02f2ae15` is run 49972697410.
 - **PR #84 web snapshot index Web Lock (December 18, 2026, head `f74afb2df6`)**: 2 files (+201/-6: `apps/web/src/snapshots.ts`, `apps/web/tests/snapshots-opfs-race.test.ts`); per-vault Web Lock `rust-pkm-snapshots:${name}` around all six public `WebSnapshotStore` operations with unlocked helpers and no-lock fallback, matching tab/sync-worker lock name; race test RED at `268e9b7cba` then GREEN; CI run 50213033369 all 20 jobs green — check, web, desktop, docker, windows, supply-chain; Reviewer GO naming `f74afb2df6` in card `t_b8f8744b`; rebased merge `a45eb661e4`. Push CI on main `a45eb661e4` is run 50218276983.
+
+## Version history and the session through an own server (December 31, 2026)
+
+Branch `claude/quirky-edison-dsr22f`. Synthetic vaults only, Chromium.
+
+- `web_version_history_probe.mjs`: a note, a table, a canvas and a drawing
+  written over several days. The list says what changed in words; the comparison
+  holds no Markdown, CSV or JSON; one press restores every byte; Undo brings back
+  every byte and refuses once the file changed again; the arrow keys move
+  through the list with a visible ring; phone buttons of at least 40 px.
+- `web_server_look_probe.mjs target/debug`: the real sync server and
+  `pkm-sync-client add-session`. Start, an address nobody answers at, a wrong
+  code, waiting, opening, too large, running, server away, the question with and
+  without unsaved changes, the last 15 and 5 minutes, Stay longer (a new device,
+  the notes stay open), time ran out, ended elsewhere, a change held after the
+  time and sent by starting again, signed out. Every screen: no overflow, nothing
+  cut off, 44 px on a phone, none of the worker's words.
+- Found on the way and fixed: versions from a server carry their time as
+  "2026-12-31 14.03" (UTC). The old list left it out and guessed the order, and
+  the first new list stopped the app on it (`web_sync.mjs` red, then green;
+  unit test in `note-history-layout.test.ts`). The session's page showed the
+  sync engine's raw errors (`server-rules.test.ts`).
+- Also run: `web_sync.mjs` (OPFS and IndexedDB), `web_server_mode.mjs`,
+  `web_server_rotation.mjs`, `web_server_large.mjs`, `web_private_session.mjs`,
+  `web_annotate_probe.mjs`, `web_shell_fixes_probe.mjs`, `web_focus_rings.mjs`,
+  `web_spacing_probe.mjs`, `web_clear_site_data.mjs`, all UI and web unit tests.
+- Not run: a real phone, Firefox and Safari.

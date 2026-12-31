@@ -11,9 +11,10 @@ import { searchRequest } from "../../../packages/ui/src/search-request.ts";
 import { SearchWorker } from "./search-index.ts";
 import { readIndexFiles } from "./index-batch.ts";
 import type { SessionGrant, ServerWorkerMessage, ServerWorkerRequest } from "./server-worker.ts";
+import { t } from "../../../packages/ui/src/i18n.ts";
 import type { Reading, SearchChoices, SearchCriteria, SearchPage } from "../../../packages/ui/src/host.ts";
 import {
-  COPY, canExtend, classifyError, estimatePeak, memoryBudget, type SaveState, type ServerState, type VaultEstimate,
+  COPY, canExtend, classifyError, estimatePeak, memoryBudget, startProblem, type SaveState, type ServerState, type VaultEstimate,
 } from "./server-rules.ts";
 
 export { COPY, classifyError, estimatePeak, memoryBudget };
@@ -70,7 +71,7 @@ class RemoteStore implements NoteStore {
     private readOnly: () => boolean) {}
 
   private writable() {
-    if (this.readOnly()) throw new Error("This session is read-only.");
+    if (this.readOnly()) throw new Error(t("server.readOnly", "This session can only read."));
   }
 
   async list() {
@@ -148,7 +149,7 @@ export class AttachmentTooLargeError extends Error {
   readonly code = "too_large";
 
   constructor() {
-    super("This file is too large to open in this session.");
+    super(t("server.fileTooLarge", "This file is too large to open in this session."));
     this.name = "AttachmentTooLargeError";
   }
 }
@@ -235,7 +236,7 @@ export class ServerSession {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.warn(`pairing failed: ${message.startsWith("wrong_code") ? message : "other"}`);
-      this.problem(message.startsWith("wrong_code") ? COPY.wrongCode : message);
+      this.problem(startProblem(message));
       return;
     }
     this.set({ kind: "estimating" });
@@ -290,7 +291,7 @@ export class ServerSession {
   async extend(address: string, code: string, name = "Web session"): Promise<{ ok: true } | { ok: false; problem: string }> {
     const from = this.state;
     if (!canExtend(from, !this.wiped())) {
-      return { ok: false, problem: "This session cannot be extended now." };
+      return { ok: false, problem: COPY.failed };
     }
     const pending = this.pending();
     this.sync?.stop();
@@ -321,7 +322,7 @@ export class ServerSession {
       } else {
         this.set(from);
       }
-      return { ok: false, problem: message.startsWith("wrong_code") ? COPY.wrongCode : message };
+      return { ok: false, problem: startProblem(message) };
     }
   }
 
@@ -535,7 +536,7 @@ export class ServerSession {
     const pending = this.pending();
     if (kind === null) {
       await this.wipe();
-      this.problem(message);
+      this.problem(startProblem(message ?? ""));
       return;
     }
     if (pending.length === 0) await this.wipe();

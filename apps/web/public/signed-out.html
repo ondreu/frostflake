@@ -3,17 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-lAHtrE4b5Jbf/efOcFlccSISw2A4bMgnzc7CcVP+CcY='; base-uri 'none'; form-action 'none'" />
     <meta name="referrer" content="no-referrer" />
-    <title>Session ended – Frostflake</title>
+    <title>Private session ended – Frostflake</title>
+    <style>
+      /* Glacier's own values: this page loads nothing, not even a stylesheet. */
+      :root { color-scheme: light dark; --surface: #F7FBFD; --text: #101820; --quiet: #344C5F; }
+      @media (prefers-color-scheme: dark) { :root { --surface: #1E2328; --text: #E5ECF3; --quiet: #D0D7DE; } }
+      body { display: grid; place-items: center; min-height: 100dvh; margin: 0; background: var(--surface); color: var(--text); font: 400 1.0625rem/1.5 Inter, system-ui, sans-serif; }
+      main { box-sizing: border-box; width: min(100%, 512px); padding: 32px 24px; }
+      header { display: flex; align-items: center; gap: 12px; margin-block-end: 32px; font-size: 1.5rem; font-weight: 650; letter-spacing: -.02em; }
+      svg { width: 48px; height: 48px; }
+      h1 { margin: 0 0 16px; font-size: 1.75rem; font-weight: 650; line-height: 1.2; letter-spacing: -.02em; text-wrap: balance; }
+      p { margin: 0; color: var(--quiet); text-wrap: pretty; }
+    </style>
   </head>
   <body>
     <!-- Web server mode lands here after logout. The session origin serves
          this page with Clear-Site-Data and Cache-Control: no-store (see
          deploy/web/Caddyfile), so the browser drops anything the origin
-         holds, and it has no script that could restore the vault. -->
+         holds, and it has no script that could restore the vault. The policy
+         above allows the one style block by its hash, and nothing else. -->
     <main>
-      <p>Session ended. This tab no longer has your vault. You can close it.</p>
+      <header><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128"><g><path d="M64 10 88 24 79 49 64 64Z" fill="#526D82"/><path d="M64 10 88 24 64 45Z" fill="#89DCEB"/><path d="M64 10 48 35 64 64 64 45Z" fill="#C9E6F0"/></g><g transform="rotate(60 64 64)"><path d="M64 10 88 24 79 49 64 64Z" fill="#526D82"/><path d="M64 10 88 24 64 45Z" fill="#89DCEB"/><path d="M64 10 48 35 64 64 64 45Z" fill="#C9E6F0"/></g><g transform="rotate(120 64 64)"><path d="M64 10 88 24 79 49 64 64Z" fill="#526D82"/><path d="M64 10 88 24 64 45Z" fill="#89DCEB"/><path d="M64 10 48 35 64 64 64 45Z" fill="#C9E6F0"/></g><g transform="rotate(180 64 64)"><path d="M64 10 88 24 79 49 64 64Z" fill="#526D82"/><path d="M64 10 88 24 64 45Z" fill="#89DCEB"/><path d="M64 10 48 35 64 64 64 45Z" fill="#C9E6F0"/></g><g transform="rotate(240 64 64)"><path d="M64 10 88 24 79 49 64 64Z" fill="#526D82"/><path d="M64 10 88 24 64 45Z" fill="#89DCEB"/><path d="M64 10 48 35 64 64 64 45Z" fill="#C9E6F0"/></g><g transform="rotate(300 64 64)"><path d="M64 10 88 24 79 49 64 64Z" fill="#526D82"/><path d="M64 10 88 24 64 45Z" fill="#89DCEB"/><path d="M64 10 48 35 64 64 64 45Z" fill="#C9E6F0"/></g></svg><span>Frostflake</span></header>
+      <h1>The session has ended</h1>
+      <p>Nothing of your notes is in this browser. You can close this tab.</p>
     </main>
   </body>
 </html>

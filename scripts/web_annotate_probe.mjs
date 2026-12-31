@@ -362,7 +362,7 @@ async function pictureChecks(session, name) {
     assert.ok(!original.equals(marked));
     await openVersions(page);
     await page.locator('[data-version-kind="original"]').click();
-    await page.locator(".file-versions .history-preview img").waitFor();
+    await page.locator(".file-versions .history-preview img").first().waitFor();
     await shot("versions");
     await restore(page);
     assert.ok(original.equals(await bytesOf(page, PUMP)), "byte for byte");
@@ -392,10 +392,10 @@ async function pictureChecks(session, name) {
     await filePage(page).waitFor();
     await openVersions(page);
     await page.locator('[data-version-kind="original"]').click();
-    await page.locator('[data-version="restore"]').click();
+    await page.locator('[data-version="restore"]').waitFor();
     const other = await bytesOf(page, "Files/before.png");
     await page.evaluate(async () => window.pkmSpike.store.put("Files/pump.png", await window.pkmSpike.store.readBytes("Files/before.png")));
-    await page.locator('[data-version="confirm"]').click();
+    await page.locator('[data-version="restore"]').click();
     await page.getByRole("alert").getByText("was changed meanwhile").waitFor();
     assert.ok(other.equals(await bytesOf(page, PUMP)));
     await page.keyboard.press("Escape");
@@ -444,9 +444,8 @@ async function pictureChecks(session, name) {
 
 /** Restores the version that is shown, and waits until the page shows it. */
 async function restore(page) {
-  await page.locator('[data-version="restore"]').click();
   const pdf = await page.locator(".annotate-pages").evaluateAll(([pages]) => { if (pages) pages.dataset.before = ""; return Boolean(pages); });
-  await page.locator('[data-version="confirm"]').click();
+  await page.locator('[data-version="restore"]').click();
   await page.locator(".file-versions").waitFor({ state: "detached" });
   if (pdf) await page.locator(".annotate-pages:not([data-before]) [data-page=\"1\"] .textLayer[data-ready]").waitFor({ state: "attached" });
 }

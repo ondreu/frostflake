@@ -386,7 +386,7 @@ try {
   await phone.exposeFunction("versionAsked", () => { asks++; });
   await phone.evaluate(() => { const { host } = window.pkmSpike; const read = host.readDeviceVersion; host.readDeviceVersion = (...args) => { window.versionAsked(); return read(...args); }; });
   let history = await historyOf();
-  const kept = history.locator(".history-revision", { has: phone.locator("[data-version-source=device]") });
+  const kept = history.locator(".history-revision[data-version-source=device]");
   await until("the desk's versions", async () => await kept.count() >= 1);
   assert.match(await kept.first().innerText(), /Desk/);
   assert.equal(asks, 0, "no text before a version is chosen");
@@ -399,17 +399,25 @@ try {
   const older = /version (one|two)/.exec(await history.locator(".history-preview").innerText())[0];
   assert.equal(asks, 1);
   await shot("version-of-the-desk");
-  await history.getByRole("button", { name: "Restore as new version" }).click();
-  await history.getByRole("button", { name: "Yes, restore this version" }).click();
+  await history.getByRole("button", { name: "Restore this version" }).click();
   await until("the restored text", async () => (await readHere("Plan.md")).includes(older));
   await until("the restored text on the desk", async () => (await text(join(vault, "Plan.md"))).includes(older));
   // Restoring is a version like any other: the text before it is there to go back to.
   history = await historyOf();
   await until("the text before", async () => {
-    for (const row of await history.locator(".history-revision").all()) { await row.click(); await sleep(400); if (await history.locator(".history-preview").getByText("version three").count()) return true; }
+    for (const row of await history.locator(".history-revision").all()) {
+      await row.click();
+      await history.locator(".history-restore p").filter({ hasText: /./ }).waitFor();
+      // Compared with now is another text beside it; the version itself is what counts.
+      // The one that holds the text now has nothing to compare, and is shown whole.
+      const whole = history.getByRole("button", { name: "Whole version" });
+      if (await whole.count()) await whole.click();
+      await sleep(400);
+      if (await history.locator(".history-body").getByText("version three").count()) return true;
+      await history.getByRole("button", { name: "All versions" }).click();
+    }
   });
-  await history.getByRole("button", { name: "Restore as new version" }).click();
-  await history.getByRole("button", { name: "Yes, restore this version" }).click();
+  await history.getByRole("button", { name: "Restore this version" }).click();
   await until("the undone text", async () => (await readHere("Plan.md")).includes("version three"));
   say("a version from the desk was listed, read when chosen, restored, and that was undone");
 

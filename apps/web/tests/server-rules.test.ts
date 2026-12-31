@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GIB, HARD_CEILING, canExtend, classifyError, estimatePeak, memoryBudget, type ServerState } from "../src/server-rules.ts";
+import { GIB, HARD_CEILING, canExtend, classifyError, estimatePeak, memoryBudget, startProblem, type ServerState } from "../src/server-rules.ts";
 
 const ready: ServerState = {
   kind: "ready", expiresAt: 0, secondsLeft: 60, warning: null, save: "saved", connection: "online",
@@ -44,4 +44,15 @@ test("sync errors map to session states", () => {
   assert.equal(classifyError("transport: HTTP 401 unauthorized"), "removed");
   assert.equal(classifyError("transport: TypeError: Failed to fetch"), "disconnected");
   assert.equal(classifyError("transport: HTTP 502"), "disconnected");
+});
+
+test("what went wrong with a link and a code is said in plain words, never in the worker's", () => {
+  const raw = ["wrong_code WrongCode", "wrong_code PairingExpired", "No device is waiting to pair. Ask for a new link.",
+    "The server address or join link is not valid.", "The sync server could not be reached.", "TypeError: Failed to fetch",
+    "The other device declined this one.", "This vault already has a pairing in progress.", "The approval is for a different vault.",
+    "The server sent something this app did not understand.", "transport: HTTP 500 internal", ""];
+  for (const message of raw) assert.doesNotMatch(startProblem(message), /wrong_code|vault|transport|HTTP|TypeError|fetch|join link/, message);
+  assert.match(startProblem("wrong_code WrongCode"), /code is wrong or has expired/);
+  assert.match(startProblem("TypeError: Failed to fetch"), /cannot be reached/);
+  assert.match(startProblem("The server address or join link is not valid."), /link is not complete/);
 });

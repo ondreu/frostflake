@@ -533,11 +533,9 @@ try {
   await tab.getByRole("button", { name: "Version history", exact: true }).click();
   const history = tab.getByRole("dialog", { name: "Version history", exact: true });
   await history.locator(`[data-revision="${record.shown_revision}"]`).click();
-  await history.getByRole("button", { name: "Show differences" }).click();
   await history.getByRole("list", { name: "Differences" }).getByText(/publishing the river survey/).waitFor();
   await history.getByRole("list", { name: "Differences" }).getByText(/indexing the river survey/).waitFor();
-  await history.getByRole("button", { name: "Restore as new version" }).click();
-  await history.getByRole("button", { name: "Yes, restore this version" }).click();
+  await history.getByRole("button", { name: "Restore this version" }).click();
   await history.waitFor({ state: "detached" });
   await until("the history restore on both devices", async () => {
     laptopSync();
