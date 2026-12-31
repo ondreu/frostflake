@@ -41,6 +41,53 @@ pub fn bundled(exe: &Path) -> Option<PathBuf> {
     .then(|| app.join("current/active/files/bin").join(file))
 }
 
+/// The folder behind a name that only the portal gives it, such as
+/// `/run/user/1000/doc/ab12/Notes`: that name is there only while the user is
+/// logged in, and an app in the sandbox does not always learn the real one.
+pub(crate) fn outside(folder: &Path) -> Option<PathBuf> {
+    let (id, rest) = exported(folder)?;
+    let user = std::env::var_os("XDG_RUNTIME_DIR")?;
+    let known = Path::new(&user)
+        .join("doc")
+        .join(id)
+        .join(rest.iter().next()?);
+    let said = said(
+        Path::new("env"),
+        &["LC_ALL=C", "flatpak", "document-info", known.to_str()?],
+    )?;
+    origin(&said, &rest)
+}
+
+/// The portal's id in a path, and what follows it.
+fn exported(folder: &Path) -> Option<(String, PathBuf)> {
+    let text = folder.to_str()?;
+    let after = text.strip_prefix("/run/flatpak/doc/").or_else(|| {
+        let (uid, after) = text.strip_prefix("/run/user/")?.split_once("/doc/")?;
+        uid.bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then_some(after)
+    })?;
+    let (id, rest) = after.split_once('/')?;
+    let plain = !id.is_empty()
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte));
+    (plain && !rest.is_empty()).then(|| (id.to_owned(), rest.into()))
+}
+
+/// The answer of `flatpak document-info` names the folder itself; what was
+/// asked for may be inside it.
+fn origin(said: &str, rest: &Path) -> Option<PathBuf> {
+    let origin = Path::new(
+        said.lines()
+            .find_map(|line| line.strip_prefix("origin: "))?,
+    );
+    let mut inside = rest.components();
+    let named = inside.next()?;
+    (origin.is_absolute() && origin.file_name() == Some(named.as_os_str()))
+        .then(|| origin.join(inside.as_path()).components().collect())
+}
+
 /// Runs a command that never waits for somebody to answer, for at most 45 s.
 /// `None` when it fails.
 pub(crate) fn said(program: &Path, args: &[&str]) -> Option<String> {
@@ -326,6 +373,31 @@ mod tests {
         ] {
             assert_eq!(bundled(Path::new(other)), None, "{other}");
         }
+    }
+
+    #[test]
+    fn a_folder_from_the_portal_is_known_by_its_real_name() {
+        let rest = PathBuf::from("My notes/Sub");
+        for path in [
+            "/run/user/1000/doc/ab-1_2/My notes/Sub",
+            "/run/flatpak/doc/ab-1_2/My notes/Sub",
+        ] {
+            assert_eq!(
+                exported(Path::new(path)),
+                Some(("ab-1_2".into(), rest.clone()))
+            );
+        }
+        for path in [
+            "/home/me/doc/ab/Notes",
+            "/run/user/1000/doc/ab",
+            "/run/user/me/doc/ab/Notes",
+        ] {
+            assert_eq!(exported(Path::new(path)), None, "{path}");
+        }
+        let said = "id: ab-1_2\npath: /run/user/1000/doc/ab-1_2/My notes\norigin: /home/me/My notes\npermissions:\n";
+        assert_eq!(origin(said, &rest), Some("/home/me/My notes/Sub".into()));
+        assert_eq!(origin(said, Path::new("Other")), None);
+        assert_eq!(origin("id: x\n", &rest), None);
     }
 
     #[test]

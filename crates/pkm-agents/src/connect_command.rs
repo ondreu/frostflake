@@ -172,7 +172,11 @@ pub fn run(
             asked.vault.display()
         ))
     })?;
-    let root = asked.vault.canonicalize()?;
+    let real = host
+        .bundled
+        .then(|| keeper::outside(&asked.vault))
+        .flatten();
+    let root = real.unwrap_or(asked.vault).canonicalize()?;
     let registry = registry(&root)?;
     let server = server_name(&root);
 
