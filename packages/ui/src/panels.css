@@ -30,7 +30,7 @@
 .glacier-shell[data-moving] > .right-col { background: var(--color-canvas); margin-inline-end: calc(-1 * var(--right-more)); }
 .glacier-shell[data-moving] > .right-col.right-collapsed { flex-basis: calc(var(--right-rail) + var(--right-more)); }
 .glacier-shell[data-moving] > .right-col:not(.right-collapsed) { flex-basis: calc(var(--ctx-w) + var(--right-more)); }
-.glacier-shell[data-moving] > .right-col > :is(.ctx, .agent-dock) { padding-inline-end: var(--right-more); }
+.glacier-shell[data-moving] > .right-col > :is(.ctx:not([hidden]), .agent-dock) { padding-inline-end: var(--right-more); }
 .glacier-shell[data-moving] .right-rail { padding-inline-end: calc(var(--space-2) + var(--right-more)); }
 /* Its sticky bar stays under the panel that passes over it. */
 .glacier-shell[data-moving] > .doc { isolation: isolate; margin-inline: calc(-1 * var(--page-left)) calc(-1 * var(--page-right)); }

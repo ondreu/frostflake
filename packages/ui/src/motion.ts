@@ -404,7 +404,7 @@ export function glideParts(root: HTMLElement, before: Drawn): void {
 export function slideHeight(sheet: HTMLElement, by: number, ms = duration("--motion-normal")): void {
   if (Math.abs(by) < 1 || stillness()) return;
   const { backgroundColor, boxShadow } = getComputedStyle(sheet);
-  if (by < 0) sheet.style.boxShadow = `${boxShadow === "none" ? "" : `${boxShadow}, `}0 340px 0 300px ${backgroundColor}`;
+  if (by < 0) sheet.style.boxShadow = `0 340px 0 300px ${backgroundColor}${boxShadow === "none" ? "" : `, ${boxShadow}`}`;
   const done = () => { sheet.style.boxShadow = ""; };
   holdStart(sheet.animate({ translate: [`0 ${by}px`, "0 0"] }, { duration: ms, easing: EASE })).finished.then(done, done);
 }

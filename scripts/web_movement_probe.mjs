@@ -122,7 +122,11 @@ const middle = async (locator) => { const box = await locator.boundingBox(); ret
   await page.locator(".ProseMirror").first().waitFor();
   await page.waitForTimeout(1500);
   for (const [name, label] of [["the sidebar closes", "Collapse sidebar"], ["the sidebar opens", "Expand sidebar"], ["the context closes", "Close context"], ["the context opens", "Show context"]]) {
-    await movement(page, name, () => button(page, label).click());
+    // What a panel shows keeps its width on the way: it fades, and is never squeezed.
+    const inside = page.locator(label.endsWith("sidebar") ? ".side-open" : ".ctx .ctx-scroll"), before = await inside.evaluate((element) => element.clientWidth);
+    let on = before;
+    await movement(page, name, async () => { await button(page, label).click(); on = await inside.evaluate((element) => element.closest("[data-moving]") ? element.clientWidth : -1); });
+    if (on !== -1 && Math.abs(on - before) > 2) { failures.push(`${name}: what is in the panel got ${on} px instead of ${before}`); console.error(`FAIL ${failures.at(-1)}`); }
   }
   const edge = (panel) => page.locator(`${panel} > .panel-grip`);
   await movement(page, "the sidebar's edge is dragged", async () => drag(page, await middle(edge(".side")), { x: 60, y: 0 }), { moves: false });
