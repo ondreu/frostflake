@@ -60,11 +60,13 @@ function Names({ paths }: { paths: readonly string[] }) {
 }
 
 /** The frame of every bulk change: the fields, what will happen, and one button that does it. */
-function BulkWindow({ host, title, from, change, wide, action, children, summary, ready = true, onPlan, onMoved, apply, extra, onClose, onDone }: {
+function BulkWindow({ host, title, from, change, wide, action, children, summary, ready = true, settled, onPlan, onMoved, apply, extra, onClose, onDone }: {
   host: NoteHost; title: string; from: string; change: BulkChange | null; wide?: boolean; action: string; children: ReactNode;
   /** What the plan does, in plain words. */
   summary: (plan: BulkPlan) => ReactNode;
   ready?: boolean;
+  /** Not before is a plan shown: what is agreed to is read before the person sees it, not after. */
+  settled?: (plan: BulkPlan) => boolean;
   onPlan?: (plan: BulkPlan) => void;
   /** Objects are at other paths now; called again when that is undone. */
   onMoved?: (moves: Moves) => void;
@@ -79,10 +81,11 @@ function BulkWindow({ host, title, from, change, wide, action, children, summary
   const [round, setRound] = useState(0);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState("");
-  const { plan, problem } = usePlan(host, change, round);
+  const { plan: made, problem } = usePlan(host, change, round);
+  const plan = made && (!settled || settled(made)) ? made : null;
   const wanted = change ? JSON.stringify(change) : "";
   useEffect(() => setRefused(""), [wanted]);
-  useEffect(() => { if (plan) onPlan?.(plan); }, [plan]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (made) onPlan?.(made); }, [made]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function confirm() {
     if (!plan || !change || busy) return;
@@ -390,12 +393,13 @@ export function RenameHere({ host, objects, propertyKey: key, name, to: wanted, 
     only: { base: home, ...(base.fence !== undefined ? { fence: base.fence } : {}), notes: listed.notes, ...(others.found.length ? { listed: others.found } : {}) } } : null;
   const count = (plan: BulkPlan) => plan.objects.length === 1 ? t("bulk.renameOne", "Rename in 1 note") : t("bulk.renameMany", "Rename in {count} notes", { count: plan.objects.length });
   const [action, setAction] = useState("");
-  const checking = !!unsure && others.asked !== unsure;
+  const unsureOf = (plan: BulkPlan) => [...new Set(plan.notices.flatMap((notice) => notice.code === "view_unsure" && notice.path ? [notice.path] : []))];
+  const settled = (plan: BulkPlan) => !!others.asked || !unsureOf(plan).length;
   return <BulkWindow host={host} title={t("bulk.renameHereTitle", "Rename {name} in the notes of this base", { name })} from={name} change={change}
-    action={action || t("bulk.renameHere", "Rename")} ready={!checking} onClose={onClose}
+    action={action || t("bulk.renameHere", "Rename")} settled={settled} onClose={onClose}
     onPlan={(plan) => {
-      setAction(plan.objects.length ? count(plan) : "");
-      const paths = [...new Set(plan.notices.flatMap((notice) => notice.code === "view_unsure" && notice.path ? [notice.path] : []))];
+      setAction(settled(plan) && plan.objects.length ? count(plan) : "");
+      const paths = unsureOf(plan);
       if (paths.length && !others.asked) setUnsure(JSON.stringify(paths));
     }}
     apply={async (what, agreed) => {

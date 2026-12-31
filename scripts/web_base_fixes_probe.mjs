@@ -115,6 +115,11 @@ async function select(page, from, to) {
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 6 });
   await page.mouse.up();
 }
+/** From the end of a base in a note to the text after it. */
+const gap = async (page) => {
+  const last = await page.locator("[data-base-embed]").evaluate((block) => Math.max(...[...block.querySelectorAll("p, table, .bv-faint")].map((part) => part.getBoundingClientRect().bottom)));
+  return (await page.getByText("Text under it.").boundingBox()).y - last;
+};
 const fits = (page) => page.locator(".bv-scroll").first().evaluate((element) => ({ up: element.scrollHeight - element.clientHeight, along: element.scrollWidth - element.clientWidth,
   bars: element.offsetHeight - element.clientHeight, y: getComputedStyle(element).overflowY }));
 async function rename(page, from, to) {
@@ -223,7 +228,8 @@ async function desktop(mode) {
     await page.waitForTimeout(500);
     await shot(page, `${mode}-block-broken`);
     const text = await page.locator("[data-base-block]").innerText();
-    assert.ok(text.trim() && !text.includes("inFolder") && !text.includes("filters"), text);
+    assert.ok(text.includes("Edit source") && !text.includes("inFolder") && !text.includes("filters"), text);
+    assert.ok(await gap(page) < 40, "the note goes on right under it");
     await open(page, "Board.canvas");
     await page.locator("[data-base-block] tr[data-path]").nth(1).waitFor();
     await shot(page, `${mode}-block-canvas`);
@@ -321,8 +327,20 @@ async function desktop(mode) {
     await open(page, "Books/Books.base");
     await cell(page, "Almanac", "rating").waitFor();
     const start = await store.all(page);
+    // Every count that was ever shown: it must be the one that is agreed to.
+    await page.evaluate(() => {
+      window.counts = 0;
+      let shown = false;
+      new MutationObserver(() => {
+        const now = !!document.querySelector("[data-bulk-plan]");
+        if (now && !shown) window.counts += 1;
+        shown = now;
+      }).observe(document.body, { subtree: true, childList: true, attributes: true });
+    });
     await rename(page, "rating", "stars");
     await until("the count", async () => /Changes 3 notes/.test(await pop(page).innerText()));
+    await page.waitForTimeout(1200);
+    assert.equal(await page.evaluate(() => window.counts), 1, "a count is shown once everything was looked at");
     await shot(page, `${mode}-rename`);
     // One of them changes before it is agreed to.
     const mine = start["Books/Cookbook.md"].replace("Body.", "Body, and more.");
@@ -355,6 +373,7 @@ async function phone(mode) {
     await open(page, "Shelf.md");
     await page.locator("[data-base-block] [data-path]").nth(1).waitFor();
     await shot(page, `phone-${mode}-block`);
+    assert.ok(await gap(page) < 40, "no empty room under it");
     assert.ok(!(await page.locator("[data-base-block]").innerText()).includes("filters"));
   });
   await check(page, `phone ${mode} open: a file of another app is downloaded`, async () => {

@@ -3,7 +3,7 @@
 
 .base-view, .base-view-loading { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; padding: var(--space-3) var(--space-5) var(--space-5); font-size: var(--type-ui); }
 .base-view:not(.bv-embedded) { min-height: calc(100dvh - 120px); }
-.base-view.bv-embedded { padding: 0; }
+:is(.base-view, .base-view-loading).bv-embedded { padding: 0; }
 .base-view button { min-width: 0; }
 .bv-top { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .base-view .grow, .bv-pop .grow { flex: 1; }
@@ -336,7 +336,7 @@ textarea.bv-code { min-height: 72px; }
 .bv-toast[data-problem] { border-color: var(--color-danger); }
 
 /* ---------- phone ---------- */
-.phone-shell .base-view { padding: var(--space-3) var(--space-4) var(--space-11); }
+.phone-shell .base-view:not(.bv-embedded) { padding: var(--space-3) var(--space-4) var(--space-11); }
 .phone-shell .bv-top .base-title { font-size: var(--type-heading); }
 .phone-shell .bv-top .icobtn { width: 44px; height: 44px; }
 .phone-shell .bv-top [data-active] { background: var(--color-accent-soft); color: var(--color-accent-ink); }

@@ -98,6 +98,9 @@ const COPIED = 20_000;
 /** From this many files on, a change says how far it is and can be stopped. */
 const MANY = 25;
 
+/** How the core begins what it says of a base it cannot read. */
+const NOT_VALID = "The base file is not valid: ";
+
 export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, applyProperty, onFence, embedded = false, documentTitle, thisPath, object, files, vault, onChanged }: {
   host: NoteHost;
   target: BaseTarget;
@@ -476,10 +479,11 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     ];
   }
 
-  if (!fresh || !drawn || !loaded) return <section className={error ? "base-view" : "base-view-loading"} aria-label={t("bases.base", "Base")}>
+  if (!fresh || !drawn || !loaded) return <section className={`${error ? "base-view" : "base-view-loading"}${embedded ? " bv-embedded" : ""}`} aria-label={t("bases.base", "Base")}>
     {/* Where it stays once the rows are there: a name being typed goes on. */}
     {!embedded && documentTitle && <header className="bv-top">{documentTitle}</header>}
-    {error ? <p className="notice" role="alert">{error}</p> : <p className="instruction" role="status">{t("common.loading", "Loading…")}</p>}
+    {error ? <p className="notice" role="alert">{target.fence !== undefined && error.startsWith(NOT_VALID)
+      ? t("bases.blockBroken", "This base has a mistake in its text ({why}). Edit source to correct it.", { why: error.slice(NOT_VALID.length) }) : error}</p> : <p className="instruction" role="status">{t("common.loading", "Loading…")}</p>}
   </section>;
 
   const views = opened === null && activeDraft ? autoTabs : fresh.views;
