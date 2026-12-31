@@ -853,7 +853,7 @@ impl Vault {
     pub fn preview_batch(&self, request: &BatchRequest) -> Result<BatchPreview, VaultError> {
         let mut ids = HashSet::new();
         if !valid_id(&request.batch_id)
-            || !(1..=6).contains(&request.items.len())
+            || !(1..=MOST_ITEMS).contains(&request.items.len())
             || request
                 .items
                 .iter()
@@ -1145,7 +1145,7 @@ impl Vault {
             .ok_or(VaultError::BatchUnavailable)?;
         let mut ids = HashSet::new();
         if !valid_id(&request.batch_id)
-            || !(1..=6).contains(&request.items.len())
+            || !(1..=MOST_ITEMS).contains(&request.items.len())
             || request
                 .items
                 .iter()
@@ -2352,6 +2352,9 @@ impl Vault {
         Ok(None)
     }
 }
+
+/// How many items one batch may have.
+pub(crate) const MOST_ITEMS: usize = 6;
 
 pub(crate) fn valid_id(id: &str) -> bool {
     !id.trim().is_empty() && id.len() <= 128
