@@ -8,6 +8,7 @@ use cap_fs_ext::DirExt;
 use cap_std::fs::Dir;
 
 use crate::VaultError;
+use crate::search::is_gone;
 
 /// Files one thread takes at a time; a vault with fewer needs no other thread.
 const PIECE: usize = 512;
@@ -71,18 +72,32 @@ pub(crate) fn walk<T: Send>(
         let folder: Folder = Arc::new(match above {
             None => (root.try_clone()?, String::new()),
             Some(above) => (
-                above.0.open_dir_nofollow(&name)?,
+                match above.0.open_dir_nofollow(&name) {
+                    Err(error) if is_gone(&error) => return Ok(()),
+                    folder => folder?,
+                },
                 format!("{}{name}/", above.1),
             ),
         });
         let mut files = Vec::new();
-        for entry in folder.0.entries()? {
-            let entry = entry?;
+        let below = !folder.1.is_empty();
+        let entries = match folder.0.entries() {
+            Err(error) if below && is_gone(&error) => return Ok(()),
+            entries => entries?,
+        };
+        for entry in entries {
+            let entry = match entry {
+                Err(error) if below && is_gone(&error) => break,
+                entry => entry?,
+            };
             let name: OsString = entry.file_name();
             let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else {
                 continue;
             };
-            let kind = entry.file_type()?;
+            let kind = match entry.file_type() {
+                Err(error) if is_gone(&error) => continue,
+                kind => kind?,
+            };
             if kind.is_dir() {
                 if !enter(&format!("{}{name}", folder.1)) {
                     continue;

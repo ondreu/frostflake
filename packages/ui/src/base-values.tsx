@@ -4,10 +4,11 @@ import { VariableField, VariableRows, VariableText } from "./variable-field";
 import { LinkIcon } from "./file-icon";
 import { usePaths } from "./use-paths.ts";
 import { noteLink } from "./vault-paths.ts";
+import { FollowLink, linksFrom } from "./follow-link.ts";
 import { TagLink } from "./open-tag";
 import { mediaOf, mediaRole } from "./object-media.ts";
 import { typeColor } from "./type-color.ts";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   addDays, addMonths, dateLabel, dayOf, isBlank, kindOfValue, isLink, longDay, monthDays, monthLabel, numberLabel, plainLink, todayIso,
   toneOf, weekdayLabel, type PropertyChoice, type ValueKind,
@@ -40,6 +41,7 @@ export function Value({ value, kind, relative, onOpen, onUrl, stars, tags = fals
   stars?: number;
   value: Json | undefined; kind: ValueKind; relative: boolean; onOpen: (path: string) => void; onUrl?: (url: string) => void;
 }): ReactNode {
+  const follow = useContext(FollowLink);
   if (isBlank(value)) return null;
   if (Array.isArray(value)) {
     return <span className="bv-chips">{value.map((item, index) => typeof item === "string" && item.includes("[[")
@@ -61,8 +63,8 @@ export function Value({ value, kind, relative, onOpen, onUrl, stars, tags = fals
       ? onUrl ? <button key={index} type="button" className="bv-link" title={part.target} onClick={(event) => { event.stopPropagation(); onUrl(part.target); }}>{part.text}</button>
         : <span key={index} title={part.target}>{part.text}</span>
       : part.kind === "link"
-      ? <button key={index} type="button" className="bv-link base-wikilink" data-wikilink={part.path}
-          onClick={(event) => { event.stopPropagation(); onOpen(part.path); }}><LinkIcon target={part.path} />{part.text === part.path.replace(/\.md$/i, "") ? plainLink(`[[${part.text}]]`) : part.text}</button>
+      ? <button key={index} type="button" className="bv-link base-wikilink" data-menu-link={part.path.replace(/\.md$/i, "")}
+          onClick={(event) => { event.stopPropagation(); if (follow) follow(part.path, linksFrom(event.currentTarget), (path) => onOpen(path)); else onOpen(part.path); }}><LinkIcon target={part.path} />{part.text === part.path.replace(/\.md$/i, "") ? plainLink(`[[${part.text}]]`) : part.text}</button>
       : <span key={index}>{part.text}</span>)}</span>;
   }
   const day = dayOf(text);

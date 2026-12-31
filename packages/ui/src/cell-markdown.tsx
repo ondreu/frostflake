@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { NoteHost } from "./host";
 import { useSettings } from "./settings";
+import { FollowLink } from "./follow-link.ts";
 import { InlineView, type PartsContext } from "./preview-parts";
 import type { Inline } from "./units";
 import { markdownCells, markdownTable } from "./cell-markdown-model";
@@ -38,13 +39,12 @@ export function CsvCell({ raw, value, inline, ctx }: { raw: string; value: strin
 export function useCellParts(host: NoteHost, notePath: string, openPath: PartsContext["openPath"]): PartsContext {
   const { settings } = useSettings();
   const { relativeDates, loadRemote } = settings;
+  const follow = useContext(FollowLink);
   const go = useRef(openPath);
   go.current = openPath;
   return useMemo(() => ({ host, notePath, settings: { relativeDates, loadRemote },
     openPath: (path, anchor) => go.current(path, anchor),
     follow: (target) => {
-      host.resolveLink(notePath, target).then((found) => {
-        if (found) go.current(found.path, { heading: found.heading, block: found.block });
-      }, () => undefined);
-    } }), [host, notePath, relativeDates, loadRemote]);
+      follow?.(target, notePath, (path, anchor) => go.current(path, anchor));
+    } }), [host, notePath, relativeDates, loadRemote, follow]);
 }

@@ -24,18 +24,25 @@ export function useKnownObjects(host: Pick<NoteHost, "listPaths" | "findPaths" |
   const [known, setKnown] = useState<ReadonlyMap<string, ObjectType | undefined>>(new Map());
   const wanted = useRef(new Set<string>());
   const timer = useRef(0);
-  const asking = useRef(async (_keys: string[]) => {});
-  asking.current = async (keys) => {
+  const again = useRef(0);
+  const asking = useRef(async (_keys: string[], _tries?: number) => {});
+  asking.current = async (keys, tries = 3) => {
     if (!types?.length || !keys.length) return;
-    const [{ paths }] = await findPaths(host, [{ names: keys, endings: [".md"], limit: MOST }], listAt(host, refresh));
+    const answer = await findPaths(host, [{ names: keys, endings: [".md"], limit: MOST }], listAt(host, refresh)).catch(() => null);
+    if (!answer) {
+      // Nothing draws again on its own: without this the icons stay away until the app starts anew.
+      if (tries > 0) again.current = window.setTimeout(() => void asking.current([...new Set([...known.keys(), ...keys])], tries - 1), 1_500);
+      return;
+    }
+    const [{ paths }] = answer;
     const of = linkTypes(paths, types);
     setKnown((now) => keys.every((key) => now.has(key) && now.get(key) === of(key)) ? now : new Map([...now, ...keys.map((key) => [key, of(key)] as const)]));
   };
   const on = !!types?.length;
   useEffect(() => {
-    if (on) void asking.current([...known.keys()]).catch(() => undefined);
+    if (on) void asking.current([...known.keys()]);
   }, [host, on, types, refresh]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => () => { window.clearTimeout(timer.current); window.clearTimeout(again.current); }, []);
   return useMemo(() => {
     if (!types?.length) return NONE;
     const linked = (target: string) => {
@@ -44,7 +51,7 @@ export function useKnownObjects(host: Pick<NoteHost, "listPaths" | "findPaths" |
         wanted.current.add(key);
         if (wanted.current.size === 1) timer.current = window.setTimeout(() => {
           const keys = [...wanted.current];
-          void asking.current(keys).catch(() => undefined).finally(() => { for (const one of keys) wanted.current.delete(one); });
+          void asking.current(keys).finally(() => { for (const one of keys) wanted.current.delete(one); });
         }, 0);
       }
       return known.get(key);
