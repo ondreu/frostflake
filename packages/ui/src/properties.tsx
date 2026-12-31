@@ -3,6 +3,7 @@ import "./bases.css";
 import { cellParts } from "./display-copy.ts";
 import { isBlank, type PropertyChoice } from "./base-model.ts";
 import { editorKind, Value as ShownValue } from "./base-values";
+import { useLinkOffers } from "./link-offers";
 import { ValuePopover } from "./value-popover";
 import { useIsMobile } from "./mobile";
 import { propertyChoice } from "./object-props.ts";
@@ -96,7 +97,9 @@ function text(value: Json): string {
  * Escape. While the user types, the file's value does not replace the draft:
  * a save still in flight (or any other save of the card) must not drop it.
  */
-function TextField({ label, value, type = "text", onCommit }: {
+function TextField({ label, value, type = "text", onCommit, host }: {
+  /** Of a text: "@" and "[[" offer the notes to link to. */
+  host?: NoteHost;
   label: string; value: string; type?: "text" | "number" | "date"; onCommit: (value: string) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState(value);
@@ -121,17 +124,22 @@ function TextField({ label, value, type = "text", onCommit }: {
   };
   const commit = () => {
     typing.current = false;
+    links.close();
     send(draft);
   };
-  return (
-    <input className="prop-input" aria-label={label} type={type} value={draft} aria-invalid={refused || undefined} data-unsaved={refused ? "" : undefined}
+  const field = useRef<HTMLInputElement>(null);
+  const links = useLinkOffers(type === "text" ? host : undefined, field, draft, setDraft);
+  const input = (
+    <input ref={field} className="prop-input" aria-label={label} type={type} value={draft} aria-invalid={refused || undefined} data-unsaved={refused ? "" : undefined}
       onChange={(event) => {
         typing.current = true;
         setDraft(event.currentTarget.value);
+        links.typed(event.currentTarget);
         if (type === "date" && event.currentTarget.value) send(event.currentTarget.value);
       }}
       onBlur={commit}
       onKeyDown={(event) => {
+        if (links.key(event)) return;
         if (event.key === "Enter") { event.preventDefault(); commit(); }
         if (event.key === "Escape") {
           event.preventDefault();
@@ -141,6 +149,7 @@ function TextField({ label, value, type = "text", onCommit }: {
         }
       }} />
   );
+  return type === "text" && host ? <span className="prop-text">{input}{links.list}</span> : input;
 }
 
 function ListField({ label, items, tags, canWrite, onCommit }: {
@@ -265,18 +274,19 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
       return <ListField label={name} items={items} tags={false} canWrite={canWrite} onCommit={set} />;
     }
     if (declared.kind === "link") {
+      const { target } = declared;
       const names = (Array.isArray(value) ? value : [value]).filter((item): item is string => typeof item === "string" && item.trim() !== "");
-      const broken = suggestions !== undefined && names.some((item) => !suggestions.includes(linkValueTitle(item)));
+      const broken = !!target && suggestions !== undefined && names.some((item) => !suggestions.includes(linkValueTitle(item)));
       return (
         <span>
           {cell("link")}
           {broken && <span className="prop-relative" role="status">{
-            t("properties.noSuchLink", "No such {target} note yet.", { target: declared.target ?? "linked" })
+            t("properties.noSuchLink", "No such {target} note yet.", { target })
           }</span>}
         </span>
       );
     }
-    return <TextField label={name} value={text(value)} onCommit={(next) => set(next)} />;
+    return <TextField host={host} label={name} value={text(value)} onCommit={(next) => set(next)} />;
   }
   if (registered && canWrite) {
     if (registered === "checkbox") {
@@ -304,7 +314,7 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
       const items = Array.isArray(value) ? value.map((item) => String(item)) : value === null || value === "" ? [] : [String(value)];
       return <ListField label={name} items={items} tags={registered === "tags"} canWrite={canWrite} onCommit={set} />;
     }
-    return <TextField label={name} value={text(value)} onCommit={(next) => set(next)} />;
+    return <TextField host={host} label={name} value={text(value)} onCommit={(next) => set(next)} />;
   }
   if (Array.isArray(value) && value.every(isScalar)) {
     return <ListField label={name} items={value.map(text)} tags={tags} canWrite={canWrite} onCommit={set} />;
@@ -338,7 +348,7 @@ function Value({ name, value, canWrite, relativeDates, set, declared, suggestion
     return <TextField label={name} type="number" value={String(value)}
       onCommit={(next) => set(next.trim() === "" ? null : Number(next))} />;
   }
-  return <TextField label={name} value={text(value)} onCommit={(next) => set(next)} />;
+  return <TextField host={host} label={name} value={text(value)} onCommit={(next) => set(next)} />;
 }
 
 export function PropertiesCard({ properties, canWrite, relativeDates, onEdit, declaredType, types = [], paths, loadPaths, unknownType, propertyTypes, onSetPropertyType, typeConflicts, media, onOpen, onUrl, variables, host, stored, free = false, pictures, only }: Props) {

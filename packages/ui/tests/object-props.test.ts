@@ -154,3 +154,16 @@ test("a list becomes several links and back without a word about its values", ()
   assert.deepEqual(withMany({ ...draftOf(book.properties[0], [person]), preset: "[[Ada]]" }, true).preset, ["[[Ada]]"]);
   assert.equal(withMany({ ...draftOf(links, [person]), preset: ["[[Ada]]", "[[Bo]]"] }, false).preset, "[[Ada]]");
 });
+
+test("a link may lead to anything, and to one type later", () => {
+  const context = { key: "context", kind: "link" as const };
+  assert.equal(propertyDetail(context), "Link to anything");
+  const draft = draftOf(context, [person]);
+  assert.equal(draft.target, "", "it is not taken for a link to a person");
+  assert.deepEqual(propertyChanges(context, draft), []);
+  assert.deepEqual(propertyChanges(null, { ...draft, label: "Context" }), [{ action: "add", key: "context", kind: "link" }]);
+  assert.deepEqual(propertyChanges(context, { ...draft, target: "Person" }), [{ action: "define", key: "context", kind: "link", target: "Person" }]);
+  assert.deepEqual(propertyChanges({ ...context, target: "Person" }, draft), [{ action: "define", key: "context", kind: "link" }]);
+  // What points at a person in such a property is shown on the person's page.
+  assert.deepEqual(incoming(person, [person, type("Idea", "Ideas", [context])]).map(({ type: from, property }) => `${from.name}.${property.key}`), ["Idea.context"]);
+});

@@ -1,3 +1,4 @@
+import { OfferNote } from "./follow-link.ts";
 import { createContext, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, lazy, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { BASES } from "./object-shell-model.ts";
 import { findPaths, PathFinder, pathsOf, linkTargetOf } from "./vault-paths.ts";
@@ -203,7 +204,8 @@ type Env = {
   /** The document or the entries changed: redraw. */
   changed: () => void;
   /** Opens what a link to a file of the vault leads to. */
-  follow: (target: string) => void;
+  /** `offers`: what is not there can be made (left out: yes). */
+  follow: (target: string, offers?: boolean) => void;
 };
 
 const SAVE_AFTER_MS = 1000;
@@ -949,7 +951,8 @@ class NoteController {
             const inside = event.target.closest<HTMLElement>(".link-note[data-menu-link]")?.dataset.menuLink;
             if (inside) {
               event.preventDefault();
-              this.env.follow(inside);
+              // The words of this link are typed right here: a window in the way would not let them.
+              this.env.follow(inside, false);
               return true;
             }
             const anchor = event.target.closest("a[href]");
@@ -5899,7 +5902,7 @@ export default function RichEditor(props: PreviewProps) {
       setMermaidVisual({ index, before: mermaidFenceIndex(base?.source ?? "", Infinity), pending: true });
     },
     onEditSource: (unit) => openBlockSource(unit),
-    follow: (target) => void follow(target),
+    follow: (target, offers) => void follow(target, offers),
     onCheckboxMenu: (at, mark, set) => setBoxMenu({ at, mark, set }),
     onDrawingInserted: (path) => openPath(path),
     createEmbedAsset: async (kind) => {
@@ -6001,8 +6004,9 @@ export default function RichEditor(props: PreviewProps) {
 
   finishBlock.current = finishBlockSource;
 
+  const offerNote = useContext(OfferNote);
   /** Follows a wikilink as the core resolves it: by name, path, heading, or block. */
-  async function follow(target: string) {
+  async function follow(target: string, offers = true) {
     try {
       const found = await host.resolveLink(note.path, target);
       // A day that has no note yet gets one, in the place the daily notes go.
@@ -6011,6 +6015,7 @@ export default function RichEditor(props: PreviewProps) {
         openPath((await host.dailyNote(day, daily)).path);
         return;
       }
+      if (!found && offers && offerNote) { offerNote(target, note.path, openPath); return; }
       if (!found) {
         onStatus(`No file named “${target.split("#")[0] || target}” yet.`);
         return;

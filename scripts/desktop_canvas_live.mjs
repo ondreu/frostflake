@@ -268,6 +268,8 @@ try {
     await pause(500);
     await inPlace("q", GREEN, "after Undo");
     // While its card is dragged, chosen and so with its outline and dots, the page is never beside it.
+    // Where the board is now: the panel beside it may have changed since it was first measured.
+    frame = await app.run(`const { x, y, width, height } = document.querySelector(".canvas-frame").getBoundingClientRect(); return { x, y, width, height }`);
     const free = [frame.x + 30, frame.y + frame.height - 90];
     /** Nothing is chosen. Undo chooses what it brought back a moment after the file has it, so once may not do. */
     const clear = async () => {

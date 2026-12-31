@@ -318,7 +318,7 @@ async function browserObjectTypes(core: Core, store: Pick<NoteStore, "readBytes"
       base: await objectPlacement(core, `${type.plural ?? type.folder}.base`),
       properties: type.properties.map((property) => ({
         ...property,
-        kind: property.kind === "link" ? property.kind : registryKind(registry[property.key]) ?? property.kind,
+        kind: property.kind === "link" || property.own ? property.kind : registryKind(registry[property.key]) ?? property.kind,
       })),
     }))),
   };
@@ -328,6 +328,12 @@ type ObjectMutation<P> = { plan: P; changes: FolderChange[] };
 /** `companions` are the hidden notes with the properties of canvases, drawings and tables. */
 type LockedNotebook = Pick<NoteStore, "readBytes" | "list"> & { companions(): Promise<string[]> };
 type NotebookOperation = "schema" | "type" | "bulk";
+
+/** Whether a note is the File object of the attachment. */
+function isObjectOf(core: Core, source: string, attachment: string): boolean {
+  const fields = new Map(core.properties(source).properties ?? []);
+  return fields.get("type") === "File" && fields.get("file") === `[[${attachment}]]`;
+}
 
 function mutationReceipt(id: string, changes: FolderChange[]): ObjectOperationReceipt {
   return { id, files: changes.filter(({ before, after }) => !sameValue(before, after)).map(({ path }) => path) };
@@ -383,6 +389,31 @@ async function previewBrowserSchema(
     && !set.types.some(({ name }) => name === change.target)) {
     throw failed("unknown_type", "The link points at no known type.");
   }
+  const registryBytes = await view.readBytes(PROPERTY_TYPES_PATH);
+  const registrySource = registryBytes === null ? null : notebookDecoder.decode(registryBytes);
+  const registry: Record<string, string> = registrySource === null ? {} : JSON.parse(registrySource);
+  if (registry === null || typeof registry !== "object" || Array.isArray(registry)) {
+    throw failed("invalid_json", "The property registry must be a JSON object.");
+  }
+  const registry_revision = registryBytes === null ? null : core.revision(registryBytes);
+  let registryAfter = registryBytes;
+  /** The kind this type has to say itself, since the rest of the vault means something else by the key. */
+  let own: { kind: string | null } | undefined;
+  if (change.action === "add" || change.action === "rename" || change.action === "define") {
+    const key = change.action === "rename" ? change.to : change.key;
+    const says = change.action === "rename" && !property!.own && property!.kind !== "link" && Object.hasOwn(registry, change.key);
+    const kind = change.action === "rename" ? property!.kind : change.kind;
+    const word = says ? registry[(change as { key: string }).key] : kind === "link" ? "text" : kind;
+    const registered = Object.hasOwn(registry, key);
+    const shared = others.some((other) => other.properties.some((item) => item.key === key));
+    const differs = registered ? registry[key] !== word && registryKind(registry[key]) !== registryKind(word)
+      : change.action === "define" && shared && (property!.kind === "link" ? "text" : property!.kind) !== word;
+    // A property only this type has takes its kind along.
+    own = { kind: differs && (shared || change.action !== "define") && kind !== "link" ? kind : null };
+    if (differs ? !shared && change.action === "define" : !registered) {
+      registryAfter = notebookEncoder.encode(await core.notebook<string>({ op: "registry", source: registrySource, key, kind, word }));
+    }
+  }
   const changes: FolderChange[] = [];
   const files: SchemaChangePlan["files"] = [];
   for (const path of await view.list()) {
@@ -400,7 +431,7 @@ async function previewBrowserSchema(
       }
       continue;
     }
-    const edit = await core.notebook<{ splice: ByteSplice | null; former_value?: unknown }>({ op: "schema", source, change, template: path === type.template });
+    const edit = await core.notebook<{ splice: ByteSplice | null; former_value?: unknown }>({ op: "schema", source, change, template: path === type.template, ...(own ? { own } : {}) });
     const after = spliceBytes(core, before, edit.splice === null ? [] : [edit.splice]);
     if (path === type.template && (change.action === "remove" || change.action === "rename")) {
       const templates = await definitionTemplates(view, core);
@@ -423,40 +454,17 @@ async function previewBrowserSchema(
     // Reviewed like every other file: an edit after the preview makes the plan stale instead of being written over.
     base_revision = core.revision(overview);
     files.push({ path: type.base, expected_revision: base_revision, splice: byteDifference(overview, next), ...(to === type.base ? {} : { to }) });
-    if (to !== type.base) {
+    if (change.action === "remove_type" && !changes.some(({ after }) => after !== null)) {
+      // With no object left it is a list of nothing, and would be in the way of a new type of this name.
+      changes.push({ path: type.base, before: overview, after: null });
+    } else if (to !== type.base) {
       // The overview is named after the type, so its saved views move along.
       if (await view.readBytes(to) !== null) throw failed("exists", "Another overview already has this name.");
       changes.push({ path: to, before: null, after: next }, { path: type.base, before: overview, after: null });
     } else if (!sameValue(overview, next)) changes.push({ path: type.base, before: overview, after: next });
   }
   if (!files.some(({ path }) => path === type.template)) throw failed("missing_template", "The type's template is unavailable.");
-  const before = await view.readBytes(PROPERTY_TYPES_PATH);
-  const source = before === null ? null : notebookDecoder.decode(before);
-  const registry: Record<string, string> = source === null ? {} : JSON.parse(source);
-  if (registry === null || typeof registry !== "object" || Array.isArray(registry)) {
-    throw failed("invalid_json", "The property registry must be a JSON object.");
-  }
-  const registry_revision = before === null ? null : core.revision(before);
-  let after = before;
-  if (change.action === "add" || change.action === "rename" || change.action === "define") {
-    const key = change.action === "rename" ? change.to : change.key;
-    const kind = change.action === "rename" ? property!.kind : change.kind;
-    const word = change.action === "rename" && Object.hasOwn(registry, change.key)
-      ? registry[change.key] : kind === "link" ? "text" : kind;
-    const registered = Object.hasOwn(registry, key);
-    // Kinds are vault-wide: a property only this type has may change its
-    // kind, a shared one may not. Obsidian's tags and datetime read as list and date.
-    const same = registered ? registry[key] === word || (change.action === "define" && registryKind(registry[key]) === word)
-      : change.action !== "define" || (property!.kind === "link" ? "text" : property!.kind) === word;
-    const own = change.action === "define" && !others.some((other) => other.properties.some((item) => item.key === key));
-    if (!same && !own) {
-      throw failed("property_kind_conflict", "The vault already uses this key with another property kind.");
-    }
-    if (!registered || !same) {
-      after = notebookEncoder.encode(await core.notebook<string>({ op: "registry", source, key, kind, word }));
-    }
-  }
-  changes.push({ path: PROPERTY_TYPES_PATH, before, after });
+  changes.push({ path: PROPERTY_TYPES_PATH, before: registryBytes, after: registryAfter });
   const digest = await sha256(notebookEncoder.encode(JSON.stringify([typeName, change, files, base_revision, registry_revision])));
   return { plan: { id: `schema-${digest}`, files, base_revision, registry_revision }, changes };
 }
@@ -884,6 +892,18 @@ function shapedObject(error: unknown): CommandError {
 function coreType(kind: any): any {
   const { template_body: _body, ...clean } = kind;
   return clean;
+}
+
+/** A property says its kind itself where the vault has another one by its name, as `Property::settle_kind` does. */
+async function settleKinds(store: Pick<NoteStore, "readBytes">, properties: any[]): Promise<{ source: string | null; fresh: any[] }> {
+  const source = await readTextFile(store, PROPERTY_TYPES_PATH);
+  const registry: Record<string, string> = source === null ? {} : JSON.parse(source);
+  for (const property of properties) {
+    delete property.own;
+    const known = registryKind(registry[property.key]);
+    if (property.kind !== "link" && known && known !== property.kind) property.own = true;
+  }
+  return { source, fresh: properties.filter(({ key, kind }) => kind !== "link" && !Object.hasOwn(registry, key)) };
 }
 
 /** Applying a template never copies its namespaced definition into a note. Only properties are looked at: the text may say the same words. */
@@ -2743,6 +2763,7 @@ export function browserHost(
         else if (own.kind === "date") { own.auto = true; delete own.default; }
       }
       if (kind.view.columns.length === 0) kind.view.columns = kind.properties.map((property: any) => property.key);
+      const kinds = objects ? await settleKinds(store, kind.properties) : null;
       // Validate the whole set with the core before writing anything.
       try {
         // `template_body` is host-only state; the strict type parser has no
@@ -2757,6 +2778,11 @@ export function browserHost(
         base: kind.base, notes_updated: 0, notes_skipped: [], warnings: [],
       };
       if (dryRun) return receipt;
+      if (kinds?.fresh.length) {
+        let { source } = kinds;
+        for (const { key, kind: word } of kinds.fresh) source = await core.notebook<string>({ op: "registry", source, key, kind: word, word });
+        await store.put(PROPERTY_TYPES_PATH, new TextEncoder().encode(source!));
+      }
       const text = await core.generatedTemplate(kind);
       const bytes = new TextEncoder().encode(text);
       const existing = await store.readBytes(kind.template);
@@ -2814,6 +2840,7 @@ export function browserHost(
         }) : before.properties,
         template_body: request.body ?? (before as any).template_body ?? null,
       };
+      if (request.properties && await notebookKind(core, store) === "objects") await settleKinds(store, next.properties);
       if (!next.view || !Array.isArray(next.view.columns)) next.view = { kind: "table", columns: [], sort: [{ property: "file.name", descending: false }] };
       try {
         const { template_body: _body, ...validated } = next;
@@ -3467,11 +3494,15 @@ export function browserHost(
             if (!store.withFolders) throw failed("object_unavailable", "This store cannot create a journaled File object.");
             const [wrapper, undated] = await core.notebook<[string, string]>({ op: "wrapper", path: plan.path, ...await fileTemplate(core, store) });
             const text = await sessions.fill(undated);
-            await keepLinks(wrapper);
+            // The object of a file that was deleted: it has the file back.
+            const kept = await store.readBytes(wrapper);
+            const again = kept !== null && isObjectOf(core, notebookDecoder.decode(kept), plan.path);
+            if (!again) await keepLinks(wrapper);
+            const made = again ? [] : [wrapper];
             if (long) { await store.createFile!(plan.path, long); copied = plan.path; }
             await store.withFolders(async (session) => {
               const files = await session.inventory();
-              if (files.some(({ path }) => (long ? [wrapper] : [plan.path, wrapper]).some((target) => sameNameKey(target) === sameNameKey(path)))) {
+              if (files.some(({ path }) => (long ? made : [plan.path, ...made]).some((target) => sameNameKey(target) === sameNameKey(path)))) {
                 throw failed("exists", "The File object path is already taken.");
               }
               await session.commit({
@@ -3479,7 +3510,7 @@ export function browserHost(
                 changes: [
                   // A long one is there already: the journal would hold it whole.
                   ...(bytes ? [{ path: plan.path, before: null, after: bytes }] : []),
-                  { path: wrapper, before: null, after: notebookEncoder.encode(text) },
+                  { path: wrapper, before: again ? kept : null, after: again ? kept : notebookEncoder.encode(text) },
                 ],
               });
             });

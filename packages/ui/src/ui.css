@@ -440,6 +440,8 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
   display: inline; height: auto; padding: 0; border-radius: 0; background: none; font: inherit; color: var(--accent-ink); cursor: pointer;
   text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--color-accent-ink) 35%, transparent); text-underline-offset: 3px;
 }
+/* A link to what is not there yet: a click makes it. */
+:is(.wikilink, .canvas-md .wikilink, .base-view .bv-link, .bv-pop .bv-link, .bv-link)[data-missing] { color: color-mix(in srgb, var(--color-accent-ink) 25%, var(--color-text-muted)); text-decoration-style: dashed; }
 .wikilink:hover:not(:disabled) { filter: none; text-decoration-color: var(--color-accent-ink); }
 /* The icon of a linked object, sized and set by the words beside it. */
 svg.icon.link-icon.link-icon { display: inline-block; width: .95em; height: .95em; margin-inline-end: .22em; vertical-align: -.12em; }
@@ -538,6 +540,10 @@ button.tag-open.tag-open:not(.tchip) { min-height: 0; height: auto; }
 .u-props dd { min-width: 0; }
 .u-props .prop-row > dt { grid-column: 1; }
 .prop-input { min-height: 0; height: 26px; padding: var(--space-1) var(--space-3); background: transparent; font-size: 12.5px; border-radius: 7px; }
+[data-missing-note] .bv-list { max-height: min(60vh, 440px); }
+.prop-text { display: grid; min-width: 0; }
+.link-offers { margin-top: var(--space-1); }
+.prop-text .link-offers { max-height: 200px; border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); }
 .prop-input:hover { background: var(--panel-3); }
 .prop-input[type="date"] { width: auto; }
 .prop-moment { padding-inline: var(--space-3); font-size: 12.5px; }

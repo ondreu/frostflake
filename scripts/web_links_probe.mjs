@@ -93,7 +93,8 @@ async function run(name, settings, phone) {
     await page.locator(".ProseMirror", { hasText: "Dig first." }).waitFor();
     if (!await link(".prop-cell", "Nobody yet").isVisible()) await page.getByText("Properties · 2").click();
     await link(".prop-cell", "Nobody yet").click();
-    await page.getByText("There is no note named Nobody yet.").first().waitFor();
+    // Nobody is there yet, so the link offers to make the note.
+    await page.locator("[data-missing-note]").getByRole("button", { name: "Cancel" }).click();
     await page.getByRole("button", { name: "Databases" }).or(page.getByRole("tab", { name: "Databases" })).or(page.getByRole("radio", { name: "Databases" })).first().click();
     await page.locator('[data-base="Views/Work.base"]').click();
     await shot("base-links");

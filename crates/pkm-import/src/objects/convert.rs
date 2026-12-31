@@ -344,6 +344,7 @@ fn define(
                 // The app keeps dates only where the person says so.
                 auto: false,
                 many,
+                own: false,
             });
         }
         if known.properties.is_empty() {

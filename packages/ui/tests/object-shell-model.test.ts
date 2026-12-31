@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ObjectType } from "../src/host.ts";
 import {
-  appendText, databaseRows, foldedRows, inboxOrder, newMenuEntries, objectRows, operationProblem, panelModes, propertyKeyProblem, resolvePanelMode,
+  appendText, databaseRows, foldedRows, inboxOrder, linkKey, linkNames, linksFile, missingLinks, newMenuEntries, objectRows, operationProblem, panelModes, propertyKeyProblem, resolvePanelMode,
   toInboxItem,
 } from "../src/object-shell-model.ts";
 
@@ -27,8 +27,17 @@ test("an empty type waits in the fold, whatever is open, and only a first object
   assert.deepEqual(before.filled, ["type:Note"]);
   assert.ok(before.empty.includes("type:Person") && before.empty.includes("type:Task"));
   assert.deepEqual(ids(["Notes/a.md", "People/b.md"]).filled, ["type:Note", "type:Person"]);
-  // A new notebook shows its types.
-  assert.deepEqual(ids([]).filled, ["type:Note", "type:Person", "type:Task"]);
+  // A new notebook shows everything it can hold: its tables and drawings wait no more than its types.
+  assert.deepEqual(ids([]), { filled: objectRows([note, person, task], []).map((row) => row.id), empty: [] });
+  assert.ok(["tables", "drawings", "canvases", "artifacts"].every((kind) => ids([]).filled.some((id) => id.includes(kind))), String(ids([]).filled));
+});
+
+test("a link leads nowhere when no file has its name or path", () => {
+  const paths = ["Notes/Dune.md", "People/Zoë.md", "Files/photo.png.md", "Attachments/photo.png", "Maps/v1.2.md"];
+  const keys = ["dune", "notes/dune", "zoe\u0308", "photo.png", "v1.2", "other/dune", "dun", "2026-12-31", "", "maps/v1.2"].map(linkKey);
+  assert.deepEqual([...missingLinks(keys, paths)], ["other/dune", "dun"]);
+  assert.deepEqual(linkNames(["other/dune", "dune"]), ["other/dune", "dune"], "the name alone finds a file in a longer folder");
+  assert.ok(linksFile("Attachments/plan.PDF") && !linksFile("Dr. Smith") && !linksFile("v1.2"));
 });
 
 test("an object notebook shows only Objects; a folder notebook keeps Files and Tags and adds Databases", () => {

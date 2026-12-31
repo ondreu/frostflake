@@ -1308,6 +1308,7 @@ fn type_kind_from_request(
                         stars: item
                             .get("stars")
                             .and_then(|value| serde_json::from_value(value.clone()).ok()),
+                        own: false,
                         auto: item.get("auto").and_then(|value| value.as_bool()) == Some(true),
                         many: item.get("many").and_then(|value| value.as_bool()) == Some(true),
                     }

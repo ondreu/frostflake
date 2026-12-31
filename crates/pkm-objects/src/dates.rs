@@ -76,7 +76,8 @@ pub fn dated_type(
         return None;
     }
     let mut kind = definition.into_type(path, &[]).ok()?;
-    for property in kind.properties.iter_mut().filter(|property| property.auto) {
+    let shared = |property: &&mut crate::Property| property.auto && !property.own;
+    for property in kind.properties.iter_mut().filter(shared) {
         if let Some(word) = word(&property.key) {
             property.kind = crate::property_kind_from_registry(&word);
         }

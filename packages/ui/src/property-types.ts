@@ -21,7 +21,7 @@ export function conflictLines(type: ObjectType, registry: Record<string, string>
   const word: Record<string, string> = { text: "text", number: "number", date: "date", checkbox: "checkbox", list: "list" };
   const out: string[] = [];
   for (const property of type.properties) {
-    if (property.kind === "link") continue;
+    if (property.kind === "link" || property.own) continue;
     const registered = registry[property.key];
     // The app writes its own dates to the second: either word for a date is right.
     if (property.auto && (registered === "date" || registered === "datetime")) continue;

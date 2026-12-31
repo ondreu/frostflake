@@ -570,12 +570,19 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
         notebook::{NotebookKind, file_object, file_wrapper, object_capture, object_daily},
         schema::{
             ByteSplice, SchemaChange, TypeChangeMode, plan_base_schema_edit, plan_link_retarget,
-            plan_schema_edit, plan_template_schema_edit, plan_type_frontmatter,
-            property_kind_registry_word, set_property_type_text,
+            plan_schema_edit, plan_template_schema_edit, plan_template_schema_edit_as,
+            plan_type_frontmatter, property_kind_registry_word, set_property_type_text,
         },
     };
     use serde::Deserialize;
     use serde_json::{Value, json};
+
+    /// What a type says a property is: a kind of its own, or what it is in the
+    /// rest of the vault.
+    #[derive(Deserialize)]
+    struct Own {
+        kind: Option<pkm_objects::PropertyKind>,
+    }
 
     #[derive(Deserialize)]
     #[serde(rename_all = "snake_case")]
@@ -593,6 +600,8 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
             change: SchemaChange,
             #[serde(default)]
             template: bool,
+            #[serde(default)]
+            own: Option<Own>,
         },
         Overview {
             source: String,
@@ -757,7 +766,10 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
                 source,
                 change,
                 template,
-            } => json!(if template {
+                own,
+            } => json!(if let Some(own) = own.filter(|_| template) {
+                plan_template_schema_edit_as(&source, &change, own.kind)?
+            } else if template {
                 plan_template_schema_edit(&source, &change)?
             } else {
                 plan_schema_edit(&source, &change)?

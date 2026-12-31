@@ -33,15 +33,15 @@ test("kind labels are plain words for the type form and dialogs", () => {
   assert.equal(kindLabel("date"), "Date");
   assert.equal(kindLabel("checkbox"), "Yes/no");
   assert.equal(kindLabel("list"), "List");
-  assert.equal(kindLabel("link"), "Link to a type");
+  assert.equal(kindLabel("link"), "Link");
 });
 
-test("a link property without an existing target type is caught before save", () => {
+test("a link property to a type that is not there is caught before save", () => {
   const form = {
     name: "Project", icon: "file", folder: "", fileName: "", template: "Templates/Project.md",
     properties: [{ key: "owner", kind: "link", target: "", defaultText: "" }],
   };
-  assert.match(precheckLinkTarget(form, [person]) ?? "", /owner/);
+  assert.equal(precheckLinkTarget(form, [person]), null, "a link may lead to any note");
   form.properties[0].target = "Nobody";
   assert.match(precheckLinkTarget(form, [person]) ?? "", /Nobody/);
   form.properties[0].target = "Person";

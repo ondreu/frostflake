@@ -224,6 +224,11 @@ pub fn split_definition(source: &str, name: &str, plural: &str) -> Result<String
     Ok(text)
 }
 
+/// Says in the type that `key` is a date in it, whatever it is elsewhere.
+pub fn say_date(source: &str, key: &str) -> Result<String, &'static str> {
+    crate::block::set(source, Some("kinds"), key, Some("date"))
+}
+
 /// Marks a date a type already lists as one the app keeps.
 pub fn mark_auto(source: &str, key: &str) -> Result<crate::schema::ByteSplice, &'static str> {
     let mut updated = crate::block::set(source, Some("auto"), key, Some("true"))?;

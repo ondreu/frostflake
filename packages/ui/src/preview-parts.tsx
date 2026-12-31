@@ -1,4 +1,4 @@
-import { FileIcon, LinkIcon } from "./file-icon";
+import { FileIcon, LinkIcon, useMissing } from "./file-icon";
 import { namedBase } from "./base-block.ts";
 import { createElement, createContext, lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
@@ -788,6 +788,7 @@ function NoteLink({ node, ctx }: { node: Extract<Inline, { t: "wikilink" }>; ctx
   const store = useTaskStore();
   const sole = useContext(SoleLinkContext);
   const actions = useContext(EmbedActionsContext);
+  const missing = useMissing();
   const button = useRef<HTMLButtonElement>(null);
   // The app's own link menu offers what the link can become. Not every phone opens it for a held finger.
   const hold = useHold((box) => button.current?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: box.left, clientY: box.bottom })));
@@ -802,7 +803,7 @@ function NoteLink({ node, ctx }: { node: Extract<Inline, { t: "wikilink" }>; ctx
   }
   const date = ctx.settings.relativeDates && node.label === node.target ? dateLink(node.target) : null;
   return <button ref={button} type="button" className={date ? "wikilink date" : "wikilink"} data-menu-link={node.target} title={shownLink(node.target) === node.target.split("/").pop() ? node.target : shownLink(node.target)} onClick={() => void ctx.follow(node.target)}
-    {...(actions ? hold : {})}>
+    {...missing(node.target)} {...(actions ? hold : {})}>
     <LinkIcon target={node.target} />{date ? relativeDate(date, new Date()) : node.label === node.target ? shownLink(node.target) : node.label}
   </button>;
 

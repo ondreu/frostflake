@@ -1444,7 +1444,8 @@ struct CreateType {
     /// Icon token; default "file".
     icon: Option<String>,
     /// Declared properties: key, kind (text, number, date, checkbox, list,
-    /// link), optional target type for links, optional preset value.
+    /// link), optional target type for links (any note without one), optional
+    /// preset value.
     properties: Option<Vec<TypeProperty>>,
     /// The body template text under the generated frontmatter.
     body: Option<String>,
@@ -1469,6 +1470,7 @@ struct CreateTypeTemplate {
 struct TypeProperty {
     key: String,
     kind: String,
+    /// The type a link leads to; without one it leads to any note.
     target: Option<String>,
     preset: Option<serde_json::Value>,
     /// The options a text property offers.
@@ -6599,6 +6601,7 @@ impl Server {
                             .choices
                             .or_else(|| known(&property.key)?.choices.clone()),
                         stars: property.stars.or_else(|| known(&property.key)?.stars),
+                        own: false,
                         auto: false,
                         key: property.key,
                         kind: match property.kind.as_str() {
@@ -9466,6 +9469,7 @@ fn type_kind_from(
                 choices: property.choices,
                 stars: property.stars,
                 many: property.many == Some(true) && property.kind == "link",
+                own: false,
                 auto: false,
             })
             .collect(),

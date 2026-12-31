@@ -159,7 +159,7 @@ export function ObjectLinks({ host, path, type, types, refresh, canWrite, onOpen
   const [menu, setMenu] = useState<Box | null>(null);
   const [busy, setBusy] = useState(false);
   const phone = useIsMobile();
-  const possible = useMemo(() => incoming(type, types), [type, types]);
+  const possible = useMemo(() => incoming(type, types).filter(({ property }) => property.target), [type, types]);
   useEffect(() => {
     const stop = new AbortController();
     // The text comes first: this reads other notes once the page has settled.

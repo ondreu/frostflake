@@ -4,7 +4,7 @@ use pkm_objects::{
     ObjectType, PropertyKind, definition_of, extra_template, has_definition,
     schema::{
         SchemaChange, TypeChangeMode, plan_base_schema_edit, plan_schema_edit,
-        plan_template_schema_edit, plan_type_frontmatter,
+        plan_template_schema_edit, plan_template_schema_edit_as, plan_type_frontmatter,
     },
     sync_template, template_of,
 };
@@ -116,13 +116,79 @@ fn a_link_property_names_its_type() {
     );
     assert!(next.contains("rating:\r\neditor:\r\n---"), "{next}");
     for bad in [
-        json!({"action": "add", "key": "editor", "kind": "link"}),
+        json!({"action": "add", "key": "n", "kind": "text", "target": "Person"}),
         json!({"action": "add", "key": "n", "kind": "number", "choices": ["a"]}),
         json!({"action": "add", "key": "n", "kind": "text", "choices": ["a", "a"]}),
         json!({"action": "add", "key": "n", "kind": "text", "stars": 5}),
     ] {
         assert!(change(bad.clone()).validate().is_err(), "{bad}");
     }
+}
+
+#[test]
+fn a_link_without_a_type_points_at_any_note() {
+    let kind_of = |source: &str| {
+        let definition = definition_of(source).unwrap();
+        let property = definition.properties.into_iter().find(|p| p.key == "about");
+        property.map(|p| (p.kind, p.target, p.many)).unwrap()
+    };
+    let add = json!({"action": "add", "key": "about", "kind": "link", "many": true});
+    let any = template(BOOK, add).unwrap();
+    // A block an older app passes over, so the type stays readable there.
+    assert!(any.contains("  kinds:\r\n    about: link\r\n"), "{any}");
+    assert_eq!(kind_of(&any), (PropertyKind::Link, None, true));
+    let kind = definition_of(&any)
+        .unwrap()
+        .into_type("T/Book.md", &[])
+        .unwrap();
+    let again = pkm_objects::generated_template(&kind);
+    assert_eq!(kind_of(&again), (PropertyKind::Link, None, true));
+    // It can get a type later, and lose it again.
+    let define = json!({"action": "define", "key": "about", "kind": "link", "target": "Person"});
+    let typed = template(&any, define).unwrap();
+    assert!(!typed.contains("kinds:"), "{typed}");
+    assert_eq!(
+        kind_of(&typed),
+        (PropertyKind::Link, Some("Person".into()), false)
+    );
+    let define = json!({"action": "define", "key": "about", "kind": "text"});
+    let text = template(&typed, define).unwrap();
+    assert_ne!(kind_of(&text).0, PropertyKind::Link);
+}
+
+#[test]
+fn a_type_can_say_a_kind_of_its_own() {
+    let run = |source: &str, value: Value, own| {
+        let edit = plan_template_schema_edit_as(source, &change(value), own).unwrap();
+        let mut next = source.to_owned();
+        if let Some(splice) = edit.splice {
+            next.replace_range(splice.start_byte..splice.end_byte, &splice.replacement);
+        }
+        next
+    };
+    let own = |source: &str, key: &str| {
+        let definition = definition_of(source).unwrap();
+        let property = definition.properties.into_iter().find(|p| p.key == key);
+        property.map(|p| (p.kind, p.own)).unwrap()
+    };
+    let number = Some(PropertyKind::Number);
+    let add = json!({"action": "add", "key": "size", "kind": "number"});
+    let next = run(BOOK, add, number);
+    assert!(next.contains("  kinds:\r\n    size: number\r\n"), "{next}");
+    assert_eq!(own(&next, "size"), (PropertyKind::Number, true));
+    let renamed = run(
+        &next,
+        json!({"action": "rename", "key": "size", "to": "length"}),
+        number,
+    );
+    assert_eq!(own(&renamed, "length"), (PropertyKind::Number, true));
+    assert!(!renamed.contains("size"), "{renamed}");
+    let same = run(
+        &next,
+        json!({"action": "define", "key": "size", "kind": "text"}),
+        None,
+    );
+    assert!(!same.contains("kinds"), "{same}");
 }
 
 /// Without the fix the whole block was generated again and `shelf` was lost.
