@@ -341,29 +341,22 @@ fn line_text(source: &str, range: (usize, usize)) -> &str {
 /// of the whole block (both delimiter lines) and of its body lines. A note
 /// whose first line is `---` but has no closing `---` line is refused.
 fn frontmatter_range(source: &str) -> Result<Option<(usize, usize, usize, usize)>, DailyError> {
-    let lines = line_ranges(source);
-    let Some(first) = lines.first() else {
-        return Ok(None);
-    };
-    let bom = source.starts_with('\u{feff}') as usize * 3;
-    // With a BOM the first line still reads `---` (the BOM is not text).
-    let first_text = line_text(source, *first)
-        .strip_prefix('\u{feff}')
-        .unwrap_or_else(|| line_text(source, *first));
-    if first_text != "---" {
-        return Ok(None);
+    if let Some(block) = pkm_syntax::front::block(source) {
+        return Ok(Some((
+            block.start,
+            block.body.start,
+            block.body.end,
+            block.close.end,
+        )));
     }
-    for (index, range) in lines.iter().enumerate().skip(1) {
-        if line_text(source, *range) == "---" {
-            let body_start = first.1;
-            let body_end = range.0;
-            let end = lines.get(index + 1).map_or(source.len(), |line| line.0);
-            return Ok(Some((bom, body_start, body_end, end)));
-        }
+    let text = source.strip_prefix('\u{feff}').unwrap_or(source);
+    if text.lines().next().map(str::trim_end) == Some("---") {
+        // A `---` line in what is put in below it would close it.
+        return Err(DailyError::InvalidFrontmatter(
+            "the note's frontmatter has no closing --- line".into(),
+        ));
     }
-    Err(DailyError::InvalidFrontmatter(
-        "the note's frontmatter has no closing --- line".into(),
-    ))
+    Ok(None)
 }
 
 /// The top-level keys of a YAML block, in order, with the byte span of each
@@ -408,15 +401,15 @@ pub fn plan_insert_template(
         )));
     }
     let bom = target.starts_with('\u{feff}') as usize * 3;
-    let (has_frontmatter, body_end, front_end) = match frontmatter_range(target)? {
-        Some((_, _, body_end, front_end)) => (true, body_end, front_end),
-        None => (false, 0, 0),
+    let (front, front_end) = match frontmatter_range(target)? {
+        Some((_, start, end, front_end)) => (Some(start..end), front_end),
+        None => (None, 0),
     };
     // The template's own block and body, sliced once. The body is inserted
     // exactly as written after the closing `---` line (its leading blank
     // line included): the template author controls the bytes, the planner
     // never trims them away.
-    let (template_block, template_body, template_front_end) =
+    let (template_block, mut template_body, template_front_end) =
         match frontmatter_range(&rendered.text) {
             Ok(Some((_, t_body_start, t_body_end, t_end))) => (
                 rendered.text[t_body_start..t_body_end].to_owned(),
@@ -438,7 +431,7 @@ pub fn plan_insert_template(
     } else {
         Vec::new()
     };
-    let insert_at = if has_frontmatter && at_byte < front_end {
+    let insert_at = if front.is_some() && at_byte < front_end {
         front_end
     } else {
         at_byte
@@ -450,11 +443,23 @@ pub fn plan_insert_template(
     } else {
         at_byte + replace_len
     };
+    // The line that closes the properties may be the last one, without an end.
+    let mut opened = 0;
+    if front.is_some() && insert_at == front_end && !target[..front_end].ends_with('\n') {
+        let eol = if target.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        template_body.insert_str(0, eol);
+        opened = eol.len();
+    }
     let (frontmatter_shift, frontmatter_patch): (usize, Option<InsertPatch>) =
         if template_keys.is_empty() {
             (0, None)
-        } else if has_frontmatter {
-            let target_block = &target[bom + 4..body_end];
+        } else if let Some(front) = front {
+            let body_end = front.end;
+            let target_block = &target[front];
             let existing: Vec<String> = yaml_key_spans(target_block)
                 .map(|spans| spans.into_iter().map(|(key, _, _)| key).collect())
                 .unwrap_or_default();
@@ -530,9 +535,9 @@ pub fn plan_insert_template(
     };
     let cursor_byte = match rendered.cursor_byte {
         Some(byte) if byte >= template_front_end => {
-            insert_at + shift_before + (byte - template_front_end)
+            insert_at + shift_before + opened + (byte - template_front_end)
         }
-        _ => insert_at + shift_before,
+        _ => insert_at + shift_before + opened,
     };
     Ok(InsertPlan {
         patches,
@@ -583,23 +588,18 @@ pub fn plan_daily_note(
             // a settled `[x]`/`[-]` copy blocks the older open one.
             let text = line.trim();
             let text = text
-                .strip_prefix("- [")
-                .and_then(|rest| rest.split_once(']').map(|(_, tail)| tail))
+                .split_once('[')
+                .and_then(|(_, rest)| rest.split_once(']').map(|(_, tail)| tail))
                 .unwrap_or(text);
             text.split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ")
                 .to_ascii_lowercase()
         };
-        let mut seen: std::collections::HashSet<String> = source
-            .lines()
+        let mut seen: std::collections::HashSet<String> = metadata::tasks(&source)
+            .iter()
+            .filter_map(|task| source.get(task.start_byte..task.end_byte))
             .map(key)
-            .filter(|line| {
-                line.contains("[ ]")
-                    || line.contains("[/]")
-                    || line.contains("[x]")
-                    || line.contains("[-]")
-            })
             .collect();
         let mut tasks: Vec<String> = Vec::new();
         for (_, _, earlier_source) in &notes {

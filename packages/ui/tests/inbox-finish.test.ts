@@ -1,3 +1,4 @@
+import { simpleReader } from "./fixtures/simple-reader.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InboxDone, NoteHost, Snapshot, VaultRules } from "../src/host.ts";
@@ -5,7 +6,7 @@ import { applyPatches } from "../src/history.ts";
 import { finishedPath } from "../src/inbox-model.ts";
 import { createInboxActions } from "../src/inbox-actions.ts";
 import {
-  appendCapture, captureRest, captureTags, convertCapture, fillNote, finishCapture, freePath, inboxDone, makeTask, typedValue,
+  appendCapture, captureTags, convertCapture, fillNote, finishCapture, freePath, inboxDone, makeTask, typedValue,
 } from "../src/inbox-finish.ts";
 
 /** A small vault: files with a revision for every write, a Trash, and property edits as one line at the top. */
@@ -20,6 +21,7 @@ function vault(start: Record<string, string>, refuse: { move?: boolean; trash?: 
   };
   const check = (path: string, expected: string) => { if (read(path).revision !== expected) throw { kind: "conflict" }; };
   const host = {
+    blocks: simpleReader.blocks,
     listPaths: async () => [...files.keys()],
     readNote: async (path: string) => read(path),
     properties: async (source: string) => ({ present: true, error: null, properties: [...source.matchAll(/^(\w+): (.*)$/gm)].map(([, key, value]) => [key, value.startsWith("[") ? JSON.parse(value) : value]) }),
@@ -200,12 +202,6 @@ test("a task in today's note is taken back to the note as it was", async () => {
   assert.equal(files.get(path), "Morning\r\n");
 });
 
-test("the rest of a capture leaves out only a first line that is its title", () => {
-  assert.equal(captureRest("---\ninbox: app\n---\n\n# Call Ada\n\nShe asked.\nTwice.\n\n", "Call Ada"), "She asked.\nTwice.");
-  assert.equal(captureRest("Call Ada about it\nShe asked.", "Call Ada"), "Call Ada about it\nShe asked.");
-  assert.equal(captureRest("Call Ada", "Call Ada"), "");
-});
-
 test("the tag that means Inbox stays behind", () => {
   const rules: VaultRules = { version: 1, inbox: { rule: { match: "any", conditions: [{ tag: "Inbox" }] } } };
   assert.deepEqual(captureTags([["tags", ["inbox", "#garden", "garden"]]], rules), ["garden"]);
@@ -334,17 +330,4 @@ test("taking a conversion back leaves no link to the note in the Trash", async (
   stuck.host.planLinks = async (from, to) => ({ ...await plan(from, to), problems: [{ path: "Log.md" }] });
   await assert.rejects(stuck.undo(), { code: "link_problems" });
   assert.deepEqual(stuck.files, before);
-});
-
-test("another name for a capture leaves nothing of its text out", async () => {
-  const { captureText } = await import("../src/inbox-finish.ts");
-  const at = (body: string) => `---\ninbox: capture\ntitle: x\n---\n${body}`;
-  const line = "Kniha: Duna od Franka Herberta";
-  assert.equal(captureText(at(`# ${line}\n\nMore\n`), line, line), "More");
-  assert.equal(captureText(at(`# ${line}\n\nMore\n`), line, "Duna"), `${line}\n\nMore`, "who wrote it would be lost");
-  assert.equal(captureText(at(`${line}\n`), line, "Duna"), line);
-  assert.equal(captureText(at("# Trip plan\nTrip plan for May\n"), "Trip plan", "Holiday"), "Trip plan\n\nTrip plan for May", "the next line begins the same");
-  assert.equal(captureText(at("Trip plan for May\n"), "Trip plan", "Holiday"), "Trip plan for May");
-  assert.equal(captureText(at("Only the text\n"), line, "Duna"), `${line}\n\nOnly the text`);
-  assert.equal(captureText(at("A long first line that goes on and on\n"), "A long first line…", "Long"), "A long first line that goes on and on");
 });

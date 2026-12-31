@@ -29,6 +29,7 @@ import { BoardCard, BoardEdge, drawnCurve, type BoardCalls, type CardLook } from
 import { anchored, fitSize, groupFit } from "./canvas-fit";
 import { inSight, onScreen, toolbarPlace } from "./canvas-place";
 import { fileCardSize, soleFence } from "./canvas-embed";
+import { readBefore, readOnce } from "./use-read";
 import { isDrawingPath } from "./drawing-model";
 import {
   CanvasIcon, ColorSwatches, EdgeLabelField, LinkPicker, LivePicker, PathPicker, PRESETS, ToolButton, type ToolIcon,
@@ -1515,6 +1516,8 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
   }
 
   const selectedNodes = selection.nodes.map((id) => byId.get(id)).filter((node): node is CanvasNode => !!node);
+  // Known by the time the menu asks which of them are live.
+  useEffect(() => { for (const node of selectedNodes) if (node.type === "text") void readOnce(host, node.text, soleFence).catch(() => {}); });
   const selectedEdges = selection.edges.map((id) => edges.find((edge) => edge.id === id)).filter((edge) => !!edge);
   const single = selectedNodes.length + selectedEdges.length === 1;
 
@@ -1553,7 +1556,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     const [from, to, free] = [byId.get(edge.fromNode)!, byId.get(edge.toNode)!, loose?.id === edge.id ? loose : null];
     const [picked, held] = [pickedEdges.has(edge.id), rewire?.id === edge.id];
     return drawnBefore(drawnEdges.current, edge.id, [edge, from, to, free, picked, held, cardCalls],
-      () => <BoardEdge key={edge.id} edge={edge} from={from} to={to} loose={free} selected={picked} held={held} calls={cardCalls} />);
+      () => <BoardEdge key={edge.id} host={host} edge={edge} from={from} to={to} loose={free} selected={picked} held={held} calls={cardCalls} />);
   };
 
   // The edges layer covers every card and the edge being drawn, with room.
@@ -1677,7 +1680,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
     ];
     const only = single ? selectedNodes[0] : undefined;
     // Tasks and cards of the Hearth have their own look.
-    const texts = selectedNodes.filter((node) => node.type === "text" && !soleFence(node.text)) as (CanvasNode & { type: "text" })[];
+    const texts = selectedNodes.filter((node) => node.type === "text" && !readBefore(host, node.text, soleFence)) as (CanvasNode & { type: "text" })[];
     const setSize = (textSize: TextSize | null) => save(texts.map((node): CanvasChange => ({ op: "edit", id: node.id, textSize })));
     const large = texts.length > 0 && texts.every((node) => node.textSize === "large");
     const size: PopItem = { id: "textSize", label: t("canvas.textSize", "Text size"), mark: <CanvasIcon name="text" />, items: [

@@ -7,6 +7,7 @@ import { mergeDeleted } from "./deleted-model.ts";
 import { keepUpdated } from "./history.ts";
 import type { DeletedEntry, NoteHost, Snapshot } from "./host.ts";
 import { historyRows } from "./note-history-model.ts";
+import { propertiesOf } from "./note-parts.ts";
 
 const READ_LIMIT = 20_000;
 
@@ -105,7 +106,7 @@ export const propose: AreaModule["propose"] = async (call, context) => {
       const { saved, snapshot } = await versionOf(host, path, str(call.args.version));
       const current = await host.readNote(path);
       // Putting a version back is an edit of today, so the note's own date stays.
-      const next = keepUpdated(snapshot.source, current.source);
+      const next = keepUpdated(snapshot.source, current.source, { version: await propertiesOf(host, snapshot.source), current: await propertiesOf(host, current.source) });
       needs(next !== current.source, `${path} already reads as it did then.`);
       return rewriteChange(host, [{ path, revision: current.revision, before: current.source, after: next }],
         `Restore ${path} as saved ${saved}`, { path, ...changedLines(current.source, next) });

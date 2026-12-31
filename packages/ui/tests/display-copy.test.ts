@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { t } from "../src/i18n.ts";
 import {
   cardTitle, cellParts, lostPhoneGuidance, movedToTrashUndo, opensHere,
-  phoneSetupHint, planNewFolder, plainSnippet,
+  phoneSetupHint, planNewFolder,
 } from "../src/display-copy.ts";
 
 test("a value that is one Markdown link shows its words and leads where it says", async () => {
@@ -48,12 +48,6 @@ test("a card title is the note name without .md", () => {
   assert.equal(cardTitle("Projects/Atlas.base", "Atlas.base"), "Atlas");
   assert.equal(cardTitle("Artifacts/Snake.artifact.html"), "Snake");
   assert.equal(cardTitle("Drawings/Hut plan.excalidraw.md"), "Hut plan");
-});
-
-test("a card snippet is short plain text with frontmatter and code removed", () => {
-  const source = "---\ntags: [daily]\ntitle: Café\n---\n\n# Today\n\nMet [[Ada]] at 10.\n\n```js\nconst x = 1;\n```\n\nDone.";
-  assert.equal(plainSnippet(source), "Today Met Ada at 10. Done.");
-  assert.ok(plainSnippet("word ".repeat(80), 20).endsWith("…"));
 });
 
 test("a new folder is planned from a plain name and creates a note to exist", () => {

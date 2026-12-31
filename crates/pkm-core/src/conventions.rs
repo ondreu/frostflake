@@ -407,87 +407,84 @@ pub fn infer_daily(names: &[String]) -> Option<DailyConventions> {
     })
 }
 
-fn count_task_line(line: &str, counts: &mut TaskCounts) {
-    let line = line.trim_start();
-    let is_task = ["- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] ", "* [X] "]
-        .iter()
-        .any(|marker| line.starts_with(marker));
-    if !is_task {
-        return;
+/// Counts the tasks of a text by how they write their fields.
+fn count_tasks(text: &str) -> TaskCounts {
+    let mut counts = TaskCounts::default();
+    if !text.contains('[') {
+        return counts;
     }
-    counts.checkboxes += 1;
-    if TASKS_EMOJIS.iter().any(|emoji| line.contains(emoji)) {
-        counts.tasks_plugin += 1;
-    } else if line.contains("::") && line.contains('[') {
-        counts.dataview += 1;
-    } else {
-        counts.plain += 1;
+    let tree = pkm_syntax::parse(text);
+    for task in pkm_syntax::query::tasks(text, &tree) {
+        let line = text[task.range.end..].lines().next().unwrap_or_default();
+        counts.checkboxes += 1;
+        if TASKS_EMOJIS.iter().any(|emoji| line.contains(emoji)) {
+            counts.tasks_plugin += 1;
+        } else if line.contains("::") && line.contains(['[', '(']) {
+            counts.dataview += 1;
+        } else {
+            counts.plain += 1;
+        }
     }
+    counts
 }
 
-/// Parses the frontmatter prefix of a note and counts task lines in it. A note
+/// Parses the frontmatter prefix of a note and counts the tasks in it. A note
 /// without frontmatter still contributes its task counts.
 pub fn parse_note_prefix(prefix: &str) -> NoteFacts {
-    let prefix = prefix.strip_prefix('\u{feff}').unwrap_or(prefix);
     let mut properties: Vec<(String, String)> = Vec::new();
-    let mut tasks = TaskCounts::default();
-    let mut frontmatter = false;
-    let mut first = true;
-    let mut open_list: Option<usize> = None;
-    for raw in prefix.lines() {
-        let line = raw.trim_end_matches('\r');
-        if first {
-            first = false;
-            if line.trim() == "---" {
-                frontmatter = true;
-                continue;
+    let (front, body) = match pkm_syntax::front::block(prefix) {
+        Some(block) => (block.body.clone(), &prefix[block.end()..]),
+        None => {
+            // The prefix may end before the properties do.
+            let first = pkm_syntax::front::line_ranges(prefix, 0..prefix.len()).next();
+            let cut = first.filter(|line| {
+                let line = prefix[line.clone()].trim_start_matches('\u{feff}');
+                line.trim_end() == "---"
+            });
+            match cut {
+                Some(line) => (line.end..prefix.len(), ""),
+                None => (0..0, prefix),
             }
         }
-        if frontmatter {
-            if matches!(line.trim(), "---" | "...") {
-                frontmatter = false;
-                open_list = None;
-                continue;
-            }
-            let trimmed = line.trim();
-            if line.starts_with(' ') || line.starts_with('\t') {
-                if let Some(index) = open_list
-                    && let Some(item) = trimmed.strip_prefix("- ")
-                {
-                    let value = &mut properties[index].1;
-                    *value = match value.strip_suffix(']') {
-                        Some("[") => format!("[{item}]"),
-                        Some(rest) => format!("{rest}, {item}]"),
-                        None => continue,
-                    };
-                }
-                continue;
-            }
-            open_list = None;
-            if trimmed.is_empty() || trimmed.starts_with('#') {
-                continue;
-            }
-            if let Some((key, value)) = line.split_once(':') {
-                let key = key.trim();
-                if key.is_empty() {
-                    continue;
-                }
-                let value = value.trim();
-                if value.is_empty() {
-                    properties.push((key.to_owned(), "[]".to_owned()));
-                    open_list = Some(properties.len() - 1);
-                } else {
-                    properties.push((key.to_owned(), value.to_owned()));
-                }
+    };
+    let mut open_list: Option<usize> = None;
+    for line in prefix[front].lines() {
+        let trimmed = line.trim();
+        if line.starts_with(' ') || line.starts_with('\t') {
+            if let Some(index) = open_list
+                && let Some(item) = trimmed.strip_prefix("- ")
+            {
+                let value = &mut properties[index].1;
+                *value = match value.strip_suffix(']') {
+                    Some("[") => format!("[{item}]"),
+                    Some(rest) => format!("{rest}, {item}]"),
+                    None => continue,
+                };
             }
             continue;
         }
-        count_task_line(line, &mut tasks);
+        open_list = None;
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once(':') {
+            let key = key.trim();
+            if key.is_empty() {
+                continue;
+            }
+            let value = value.trim();
+            if value.is_empty() {
+                properties.push((key.to_owned(), "[]".to_owned()));
+                open_list = Some(properties.len() - 1);
+            } else {
+                properties.push((key.to_owned(), value.to_owned()));
+            }
+        }
     }
     NoteFacts {
         path: String::new(),
         properties,
-        tasks,
+        tasks: count_tasks(body),
     }
 }
 

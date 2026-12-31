@@ -13,6 +13,7 @@
 
 use std::ops::Range;
 
+use pkm_syntax::Kind;
 use serde::Serialize;
 
 /// One link's span inside [`BacklinkContext::context`], in UTF-16 code units
@@ -84,12 +85,56 @@ impl<'a> Contexts<'a> {
             .last()
             .filter(|b| link_end <= b.end)
             .unwrap_or_else(|| blocks.last().expect("a note is at least a blank unit"));
+        let (link, unit) = (link_start..link_end, block.start..block.content_end);
+        if block.kind == pkm_core::blocks::BlockKind::Table
+            && let Some((row, link)) = self.row(&link)
+        {
+            return build(&row, 0..row.len(), link, unit);
+        }
         build(
             self.source,
             block.content_start..block.content_end,
-            link_start..link_end,
-            block.start..block.content_end,
+            link,
+            unit,
         )
+    }
+
+    /// The table row a link is in, as text of its own: a dot between the
+    /// cells, and the link's place in it. What a table writes as `\|` is a
+    /// plain `|` outside of one.
+    fn row(&self, link: &Range<usize>) -> Option<(String, Range<usize>)> {
+        pkm_syntax::parsed::with_parsed(self.source, |parsed| {
+            let tree = parsed.tree();
+            let row = tree.nodes().find(|&id| {
+                let range = tree.range(id);
+                tree.kind(id) == Kind::TableRow
+                    && range.start <= link.start
+                    && link.end <= range.end
+            })?;
+            let plain = |range: Range<usize>| self.source[range].replace("\\|", "|");
+            let (mut text, mut place) = (String::new(), None);
+            for cell in tree.children(row) {
+                let range = tree.range(cell);
+                if tree.kind(cell) != Kind::TableCell
+                    || self.source[range.clone()].trim().is_empty()
+                {
+                    continue;
+                }
+                if !text.is_empty() {
+                    text.push_str(" · ");
+                }
+                if range.start <= link.start && link.end <= range.end {
+                    text.push_str(plain(range.start..link.start).trim_start());
+                    let start = text.len();
+                    text.push_str(&plain(link.clone()));
+                    place = Some(start..text.len());
+                    text.push_str(plain(link.end..range.end).trim_end());
+                } else {
+                    text.push_str(plain(range).trim());
+                }
+            }
+            Some((text, place?))
+        })
     }
 }
 

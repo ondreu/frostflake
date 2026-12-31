@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { NoteHost, ObjectType, SchemaChangePlan } from "../src/host.ts";
 import {
-  changedObjects, countOf, draftOf, incoming, lostValues, propertyChoice, propertyDetail, withMany, linkQueries, linksTo, moreLinks, presetValue, propertyChanges, withPreset, type PropertyDraft, propertyKey, propertyLabel, shownPair, shownValue, typedChoices, typeNameOf,
+  changedObjects, countOf, draftOf, incoming, lostValues, propertyChoice, propertyDetail, withMany, linkQueries, linksTo, moreLinks, presetValue, propertyChanges, withPreset, type PropertyDraft, propertyKey, propertyLabel, shownPair, shownValue, typedChoices,
 } from "../src/object-props.ts";
 
 const type = (name: string, plural: string, properties: ObjectType["properties"] = [], extra: Partial<ObjectType> = {}): ObjectType => ({
@@ -21,12 +21,6 @@ test("a property's name reads as words and is stored the way the app's own are",
   assert.equal(propertyKey(" Due  date "), "due date");
   assert.equal(countOf(1, book), "1 book");
   assert.equal(countOf(6, book), "6 books");
-});
-
-test("a note's type is read from its own text only", () => {
-  assert.equal(typeNameOf("\uFEFF---\r\ntype: \"Book\"\r\n---\r\n"), "Book");
-  assert.equal(typeNameOf("---\ntitle: x\ntype: Inbox item # own\n---\n"), "Inbox item");
-  assert.equal(typeNameOf("# A\n---\ntype: Book\n---\n"), "");
 });
 
 test("removing a property names every object that loses something, and no template", () => {

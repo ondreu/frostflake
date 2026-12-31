@@ -6,7 +6,10 @@
 //! done for every file is refused as a whole, with the file that is in the
 //! way; nothing is left out silently.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    ops::Range,
+};
 
 use pkm_core::{Revision, companion::companion_owner, trash};
 use pkm_objects::{
@@ -20,6 +23,7 @@ use pkm_objects::{
     },
     value_kind,
 };
+use pkm_syntax::{Kind, NodeId, Tree};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -1421,7 +1425,9 @@ impl<'a> Planner<'a> {
         // A view written into a note is the person's text: named, not edited.
         for (path, source) in &self.vault.notes {
             let asks = |line: &str| line.contains(&format!("\"{from}\"")) && line.contains("type");
-            if source.contains("```base") && source.lines().any(asks) {
+            // Only a note with the word can hold a view, so only it is parsed.
+            let views = source.contains("base") && source.lines().any(asks);
+            if views && base_views(source).any(|view| view.lines().any(asks)) {
                 self.notice("view_in_note", Some(path), None);
             }
         }
@@ -1562,6 +1568,10 @@ impl<'a> Planner<'a> {
         let start = join::body_start(&theirs);
         if !theirs[start..].trim().is_empty() {
             let eol = if first.contains("\r\n") { "\r\n" } else { "\n" };
+            // The line that closes the properties may be the last one.
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push_str(eol);
+            }
             if !text[join::body_start(&text)..].trim().is_empty() {
                 while !text.ends_with(&eol.repeat(2)) {
                     text.push_str(eol);
@@ -1717,6 +1727,18 @@ fn plural_of(definition: &Definition) -> String {
     }
 }
 
+/// The saved views written into a note, as blocks of code.
+fn base_views(source: &str) -> impl Iterator<Item = &str> {
+    let tree = pkm_syntax::parse(source);
+    let fences: Vec<Range<usize>> = tree
+        .nodes()
+        .filter(|id| tree.kind(*id) == Kind::Fence)
+        .filter(|id| tree.detail(*id).is_some_and(|info| info.trim() == "base"))
+        .map(|id| tree.range(id))
+        .collect();
+    fences.into_iter().map(|range| &source[range])
+}
+
 /// The names inside one text that mean something else when two texts join.
 #[derive(Default)]
 struct Marks {
@@ -1726,132 +1748,106 @@ struct Marks {
     headings: BTreeSet<String>,
 }
 
-/// The lines of a text with whether they are inside a fenced code block, and
-/// whether the last block is left open.
-fn fenced(text: &str) -> (Vec<(&str, bool)>, bool) {
-    let mut open: Option<(char, usize)> = None;
-    let lines = text
-        .split_inclusive('\n')
-        .map(|line| {
-            let inner = line.trim_start_matches(' ');
-            let indent = line.len() - inner.len();
-            let mark = inner.chars().next().filter(|c| matches!(c, '`' | '~'));
-            let width = mark.map_or(0, |mark| inner.chars().take_while(|c| *c == mark).count());
-            let rest = inner.get(width..).unwrap_or_default().trim();
-            match open {
-                Some((fence, size)) => {
-                    if mark == Some(fence) && width >= size && rest.is_empty() && indent < 4 {
-                        open = None;
-                    }
-                    (line, true)
-                }
-                None if width >= 3 && !(mark == Some('`') && rest.contains('`')) => {
-                    open = mark.map(|mark| (mark, width));
-                    (line, true)
-                }
-                None => (line, false),
-            }
-        })
-        .collect();
-    (lines, open.is_some())
-}
-
-/// The ranges of footnote labels in a line, outside inline code.
-fn footnote_labels(line: &str) -> Vec<(usize, usize)> {
+/// Where the names of footnotes stand in a text: at their marks, at their
+/// texts, and in a mark whose text is missing, which a joined one could find.
+fn footnote_labels(text: &str, tree: &Tree) -> Vec<Range<usize>> {
     let mut found = Vec::new();
-    let mut at = 0;
-    while let Some(rest) = line.get(at..).filter(|rest| !rest.is_empty()) {
-        if rest.starts_with('`') {
-            let width = rest.len() - rest.trim_start_matches('`').len();
-            let fence = &rest[..width];
-            // Code runs to the next run of exactly as many backticks.
-            let mut end = width;
-            let close = loop {
-                let Some(next) = rest[end..].find('`') else {
-                    break None;
-                };
-                let start = end + next;
-                let run = rest[start..].len() - rest[start..].trim_start_matches('`').len();
-                if run == fence.len() {
-                    break Some(start + run);
+    for id in tree.nodes() {
+        let range = tree.range(id);
+        let raw = &text[range.clone()];
+        let mut at = 0;
+        match tree.kind(id) {
+            Kind::FootnoteReference | Kind::FootnoteDefinition | Kind::Text => {
+                while let Some(open) = raw[at..].find("[^").map(|open| at + open + 2) {
+                    let Some(close) = raw[open..].find(']').map(|close| open + close) else {
+                        break;
+                    };
+                    at = close;
+                    if close > open && !raw[open..close].contains([' ', '\t', '[', '^', '\n']) {
+                        found.push(range.start + open..range.start + close);
+                    }
+                    // What stands in a footnote's text is a node of its own.
+                    if tree.kind(id) != Kind::Text {
+                        break;
+                    }
                 }
-                end = start + run;
-            };
-            at += close.unwrap_or(width);
-        } else if let Some(label) = rest.strip_prefix("[^") {
-            match label.find(']') {
-                Some(end) if end > 0 && !label[..end].contains([' ', '\t', '[', '^']) => {
-                    found.push((at + 2, at + 2 + end));
-                    at += end + 3;
-                }
-                _ => at += 2,
             }
-        } else if let Some(escaped) = rest.strip_prefix('\\') {
-            at += 1 + escaped.chars().next().map_or(0, char::len_utf8);
-        } else {
-            at += rest.chars().next().map_or(1, char::len_utf8);
+            _ => {}
         }
     }
+    found.sort_by_key(|range| range.start);
+    found.dedup();
     found
 }
 
 fn rename_footnotes(text: &str, names: &BTreeMap<String, String>) -> String {
+    let mut out = text.to_owned();
     if names.is_empty() {
-        return text.to_owned();
+        return out;
     }
-    let mut out = String::with_capacity(text.len());
-    for (line, code) in fenced(text).0 {
-        let mut at = 0;
-        for (start, end) in if code {
-            Vec::new()
-        } else {
-            footnote_labels(line)
-        } {
-            if let Some(name) = names.get(&line[start..end]) {
-                out.push_str(&line[at..start]);
-                out.push_str(name);
-                at = end;
-            }
+    let labels = footnote_labels(text, &pkm_syntax::parse(text));
+    for range in labels.into_iter().rev() {
+        if let Some(name) = names.get(&text[range.clone()]) {
+            out.replace_range(range, name);
         }
-        out.push_str(&line[at..]);
     }
     out
 }
 
 impl Marks {
     fn of(body: &str) -> Result<Self, &'static str> {
-        let (lines, open) = fenced(body);
-        if open {
-            // Text after it would become part of the code.
-            return Err("open_code_block");
-        }
+        let tree = pkm_syntax::parse(body);
         let mut marks = Self::default();
-        for (line, code) in lines {
-            if code {
-                continue;
-            }
-            for (start, end) in footnote_labels(line) {
-                marks.footnotes.insert(line[start..end].to_owned());
-            }
-            let text = line.trim();
-            if let Some((before, id)) = text.rsplit_once('^')
-                && !id.is_empty()
-                && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-                && (before.is_empty() || before.ends_with(' '))
-            {
-                marks.blocks.insert(id.to_lowercase());
-            }
-            let level = text.len() - text.trim_start_matches('#').len();
-            if (1..=6).contains(&level) && text[level..].starts_with(' ') {
-                marks.headings.insert(text[level..].trim().to_owned());
-            }
-            if let Some(rest) = text.strip_prefix('[').filter(|rest| !rest.starts_with('^'))
-                && let Some((label, to)) = rest.split_once("]:")
-                && !label.is_empty()
-            {
-                marks
-                    .references
-                    .insert(label.to_lowercase(), to.trim().to_owned());
+        for range in footnote_labels(body, &tree) {
+            marks.footnotes.insert(body[range].to_owned());
+        }
+        for heading in pkm_syntax::query::headings(body, &tree) {
+            marks.headings.insert(heading.text);
+        }
+        let is_name =
+            |id: &str| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        // What a quote leaves open ends with the quote.
+        let quoted = |id: NodeId| {
+            std::iter::successors(tree.parent(id), |id| tree.parent(*id))
+                .any(|id| matches!(tree.kind(id), Kind::Quote | Kind::Callout))
+        };
+        for id in tree.nodes() {
+            let raw = &body[tree.range(id)];
+            match tree.kind(id) {
+                // Text after a block that is never closed would become part of it.
+                Kind::Unknown
+                    if ["```", "~~~", "$$", "%%"]
+                        .iter()
+                        .any(|open| raw.starts_with(open))
+                        && !quoted(id) =>
+                {
+                    return Err("open_code_block");
+                }
+                Kind::HtmlBlock if raw.starts_with("<!--") && !raw.contains("-->") => {
+                    return Err("open_code_block");
+                }
+                Kind::BlockId => {
+                    marks.blocks.extend(tree.detail(id).map(str::to_lowercase));
+                }
+                // On a line of its own it names the block above.
+                Kind::Paragraph => marks.blocks.extend(
+                    raw.lines()
+                        .filter_map(|line| line.trim().strip_prefix('^'))
+                        .filter(|id| is_name(id))
+                        .map(str::to_lowercase),
+                ),
+                Kind::ReferenceDefinition => {
+                    if let Some((label, to)) = raw
+                        .trim_start_matches('[')
+                        .split_once("]:")
+                        .filter(|(label, _)| !label.is_empty())
+                    {
+                        marks
+                            .references
+                            .insert(label.to_lowercase(), to.trim().to_owned());
+                    }
+                }
+                _ => {}
             }
         }
         Ok(marks)

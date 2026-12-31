@@ -6,6 +6,7 @@ import { dateTime } from "./date-format.ts";
 import { errorMessage, type LocalVersion, type NoteHost, type NoteVersion, type Snapshot } from "./host";
 import { t } from "./i18n";
 import { historyRows } from "./note-history-model";
+import { propertiesOf } from "./note-parts";
 import { Preview } from "./preview";
 import type { TimelineRow } from "./timeline";
 import { utf8Length } from "./units";
@@ -108,8 +109,9 @@ export function NoteHistory({ host, path, canWrite, onClose, onRestore }: {
     try {
       // A restore is an ordinary revision-checked write, so it is snapshotted
       // like any other write and this restore can itself be undone.
+      const [now, then] = await Promise.all([current.source, previous.source].map((source) => propertiesOf(host, source)));
       const saved = await host.editNote({ path, revision: current.revision,
-        patches: [{ startByte: 0, endByte: utf8Length(current.source), replacement: keepUpdated(previous.source, current.source) }] });
+        patches: [{ startByte: 0, endByte: utf8Length(current.source), replacement: keepUpdated(previous.source, current.source, { version: then, current: now }) }] });
       onRestore(saved);
     } catch (failure) {
       if ((failure as { kind?: string } | null)?.kind === "conflict") {

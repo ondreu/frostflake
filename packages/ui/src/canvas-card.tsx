@@ -25,7 +25,8 @@ import { MermaidDiagram } from "./mermaid-view";
 import { kindFromName } from "./tree";
 import { t } from "./i18n";
 import { cardHost } from "./canvas-card-host";
-import { hearthFence, soleFence } from "./canvas-embed";
+import { hearthFence, soleFence, type SoleFence } from "./canvas-embed";
+import { useRead } from "./use-read";
 import type { BackgroundStyle } from "./canvas";
 import { CanvasPicture } from "./canvas-picture";
 import { titleOf } from "./note-names.ts";
@@ -313,8 +314,8 @@ export const TextCard = memo(function TextCard({ id, text, ctx, ready, active, v
       const end = /(?:\r?\n[ \t]*)*$/.exec(sliceBytes(text, unit.start, unit.end))![0];
       return onText(decoder.decode(bytes.slice(0, unit.start)) + value + end + decoder.decode(bytes.slice(unit.end)), text);
     }) }), [ctx, text, onText]);
-  const sole = soleFence(text);
-  if (units === null) return <div className="canvas-md pending">{sole ? "" : text}</div>;
+  const sole = useRead(ctx.host, text, soleFence);
+  if (units === null || sole === undefined) return <div className="canvas-md pending">{/^\s*(?:`{3}|~{3})/.test(text) ? "" : text}</div>;
   const live = units.some((unit) => unit.kind === "fence" || hasEmbed(unit.inline));
   const body = live && !ready ? null : <Blocks units={units} source={text} ctx={parts} own={own} />;
   return <CardState.Provider value={state}>
@@ -326,7 +327,7 @@ export const TextCard = memo(function TextCard({ id, text, ctx, ready, active, v
 });
 
 /** What a card that holds nothing but one live block is called; the card is dragged by it. */
-function SoleTitle({ fence, ctx }: { fence: NonNullable<ReturnType<typeof soleFence>>; ctx: CardContext }) {
+function SoleTitle({ fence, ctx }: { fence: SoleFence; ctx: CardContext }) {
   const card = useHearthCard(ctx.host, fence.kind === "hearth" ? fence.body.split("\n")[0].trim() : null, ctx.refresh);
   if (fence.kind === "tasks") {
     return <button type="button" className="canvas-file" onClick={() => ctx.openTasks?.()}>{queryTitle(fence.body) || t("tasks.title", "Tasks")}</button>;

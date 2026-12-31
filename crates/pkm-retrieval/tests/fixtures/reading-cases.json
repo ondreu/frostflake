@@ -115,6 +115,28 @@
   }
  },
  {
+  "name": "blanks after the line that ends the properties",
+  "source": "\ufeff---\r\ntype: Note\r\n--- \t\r\n# After [[One]]\r\n",
+  "expect": {
+   "properties": {
+    "type": "Note"
+   },
+   "title": "After One",
+   "headings": [
+    {
+     "level": 1,
+     "text": "After One"
+    }
+   ],
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "One"
+    }
+   ]
+  }
+ },
+ {
   "name": "properties that never end",
   "source": "---\ntype: Note\n\n# Heading\n\n[[One]] #tag\n",
   "expect": {
@@ -241,7 +263,7 @@
      ],
      [
       "words",
-      ""
+      "pic.png"
      ],
      [
       "a",
@@ -573,6 +595,12 @@
      "title": "Read *this*",
      "folding": "closed"
     }
+   ],
+   "tasks": [
+    {
+     "mark": " ",
+     "text": "in a quote"
+    }
    ]
   }
  },
@@ -592,6 +620,53 @@
     "two",
     "4a",
     "three/four"
+   ]
+  }
+ },
+ {
+  "name": "tags of HTML and signs",
+  "source": "A <b>bold</b> word, 2 < 3 and `<i>` <!-- [[no]] --> [[yes]]\n\n1. [ ] pay **now** `x` [due:: 2026-01-02]\n",
+  "expect": {
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "yes"
+    }
+   ],
+   "tasks": [
+    {
+     "mark": " ",
+     "text": "pay now x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "headings in quotes and after properties",
+  "source": "---\ntitle: X\n---\n\n\n> # quoted\n\n# *Real* [[A/B#c|title]] #\n\n- [ ] one\n",
+  "expect": {
+   "properties": {
+    "title": "X"
+   },
+   "headings": [
+    {
+     "level": 1,
+     "text": "Real title"
+    }
+   ],
+   "links": [
+    {
+     "kind": "wiki",
+     "target": "A/B",
+     "subpath": "c",
+     "alias": "title"
+    }
+   ],
+   "tasks": [
+    {
+     "mark": " ",
+     "text": "one"
+    }
    ]
   }
  }

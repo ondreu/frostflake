@@ -103,6 +103,7 @@ pub fn object_task(source: &str, title: &str) -> Option<Task> {
         end_byte: 0,
         state: status_of(&text_of(fields.get("status")).unwrap_or_default()),
         text: title.to_owned(),
+        title: String::new(),
         due,
         scheduled,
         start,
@@ -130,11 +131,12 @@ pub fn object_task(source: &str, title: &str) -> Option<Task> {
 /// How a task's own note starts, for a list: its text without the
 /// properties and a heading over all of it, at most [`BODY_SHOWN`] letters.
 fn body_start(source: &str) -> String {
-    let body = frontmatter(source).map_or(source, |own| &source[own.end_byte..]);
-    let mut body = body.trim_start_matches(['\r', '\n']);
-    if body.starts_with("# ") {
-        body = body.split_once('\n').map_or("", |(_, rest)| rest);
-    }
+    let own = pkm_syntax::front::block(source).map_or(0, |block| block.end());
+    let heading = pkm_syntax::parsed::with_parsed(source, |parsed| {
+        pkm_syntax::query::opening_heading(source, parsed.tree())
+    });
+    let start = heading.map_or(own, |heading| heading.end);
+    let body = &source[start..];
     let body = body.trim_matches(['\r', '\n']).trim_end();
     let shown: String = body.chars().take(BODY_SHOWN).collect();
     let shown = shown.replace("\r\n", "\n");
@@ -285,27 +287,6 @@ pub struct ConvertPlan {
     pub patch: TaskPatch,
 }
 
-/// The words of a task as a note name: links keep their label, and
-/// emphasis marks go.
-pub fn plain_title(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(open) = rest.find("[[") {
-        let Some(close) = rest[open..].find("]]") else {
-            break;
-        };
-        out.push_str(&rest[..open]);
-        let inner = &rest[open + 2..open + close];
-        out.push_str(inner.rsplit(['|', '/']).next().unwrap_or(inner));
-        rest = &rest[open + close + 2..];
-    }
-    out.push_str(rest);
-    out.replace(['*', '`', '[', ']'], "")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// Plans turning the task line at `start_byte..end_byte` into an object:
 /// the type's own folder, file name and template, the line's fields as
 /// properties, and a wikilink (with the line's indentation, list marker and
@@ -346,7 +327,7 @@ pub fn plan_convert(
     } else {
         (words, tags)
     };
-    let title = plain_title(&words);
+    let title = metadata::plain_title(&words);
     let used: HashSet<String> = taken.iter().map(|path| path.to_lowercase()).collect();
     // What is in the Trash or another hidden folder is no note a link leads to.
     let names: HashSet<String> = taken

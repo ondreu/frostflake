@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { errorMessage, type NoteHost, type Patch, type Snapshot } from "./host";
 import { csvFenceIndex } from "./csv-fence";
+import { unitsOf } from "./note-parts";
 import { CsvTable } from "./csv-table";
 import { useFileItems } from "./embed-frame";
 import { t } from "./i18n";
@@ -36,10 +37,11 @@ export function CsvFenceView({ host, notePath, unitStart, unitHash, canWrite = f
     let live = true;
     const begun = saves.current;
     host.readNote(notePath).then(
-      (next) => {
+      async (next) => {
+        const units = await unitsOf(host, next.source);
         if (!live || begun !== saves.current) return;
         setNote(next);
-        setIndex(csvFenceIndex(next.source, unitStart));
+        setIndex(csvFenceIndex(next.source, units, unitStart));
       },
       () => { if (live) onStatus("The note could not be read."); },
     );

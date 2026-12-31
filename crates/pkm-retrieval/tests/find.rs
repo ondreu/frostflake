@@ -136,7 +136,7 @@ fn a_link_in_a_passage_shows_the_name_and_not_the_folder() {
     );
     assert_eq!(
         hit("See [[/Vega#a/b]] first\n", "vega"),
-        "See Vega#a/b first"
+        "See Vega › a/b first"
     );
     assert_eq!(
         hit("See [[Projects/Vega|the plan]] first\n", "plan"),

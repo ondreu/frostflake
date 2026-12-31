@@ -22,7 +22,7 @@ import { FileIcon } from "./file-icon";
 import { Icon, iconFor } from "./icons";
 import { isTagsKey } from "./open-tag";
 import { MediaValue, MediaView, useNear } from "./media-view";
-import { beginningOf, firstPicture } from "./note-beginning.ts";
+import { beginningOf, firstPicture, partsOf } from "./note-parts.ts";
 import { mediaOf, mediaRole, ownPicture, type Media } from "./object-media.ts";
 
 const CanvasPicture = lazy(() => import("./canvas-picture").then((module) => ({ default: module.CanvasPicture })));
@@ -405,13 +405,14 @@ function usePreview(host: NoteHost, path: string, wanted: boolean, stamp: unknow
     // Scrolled away and back, it is not read again.
     if (!near || !wanted || read.current === stamp || !/\.md$/i.test(path)) return;
     let live = true;
-    host.readNote(path).then(({ source }) => {
+    host.readNote(path).then(async ({ source }) => {
+      const [parts, { properties }] = await Promise.all([partsOf(host, source), host.properties(source)]);
       if (!live) return;
       read.current = stamp;
-      const own = ownPicture(source);
-      setPreview({ image: mediaOf(firstPicture(source)), own: own && { key: own.key, media: mediaOf(own.value) },
+      const own = ownPicture(properties ?? []);
+      setPreview({ image: mediaOf(firstPicture(parts, source)), own: own && { key: own.key, media: mediaOf(own.value) },
         // The title is already on the card.
-        text: words(beginningOf(source)) });
+        text: words(beginningOf(parts, source)) });
     }, () => {});
     return () => { live = false; };
   }, [host, path, near, wanted, stamp]);

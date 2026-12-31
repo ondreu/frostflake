@@ -29,13 +29,6 @@ export function lookOf(property: Pick<ObjectProperty, "kind" | "choices" | "star
   return property.kind;
 }
 
-/** The type a note says it is, read from its text; "" when it says none. */
-export function typeNameOf(source: string): string {
-  const block = source.replace(/^\uFEFF/, "").match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  const line = block?.[1].match(/^type:[ \t]*(.*?)[ \t]*\r?$/m)?.[1] ?? "";
-  return line.replace(/^(["'])(.*)\1$/, "$2").replace(/[ \t]+#.*$/, "");
-}
-
 /** `due_date` reads as "Due date"; the stored name stays as it is. */
 export function propertyLabel(key: string): string {
   if (key === "url") return t("objects.url", "Web address");

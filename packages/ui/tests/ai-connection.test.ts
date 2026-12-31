@@ -1,3 +1,4 @@
+import { simpleReader } from "./fixtures/simple-reader.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -21,7 +22,7 @@ const ED_FILE = { ".frostflake/assistants/ed-1.md": "---\nname: Ed\n---\n\nStric
 function world(files: Record<string, string> = {}) {
   const shared = new Map(Object.entries(files));
   const rev = (text: string) => `r${text}`;
-  const host = () => ({ aiFiles: {
+  const host = () => ({ ...simpleReader, aiFiles: {
     list: async (folder: string) => [...shared.keys()].filter((path) => path.startsWith(`${folder}/`)).sort(),
     read: async (paths: string[]) => paths.map((path) => shared.has(path) ? { text: shared.get(path)!, revision: rev(shared.get(path)!) } : null),
     write: async (path: string, text: string, expected: string | null) => {

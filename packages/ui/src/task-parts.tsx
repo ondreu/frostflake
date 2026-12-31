@@ -17,6 +17,7 @@ import {
   GLOBAL_FILTER, PRIORITIES, addDays, bareTag, boxMark, dateLabel, dayWords, daysFrom, localDate, isCancelled, isDone, isOpen, monthDays, monthName, nextSaturday, noteName, plainDetail, plainTitle,
   isStatusMark, priorityLabel, statusChoices, statusInfo, statusOf, taskKey, taskWords, toggledStatus, waitsFor, weekdayName, withoutTaskWords, timedField,
 } from "./tasks-model";
+import { useRead } from "./use-read";
 
 // The parts every task is made of, wherever it stands: its status box, its
 // chips with their editors, its menu, the panel in a note and the small chip
@@ -233,7 +234,7 @@ export function taskChips(task: VaultTask, today: string, all: VaultTask[], crea
 
 /** The start of the text under a task, in a list. A click opens the task. */
 export function TaskDetail({ task, onOpen }: { task: VaultTask; onOpen: () => void }) {
-  const words = plainDetail(task.detail ?? "");
+  const words = useRead(useTaskStore()?.host, task.detail || null, plainDetail);
   return words ? <button type="button" className="tdetail" title={t("tasks.description", "Description")} onClick={onOpen}>{words}</button> : null;
 }
 

@@ -3,11 +3,11 @@
 // the host lists the captures in one question, and only those are read.
 
 import type { NoteHost } from "./host";
-import type { InboxCandidate } from "./inbox-model.ts";
+import { captureExcerpt, toInboxNote, type InboxCandidate } from "./inbox-model.ts";
 import { learnTitles } from "./note-names.ts";
 import { pathsOf } from "./vault-paths.ts";
 
-type Reader = Pick<NoteHost, "listPaths" | "findPaths" | "pathsThere" | "readNote" | "properties" | "listInbox">;
+type Reader = Pick<NoteHost, "listPaths" | "findPaths" | "pathsThere" | "readNote" | "properties" | "listInbox" | "blocks">;
 
 /** The notes that may be captures; without the host's own list, every note. */
 async function inboxPaths(host: Reader): Promise<{ path: string; listed?: InboxCandidate["listed"] }[]> {
@@ -35,12 +35,11 @@ export async function gatherInbox(host: Reader): Promise<InboxCandidate[]> {
       try {
         const note = await host.readNote(path);
         const properties = await host.properties(note.source);
-        candidates[index] = {
-          path,
-          properties: properties.properties ?? [],
-          source: note.source,
-          listed,
-        };
+        const candidate: InboxCandidate = { path, properties: properties.properties ?? [], listed };
+        // Without the host's list every note comes by: only a capture's words are shown.
+        const shown = toInboxNote(candidate);
+        if (shown) candidate.excerpt = await captureExcerpt(host, note.source, shown.title).catch(() => "");
+        candidates[index] = candidate;
       } catch {
         // Deleted since it was listed, or unreadable: not a capture to show.
       }

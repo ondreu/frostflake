@@ -120,26 +120,21 @@ pub fn parse_note(path: &str, source: &str) -> ParsedNote {
     // An Obsidian Excalidraw drawing (`excalidraw-plugin` in the frontmatter):
     // its text elements are indexed, its scene data and the plugin's banner are not.
     let mut drawing = false;
-    if lines.first().is_some_and(|(_, line)| *line == "---")
-        && let Some(close) = lines.iter().skip(1).position(|(_, line)| *line == "---")
-    {
-        let close = close + 1;
-        for (_, line) in &lines[1..close] {
-            let Some((key, value)) = line.split_once(':') else {
-                continue;
-            };
-            let value = value.trim().trim_matches(['"', '\'']);
-            match key.trim() {
-                "updated" if valid_date(value) => meta.updated = Some(value.to_owned()),
-                "status" if value == "archived" => meta.archived = true,
-                "excalidraw-plugin" => drawing = true,
-                _ => {}
-            }
-        }
-        first = close + 1;
+    if let Some(front) = metadata::frontmatter(source) {
+        let value = |key: &str| front.value.as_ref()?.get(key);
+        let text = |key: &str| value(key).and_then(serde_json::Value::as_str);
+        meta.updated = text("updated")
+            .filter(|day| valid_date(day))
+            .map(str::to_owned);
+        meta.archived |= text("status") == Some("archived");
+        drawing = value("excalidraw-plugin").is_some();
+        first = lines.partition_point(|(start, _)| *start < front.end_byte);
     }
 
-    let headings = pkm_syntax::parsed::with_parsed(source, |parsed| parsed.headings());
+    let (headings, fences) = pkm_syntax::parsed::with_parsed(source, |parsed| {
+        let fences = pkm_syntax::query::fence_lines(source, parsed.tree());
+        (parsed.headings(), fences)
+    });
     let name = path.rsplit('/').next().unwrap_or(path);
     meta.title = if drawing {
         // The plugin's `# Excalidraw Data` heading is not the drawing's title.
@@ -195,10 +190,10 @@ pub fn parse_note(path: &str, source: &str) -> ParsedNote {
             next_heading += 1;
         }
         if let Some(heading) = headings.get(next_heading)
-            && heading.range.start <= *start
-            && *start < heading.range.end
+            && !heading.quoted
+            && heading.range.start < start + line.len().max(1)
         {
-            if *start == heading.range.start {
+            if *start <= heading.range.start {
                 stack.retain(|(depth, _)| *depth < heading.level as usize);
                 if !(heading.level == 1 && heading.text == meta.title) {
                     stack.push((heading.level as usize, heading.text.clone()));
@@ -206,13 +201,7 @@ pub fn parse_note(path: &str, source: &str) -> ParsedNote {
             }
             continue;
         }
-        let trimmed = line.trim_start();
-        if line.len() - trimmed.len() <= 3
-            && (trimmed.starts_with("```") || trimmed.starts_with("~~~"))
-        {
-            continue;
-        }
-        if line.trim().is_empty() {
+        if line.trim().is_empty() || fences.binary_search(start).is_ok() {
             continue;
         }
         passages.push(Passage {
@@ -224,6 +213,24 @@ pub fn parse_note(path: &str, source: &str) -> ParsedNote {
         });
     }
     ParsedNote { meta, passages }
+}
+
+/// What a template put into a note calls that note and its type: the heading
+/// that opens it, or the file's name, and the `type` of its properties, empty
+/// without one.
+pub fn template_names(source: &str, path: &str) -> (String, String) {
+    let heading = pkm_syntax::parsed::with_parsed(source, |parsed| {
+        let tree = parsed.tree();
+        pkm_syntax::query::opening_heading(source, tree)
+            .map(|heading| pkm_syntax::query::words(source, tree, heading))
+    });
+    let title = heading
+        .filter(|words| !words.is_empty())
+        .unwrap_or_else(|| task_api::note_title(path).to_owned());
+    let kind = metadata::frontmatter(source)
+        .and_then(|front| front.value?.get("type")?.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    (title, kind)
 }
 
 /// Case- and accent-folds text: lowercase, NFKD, combining marks removed.

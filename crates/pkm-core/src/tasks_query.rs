@@ -44,6 +44,9 @@ pub struct QueryTask {
     pub status: String,
     /// Display text with the recognized fields removed.
     pub text: String,
+    /// The text as plain words, when that is something else.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

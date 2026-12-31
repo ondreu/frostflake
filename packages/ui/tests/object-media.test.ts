@@ -56,11 +56,11 @@ test("a note shows the picture it has, and offers the one its type declares", ()
 });
 
 test("a card falls back on the note's own picture, then on the file it is about", () => {
-  assert.deepEqual(ownPicture('---\ntype: File\nfile: "[[Attachments/a.png]]"\n---\n'), { key: "file", value: "[[Attachments/a.png]]" });
-  assert.deepEqual(ownPicture("---\r\nfile: '[[it''s.docx]]'\r\n---\r\n"), { key: "file", value: "[[it's.docx]]" });
-  assert.deepEqual(ownPicture('---\nphoto: "[[me.jpg]]"\ncover: "#8cd9e8"\n---\n'), { key: "cover", value: "#8cd9e8" });
-  assert.equal(ownPicture("---\ncover:\nfile: report\n---\ncover: x.png\n"), null);
-  assert.equal(ownPicture("# No properties\n"), null);
+  assert.deepEqual(ownPicture([["type", "File"], ["file", "[[Attachments/a.png]]"]]), { key: "file", value: "[[Attachments/a.png]]" });
+  assert.deepEqual(ownPicture([["file", "[[it's.docx]]"]]), { key: "file", value: "[[it's.docx]]" });
+  assert.deepEqual(ownPicture([["photo", "[[me.jpg]]"], ["cover", "#8cd9e8"]]), { key: "cover", value: "#8cd9e8" });
+  assert.equal(ownPicture([["cover", null], ["file", "report"]]), null);
+  assert.equal(ownPicture([]), null);
 });
 
 test("a cover or a picture can go to any note, and over nothing that is there", () => {

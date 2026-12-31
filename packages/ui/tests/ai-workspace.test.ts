@@ -1,10 +1,11 @@
+import { simpleReader } from "./fixtures/simple-reader.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULT_AI_CONFIG, isLocalServer, presetOf, presetPatch, readAiConfig, setKeyVault, shareModeNow, type AiConfig } from "../src/ai-config.ts";
 import { prepareAttachments, TOTAL_LIMIT } from "../src/ai-attachments.ts";
 import { askAgent, agentsView, chatsFrom, jobFor, refreshAgents, stopAgent } from "../src/ai-agents.ts";
 import { agentLine, eventPath, isAiPath, parseEvent, stateOf, type AgentEvent } from "../src/ai-files.ts";
-import { loadSkills, parseSkill, saveSkill, skillText, trashSkill } from "../src/ai-skills.ts";
+import { loadSkills, saveSkill, trashSkill } from "../src/ai-skills.ts";
 import { chartArtifact, chartFrom, chartScale, chartTable } from "../src/ai-chart-model.ts";
 import { cardAsks, cardSource, CARD_RULES, makeCard, previewData } from "../src/ai-card.ts";
 import { readPage, searchReady, searchWeb, urlsIn, webUrl } from "../src/ai-research.ts";
@@ -49,7 +50,7 @@ function aiVault(start: Record<string, string> = {}) {
     },
     trash: async (path, expected) => { assert.equal(revision(files.get(path)!), expected); files.delete(path); trash.push(path); return `.trash/${path}`; },
   } as AiFiles;
-  return { host: { aiFiles } as NoteHost, files, trash };
+  return { host: { ...simpleReader, aiFiles } as unknown as NoteHost, files, trash };
 }
 
 test("the page reaches only its own folders, like the core", () => {
@@ -107,22 +108,6 @@ test("a message is a new file with the note as it was; the answer and a stop joi
   await stopAgent(host, seen);
   assert.equal(files.size, 4, "events are only added");
   assert.equal(agentsView(host).cards[0].label, "Claude Code");
-});
-
-test("a skill keeps other frontmatter, moves on rename, and goes to the Trash", async () => {
-  const path = ".frostflake/skills/Shorter.md";
-  const { host, files, trash } = aiVault({ [path]: "---\nauthor: me\ndescription: 'It''s old'\n---\n\nCut it.\n" });
-  const [skill] = await loadSkills(host);
-  assert.deepEqual([skill.name, skill.description, skill.instruction], ["Shorter", "It's old", "Cut it."]);
-  const saved = await saveSkill(host, { name: "Make it shorter", description: 'Half: "as" long', instruction: "Halve it.\n" }, skill);
-  assert.equal(files.get(saved.path), '---\nauthor: me\ndescription: "Half: \\"as\\" long"\n---\n\nHalve it.\n');
-  assert.deepEqual(trash, [path], "the old file is recoverable");
-  assert.equal(parseSkill(saved.path, files.get(saved.path)!, "x").description, 'Half: "as" long');
-  await assert.rejects(saveSkill(host, { name: "make it SHORTER", description: "", instruction: "x" }), /already has this name/);
-  await assert.rejects(saveSkill(host, { name: "../x", description: "", instruction: "x" }), /name/);
-  await trashSkill(host, saved);
-  assert.equal(files.size, 0);
-  assert.equal(skillText("", "A"), '---\ndescription: ""\n---\n\nA\n');
 });
 
 // ----- attachments -----

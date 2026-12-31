@@ -5,7 +5,8 @@ import { baseViews, rowsOf, someRows } from "./base-rows.ts";
 import type { DailySettings, FolderEntry, NoteHost, Patch, PinnedEntry, SearchHit, VaultTask } from "./host";
 import { APPEND_NOTE, type ArtifactAction, type ArtifactQuery, type ArtifactCapability } from "./artifact-permissions.ts";
 import type { VaultManifest } from "./artifact-vault-api.ts";
-import { plainNotePreview } from "./artifact-note-preview.ts";
+import { capturedOf, lineWords, previewOf } from "./note-parts.ts";
+import { withoutTaskWords } from "./tasks-model.ts";
 import { nextKeptText, taskNotice } from "./task-actions.ts";
 import { foldCompletion } from "./tasks-model.ts";
 import { titleOf } from "./note-names.ts";
@@ -72,9 +73,8 @@ const isNotePath = (path: string) => pathVisible(path) && !path.startsWith("/") 
   && path.split("/").every((part) => part !== "" && part !== "." && part !== "..") && /\.md$/i.test(path);
 const clip = (value: string, limit: number) => value.length > limit ? value.slice(0, limit) : value;
 /** A captured note is called what its first line says; two with the same words are told apart by their files. */
-function captureTitle(text: string, createdAt: string): string {
-  const first = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
-  return first.replace(/[#*_>`~[\]]/g, "").trim() || `Capture ${createdAt.slice(0, 10)}`;
+async function captureTitle(host: NoteHost, text: string, createdAt: string): Promise<string> {
+  return await lineWords(host, (await capturedOf(host, text)).lead) || `Capture ${createdAt.slice(0, 10)}`;
 }
 /** Characters that would show a question in another order or on another line. */
 const MISLEADING = /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
@@ -132,6 +132,11 @@ function safeNoteTitle(path: string) { return clip(titleOf(path) ?? (path.split(
  * or byte ranges for writes.
  */
 export function createArtifactBridge(options: ArtifactBridgeOptions) {
+  /** A note's first lines as words, without what only the app reads of a task. */
+  const beginning = async (source: string, title: string, limit?: number, lines?: number) => {
+    const filter = await options.host.taskFilter?.() ?? "#task";
+    return withoutTaskWords(await previewOf(options.host, source, title, limit, lines), filter);
+  };
   /** Each with the query that named it, and `plain` for a checkbox that is not one of the vault's tasks. */
   const taskTokens = new Map<string, { task: VaultTask; source: ArtifactCapability; plain: boolean }>();
   const noteTokens = new Map<string, { path: string; source: ArtifactCapability }>();
@@ -283,9 +288,8 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const day = options.today?.() ?? localDate();
       if (!entry) return { exists: false, day, title: "Today's daily note" };
       const note = await options.host.readNote(entry.path);
-      const body = note.source.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
-      const preview = body.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";
-      return { exists: true, day, token: rememberNote(entry.path, capability), title: safeNoteTitle(entry.path), preview: clip(preview, ARTIFACT_BRIDGE_LIMITS.excerpt) };
+      const preview = await beginning(note.source, "", ARTIFACT_BRIDGE_LIMITS.excerpt, 1);
+      return { exists: true, day, token: rememberNote(entry.path, capability), title: safeNoteTitle(entry.path), preview };
     }
     if (name === "daily-notes") {
       if (!options.host.listDailyNotes) throw new Error("Daily notes are unavailable.");
@@ -329,7 +333,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       if (!note || !options.hasPermission(note.source)) throw new Error("Choose a note from a query permission that is still enabled.");
       if (!await allowed(capability, "Allow this artifact to read the first lines of its notes?")) throw new Error(NOT_ALLOWED);
       const title = safeNoteTitle(note.path);
-      return { title, text: plainNotePreview((await options.host.readNote(note.path)).source, title) };
+      return { title, text: await beginning((await options.host.readNote(note.path)).source, title) };
     }
     if (name === "resurface-note") {
       const skip = args.skip === undefined ? 0 : args.skip;
@@ -454,7 +458,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
       if (!await allowed(capability, `Allow this artifact to capture “${clip(text, 120)}” in the Inbox?`)) throw new Error(NOT_ALLOWED);
       if (!(await options.canWrite()) || !(await options.host.capabilities()).write) throw new Error("The vault is read-only.");
-      const title = captureTitle(text, new Date().toISOString());
+      const title = await captureTitle(options.host, text, new Date().toISOString());
       // The same capture as everywhere else, so the vault's own Inbox rule holds for it.
       const { path, revision: written } = await options.host.captureNote({ title, body: text, source: "hearth" });
       vaultChanged();

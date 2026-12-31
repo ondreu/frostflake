@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CellConflict, CellWriter, sameBlock, sameCell, writeCell, type CellPlace, type Unsaved } from "../src/cell-write.ts";
-import { csvFences } from "../src/csv-fence.ts";
+import type { CellPlace, Unsaved } from "../../../../packages/ui/src/cell-write.ts";
+import { realVault } from "./host.ts";
+
+const { CellConflict, CellWriter, sameBlock, sameCell, writeCell } = await import("../../../../packages/ui/src/cell-write.ts");
+const { csvFences } = await import("../../../../packages/ui/src/csv-fence.ts");
+const { host: core } = await realVault({});
+const fencesOf = async (text: string) => csvFences(text, await core.blocks(text));
 
 // A vault with one file: every write is checked against its revision, as in
 // the core. Cells here hold no quotes, so a line split is the parser.
@@ -20,10 +25,11 @@ function vault(source: string) {
   };
   const host = {
     listPaths: async () => ["Sheets.md"],
+    blocks: core.blocks.bind(core),
     readNote: async () => snapshot(),
     sheet: async (text: string) => parse(text),
     csvBlock: async (text: string, index: number) => {
-      const fence = csvFences(text)[index];
+      const fence = (await fencesOf(text))[index];
       if (!fence) throw { kind: "failed", code: "not_found", message: "no block" };
       return { grid: parse(inside(fence.text)), values: [] };
     },
@@ -41,7 +47,7 @@ function vault(source: string) {
         }
         return { startByte: 0, endByte: text.length, replacement: rows.map((line) => line.join(",")).join("\n") + "\n" };
       }
-      const fence = csvFences(text)[index];
+      const fence = (await fencesOf(text))[index];
       return plan(inside(fence.text), text.indexOf(fence.text) + fence.text.indexOf("\n") + 1, edit.row, edit.column, edit.value);
     },
     editNote: async ({ revision, patches: [patch] }: { revision: string; patches: { startByte: number; endByte: number; replacement: string }[] }) => {
@@ -256,13 +262,14 @@ test("cells typed one after another are all saved, also in rows alike", async ()
   assert.deepEqual(seen.unsaved, []);
 });
 
-test("which block and which cell are the same", () => {
+test("which block and which cell are the same", async () => {
   const block = (row: string) => `\`\`\`csv\na,b\n${row}\n\`\`\`\n`;
-  assert.equal(sameBlock(block("1,2") + block("3,4"), 1, block("3,4")), 0);
-  assert.equal(sameBlock(block("1,2") + block("1,2"), 1, block("1,2")), undefined);
-  assert.equal(sameBlock(block("1,2") + block("1,2"), 1, block("9,2") + block("1,2")), undefined, "one of two alike may have gone");
-  assert.equal(sameBlock(block("1,2"), 0, block("5,2")), 0, "only the block itself changed");
-  assert.equal(sameBlock(block("1,2") + block("3,4"), 0, block("5,2") + block("3,5")), undefined);
+  const blocks = async (text: string) => (await fencesOf(text)).map((fence) => fence.text);
+  assert.equal(sameBlock(await blocks(block("1,2") + block("3,4")), 1, await blocks(block("3,4"))), 0);
+  assert.equal(sameBlock(await blocks(block("1,2") + block("1,2")), 1, await blocks(block("1,2"))), undefined);
+  assert.equal(sameBlock(await blocks(block("1,2") + block("1,2")), 1, await blocks(block("9,2") + block("1,2"))), undefined, "one of two alike may have gone");
+  assert.equal(sameBlock(await blocks(block("1,2")), 0, await blocks(block("5,2"))), 0, "only the block itself changed");
+  assert.equal(sameBlock(await blocks(block("1,2") + block("3,4")), 0, await blocks(block("5,2") + block("3,5"))), undefined);
   const at = { row: 1, column: 1 };
   assert.equal(sameCell([["a", "b"], ["1", "2"]], [["a", "b"], ["9", "2"]], at), true, "only its own row changed");
   assert.equal(sameCell([["a", "b"], ["1", "2"]], [["b", "a"], ["1", "2"]], at), false, "the columns changed places");

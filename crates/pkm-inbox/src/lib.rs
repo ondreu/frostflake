@@ -276,24 +276,10 @@ pub fn render_capture(
 /// block is its own body. Used when a capture's content moves into
 /// another note or becomes a task: the capture's framing never travels.
 pub fn body_of(source: &str) -> &str {
-    let text = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let offset = source.len() - text.len();
-    let mut lines = text.line_ranges();
-    let first = lines.next();
-    let Some((_, first_end)) = first else {
-        return source;
-    };
-    if text[first.map_or(0, |(start, _)| start)..first_end].trim_end_matches(['\r', '\n']) != "---"
-    {
-        return source;
+    match pkm_syntax::front::block(source) {
+        Some(block) => source[block.end()..].trim_start_matches(['\r', '\n']),
+        None => source,
     }
-    for (start, end) in &mut lines {
-        if text[start..end].trim_end_matches(['\r', '\n']) == "---" {
-            let rest = &source[offset + end..];
-            return rest.trim_start_matches(['\r', '\n']);
-        }
-    }
-    source
 }
 
 /// The task text a capture turns into: its first non-empty body line that
@@ -301,15 +287,25 @@ pub fn body_of(source: &str) -> &str {
 /// row previews. Refuses when the capture has no such line, so a heading
 /// -only capture can never become an empty task.
 pub fn plan_turn_into_task(capture_source: &str) -> Result<String, CaptureError> {
-    for line in body_of(capture_source).lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed == "---" {
+    let body = body_of(capture_source);
+    let tree = pkm_syntax::parse(body);
+    let mut skipped = tree
+        .nodes()
+        .filter(|id| {
+            matches!(
+                tree.kind(*id),
+                pkm_syntax::Kind::Heading | pkm_syntax::Kind::ThematicBreak
+            )
+        })
+        .map(|id| tree.range(id))
+        .peekable();
+    for line in pkm_syntax::front::line_ranges(body, 0..body.len()) {
+        while skipped.next_if(|range| range.end <= line.start).is_some() {}
+        let text = body[line.clone()].trim();
+        if text.is_empty() || skipped.peek().is_some_and(|range| range.start < line.end) {
             continue;
         }
-        if trimmed.starts_with('#') {
-            continue;
-        }
-        return Ok(trimmed.split_whitespace().collect::<Vec<_>>().join(" "));
+        return Ok(text.split_whitespace().collect::<Vec<_>>().join(" "));
     }
     Err(CaptureError::NoTaskLine)
 }
@@ -357,38 +353,4 @@ pub fn plan_move_into_note(
         end_byte: start,
         replacement,
     })
-}
-
-trait LineRanges {
-    fn line_ranges(&self) -> impl Iterator<Item = (usize, usize)> + '_;
-}
-
-impl LineRanges for str {
-    fn line_ranges(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
-        let mut start = 0;
-        let bytes = self.as_bytes();
-        std::iter::from_fn(move || {
-            if start > bytes.len() {
-                return None;
-            }
-            if start == bytes.len() {
-                let at = start;
-                start = usize::MAX;
-                return Some((at, at));
-            }
-            match bytes[start..].iter().position(|byte| *byte == b'\n') {
-                Some(at) => {
-                    let end = start + at + 1;
-                    let range = (start, end);
-                    start = end;
-                    Some(range)
-                }
-                None => {
-                    let range = (start, bytes.len());
-                    start = bytes.len();
-                    Some(range)
-                }
-            }
-        })
-    }
 }

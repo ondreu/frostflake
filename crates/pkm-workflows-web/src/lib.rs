@@ -569,7 +569,7 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
     use serde_json::{Value, json};
 
     #[derive(Deserialize)]
-    #[serde(tag = "op", rename_all = "snake_case")]
+    #[serde(rename_all = "snake_case")]
     enum Request {
         Kind {
             marker: Option<String>,
@@ -826,7 +826,7 @@ pub fn notebook(request: &[u8]) -> (i32, String) {
         })
     }
 
-    let response = serde_json::from_slice(request)
+    let response = pkm_core::request::by_op(request)
         .map_err(|_| "invalid_request")
         .and_then(result);
     match response {

@@ -363,6 +363,25 @@ fn two_objects_become_one_and_links_follow() {
 }
 
 #[test]
+fn a_footnote_in_code_over_two_lines_keeps_its_name() {
+    let head = "---\ntype: Book\n---\n";
+    let vault = vault(&[
+        ("Shelf/Dune.md", &format!("{head}a[^1]\n\n[^1]: mine\n")),
+        (
+            "Old/Dune copy.md",
+            &format!("{head}b[^1] `x\n[^1]` \\[^1] %%[^1]%% [^2]\n\n[^1]: see[^1]\n"),
+        ),
+    ]);
+    let made = plan(&vault, &merge(&[])).unwrap();
+    assert_eq!(
+        apply(&vault, &made)["Shelf/Dune.md"],
+        format!(
+            "{head}a[^1]\n\n[^1]: mine\n\nb[^1-2] `x\n[^1]` \\[^1] %%[^1]%% [^2]\n\n[^1-2]: see[^1-2]\n"
+        )
+    );
+}
+
+#[test]
 fn what_would_change_meaning_is_refused() {
     let pair = |a: &str, b: &str| {
         let head = "---\ntype: Book\n---\n";
@@ -375,7 +394,16 @@ fn what_would_change_meaning_is_refused() {
     assert_eq!(code("one ^x\n", "two ^x\n"), "same_block_id");
     assert_eq!(code("[l]: a\n", "[L]: b\n"), "same_link_label");
     assert_eq!(code("```\nopen\n", "x\n"), "open_code_block");
+    assert_eq!(code("%%\nopen\n", "x\n"), "open_code_block");
     assert!(plan(&pair("[l]: a\n", "[l]: a\n"), &merge(&[])).is_ok());
+    // What only looks like a name of a block or a link, in code or a quote.
+    for (a, b) in [
+        ("one ^x\n", "`a\n^x`\n"),
+        ("[l]: a\n", "- one\n\n      [l]: b\n"),
+        ("> ```\n> open\n\nend\n", "x\n"),
+    ] {
+        assert!(plan(&pair(a, b), &merge(&[])).is_ok(), "{a:?} {b:?}");
+    }
     let other = vault(&[
         ("Shelf/Dune.md", "---\ntype: Book\n---\n"),
         ("Old/Dune copy.md", "---\ntype: Paper\n---\n"),

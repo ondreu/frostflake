@@ -713,6 +713,16 @@ pub fn unit_hash(source: &str, block: &Block) -> String {
         .collect()
 }
 
+/// The level of the heading a list item is (`- ## Title`).
+pub fn list_heading(source: &str, block: &Block) -> Option<u8> {
+    if block.kind != BlockKind::ListItem {
+        return None;
+    }
+    let lead = source[block.start..block.content_start].trim_end();
+    let level = lead.len() - lead.trim_end_matches('#').len();
+    (level > 0).then_some(level as u8)
+}
+
 /// The units as JSON, the same for every client (native and WASM):
 /// `[{"kind", "start", "end", "content_start", "content_end", "level",
 /// "ordered", "task": {"offset", "checked", "mark"} | null, "hash"}]`, offsets in
@@ -737,14 +747,8 @@ pub fn blocks_json_with(source: &str, tree: &pkm_syntax::Tree) -> String {
             ),
             None => "null".into(),
         };
-        let mut extra = String::new();
-        if block.kind == BlockKind::ListItem {
-            let lead = source[block.start..block.content_start].trim_end();
-            let level = lead.len() - lead.trim_end_matches('#').len();
-            if level > 0 {
-                extra = format!(",\"listHeading\":{level}");
-            }
-        }
+        let extra = list_heading(source, block)
+            .map_or_else(String::new, |level| format!(",\"listHeading\":{level}"));
         let data = units.data(block.content_start..block.content_end);
         let inline = serde_json::to_string(&data.inline).unwrap_or_else(|_| "[]".into());
         let cells = serde_json::to_string(&data.cells).unwrap_or_else(|_| "[]".into());

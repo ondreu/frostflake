@@ -1,3 +1,4 @@
+import { simpleReader } from "./fixtures/simple-reader.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { register } from "node:module";
@@ -64,7 +65,7 @@ function computedStyle(css: string, element: CascadeElement): Record<string, str
 
 function bridgeOptions(host: Partial<NoteHost>, extra: Record<string, unknown> = {}) {
   return {
-    host: host as NoteHost, artifactId: "card", contentHash: "hash", vaultKey: "vault",
+    host: { ...simpleReader, ...host } as unknown as NoteHost, artifactId: "card", contentHash: "hash", vaultKey: "vault",
     canWrite: () => true, hasPermission: () => true, approveAction: async () => true, ...extra,
   };
 }

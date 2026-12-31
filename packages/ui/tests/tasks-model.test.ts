@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { plainDetail, taskDescription, withTaskDescription } from "../src/tasks-model.ts";
+import { taskDescription, withTaskDescription } from "../src/tasks-model.ts";
 import { test } from "node:test";
 import {
   NO_FILTERS, addDays, applyChip, applyFilters, attachTasks, boardColumns, boxMark, compareTasks, continuation, dateLabel, daysFrom, findTask, foldCompletion,
@@ -190,7 +190,7 @@ test("foldCompletion puts the next occurrence under the finished line, with the 
 test("a task's words stand apart from its closing tags and block id", () => {
   assert.deepEqual(taskWords(task("Call #work Ada #family/home #x ^call1")), { title: "Call #work Ada", tags: ["family/home", "x"] });
   assert.deepEqual(taskWords(task("Whole #page", { object: true, tags: ["#web"] })), { title: "Whole #page", tags: ["web"] });
-  assert.equal(plainTitle(task("Read **[[Notes/Plan|the plan]]** and [[Ideas/Blog]] #x")), "Read the plan and Blog");
+  assert.equal(plainTitle(task("Read **[[Notes/Plan|the plan]]** #x", { title: "Read the plan #x" })), "Read the plan");
 });
 
 test("statuses: the four, a pause, and only the marks a vault uses", () => {
@@ -302,11 +302,6 @@ test("the lines under a task are read without their indentation and written back
   assert.equal(withTaskDescription(`${line}\n`, line.length, "New"), `${line}\n    New\n`);
   assert.equal(withTaskDescription("- [ ] Last", 10, "New"), "- [ ] Last\n  New");
   assert.equal(withTaskDescription("10. [ ] Tab\n\tOld", 11, "New"), "10. [ ] Tab\n\tNew", "the indentation it had");
-});
-
-test("a list shows the text under a task as plain words, without the tasks in it", () => {
-  assert.equal(plainDetail("Use **grain 120**, see [[Notes/Plan|the plan]].\n\n- buy paper\n  - [ ] Ask Jan #task [priority:: high]\n1. sand"), "Use grain 120, see the plan. · buy paper · sand");
-  assert.equal(plainDetail("- [x] Only a task"), "");
 });
 
 test("the number of open tasks is of the whole vault when only some are here", () => {

@@ -4,6 +4,7 @@
 // the device (`ai-config.ts`) and offered to the others (`ai-connection.ts`).
 import { ASSISTANTS_FOLDER, MEMORY_FOLDER, isAgentName } from "./ai-files.ts";
 import { bytes, changeId, needs, str, type ProposedChange } from "./ai-change.ts";
+import { readFileText, writeFileText } from "./ai-file-text.ts";
 import type { AiShareMode, AiWriteMode } from "./ai-config.ts";
 import type { ToolCall, ToolSpec } from "./ai-providers.ts";
 import type { NoteHost } from "./host.ts";
@@ -23,28 +24,14 @@ export type Assistant = { id: string; name: string; prompt: string;
 /** What an agent remembers; `revision` null while it has no file. */
 export type Memory = { text: string; revision: string | null };
 
-const HEAD = /^---\r?\n([\s\S]*?)(?:\r?\n)?---[ \t]*(?:\r?\n|$)/;
-const NAME = /^name:[ \t]*(.*)$/m;
 const pathOf = (id: string) => `${ASSISTANTS_FOLDER}/${id}.md`;
 export const memoryPath = (id: string) => `${MEMORY_FOLDER}/${id}.md`;
 export const frosty = (): Assistant => ({ id: FROSTY, name: "Frosty", prompt: FROSTY_PROMPT, file: null });
 
-export function parseAssistant(id: string, text: string, revision: string): Assistant {
-  const head = HEAD.exec(text);
-  const raw = head && NAME.exec(head[1])?.[1].trim() || "";
-  let name = raw;
-  if (/^".*"$/.test(raw)) { try { name = String(JSON.parse(raw)); } catch { name = raw.slice(1, -1); } }
-  else if (/^'.*'$/.test(raw)) name = raw.slice(1, -1).replaceAll("''", "'");
-  name = name.replace(/\s+/g, " ").trim().slice(0, 60);
-  return { id, name: name || (id === FROSTY ? "Frosty" : id), prompt: text.slice(head?.[0].length ?? 0).trim().slice(0, PROMPT_LIMIT), file: { text, revision } };
-}
-
-/** The file for an agent. Other frontmatter an existing file has stays as it is. */
-export function assistantText(name: string, prompt: string, previous = ""): string {
-  const line = `name: ${JSON.stringify(name.replace(/\s+/g, " ").trim())}`;
-  const head = HEAD.exec(previous);
-  const kept = !head ? line : NAME.test(head[1]) ? head[1].replace(NAME, () => line) : [line, head[1]].filter(Boolean).join("\n");
-  return `---\n${kept}\n---\n\n${prompt.trim()}\n`;
+export async function parseAssistant(host: NoteHost, id: string, text: string, revision: string): Promise<Assistant> {
+  const { value, body } = await readFileText(host, text, "name");
+  const name = value.replace(/\s+/g, " ").slice(0, 60);
+  return { id, name: name || (id === FROSTY ? "Frosty" : id), prompt: body.slice(0, PROMPT_LIMIT), file: { text, revision } };
 }
 
 const lists = new WeakMap<NoteHost, { list: Assistant[]; listeners: Set<() => void> }>();
@@ -73,7 +60,7 @@ export async function loadAssistants(host: NoteHost): Promise<Assistant[]> {
     const id = path.slice(ASSISTANTS_FOLDER.length + 1, -3);
     const file = files[index] ?? await readAgain(host, ASSISTANTS_FOLDER, path);
     if (file === "unreadable") found.push({ id, name: id === FROSTY ? "Frosty" : id, prompt: "", file: null, unreadable: true });
-    else if (file) found.push(parseAssistant(id, file.text, file.revision));
+    else if (file) found.push(await parseAssistant(host, id, file.text, file.revision));
   }
   const next = [found.find((item) => item.id === FROSTY) ?? ONLY[0], ...found.filter((item) => item.id !== FROSTY).sort((a, b) => a.name.localeCompare(b.name))];
   const state = stateOf(host);
@@ -108,10 +95,10 @@ export async function saveAssistant(host: NoteHost, input: { id: string; name: s
   if (input.prompt.length > PROMPT_LIMIT) throw new Error(t("assistants.long", "The instructions are too long. Keep them under 20,000 characters."));
   const others = (await loadAssistants(host)).filter((item) => item.id !== input.id);
   if (others.some((item) => item.name.toLowerCase() === name.toLowerCase())) throw new Error(t("assistants.taken", "Another agent already has this name."));
-  const text = assistantText(name, input.prompt, previous?.file?.text);
+  const text = await writeFileText(host, "name", name, input.prompt, previous?.file?.text);
   const revision = await files.write(pathOf(input.id), text, previous?.file?.revision ?? null);
   await loadAssistants(host);
-  return parseAssistant(input.id, text, revision);
+  return parseAssistant(host, input.id, text, revision);
 }
 
 /** Moves an agent and what it remembers to the Trash. For Frosty this only brings back how it came; its memory stays. */

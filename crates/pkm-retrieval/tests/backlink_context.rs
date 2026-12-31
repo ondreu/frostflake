@@ -137,11 +137,25 @@ fn link_in_a_table_row_keeps_the_row_as_context() {
         &c.context[c.highlight.byte_start..c.highlight.byte_end],
         "[[Valve]]"
     );
-    assert!(c.context.contains("Pump"), "row context: {}", c.context);
+    assert_eq!(c.context, "Pump · See [[Valve]] here");
     let row = &source[c.block_start_byte..c.block_end_byte];
     assert!(
         row.starts_with("| Name") || row.starts_with("| Pump"),
         "block range is the table unit: {row:?}"
+    );
+}
+
+#[test]
+fn a_table_link_with_an_alias_reads_as_it_does_outside_the_table() {
+    let source =
+        "\u{feff}| Kdo |  | Co |\r\n|---|---|---|\r\n| Žofie |  | a [[Ventil\\|ten]] `x\\|y` |\r\n";
+    let at = source.find("[[Ventil").unwrap();
+    let link = "[[Ventil\\|ten]]";
+    let c = backlink_context::for_link_range(source, at, at + link.len());
+    assert_eq!(c.context, "Žofie · a [[Ventil|ten]] `x|y`");
+    assert_eq!(
+        &c.context[c.highlight.byte_start..c.highlight.byte_end],
+        "[[Ventil|ten]]"
     );
 }
 

@@ -1,5 +1,5 @@
 import { useImperativeHandle, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { highlightMarkdownSource } from "./markdown-source-highlight";
+import { movedTokens, readTokens, type SourceToken } from "./markdown-source-highlight";
 import { errorMessage, type NoteHost, type Snapshot } from "./host";
 import { applyPatch, lineEnding, sessionPatch, visible } from "./units";
 import { DraftQueue, nextDraftStamp } from "./draft-store";
@@ -23,6 +23,8 @@ import { savesOnLeave } from "./leave-safely";
 // under the note's own key, so the normal open-time restore finds it.
 
 const SAVE_AFTER_MS = 800;
+/** How long the typing rests before the text is read for its colours. */
+const READ_AFTER_MS = 150;
 /** How often what is typed is merged anew because more was typed during the merge. */
 const MOST_MERGES = 8;
 
@@ -33,8 +35,23 @@ const shown = (raw: string) => visible(raw).slice(bomOf(raw).length);
 const patchFor = (raw: string, value: string) => sessionPatch(0, raw, bomOf(raw) + value, lineEnding(raw));
 
 /** The coloured layer: the same text, in the same grid cell as the field. */
-export function SourceHighlight({ source }: { source: string }) {
-  const tokens = useMemo(() => highlightMarkdownSource(source), [source]);
+export function SourceHighlight({ host, source }: { host: NoteHost; source: string }) {
+  const read = useRef<{ source: string; tokens: SourceToken[] }>({ source: "", tokens: [] });
+  const [, again] = useState(0);
+  // The letters show at once; what they are is read when the typing pauses.
+  const tokens = useMemo(() => movedTokens(read.current.tokens, read.current.source, source), [source, read.current]);
+  useEffect(() => {
+    if (read.current.source === source) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      readTokens(host, source).then((next) => {
+        if (!live) return;
+        read.current = { source, tokens: next };
+        again((count) => count + 1);
+      }, () => {});
+    }, read.current.source ? READ_AFTER_MS : 0);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [host, source]);
   return <pre className="source-layer" aria-hidden="true">
     {tokens.map((token, index) => token.kind === "text"
       ? token.text
@@ -258,7 +275,7 @@ export default function SourceEditor({ host, note, canWrite, onSaved, onConflict
 
   return <label className="source-field">
     <span className="sr-only">Markdown</span>
-    <SourceHighlight source={text} />
+    <SourceHighlight host={host} source={text} />
     <textarea ref={field} value={text} className="source-input" readOnly={!canWrite} spellCheck={false} data-state={phase} data-markdown-source=""
       onChange={(event) => change(event.currentTarget.value)}
       onBlur={() => void flush()}

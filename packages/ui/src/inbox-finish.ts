@@ -6,7 +6,8 @@ import type { DailySettings, InboxDone, Json, NewTaskDetails, NoteHost, Snapshot
 import { companionOwner } from "./companion.ts";
 import { fileStem } from "./note-names.ts";
 import { numbered } from "./vault-paths.ts";
-import { appendCaptureBody, captureBody, finishedPath, hasCaptureName, inboxTitle, moveTarget, numberedTitle, shownTitle, titleFileName, type ProcessingMode } from "./inbox-model.ts";
+import { appendCaptureBody, finishedPath, hasCaptureName, inboxTitle, moveTarget, numberedTitle, shownTitle, titleFileName, type ProcessingMode } from "./inbox-model.ts";
+import { capturedOf, type Captured } from "./note-parts.ts";
 import { applyPatches } from "./history.ts";
 import { appendText } from "./object-shell-model.ts";
 import { restorePatch } from "./text-patch.ts";
@@ -205,35 +206,26 @@ export async function convertCapture(host: NoteHost, path: string, seen: string,
   } };
 }
 
-const flat = (text: string) => text.replace(/^#+\s*/, "").split(/\s+/).filter(Boolean).join(" ");
+const flat = (text: string) => text.split(/\s+/).filter(Boolean).join(" ");
+/** Without the empty lines around it. */
+const trimmed = (text: string) => text.replace(/^(?:[ \t]*\r?\n)+/, "").replace(/\s+$/, "").replace(/\r\n/g, "\n");
 
-/** The capture's lines from the first to the last with words, and whether the first is its title. */
-function captureLines(source: string, title: string): { lines: string[]; titled: boolean } {
-  const lines = captureBody(source).split(/\r\n|\n/);
-  while (lines.length && !lines[0].trim()) lines.shift();
-  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-  return { lines, titled: lines.length > 0 && flat(lines[0]) === flat(title) };
-}
+/** Whether the first line only says the capture's title. */
+const titled = ({ lead }: Captured, title: string) => !!lead && flat(lead) === flat(title);
 
 /** The capture's text without a first line that only repeats its title. */
-export function captureRest(source: string, title: string): string {
-  const { lines, titled } = captureLines(source, title);
-  if (titled) lines.shift();
-  while (lines.length && !lines[0].trim()) lines.shift();
-  return lines.join("\n");
-}
+export const captureRest = (capture: Captured, title: string): string => trimmed(titled(capture, title) ? capture.rest : capture.body);
 
 /**
  * All of the capture's text under an object called `chosen`. Its first line is
  * left out only when that is the name: what a shorter or another name leaves
  * unsaid stays in the text.
  */
-export function captureText(source: string, title: string, chosen: string): string {
-  const rest = captureRest(source, title);
+export function captureText(capture: Captured, title: string, chosen: string): string {
+  const rest = captureRest(capture, title);
   if (flat(chosen) === flat(title) || !flat(title)) return rest;
   // A long first line gives a title that is only its start: the text says it already.
-  const { titled } = captureLines(source, title);
-  if (!titled && flat(rest).startsWith(flat(title).replace(/(?:…|\.\.\.)$/, "").trimEnd())) return rest;
+  if (!titled(capture, title) && flat(capture.lead).startsWith(flat(title).replace(/(?:…|\.\.\.)$/, "").trimEnd())) return rest;
   return rest ? `${title}\n\n${rest}` : title;
 }
 
@@ -322,7 +314,8 @@ export async function fillNote(host: NoteHost, path: string, { body, set, tags }
 export async function appendCapture(host: NoteHost, source: string, target: string, dated: Date | null): Promise<Made> {
   const note = await host.readNote(target);
   const at = end(note.source);
-  const replacement = dated ? appendText(note.source, captureBody(source), dated) : appendCaptureBody(note.source, source);
+  const { body } = await capturedOf(host, source);
+  const replacement = dated ? appendText(note.source, body, dated) : appendCaptureBody(note.source, body);
   const written = await host.editNote({ path: target, revision: note.revision, patches: [{ startByte: at, endByte: at, replacement }] });
   return { path: target, undo: async () => { await restore(host, written, note.source); } };
 }

@@ -1,12 +1,13 @@
 // The agents of the app's own chat: their files, memory, connection and keys,
 // what leaves the device, and what the chat says it is doing.
+import { simpleReader } from "./fixtures/simple-reader.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   agentConfig, agentKey, agentReady, DEFAULT_AI_CONFIG, forgetAgentLink, loadAiKey, readAgentLink, readAiConfig, readAiKey, redactKey, setAiVault, setKeyVault, writeAgentLink, writeAiKey,
   type AiConfig, type KeyVault,
 } from "../src/ai-config.ts";
-import { assistantText, freshId, FROSTY, FROSTY_PROMPT, loadAssistants, MEMORY_TOOLS, memoryHint, parseAssistant, readMemory, saveAssistant, saveMemory, trashAssistant, trashUnreadableMemory, UnreadableMemory } from "../src/ai-assistants.ts";
+import { freshId, FROSTY, FROSTY_PROMPT, loadAssistants, MEMORY_TOOLS, memoryHint, readMemory, saveAssistant, saveMemory, trashAssistant, trashUnreadableMemory, UnreadableMemory } from "../src/ai-assistants.ts";
 import { isAgentName, isAiPath } from "../src/ai-files.ts";
 import { providerProblem, streamChat } from "../src/ai-providers.ts";
 import { chatState, decideChange, decideShare, newChat, reloadChatStore, resetChatStore, sendMessage, subscribeChat, undoChange, type Entry } from "../src/ai-chat-store.ts";
@@ -32,7 +33,7 @@ function vault(start: Record<string, string> = {}) {
     },
     trash: async (path, expected) => { assert.equal(damaged.has(path) ? null : revision(files.get(path)!), expected); files.delete(path); trash.push(path); return `.trash/${path}`; },
   } as AiFiles;
-  return { host: { aiFiles, readNote: async (path: string) => ({ path, source: "", revision: "r" }), listPaths: async () => [] } as unknown as NoteHost, files, trash, damaged };
+  return { host: { ...simpleReader, aiFiles, readNote: async (path: string) => ({ path, source: "", revision: "r" }), listPaths: async () => [] } as unknown as NoteHost, files, trash, damaged };
 }
 
 const stream = (chunks: unknown[]) => new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n", { status: 200 });
@@ -79,23 +80,6 @@ test("Frosty is always there, is edited into a file, and comes back as it was", 
   assert.deepEqual(trash, [".frostflake/assistants/frosty.md"], "going back to the original does not take the memory");
   assert.equal((await loadAssistants(host))[0].name, "Frosty");
   assert.deepEqual(await loadAssistants({} as NoteHost).then((list) => list.map((item) => item.id)), [FROSTY], "also where nothing can be kept");
-});
-
-test("an agent keeps other frontmatter, has a name of its own, and goes to the Trash with its memory", async () => {
-  const { host, files, trash } = vault({ ".frostflake/assistants/editor-1.md": "---\ncolor: blue\nname: 'It''s Ed'\n---\r\n\r\nBe strict.\n" });
-  const editor = (await loadAssistants(host))[1];
-  assert.deepEqual([editor.id, editor.name, editor.prompt], ["editor-1", "It's Ed", "Be strict."]);
-  await assert.rejects(saveAssistant(host, { id: "other-1", name: "it's ed", prompt: "" }), /already has this name/);
-  await assert.rejects(saveAssistant(host, { id: "other-1", name: " ", prompt: "" }), /name/);
-  const saved = await saveAssistant(host, { id: editor.id, name: "Ed", prompt: "Be kind." }, editor);
-  assert.equal(files.get(".frostflake/assistants/editor-1.md"), '---\ncolor: blue\nname: "Ed"\n---\n\nBe kind.\n');
-  await assert.rejects(saveAssistant(host, { id: editor.id, name: "Old", prompt: "stale" }, editor), { kind: "conflict" });
-  await saveMemory(host, editor.id, "- One", null);
-  await trashAssistant(host, saved);
-  assert.deepEqual(trash.sort(), [".frostflake/assistants/editor-1.md", ".frostflake/memory/editor-1.md"]);
-  assert.equal(parseAssistant("x", assistantText('A "b"\nc', "P"), "r").name, 'A "b" c');
-  for (const name of ["Můj Pomocník", "日本語", "---", "a".repeat(90)]) assert.ok(isAgentName(freshId(name)), freshId(name));
-  assert.notEqual(freshId("Ed"), freshId("Ed"), "a deleted agent's ID is never used again");
 });
 
 test("a memory saved over someone else's change is refused; empty means the Trash", async () => {

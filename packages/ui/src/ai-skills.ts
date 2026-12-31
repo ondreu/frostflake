@@ -2,6 +2,7 @@
 // Markdown file each; the file name is the skill's name. A few come ready made:
 // they live in the app until the user edits one, which writes its file.
 import { SKILLS_FOLDER, isSkillName } from "./ai-files.ts";
+import { readFileText, writeFileText } from "./ai-file-text.ts";
 import type { NoteHost } from "./host.ts";
 import { t } from "./i18n.ts";
 
@@ -45,25 +46,9 @@ export function slashSkill<T extends Pick<Skill, "name">>(text: string, skills: 
   return skill ? { skill, rest: said.slice(skill.name.length).trim() } : null;
 }
 
-const HEAD = /^---\r?\n([\s\S]*?)(?:\r?\n)?---[ \t]*(?:\r?\n|$)/;
-const LINE = /^description:[ \t]*(.*)$/m;
-
-export function parseSkill(path: string, text: string, revision: string): Skill {
-  const head = HEAD.exec(text);
-  const raw = head && LINE.exec(head[1])?.[1].trim() || "";
-  let description = raw;
-  if (/^".*"$/.test(raw)) { try { description = JSON.parse(raw); } catch { description = raw.slice(1, -1); } }
-  else if (/^'.*'$/.test(raw)) description = raw.slice(1, -1).replaceAll("''", "'");
-  return { name: path.slice(SKILLS_FOLDER.length + 1, -3), description, path, revision, text,
-    instruction: text.slice(head?.[0].length ?? 0).trim() };
-}
-
-/** The file for a skill. Other frontmatter an existing file has stays as it is. */
-export function skillText(description: string, instruction: string, previous = ""): string {
-  const line = `description: ${JSON.stringify(description.replace(/\s+/g, " ").trim())}`;
-  const head = HEAD.exec(previous);
-  const kept = !head ? line : LINE.test(head[1]) ? head[1].replace(LINE, () => line) : [line, head[1]].filter(Boolean).join("\n");
-  return `---\n${kept}\n---\n\n${instruction.trim()}\n`;
+export async function parseSkill(host: NoteHost, path: string, text: string, revision: string): Promise<Skill> {
+  const { value, body } = await readFileText(host, text, "description");
+  return { name: path.slice(SKILLS_FOLDER.length + 1, -3), description: value, path, revision, text, instruction: body };
 }
 
 const lists = new WeakMap<NoteHost, { skills: Skill[]; loaded: boolean; listeners: Set<() => void> }>();
@@ -81,7 +66,7 @@ export async function loadSkills(host: NoteHost): Promise<Skill[]> {
   const paths = await host.aiFiles.list(SKILLS_FOLDER);
   const files = await host.aiFiles.read(paths);
   const list = listOf(host);
-  const next = paths.flatMap((path, index) => files[index] ? [parseSkill(path, files[index]!.text, files[index]!.revision)] : [])
+  const next = (await Promise.all(paths.flatMap((path, index) => files[index] ? [parseSkill(host, path, files[index]!.text, files[index]!.revision)] : [])))
     .sort((a, b) => a.name.localeCompare(b.name));
   list.loaded = true;
   if (JSON.stringify(next) !== JSON.stringify(list.skills)) {
@@ -112,13 +97,13 @@ export async function saveSkill(host: NoteHost, input: { name: string; descripti
   const same = previous?.path === path;
   const taken = (await files.list(SKILLS_FOLDER)).find((other) => other !== previous?.path && other.toLowerCase() === path.toLowerCase());
   if (taken) throw new Error("Another skill already has this name.");
-  const text = skillText(input.description, input.instruction, previous?.text);
+  const text = await writeFileText(host, "description", input.description, input.instruction, previous?.text);
   // Only the letters' case changes: on some disks that is the same file, so it cannot be created beside the old one.
   if (previous && !same && previous.path.toLowerCase() === path.toLowerCase()) await files.trash(previous.path, previous.revision);
   const revision = await files.write(path, text, same ? previous!.revision : null);
   if (previous && !same && previous.path.toLowerCase() !== path.toLowerCase()) await files.trash(previous.path, previous.revision);
   await loadSkills(host);
-  return parseSkill(path, text, revision);
+  return parseSkill(host, path, text, revision);
 }
 
 export async function trashSkill(host: NoteHost, skill: Skill): Promise<void> {

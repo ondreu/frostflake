@@ -133,17 +133,23 @@ fn inline_fields(text: &str) -> Vec<(String, String)> {
     if !text.contains("::") {
         return Vec::new();
     }
-    let mut fenced = false;
-    text.lines()
-        .filter_map(|line| {
-            let line = line.trim_start_matches(['-', '*', ' ', '\t']);
-            if line.starts_with("```") {
-                fenced = !fenced;
+    let tree = pkm_syntax::parse(text);
+    let mut prose = pkm_syntax::query::prose_ranges(text, &tree)
+        .into_iter()
+        .peekable();
+    pkm_syntax::front::line_ranges(text, 0..text.len())
+        .filter_map(|range| {
+            let line = &text[range.clone()];
+            let (written, value) = line.split_once("::")?;
+            let at = range.start + written.len();
+            while prose.next_if(|own| own.end <= at).is_some() {}
+            if prose.peek().is_none_or(|own| at < own.start) {
+                return None;
             }
-            let (key, value) = line.split_once("::")?;
-            let key = key.trim_matches(['*', '_', ' ']);
-            (!fenced
-                && !key.is_empty()
+            let key = written
+                .trim_start_matches(['-', '*', ' ', '\t'])
+                .trim_matches(['*', '_', ' ']);
+            (!key.is_empty()
                 && key.len() < 40
                 && key
                     .chars()
@@ -329,5 +335,18 @@ pub fn gather(snapshot: &Snapshot) -> Gathered<'_> {
     Gathered {
         notes,
         registry: registry(snapshot),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inline_fields;
+
+    #[test]
+    fn fields_shown_in_code_are_no_values() {
+        let text = "Author:: Ada\n\n````\n```\nIn:: code\n```\nStill:: code\n````\n\n    Also:: code\n\n- **Year**:: 2026\n\n%%\nHidden:: x\n%%\n";
+        let found = inline_fields(text);
+        let keys: Vec<&str> = found.iter().map(|(key, _)| key.as_str()).collect();
+        assert_eq!(keys, ["author", "year"]);
     }
 }

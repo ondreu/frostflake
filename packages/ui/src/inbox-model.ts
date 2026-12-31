@@ -9,9 +9,10 @@
 
 import { todayString } from "./daily-model.ts";
 import { clockTime, shortDate, weekday } from "./date-format.ts";
-import { plainSnippet } from "./display-copy.ts";
 import type { Json } from "./host";
 import { hasCaptureName } from "./note-names.ts";
+import { snippetOf, unitsOf, type Reader } from "./note-parts.ts";
+import { sliceBytes } from "./units.ts";
 
 export { hasCaptureName };
 
@@ -30,9 +31,9 @@ export const DEFAULT_INBOX_SETTINGS: InboxSettings = {
   folder: "Inbox/Processed",
 };
 
-/** One gathered note: its properties in source order, and its source text when read. */
+/** One gathered note: its properties in source order, and its first words when read for a list. */
 export type InboxCandidate = {
-  path: string; properties: [string, Json][]; source?: string;
+  path: string; properties: [string, Json][]; excerpt?: string;
   /** What the host's own list says of it: then it is a capture, whatever its properties. */
   listed?: { source: string; created: string };
 };
@@ -45,8 +46,6 @@ export type InboxNote = {
   source: string;
   /** The `created` property as text, or "" when the note has none. */
   created: string;
-  /** The first body line, for a task made from it. */
-  preview: string;
   /** The text under the title, for the list. */
   excerpt: string;
 };
@@ -90,31 +89,6 @@ export function inboxTitle(path: string): string {
   return name.replace(/\.md$/i, "") || path;
 }
 
-/**
- * The preview line: the first non-empty body line that is not a heading,
- * with whitespace collapsed. A heading-only note previews its heading.
- */
-export function previewLine(source: string): string {
-  const text = source.replace(/^\uFEFF/, "");
-  const lines = text.split(/\r\n|\n/);
-  let body = lines;
-  if (lines[0]?.trim() === "---") {
-    const close = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
-    if (close > 0) body = lines.slice(close + 1);
-  }
-  let heading = "";
-  for (const line of body) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed === "---") continue;
-    if (trimmed.startsWith("#")) {
-      if (!heading) heading = trimmed.replace(/^#+\s*/, "");
-      continue;
-    }
-    return trimmed.replace(/\s+/g, " ");
-  }
-  return heading.replace(/\s+/g, " ").trim();
-}
-
 /** The title as it was written, while the file is named by its time or still has the name made from the title. */
 export function shownTitle(path: string, properties: [string, Json][]): string {
   const name = inboxTitle(path);
@@ -137,8 +111,7 @@ export function toInboxNote(candidate: InboxCandidate): InboxNote | null {
     title,
     source,
     created: scalarText(property(candidate.properties, "created")) || (listed?.created ?? ""),
-    preview: candidate.source === undefined ? "" : previewLine(candidate.source),
-    excerpt: candidate.source === undefined ? "" : captureExcerpt(candidate.source, title),
+    excerpt: candidate.excerpt ?? "",
   };
 }
 
@@ -195,21 +168,8 @@ export function moveTarget(path: string, folder: string): string {
   return `${target}/${path.split("/").pop() ?? path}`;
 }
 
-/** The capture's body with its frontmatter block removed (leading blank lines dropped with it). */
-export function captureBody(source: string): string {
-  const text = source.replace(/^\uFEFF/, "");
-  const lines = text.split(/\r\n|\n/);
-  if (lines[0]?.trim() !== "---") return source;
-  const close = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
-  if (close < 0) return source;
-  const rest = lines.slice(close + 1);
-  while (rest.length && rest[0].trim() === "") rest.shift();
-  return rest.join("\n");
-}
-
-/** The separator + appended text for moving a capture's body into a note's end. */
-export function appendCaptureBody(target: string, captureSource: string): string {
-  const body = captureBody(captureSource);
+/** The separator + appended text for moving a capture's `body` into a note's end. */
+export function appendCaptureBody(target: string, body: string): string {
   let text = "";
   if (target) {
     if (target.endsWith("\r\n")) text = "\r\n";
@@ -336,14 +296,14 @@ export function capturePath(folder: string, name: string, number: number): strin
   return clean ? `${clean}/${file}` : file;
 }
 
-/** The text of a capture under its title, as plain words for the list. */
-export function captureExcerpt(source: string, title: string): string {
-  const same = (line: string) => line.replace(/^#+\s*/, "").trim().toLowerCase() === title.trim().toLowerCase();
-  const lines = captureBody(source).split(/\r\n|\n/);
-  const first = lines.findIndex((line) => line.trim());
-  if (first >= 0 && same(lines[first])) lines.splice(0, first + 1);
-  return plainSnippet(lines.join("\n"), 180);
+/** The line a task made of a capture says, as it is written: the first that is no heading; "" without one. The core's `plan_turn_into_task` is the same rule. */
+export async function taskLineOf(host: Reader, source: string): Promise<string> {
+  const first = (await unitsOf(host, source)).find(({ kind }) => !["bom", "frontmatter", "blank", "heading", "rule"].includes(kind));
+  return first ? sliceBytes(source, first.start, first.end).trim().split("\n")[0].replace(/\s+/g, " ").trim() : "";
 }
+
+/** The text of a capture under its title, as plain words for the list. */
+export const captureExcerpt = (host: Reader, source: string, title: string): Promise<string> => snippetOf(host, source, { limit: 180, title });
 
 export type DayGroup<T> = { day: "today" | "yesterday" | "week" | "earlier" | "undated"; items: T[] };
 

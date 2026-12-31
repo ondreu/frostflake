@@ -159,69 +159,17 @@ pub fn tags_pass(tags: &[String], filters: &[String], mode: TagMatch) -> bool {
         .all(|filter| tags.iter().any(|tag| tag_matches(tag, filter, mode)))
 }
 
-/// Byte ranges of inline code spans in one line.
+/// Byte ranges of the code spans in one line that stands on its own.
 fn code_spans(line: &str) -> Vec<(usize, usize)> {
-    let mut spans = Vec::new();
-    let bytes = line.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] != b'`' {
-            index += 1;
-            continue;
-        }
-        let run = bytes[index..]
-            .iter()
-            .take_while(|byte| **byte == b'`')
-            .count();
-        let fence = &line[index..index + run];
-        match line[index + run..].find(fence) {
-            Some(close) => {
-                let end = index + run + close + run;
-                spans.push((index, end));
-                index = end;
-            }
-            None => index += run,
-        }
+    if !line.contains('`') {
+        return Vec::new();
     }
-    spans
-}
-
-/// Body lines outside frontmatter and fenced code, with inline code removed
-/// (replaced by spaces so byte offsets stay valid).
-pub(crate) fn prose_lines(source: &str) -> Vec<(usize, String)> {
-    let from = front::block(source).map_or(
-        if source.starts_with('\u{feff}') { 3 } else { 0 },
-        |found| found.end(),
-    );
-    let mut fenced = false;
-    let mut result = Vec::new();
-    for range in front::line_ranges(source, from..source.len()) {
-        let (start, line) = (range.start, front::content(source, &range));
-        let trimmed = line.trim_start_matches(' ');
-        if line.len() - trimmed.len() <= 3
-            && (trimmed.starts_with("```") || trimmed.starts_with("~~~"))
-        {
-            fenced = !fenced;
-            continue;
-        }
-        if fenced {
-            continue;
-        }
-        let mut text = line.to_owned();
-        for (from, to) in code_spans(line) {
-            text.replace_range(from..to, &" ".repeat(to - from));
-        }
-        // Drop HTML comments on one line; multi-line comments stay text.
-        while let Some(open) = text.find("<!--") {
-            let Some(close) = text[open..].find("-->") else {
-                break;
-            };
-            let end = open + close + 3;
-            text.replace_range(open..end, &" ".repeat(end - open));
-        }
-        result.push((start, text));
-    }
-    result
+    // Two bytes in front keep a line that begins like a block a line of text.
+    let tree = pkm_syntax::parse(&format!("a {line}"));
+    tree.nodes()
+        .filter(|id| tree.kind(*id) == pkm_syntax::Kind::CodeSpan)
+        .map(|id| (tree.range(id).start - 2, tree.range(id).end - 2))
+        .collect()
 }
 
 /// Tags from the frontmatter (`tags` or `tag`, as a list or a string separated
@@ -400,52 +348,28 @@ pub struct RelativeTarget {
 /// External URLs, `mailto:`, in-note anchors, and vault-absolute `/` paths
 /// are skipped.
 pub fn relative_targets(source: &str) -> Vec<RelativeTarget> {
-    let mut found = Vec::new();
-    for (start, line) in prose_lines(source) {
-        let mut index = 0;
-        while index < line.len() {
-            let rest = &line[index..];
-            if rest.starts_with("[[") {
-                index += 2;
-                continue;
-            }
-            if rest.starts_with('[')
-                && let Some(text_end) = rest.find("](")
-                && let Some(target_end) = rest[text_end + 2..].find(')')
-                && !rest[1..text_end].contains('[')
-            {
-                let inner_start = text_end + 2;
-                let inner = &rest[inner_start..inner_start + target_end];
-                let leading = inner.len() - inner.trim_start().len();
-                let trimmed = inner.trim();
-                let (raw, offset, angle) = match trimmed
-                    .strip_prefix('<')
-                    .and_then(|value| value.strip_suffix('>'))
-                {
-                    Some(angled) => (angled, leading + 1, true),
-                    None => (trimmed, leading, false),
-                };
-                let raw = &raw[..raw.find('#').unwrap_or(raw.len())];
-                let external = raw.contains("://")
-                    || raw.starts_with("mailto:")
-                    || raw.starts_with('/')
-                    || raw.is_empty();
-                if !external {
-                    let from = start + index + inner_start + offset;
-                    found.push(RelativeTarget {
-                        path: percent_decode(raw),
-                        start_byte: from,
-                        end_byte: from + raw.len(),
-                        angle,
-                    });
-                }
-                index += inner_start + target_end + 1;
-                continue;
-            }
-            index += rest.chars().next().map_or(1, char::len_utf8);
-        }
-    }
-    found
+    let written = |range: Range<usize>| {
+        let (target, angle) = pkm_syntax::query::target_range(&source[range.clone()])?;
+        let (start_byte, end_byte) = (range.start + target.start, range.start + target.end);
+        let raw = &source[start_byte..end_byte];
+        let external = raw.contains("://")
+            || raw.starts_with("mailto:")
+            || raw.starts_with('/')
+            || raw.is_empty();
+        (!external).then(|| RelativeTarget {
+            path: percent_decode(raw),
+            start_byte,
+            end_byte,
+            angle,
+        })
+    };
+    with_parsed(source, |parsed| {
+        let links = parsed.links().into_iter();
+        links
+            .filter(|link| matches!(link.kind, QueryLinkKind::Markdown | QueryLinkKind::Image))
+            .filter_map(|link| written(link.range))
+            .collect()
+    })
 }
 
 /// A checkbox task line.
@@ -466,6 +390,10 @@ pub struct Task {
     /// tag removed, and whitespace collapsed to single spaces. A trailing
     /// block id (`^id`) stays, as written.
     pub text: String,
+    /// What a reader sees of the text, without its closing tags and block id
+    /// (see [`plain_title`]); empty when that is the text itself.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
     /// `[due:: YYYY-MM-DD]`, `(due:: YYYY-MM-DD)`, or `📅 YYYY-MM-DD`.
     pub due: Option<String>,
     /// `[scheduled:: ...]` / `(scheduled:: ...)` or `⏳ YYYY-MM-DD`.
@@ -528,6 +456,15 @@ impl Task {
     /// The end of everything that is the task: its line, and its detail.
     pub fn whole_end(&self) -> usize {
         self.end_byte.max(self.detail_end)
+    }
+
+    /// Its words as plain text, for names, lists and searching by words.
+    pub fn plain(&self) -> &str {
+        if self.title.is_empty() {
+            &self.text
+        } else {
+            &self.title
+        }
     }
 
     /// The task without where it stands.
@@ -1396,6 +1333,9 @@ pub fn tasks_filtered(source: &str, global_filter: Option<&str>) -> Vec<Task> {
                     start_byte: start,
                     end_byte: end,
                     state: task_state(marker.state),
+                    title: Some(plain_title(&text))
+                        .filter(|title| *title != text)
+                        .unwrap_or_default(),
                     text,
                     due: field_date(&occurrences, FieldKey::Due),
                     scheduled: field_date(&occurrences, FieldKey::Scheduled),
@@ -2095,6 +2035,24 @@ fn trailing_tags(text: &str) -> (usize, Vec<String>) {
     (end, tags)
 }
 
+/// A task's display text without its closing tags and its block id.
+pub fn task_words(text: &str) -> &str {
+    let mut words = text.trim();
+    while let Some(last) = words.split_whitespace().next_back()
+        && (last.starts_with('^') || last.starts_with('#'))
+        && last.len() > 1
+        && !last[1..].contains(|mark| "#[]()".contains(mark))
+    {
+        words = words[..words.len() - last.len()].trim_end();
+    }
+    words
+}
+
+/// The words of a task as plain text: links read as their labels.
+pub fn plain_title(text: &str) -> String {
+    pkm_syntax::query::line_words(task_words(text))
+}
+
 /// A task's display text as its words and the tags that close it (without
 /// `#`): the edit window shows the two apart.
 pub fn split_trailing_tags(text: &str) -> (String, Vec<String>) {
@@ -2398,11 +2356,12 @@ struct TaskEditRequest {
     end_byte: usize,
     #[serde(default)]
     object: bool,
-    edit: TaskEditRequestEdit,
+    /// A [`TaskEditRequestEdit`] by its `kind`.
+    edit: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum TaskEditRequestEdit {
     Status {
         status: String,
@@ -2479,7 +2438,8 @@ pub(crate) fn changes_from_request(
 pub fn task_edit_json(source: &str, request: &str) -> Result<String, &'static str> {
     let request: TaskEditRequest = serde_json::from_str(request).map_err(|_| "invalid_request")?;
     let object = request.object;
-    let edit = match request.edit {
+    let edit = pkm_core::request::named_by("kind", request.edit).map_err(|_| "invalid_request")?;
+    let edit = match edit {
         TaskEditRequestEdit::Status { status, today } => TaskEdit::Status { status, today },
         TaskEditRequestEdit::Field { field, value } => TaskEdit::Field {
             field: TaskField::from_name(&field).ok_or("invalid_request")?,
@@ -3385,6 +3345,8 @@ mod tests {
             if next(8) == 0 {
                 source.push('\u{feff}');
             }
+            // The former scanner did not take `--- ` for the end.
+            let mut blanks_after = false;
             if next(12) != 0 {
                 source.push_str("---");
                 source.push_str(eol);
@@ -3395,7 +3357,10 @@ mod tests {
                 match next(10) {
                     0 => source.push_str("---"),
                     1 => source.push_str(&format!("...{eol}")),
-                    2 => source.push_str("--- \n"),
+                    2 => {
+                        source.push_str("--- \n");
+                        blanks_after = true;
+                    }
                     _ => source.push_str(&format!("---{eol}")),
                 }
             }
@@ -3403,6 +3368,10 @@ mod tests {
 
             let old = legacy::block(&source);
             let new = frontmatter(&source);
+            if blanks_after {
+                assert!(source[..new.unwrap().end_byte].ends_with("--- \n"));
+                continue;
+            }
             assert_eq!(
                 old,
                 new.map(|found| (found.start_byte, found.end_byte, found.raw)),

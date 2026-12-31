@@ -145,6 +145,10 @@ fn turn_into_task_composes_the_first_line() {
     // A heading-only capture has nothing to turn into a task.
     let heading_only = "---\ninbox: agent\n---\n\n# Just a heading\n";
     assert!(plan_turn_into_task(heading_only).is_err());
+    // A word with a # is text, and the line under a title makes a heading of it.
+    let tag =
+        "\u{feff}---\r\ninbox: agent\r\n...\r\n\r\nTitle\r\n===\r\n\r\n***\r\n#idea buy  milk\r\n";
+    assert_eq!(plan_turn_into_task(tag).unwrap(), "#idea buy milk");
     let empty = "---\ninbox: agent\n---\n\n";
     assert!(plan_turn_into_task(empty).is_err());
 }

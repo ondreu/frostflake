@@ -1,10 +1,10 @@
+import { simpleReader } from "./fixtures/simple-reader.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { register } from "node:module";
 import test from "node:test";
 import type { NoteHost, VaultTask } from "../src/host.ts";
 import { createArtifactBridge } from "../src/artifact-bridge.ts";
-import { plainNotePreview } from "../src/artifact-note-preview.ts";
 import { parseVaultManifest } from "../src/artifact-vault-api.ts";
 import { builtInAccess, builtInMay } from "../src/hearth-builtin-access.ts";
 import { FIRST_HABITS, habitKeys, habitSource, readHabitSetup, type HabitSetup } from "../src/hearth-habit-template.ts";
@@ -122,13 +122,6 @@ test("untouched earlier built-in cards show the current one; an edited card is n
   assert.equal(normalizeHearthTemplateSource("notes", earlier.replace("Load notes", "Load my notes")).includes("Load my notes"), true);
 });
 
-test("the note preview is plain text without properties, code, comments or marks", () => {
-  assert.equal(plainNotePreview(`---\nsecret: 1\n---\n# Plan\n\n> [!note] Hello **there** and [[Folder/Page#Part|a page]], [[Folder/Other]]\n\n\`\`\`js\nsecret()\n\`\`\`\n<!-- hidden\nlines -->\n- [ ] Pack [due:: 2026-12-24] #task\n- [x] Done\n| a | b |\n|---|---|\n![[image.png]]\nsnake_case_name stays`, "Plan"),
-    "Hello there and a page, Other\n☐ Pack\n☑ Done\na · b\nsnake_case_name stays");
-  assert.ok(plainNotePreview("word ".repeat(400)).length <= 481);
-  assert.equal(plainNotePreview("one\ntwo\nthree", "", 480, 2), "one\ntwo");
-});
-
 const base = { artifactId: "card", contentHash: "hash", vaultKey: "vault", canWrite: () => true, hasPermission: () => true, approveAction: async () => true };
 const ask = (bridge: ReturnType<typeof createArtifactBridge>, name: string, args: unknown = {}, type: "query" | "action" = "query", trustedGesture = false) =>
   bridge.dispatch({ type, name, args } as never, { trustedGesture });
@@ -172,7 +165,7 @@ test("daily notes, previews and older notes come from host tokens only", async (
     listPaths: async () => paths, listDailyNotes: async () => ({ notes: [daily("2026-12-21"), daily("2026-12-15"), daily("2025-12-22"), daily("2024-01-01")] }) as never,
     readNote: async (path) => ({ path, source: "---\nkey: value\n---\nHello", revision: "r" }),
   };
-  const bridge = createArtifactBridge({ ...base, host: host as NoteHost, today: () => "2026-12-22", recentNotes: async () => [{ path: "Recent.md", title: "Recent" }] });
+  const bridge = createArtifactBridge({ ...base, host: { ...simpleReader, ...host } as unknown as NoteHost, today: () => "2026-12-22", recentNotes: async () => [{ path: "Recent.md", title: "Recent" }] });
   const week = await ask(bridge, "daily-notes", { from: "2026-12-21", to: "2026-12-27" });
   assert.ok(week.ok);
   const [day, ...rest] = week.data as { day: string; token: string }[];

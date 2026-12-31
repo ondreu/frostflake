@@ -1645,28 +1645,9 @@ pub(crate) fn validate_type_set(types: &[ObjectType]) -> Result<TypeSet, VaultEr
 }
 
 pub(crate) fn split_frontmatter(source: &str) -> Option<(usize, String, String)> {
-    let rest = source.strip_prefix('\u{feff}').map_or(source, |rest| rest);
-    let offset = source.len() - rest.len();
-    let open = if rest.starts_with("---\r\n") {
-        5
-    } else if rest.starts_with("---\n") {
-        4
-    } else {
-        return None;
-    };
-    let mut start = open;
-    while start <= rest.len() {
-        let end = rest[start..].find('\n')? + start;
-        if rest[start..end].trim_end_matches('\r') == "---" {
-            return Some((
-                offset,
-                rest[end + 1..].to_owned(),
-                rest[open..start].to_owned(),
-            ));
-        }
-        start = end + 1;
-    }
-    None
+    let block = pkm_syntax::front::block(source)?;
+    let body = source[block.end()..].to_owned();
+    Some((block.start, body, source[block.body].to_owned()))
 }
 
 pub(crate) fn ensure_base_file(vault: &Vault, kind: &ObjectType) -> BaseOutcome {

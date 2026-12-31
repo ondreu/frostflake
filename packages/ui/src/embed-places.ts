@@ -2,6 +2,7 @@ import { addressOf, newTarget } from "./annotate-model.ts";
 import { imageSrcToVaultPath } from "./attachment-paths.ts";
 import { changedEmbed } from "./embed-edit.ts";
 import type { NoteHost, Snapshot } from "./host.ts";
+import { allInline, inlineOf, partsOf, type Reader } from "./note-parts.ts";
 import type { Spot } from "./open-files.ts";
 
 // The places in a note that show a picture, found in its text: the note need
@@ -19,20 +20,43 @@ export type EmbedPlaceIn = {
   wiki: boolean;
 };
 
-const blank = (text: string) => text.replace(/[^\n]/g, " ");
-/** The source with its code blanked out: what stands there shows no picture. */
-const withoutCode = (source: string) => source
-  .replace(/^([ \t>]*)(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t>]*\2[`~]*[ \t]*$|(?![\s\S]))/gm, blank)
-  .replace(/(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?[^`]\1(?!`)/g, blank);
+/** What an image's own text names, as written; the core has said that it is one. */
+const ADDRESS = /^!\[(?:\\[\s\S]|[^\]\\])*\]\(\s*(<[^<>\n]*>|(?:[^\s()<>]|\([^\s()]*\))+)/;
+/** The text of each card of a canvas, as its file writes it. */
+const CARD_TEXT = /"text"\s*:\s*"((?:\\.|[^"\\])*)"/g;
 
-export function embedsIn(source: string): EmbedPlaceIn[] {
+/** The places of a text that show a picture, in reading order. */
+async function shownIn(host: Reader, source: string): Promise<EmbedPlaceIn[]> {
+  const bytes = new TextEncoder().encode(source);
+  const index = (byte: number) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(0, byte)).length;
   const found: EmbedPlaceIn[] = [];
-  const each = /(?<!\\)(?:!\[\[([^[\]\n]+)\]\]|!\[(?:\\[\s\S]|[^\]\\])*\]\(\s*(<[^<>\n]*>|(?:[^\s()<>]|\([^\s()]*\))+)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\))/g;
-  for (const match of withoutCode(source).matchAll(each)) {
-    const token = source.slice(match.index, match.index + match[0].length);
-    const wiki = match[1] !== undefined;
-    const target = wiki ? /^(?:\\[^|]|[^\\|])*/.exec(match[1])![0] : match[2].replace(/^<([\s\S]*)>$/, "$1");
-    found.push({ start: match.index, end: match.index + token.length, token, target, wiki });
+  for (const { unit, at } of await partsOf(host, source)) for (const node of allInline(inlineOf(unit))) {
+    if (node.t !== "embed" && node.t !== "image") continue;
+    const start = index(at(node.start)), end = index(at(node.end)), token = source.slice(start, end);
+    const target = node.t === "embed" ? node.target : ADDRESS.exec(token)?.[1].replace(/^<([\s\S]*)>$/, "$1");
+    if (target) found.push({ start, end, token, target, wiki: node.t === "embed" });
+  }
+  return found;
+}
+
+/** The places of a note that show a picture. In a canvas these are in the texts of its cards. */
+export async function embedsIn(host: Reader, source: string, canvas = false): Promise<EmbedPlaceIn[]> {
+  if (!canvas) return shownIn(host, source);
+  const found: EmbedPlaceIn[] = [];
+  for (const card of source.matchAll(CARD_TEXT)) {
+    const from = card.index + card[0].length - 1 - card[1].length;
+    // Where each character of the text stands in the file: some are written as an escape.
+    const places: number[] = [];
+    let text = "";
+    for (const { 0: written, index } of card[1].matchAll(/\\u[0-9a-f]{4}|\\.|[^\\]/gis)) {
+      places.push(from + index);
+      text += JSON.parse(`"${written}"`) as string;
+    }
+    places.push(from + card[1].length);
+    for (const place of await shownIn(host, text)) {
+      const start = places[place.start], end = places[place.end];
+      found.push({ ...place, start, end, token: source.slice(start, end) });
+    }
   }
   return found;
 }
@@ -56,9 +80,9 @@ function endsAs(path: string, target: string): boolean {
 }
 
 /** The places of the note `from` that show the picture at `path`, in reading order. */
-export async function placesOf(host: Resolver, from: string, source: string, path: string): Promise<EmbedPlaceIn[]> {
+export async function placesOf(host: Resolver & Reader, from: string, source: string, path: string): Promise<EmbedPlaceIn[]> {
   const own: EmbedPlaceIn[] = [];
-  for (const place of embedsIn(source)) {
+  for (const place of await embedsIn(host, source, /\.canvas$/i.test(from))) {
     if (namedBy(place) !== nameOf(path)) continue;
     const found = await leadsTo(host, from, place);
     if (found === path || (found === null && place.wiki && endsAs(path, place.target))) own.push(place);
@@ -77,7 +101,7 @@ export async function targetFor(host: Resolver, place: { from: string; target: s
  * Shows `path` in the note at `spot`. The saved note, or null when the place is
  * not surely there any more; a note that changes meanwhile is read again.
  */
-export async function showAt(host: Resolver & Pick<NoteHost, "readNote" | "editNote">, spot: Spot, path: string): Promise<Snapshot | null> {
+export async function showAt(host: Resolver & Reader & Pick<NoteHost, "readNote" | "editNote">, spot: Spot, path: string): Promise<Snapshot | null> {
   for (let attempt = 0; ; attempt += 1) {
     const note = await host.readNote(spot.from);
     const places = await placesOf(host, spot.from, note.source, spot.path);

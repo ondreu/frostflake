@@ -35,7 +35,7 @@ import { BrokenTypes, useObjectTypes } from "./objects-view";
 import { place, reopenTab } from "./workspace-navigation";
 import { movedRecent, openedRecent, RECENT } from "./recent-model.ts";
 import { NotebookKindContext, useNotebookKind } from "./notebook-kind";
-import { typeNameOf, typeWord } from "./object-props.ts";
+import { typeWord } from "./object-props.ts";
 import { TypeChip } from "./object-chip";
 import { Popover } from "./base-popover";
 import { Toast, type Said } from "./said";
@@ -69,7 +69,9 @@ import type { InboxNote } from "./inbox-model";
 import { MobileSearch, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel, type PhoneApp } from "./mobile";
 import { loadedAhead } from "./ahead";
 import { loadRichEditor, Preview, type Anchor } from "./preview";
-import { firstBlockIsTitleHeading, namedForTitle, firstTitleHeading, titleRenameTarget, addsToTitle, datedForTitle, retitledFile } from "./note-title";
+import { isTitleHeading, namedForTitle, titleRenameTarget, addsToTitle, datedForTitle, retitledFile } from "./note-title";
+import { titleHeading, unitsOf } from "./note-parts.ts";
+import { useNoteReading } from "./note-reading.ts";
 import { NoteHistory } from "./note-history";
 import { Shell, type SettingsBridge } from "./shell";
 import { decideDraftAsync, unansweredDraftKey } from "./draft-store";
@@ -109,7 +111,6 @@ import { GraphView } from "./graph";
 import { findTasks } from "./task-list.ts";
 import { QuickAdd, TaskSettingsSection, TasksView, useTaskStoreValue, useTasks } from "./tasks-view";
 import { TaskStoreContext, TaskToast } from "./task-parts";
-import { tagsOf } from "./note-tags.ts";
 import { TASKS_CHANGED_EVENT, TaskDialog, openTaskDialog } from "./task-dialog.tsx";
 import { movedStatus, taskNotice } from "./task-actions.ts";
 import { widgetTask, type WidgetNews, type WidgetOpening } from "./tasks-widget.ts";
@@ -221,14 +222,6 @@ function lastObjectType(): string | null {
 }
 function rememberObjectType(name: string): void {
   try { localStorage.setItem(LAST_TYPE_KEY, name); } catch { /* not kept */ }
-}
-
-/** A File object's attachment: the `file:` link of its properties, or null. */
-function fileObjectTarget(source: string): string | null {
-  const block = source.replace(/^\uFEFF/, "").match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (!block || !/^type:\s*["']?File["']?\s*$/m.test(block[1])) return null;
-  const link = block[1].match(/^file:\s*["']?\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]["']?\s*$/m);
-  return link ? link[1].trim() : null;
 }
 
 /** The page or annotation a link to a PDF names (`[[file.pdf#page=3]]`); a link followed again goes there again. */
@@ -351,8 +344,7 @@ function DocumentTitle({ name, onRename }: {
   </span>;
 }
 
-function DocHeader({ path, name, hideName = false, fileName = false, source, onRename, chip, tagsSlot }: { chip?: ReactNode; /** Holds the tags the editor shows and changes; without it they are only shown. */ tagsSlot?: (element: HTMLDivElement | null) => void; path: string; name: string; hideName?: boolean; fileName?: boolean; source?: string; onRename?: (name: string) => Promise<void> }) {
-  const tags = source ? tagsOf(source) : [];
+function DocHeader({ path, name, hideName = false, fileName = false, tags = [], onRename, chip, tagsSlot }: { chip?: ReactNode; /** Holds the tags the editor shows and changes; without it they are only shown. */ tagsSlot?: (element: HTMLDivElement | null) => void; path: string; name: string; hideName?: boolean; fileName?: boolean; tags?: readonly string[]; onRename?: (name: string) => Promise<void> }) {
   return (
     <header className="note-header" data-path={path}>
       {chip ?? (path.includes("/") && (
@@ -1097,11 +1089,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       // A note moved or deleted meanwhile (by a folder operation, say) has
       // nothing left to rename: stay quiet rather than overwrite that
       // operation's own status. Only the rename's own failure is reported.
-      void saved(path).then(() => host.readNote(path)).then((latest) => {
+      void saved(path).then(() => host.readNote(path)).then((latest) => unitsOf(host, latest.source)).then((units) => {
         const before = patternTitles.current.get(path);
         patternTitles.current.delete(path);
-        const title = before === undefined ? titleRenameTarget(latest.source, latest.source, fileStem(path), true)
-          : retitledFile(fileStem(path), before, firstTitleHeading(latest.source) ?? "");
+        const title = before === undefined ? titleRenameTarget(null, titleHeading(units), fileStem(path), true)
+          : retitledFile(fileStem(path), before, titleHeading(units) ?? "");
         return title ? renameTitleRef.current(path, title).catch((reason) => setStatus(errorMessage(reason))) : undefined;
       }, () => undefined)
         .finally(() => setTitleCommit((current) => current === path ? null : current));
@@ -1631,31 +1623,34 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // In Preview, a first H1 is the note's title, whatever the file is called:
   // a page heading above it would be a second title.
   const richPage = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing;
-  const titleInBody = richPage && firstTitleHeading(note.source) !== null;
-  const typePattern = note ? objects.types.find(({ name }) => name === typeNameOf(note.source))?.file_name : undefined;
+  const reading = useNoteReading(host, note ?? null);
+  // Not known yet: no name either, or a note with its title in the text would show both for a moment.
+  const titleInBody = richPage && (reading ? reading.heading !== null : /\.md$/i.test(note.path));
+  const typePattern = reading?.type ? objects.types.find(({ name }) => name === reading.type)?.file_name : undefined;
   // The file is named otherwise, and no rename to the title is on its way. A file whose type names it
   // (by a pattern like `{{date}} {{title}}`), or that only adds a day to the title, says nothing new.
-  const ownFileName = titleInBody && !hasCaptureName(note.path) && titled !== note.path && titleCommit !== note.path
-    && !namedForTitle(note.source, fileStem(note.path), typePattern);
+  const ownFileName = titleInBody && !!reading && !hasCaptureName(note.path) && titled !== note.path && titleCommit !== note.path
+    && !namedForTitle(reading.heading, fileStem(note.path), typePattern);
   // A note shown with its title as the first H1 is tracked for renames.
   useEffect(() => {
-    if (!note || !canWrite || !host.moveNote || view !== "preview" || !/\.md$/i.test(note.path)
+    // Only what is read from this very text may change what the file is called.
+    if (!note || reading?.source !== note.source || !canWrite || !host.moveNote || view !== "preview" || !/\.md$/i.test(note.path)
       || isDrawingPath(note.path) || isDrawing(note.source)) return;
     if (titledRef.current !== note.path && titleCommit !== note.path
-      && firstBlockIsTitleHeading(note.source, fileStem(note.path))) {
+      && isTitleHeading(reading.heading, fileStem(note.path))) {
       titledRef.current = note.path;
       patternTitles.current.delete(note.path);
       setTitled(note.path);
       return;
     }
     // A type that adds a day to the title, as meetings once did: the file follows the title in its name.
-    const heading = firstTitleHeading(note.source);
-    if (titledRef.current !== note.path && titleCommit !== note.path && heading && (addsToTitle(typePattern) || typeNameOf(note.source) === "Meeting" && datedForTitle(fileStem(note.path), heading)) && retitledFile(fileStem(note.path), heading, `${heading} 2`)) {
+    const { heading } = reading;
+    if (titledRef.current !== note.path && titleCommit !== note.path && heading && (addsToTitle(typePattern) || reading.type === "Meeting" && datedForTitle(fileStem(note.path), heading)) && retitledFile(fileStem(note.path), heading, `${heading} 2`)) {
       titledRef.current = note.path;
       patternTitles.current.set(note.path, heading);
       setTitled(note.path);
     }
-  }, [note, canWrite, host, view, titleCommit, typePattern]);
+  }, [note, reading, canWrite, host, view, titleCommit, typePattern]);
   // Canvases and drawings are never edited as raw text here.
   const canWriteSource = canWrite && !!note && !isCanvas(note.path) && !drawing;
 
@@ -1960,7 +1955,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const fileKind = objectShell && base ? base.files ?? fileKindOfBase(base.base, objects.types.map((type) => type.base)) : null;
   const filesOverview = fileKind ? { kind: fileKind, ...fileKindLabel(fileKind, t), create: newFileOf(fileKind) } : undefined;
   const listType = canWrite && canCreateObject ? overviewType : undefined;
-  const noteType = objectShell && note && noteShown ? objects.types.find((type) => type.name === typeNameOf(note.source)) : undefined;
+  const noteType = objectShell && note && noteShown ? objects.types.find((type) => type.name === reading?.type) : undefined;
   const canEditTypes = objectShell && !!host.previewSchemaChange;
   const pageObjects = objectShell && objects.types.length ? { types: objects.types, onTypeChanged: canEditTypes ? (next: Said) => { setSaid(next); typesChanged(); } : undefined } : undefined;
   const typeChip = note && noteType && <TypeChip type={noteType} template={!isTemplate ? undefined : isDefinition ? null : noteName(note.path)} onOverview={() => void openPath(noteType.base)}
@@ -2384,7 +2379,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               properties={hasProperties(note.path) && !markdown ? fileProperties((next) => void openPath(next))
                 : !markdown ? undefined : view === "source" ? <PropertiesSection host={host} source={note.source} onOpen={(next) => void openPath(next)} />
                 : <PropertiesSection target={setPropertiesTarget} />}
-              outline={!markdown ? undefined : <OutlineSection source={note.source} view={view === "source" ? "source" : "preview"}
+              outline={!markdown ? undefined : <OutlineSection host={host} source={note.source} view={view === "source" ? "source" : "preview"}
                 onJump={(item) => {
                   if (view === "source" && jumpInSource(item, note.source)) return;
                   void openPath(note.path, { byte: item.byte });
@@ -2700,7 +2695,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           <OnGone run={() => { if (titledRef.current === note.path) commitTitleRename(note.path); }} />
           {!mobile && <div className="note-toolbar" ref={setToolbarTarget} />}
           <div ref={setMediaTarget} />
-          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} fileName={ownFileName && !isTemplate} source={note.source} tagsSlot={richPage ? setTagsTarget : undefined}
+          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} fileName={ownFileName && !isTemplate} tags={reading?.tags} tagsSlot={richPage ? setTagsTarget : undefined}
             chip={noteType || (objectShell && isTemplate) ? <>
               <div className="note-type-line">
                 {typeChip}
@@ -2712,7 +2707,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               {isTemplate && templateError && <p className="bv-problem" role="alert">{status || t("objects.templateUnsaved", "The template still has unsaved changes.")}</p>}
             </> : undefined}
             onRename={!canWrite ? undefined : titleOf(note.path) !== null ? (title) => retitle(note.path, title) : host.moveNote ? (title) => renameTitle(note.path, title) : undefined} />}
-          {objectShell && fileObjectTarget(note.source) && <FileObjectPreview host={host} path={fileObjectTarget(note.source)!} at={filePlace} canWrite={canWrite} />}
+          {objectShell && reading?.file && <FileObjectPreview host={host} path={reading.file} at={filePlace} canWrite={canWrite} />}
           <ConflictBanner host={host} path={note.path} vaultKey={vaultKey ?? ""} canWrite={canWrite}
             revision={note.revision} onChanged={() => setFilesVersion((value: number) => value + 1)} />
           {blockDrafts[note.path]?.length > 0 && <div className="banner" role="alert">
@@ -2811,7 +2806,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onOpen={(next) => { setNoteSheet(false); void openPath(next); }}
               properties={hasProperties(note.path) && (!/\.md$/i.test(note.path) || drawing) ? fileProperties((next) => { setNoteSheet(false); void openPath(next); }) : undefined}
               outline={!/\.md$/i.test(note.path) || isCanvas(note.path) || drawing ? undefined
-                : <OutlineSection source={note.source} view={view === "source" ? "source" : "preview"}
+                : <OutlineSection host={host} source={note.source} view={view === "source" ? "source" : "preview"}
                   onJump={(item) => {
                     setNoteSheet(false);
                     if (view === "source" && jumpInSource(item, note.source)) return;

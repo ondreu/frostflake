@@ -88,54 +88,14 @@ fn has_md_extension(target: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
-/// Where the title of a Markdown link target starts: a quote after a space.
-fn title_start(target: &str) -> Option<usize> {
-    target
-        .char_indices()
-        .zip(target.chars().skip(1))
-        .find(|((_, space), next)| space.is_whitespace() && matches!(next, '"' | '\'' | '('))
-        .map(|((at, _), _)| at)
-}
-
-/// The byte range of the note part of a link's target, relative to the
-/// source: what follows `[[` up to `#`, `|`, or `]]`, or what lies inside
-/// `(...)` (or `<...>`) up to `#`. Surrounding spaces stay outside the range.
-fn target_span(source: &str, link: &Link) -> Option<(usize, usize, bool)> {
+/// The byte range of the file part of a link's target in the source, and
+/// whether it is written as `<…>`: what an edit of the link replaces.
+pub fn target_span(source: &str, link: &Link) -> Option<(usize, usize, bool)> {
     let text = source.get(link.start_byte..link.end_byte)?;
-    let (start, end, angle) = match link.kind {
-        LinkKind::Wikilink | LinkKind::Embed => {
-            let open = if link.kind == LinkKind::Embed { 3 } else { 2 };
-            let inner = &text[open..text.len() - 2];
-            let target = pkm_syntax::query::split_alias(inner).0;
-            let end = target.find('#').unwrap_or(target.len());
-            (open, open + end, false)
-        }
-        LinkKind::Markdown => {
-            let open = text.rfind("](")? + 2;
-            let inner = &text[open..text.len() - 1];
-            let leading = inner.len() - inner.trim_start().len();
-            let trimmed = inner.trim();
-            if let Some(angled) = trimmed
-                .strip_prefix('<')
-                .and_then(|value| value.split_once('>'))
-                .map(|(target, _)| target)
-            {
-                let end = angled.find('#').unwrap_or(angled.len());
-                (open + leading + 1, open + leading + 1 + end, true)
-            } else {
-                // A title after the target (`(A.md "Title")`) is not part of it.
-                let end = title_start(trimmed).unwrap_or(trimmed.len());
-                let end = trimmed[..end].find('#').unwrap_or(end);
-                (open + leading, open + leading + end, false)
-            }
-        }
-    };
-    let raw = &text[start..end];
-    let lead = raw.len() - raw.trim_start().len();
-    let trail = raw.len() - raw.trim_end().len();
+    let (range, angle) = pkm_syntax::query::target_range(text)?;
     Some((
-        link.start_byte + start + lead,
-        link.start_byte + end - trail,
+        link.start_byte + range.start,
+        link.start_byte + range.end,
         angle,
     ))
 }
@@ -621,45 +581,49 @@ fn raw_wikilinks(text: &str, offset: usize) -> Vec<Link> {
 /// Relative targets of HTML tags and of link reference definitions, as
 /// (start, end) byte ranges in prose.
 fn other_targets(source: &str) -> Vec<(usize, usize)> {
+    use pkm_syntax::Kind;
     let mut found = Vec::new();
-    for (start, line) in metadata::prose_lines(source) {
-        let mut at = 0;
-        while let Some(next) = ["src=", "href="]
-            .iter()
-            .filter_map(|name| line[at..].find(name).map(|found| at + found + name.len()))
-            .min()
-        {
-            at = next;
-            if let Some(quote) = line[at..]
-                .chars()
-                .next()
-                .filter(|c| matches!(c, '"' | '\''))
-                && let Some(end) = line[at + 1..].find(quote)
-            {
-                found.push((start + at + 1, start + at + 1 + end));
-                at += end + 2;
+    let tree = pkm_syntax::parse(source);
+    for id in tree.nodes() {
+        let range = tree.range(id);
+        let text = &source[range.clone()];
+        match tree.kind(id) {
+            Kind::HtmlBlock | Kind::HtmlInline => {
+                let mut at = 0;
+                while let Some(next) = ["src=", "href="]
+                    .iter()
+                    .filter_map(|name| text[at..].find(name).map(|found| at + found + name.len()))
+                    .min()
+                {
+                    at = next;
+                    if let Some(quote) = text[at..]
+                        .chars()
+                        .next()
+                        .filter(|c| matches!(c, '"' | '\''))
+                        && let Some(end) = text[at + 1..].find(quote)
+                    {
+                        found.push((range.start + at + 1, range.start + at + 1 + end));
+                        at += end + 2;
+                    }
+                }
             }
-        }
-        let trimmed = line.trim_start();
-        if trimmed.starts_with('[')
-            && !trimmed.starts_with("[^")
-            && let Some(colon) = trimmed.find("]:")
-        {
-            let after = &trimmed[colon + 2..];
-            let lead = after.len() - after.trim_start().len();
-            let target = after.trim_start();
-            let from = start + (line.len() - trimmed.len()) + colon + 2 + lead;
-            let (skip, end) = match target.strip_prefix('<') {
-                Some(angled) => (1, angled.find('>').unwrap_or(0)),
-                None => (0, target.find(char::is_whitespace).unwrap_or(target.len())),
-            };
-            found.push((from + skip, from + skip + end));
+            Kind::ReferenceDefinition => {
+                let Some(colon) = text.find("]:") else {
+                    continue;
+                };
+                let after = &text[colon + 2..];
+                let target = after.trim_start();
+                let from = range.start + text.len() - target.len();
+                let (skip, end) = match target.strip_prefix('<') {
+                    Some(angled) => (1, angled.find('>').unwrap_or(0)),
+                    None => (0, target.find(char::is_whitespace).unwrap_or(target.len())),
+                };
+                found.push((from + skip, from + skip + end));
+            }
+            _ => {}
         }
     }
-    if !found.is_empty() {
-        let tree = pkm_syntax::parse(source);
-        found.retain(|(start, _)| !is_code_or_comment(&tree, source, *start));
-    }
+    found.retain(|(start, _)| !is_code_or_comment(&tree, source, *start));
     found
 }
 
