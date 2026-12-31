@@ -941,6 +941,31 @@ fn a_name_connected_on_two_computers_belongs_to_one() {
     assert_eq!(second.read().unwrap().agents.len(), 1);
 }
 
+/// Connected again on the same computer by the program outside the sandbox.
+#[test]
+fn an_agent_that_is_started_outside_the_sandbox_takes_the_place_of_the_old_one() {
+    use pkm_agents::Publisher;
+    let fixture = Fixture::new();
+    let inside = Registry::at(fixture.path("state/inside.json"));
+    let outside = Registry::at(fixture.path("state/outside.json"));
+    let never = Publisher::Runner {
+        starts: false,
+        seen: Duration::ZERO,
+    };
+    pkm_agents::connect(&fixture.vault, &inside, fixture.agent("true"), None, None).unwrap();
+    pkm_agents::publish(&fixture.vault, &inside, never).unwrap();
+    // The card of the new one, under the same name.
+    fs::remove_file(fixture.path("vault/.frostflake/agents/claude.json")).unwrap();
+    pkm_agents::connect(&fixture.vault, &outside, fixture.agent("true"), None, None).unwrap();
+    pkm_agents::publish(&fixture.vault, &outside, Publisher::Client).unwrap();
+    pkm_agents::publish(&fixture.vault, &inside, never).unwrap();
+    assert!(inside.read().unwrap().agents.is_empty());
+    let kept = &outside.read().unwrap().agents;
+    assert_eq!((kept.len(), kept[0].name.as_str()), (1, "claude"));
+    let may = pkm_agents::allowed(&fixture.vault, &outside, "claude").unwrap();
+    assert_eq!(may, Ok(()));
+}
+
 #[test]
 fn a_sandboxed_app_says_that_it_starts_nothing() {
     let fixture = Fixture::new();

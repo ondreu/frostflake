@@ -13,6 +13,8 @@
 # updates too. Without, it installs and stays as it is: Flatpak refuses a file
 # that names a key and is not signed with it.
 #
+# FLATPAK_HELPER is pkm-mcp, the program for the user's own agents.
+#
 # Needs flatpak, desktop-file-validate and appstreamcli with its compose addon.
 # The program must be built against a system no newer than the runtime below;
 # the runtime itself is not needed here.
@@ -39,6 +41,10 @@ sdk=org.gnome.Sdk/x86_64/$runtime
 EOF
 
 install -Dm755 "$program" "$files/bin/pkm-desktop"
+# Runs outside the sandbox (docs/flatpak.md), so it must need nothing of the
+# runtime: a build for x86_64-unknown-linux-musl. Without it messages in the
+# chat start no agent, and the app says so.
+if [[ -n "${FLATPAK_HELPER:-}" ]]; then install -Dm755 "$FLATPAK_HELPER" "$files/bin/pkm-mcp"; fi
 install -Dm644 "$here/$id.desktop" -t "$files/share/applications"
 install -Dm644 "$root/LICENSE" -t "$files/share/licenses/$id"
 install -Dm644 "$root/assets/brand/frostflake.svg" "$files/share/icons/hicolor/scalable/apps/$id.svg"

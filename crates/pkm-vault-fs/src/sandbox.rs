@@ -35,6 +35,22 @@ pub fn in_memory(_: &Path) -> bool {
     false
 }
 
+/// A folder from the system's dialog as the computer knows it; the sandbox
+/// has it by a name of its own.
+#[cfg(target_os = "linux")]
+pub fn outside(folder: &Path) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut place = vec![0; 4096];
+    let length =
+        rustix::fs::getxattr(folder, "user.document-portal.host-path", &mut place[..]).ok()?;
+    place.truncate(length);
+    while place.last() == Some(&0) {
+        place.pop();
+    }
+    let place = std::path::PathBuf::from(std::ffi::OsString::from_vec(place));
+    place.is_absolute().then_some(place)
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
@@ -48,6 +64,12 @@ mod tests {
         assert!(!in_memory(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("no/such/folder")
         ));
+    }
+
+    #[test]
+    fn an_ordinary_folder_has_no_other_name() {
+        assert_eq!(outside(Path::new(env!("CARGO_MANIFEST_DIR"))), None);
+        assert_eq!(outside(Path::new("/no/such/folder")), None);
     }
 
     #[test]

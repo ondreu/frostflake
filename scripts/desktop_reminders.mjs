@@ -115,6 +115,10 @@ try {
     await new Promise((done) => setTimeout(done, 100));
   }
   assert.deepEqual(await choices(window), { on: true, due: true, scheduled: true, start: false, summary: true, summaryAt: "08:00", each: true, eachAt: "10:30", timed: true });
+  // As if chosen before the first task was due: by the real clock, a time still
+  // to come today would leave that one out.
+  const chosen = await choices(window);
+  for (const on of [false, true]) assert.ok(!(await window.invoke("reminders_save", { choices: { ...chosen, on }, now: "2030-04-30 23:00" })).error);
   await window.click(await window.css('[aria-label="Show one now"]'));
   assert.equal((await shown(1, "the sample"))[0].title, "This is a reminder");
   await window.run("document.querySelector('[aria-label=\"Show one now\"]').scrollIntoView({ block: 'nearest' })");

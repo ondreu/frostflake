@@ -10,6 +10,7 @@ fn host(app: bool, sandboxed: bool) -> command::Host {
         command: vec!["/opt/Frost flake/app".into(), "mcp".into()],
         app,
         sandboxed,
+        bundled: false,
     }
 }
 
@@ -140,4 +141,42 @@ fn one_command_connects_an_agent() {
             .program
             .is_empty()
     );
+}
+
+/// What the Flatpak's own instruction says when the agent was connected in the
+/// sandbox before.
+#[test]
+fn connecting_again_can_take_the_place_of_another_installation() {
+    let root = tempfile::tempdir().unwrap();
+    let vault = root.path().join("Notes");
+    fs::create_dir(&vault).unwrap();
+    let robot = root.path().join("robot");
+    program(&robot, "cat");
+    let args = |more: &[&str]| {
+        let mut args = vec!["robot".to_owned(), vault.to_str().unwrap().to_owned()];
+        args.extend(more.iter().map(|word| (*word).to_owned()));
+        args.extend(["--".to_owned(), robot.to_str().unwrap().to_owned()]);
+        args
+    };
+    let run = |state: &str, more: &[&str]| {
+        let registry = Registry::at(root.path().join(state));
+        command::run(
+            args(more).into_iter().map(Into::into),
+            &host(false, false),
+            |_| Ok(Registry::at(root.path().join(state))),
+        )
+        .unwrap();
+        let open = pkm_vault_fs::Vault::open(&vault).unwrap();
+        pkm_agents::publish(&open, &registry, pkm_agents::Publisher::Client).unwrap();
+        registry.read().unwrap()
+    };
+    let old = run("old.json", &[]);
+    assert_eq!(old.agents[0].name, "robot");
+    // Somebody else's card is not touched: the new one gets a name of its own.
+    let other = run("other.json", &["--instead", "0000000000000000"]);
+    assert_ne!(other.agents[0].name, "robot");
+    let new = run("new.json", &["--instead", &old.runner]);
+    assert_eq!(new.agents[0].name, "robot");
+    let card = fs::read_to_string(vault.join(".frostflake/agents/robot.json")).unwrap();
+    assert!(card.contains(&new.runner), "{card}");
 }

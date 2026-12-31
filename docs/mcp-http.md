@@ -162,7 +162,8 @@ pkm-mcp connect helper /srv/pkm/vault --for DEVICE_KEY -- my-agent --quiet
 same `--sync` or `--mesh` settings file as the server, for a NAS that gets the
 vault through Frostflake's own sync. There is no ready-made `pkm-mcp` to
 download yet: build it (`cargo build --release -p pkm-mcp`) or use the
-desktop app's program with `mcp`, such as the AppImage.
+desktop app's program with `mcp`, such as the AppImage. The Flatpak brings one
+for its own computer (docs/flatpak.md).
 
 The digest and maintenance tools (`changes_since`, `suggest_links`,
 `explain_change`, `undo_batch`, `extract_section`, `weekly_review`,

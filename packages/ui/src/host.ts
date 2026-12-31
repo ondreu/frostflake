@@ -1141,6 +1141,15 @@ export type AiFiles = {
   trash(path: string, expected: string | null): Promise<string>;
 };
 
+/** What the user's own agent starts on this computer; the vault's folder goes after `command`. */
+export type AgentProgram = {
+  command: string[];
+  /** The vault's folder, as the agent knows it: a sandbox has it by another name. */
+  folder: string;
+  /** It sets up a service that starts the agents, because this app cannot (a Flatpak). */
+  keeps: boolean;
+};
+
 /** An agent connected on this computer. Its program and folder are kept on this computer only. */
 export type LocalAgent = {
   name: string; label: string; program: string; args: string[]; folder: string;
@@ -1596,8 +1605,8 @@ export interface NoteHost {
    * read_only.
    */
   importPaths?(request: { paths: string[]; folder?: string; notePath?: string }): Promise<ImportedAttachment[]>;
-  /** The program an AI client on this computer starts for the vault's MCP server, or null where there is none. */
-  mcpProgram?(): Promise<string | null>;
+  /** What an AI client on this computer starts for the MCP server of the vault in `folder`, or null where there is none. */
+  mcpProgram?(folder: string): Promise<AgentProgram | null>;
   /** The picture on the system clipboard as PNG, or null. Only where a paste does not hand the page the file itself. */
   clipboardPicture?(): Promise<Uint8Array | null>;
   /** System paths of the files on the clipboard, for `importPaths`. */

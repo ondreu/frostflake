@@ -5817,38 +5817,68 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
     ])
 }
 
-/// What an AI client starts for this vault's MCP server: this app. An
-/// AppImage runs from a folder that is gone when it closes, so its own file
-/// is named.
+/// What the user's own agent starts to reach a vault on this computer.
+#[derive(Serialize)]
+struct AgentProgram {
+    command: Vec<String>,
+    /// The vault's folder, as the agent knows it.
+    folder: String,
+    /// It sets up a service of its own that starts the agents, because the app
+    /// cannot (a Flatpak).
+    keeps: bool,
+}
+
+#[cfg(target_os = "android")]
 #[tauri::command]
-fn mcp_program() -> Option<String> {
-    if cfg!(target_os = "android") {
-        return None;
+fn mcp_program(folder: String) -> Option<AgentProgram> {
+    let _ = folder;
+    None
+}
+
+#[cfg(not(target_os = "android"))]
+#[tauri::command]
+fn mcp_program(folder: String) -> Option<AgentProgram> {
+    #[cfg(target_os = "linux")]
+    if let Some(helper) = sandbox::helper() {
+        let folder = sandbox::outside(Path::new(&folder))
+            .and_then(|folder| folder.into_os_string().into_string().ok())
+            .unwrap_or(folder);
+        return Some(AgentProgram {
+            command: vec![helper],
+            folder,
+            keeps: true,
+        });
     }
+    Some(AgentProgram {
+        command: mcp_command()?,
+        folder,
+        keeps: false,
+    })
+}
+
+/// This program as an MCP server, for a program outside. An AppImage runs from
+/// a folder that is gone when it closes, so its own file is named.
+#[cfg(not(target_os = "android"))]
+fn mcp_command() -> Option<Vec<String>> {
     if sandbox::flatpak() {
         // Its own path means nothing outside the sandbox.
-        return Some("flatpak".into());
+        return Some(
+            ["flatpak", "run", "dev.frostflake.Frostflake", "mcp"]
+                .map(String::from)
+                .to_vec(),
+        );
     }
-    env::var_os("APPIMAGE")
+    let program = env::var_os("APPIMAGE")
         .map(PathBuf::from)
         .or_else(|| env::current_exe().ok())
-        .and_then(|path| path.into_os_string().into_string().ok())
+        .and_then(|path| path.into_os_string().into_string().ok())?;
+    Some(vec![program, "mcp".into()])
 }
 
 /// `mcp VAULT …`: serves the vault to an AI client and opens no window.
 #[cfg(not(target_os = "android"))]
 pub fn run_mcp() -> Result<(), Box<dyn std::error::Error>> {
-    let sandboxed = sandbox::flatpak();
-    let command = if sandboxed {
-        ["flatpak", "run", "dev.frostflake.Frostflake", "mcp"]
-            .map(String::from)
-            .to_vec()
-    } else {
-        vec![
-            mcp_program().ok_or("this program has no path")?,
-            "mcp".into(),
-        ]
-    };
+    let command = mcp_command().ok_or("this program has no path")?;
     pkm_mcp::run(
         env::args_os().skip(2),
         pkm_mcp::Host {
@@ -5856,7 +5886,8 @@ pub fn run_mcp() -> Result<(), Box<dyn std::error::Error>> {
             connect: pkm_agents::connect_command::Host {
                 command,
                 app: true,
-                sandboxed,
+                sandboxed: sandbox::flatpak(),
+                bundled: false,
             },
         },
     )

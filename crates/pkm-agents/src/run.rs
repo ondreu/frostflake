@@ -104,11 +104,14 @@ pub fn run(
                 .into(),
         );
     }
+    // What a script needs is often installed beside it (`node` of nvm).
+    let mut folders: Vec<PathBuf> = env::split_paths(&search_path()).collect();
+    folders.extend(program.parent().map(Path::to_owned));
     let mut command = Command::new(program);
     command
         .args(&agent.args)
         .current_dir(&agent.folder)
-        .env("PATH", search_path())
+        .env("PATH", env::join_paths(folders).unwrap_or_default())
         .env("NO_COLOR", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
