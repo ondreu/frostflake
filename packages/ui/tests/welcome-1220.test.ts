@@ -34,7 +34,7 @@ test("Open a folder opens existing Markdown files", () => {
   const welcome = source("welcome.tsx");
   assert.match(welcome, /host\.openExternalFolder\s*\n?\s*\?\s*await host\.openExternalFolder\(\)/,
     "the secondary choice uses the host's existing folder flow");
-  assert.doesNotMatch(body(welcome, "async function openOther()", "async function forget("), /seedPlan|createVault/,
+  assert.doesNotMatch(body(welcome, "async function openOther(told = false)", "async function forget("), /seedPlan|createVault/,
     "opening a folder never seeds or creates a notebook");
 });
 
@@ -91,7 +91,7 @@ test("The recent notebooks list stays", () => {
 test("The example files are in Snowbox only, which is made once and opened after that", () => {
   assert.equal(WELCOME_COPY.snowbox, "Snowbox");
   const welcome = source("welcome.tsx");
-  const sample = body(welcome, "async function openSample()", "async function openOther()");
+  const sample = body(welcome, "async function openSample()", "async function openOther(told = false)");
   assert.match(sample, /sampleNotebook\(vaults \?\? \[\]\)[\s\S]*await open\(there\.location\)[\s\S]*guide: true/, "one that is there opens; else it is made");
   const web = readFileSync(new URL("../../../apps/web/src/vault-host.ts", import.meta.url), "utf8");
   assert.match(web, /core\.seedPlan\(today, true, [^)]*guide/, "only Snowbox asks the core for its files");
