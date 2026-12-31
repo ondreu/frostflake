@@ -1,6 +1,6 @@
 # Known limitations
 
-Frostflake is alpha software. This list says what to expect now. It is not a
+Frostflake is in beta. This list says what to expect now. It is not a
 change log and not a promise that a vault is safe: keep a backup.
 
 - **Real use has only begun.** Everything is tested on synthetic vaults, and
