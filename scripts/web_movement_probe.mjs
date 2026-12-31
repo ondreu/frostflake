@@ -44,6 +44,8 @@ async function open(options) {
   const page = await browser.newPage({ reducedMotion: "no-preference", ...options });
   page.setDefaultTimeout(30_000);
   page.on("pageerror", (error) => failures.push(`page error: ${error.message}`));
+  // A model that is set up shows the AI dock. Nothing is asked of it.
+  await page.addInitScript(() => localStorage.setItem("pkm-ai", JSON.stringify({ provider: "openai", baseUrl: "http://localhost:9/v1", model: "none" })));
   await page.goto(`http://127.0.0.1:${server.address().port}/?store=opfs`);
   await page.waitForFunction(() => window.pkmSpike?.store, null, { timeout: 60_000 });
   await page.evaluate(async (seed) => {
@@ -125,6 +127,19 @@ const middle = async (locator) => { const box = await locator.boundingBox(); ret
   const edge = (panel) => page.locator(`${panel} > .panel-grip`);
   await movement(page, "the sidebar's edge is dragged", async () => drag(page, await middle(edge(".side")), { x: 60, y: 0 }), { moves: false });
   await movement(page, "the context's edge is dragged", async () => drag(page, await middle(edge(".right-col")), { x: -60, y: 0 }), { moves: false });
+  await page.locator(".agent-toggle").click();
+  await page.locator(".ai-empty").waitFor();
+  // Its heights: the most it can have while it is held, and the one it is let go with.
+  await page.evaluate(() => {
+    window.heights = -1;
+    new ResizeObserver(() => { window.heights += 1; }).observe(document.querySelector(".agent-dock"));
+  });
+  await page.waitForTimeout(400);
+  await movement(page, "the AI dock's edge is dragged", async () => drag(page, await middle(page.locator(".ai-grip")), { x: 0, y: -90 }), { moves: false, relaid: 0 });
+  const heights = await page.evaluate(() => window.heights);
+  if (heights > 2) { failures.push(`the AI dock's edge: it was laid out in ${heights} heights`); console.error(`FAIL ${failures.at(-1)}`); }
+  await page.locator(".agent-toggle").click();
+  await page.waitForTimeout(400);
   await movement(page, "a folder opens", () => page.locator(".tree-row", { hasText: "Folder" }).first().click(), { relaid: 0, restyled: 0 });
   await movement(page, "the menu of New opens", () => button(page, "Choose what to create").click(), { relaid: 0, restyled: 0 });
   await page.keyboard.press("Escape");

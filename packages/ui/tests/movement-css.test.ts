@@ -56,3 +56,8 @@ test("no rule waits for the absence of a common element", () => {
   }
   assert.deepEqual(wrong, []);
 });
+
+// Beside anything that moves, WebKitGTK blurs all of what is behind it again for each picture.
+test("nothing blurs what is behind it", () => {
+  for (const { name, css } of sheets) assert.doesNotMatch(css, /backdrop-filter\s*:/, name);
+});

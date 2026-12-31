@@ -11,7 +11,7 @@ import { keepScroll } from "./keep-scroll";
 import { MobileShell, useIsMobile, type MobileDockItem, type MobileMenuItem, type MobilePanel, type PhoneApp } from "./mobile";
 import { SettingsProvider, SettingsWorkspace, useSettings, type SettingsSection } from "./settings";
 import { SIDE_ITEMS, useGlideList } from "./use-glide-list";
-import { drawnParts, glideParts, holdEdge } from "./motion.ts";
+import { drawnParts, glideParts, holdDock, holdEdge } from "./motion.ts";
 import "./panels.css";
 import { DOCUMENT_ROOM, LAYOUT_KEY, layoutForStorage, rightColumn, shownWidth, WIDTH_DEFAULTS, widthLimits } from "./panel-layout";
 
@@ -288,16 +288,17 @@ function Frame({ top, topRight, commandMenu, sidebar, sidebarTop, sidebarTop2, s
         event.currentTarget.focus();
         event.currentTarget.setPointerCapture(event.pointerId);
         const separator = event.currentTarget;
-        const edge = horizontal || !app.current ? undefined : holdEdge(app.current, which === "side" ? "side" : "right", limits(which));
+        // A closed dock opens first.
+        if (horizontal) flushSync(() => size(which, value));
+        const edge = horizontal ? right.current && holdDock(right.current, limits(which)) : app.current && holdEdge(app.current, which === "side" ? "side" : "right", limits(which));
         // Drawn without React: the panel alone follows the hand, and the rest hears of it at the end.
         const held = { pointer: event.pointerId, initial: value, value, position: position(event), height: right.current?.clientHeight || 1, frame: 0,
           draw: () => {
             held.frame = 0;
             separator.setAttribute("aria-valuenow", String(held.value));
-            if (horizontal) right.current?.style.setProperty("--ai-height", `${held.value}%`); else edge?.to(held.value);
+            edge?.to(held.value);
           }, end: () => edge?.end() };
         drag.current = held;
-        if (horizontal) size(which, value);
       }} onPointerMove={(event) => {
         const held = drag.current;
         if (held?.pointer !== event.pointerId) return;

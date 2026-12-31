@@ -204,12 +204,12 @@ function roomKept(root: HTMLElement) {
 }
 
 /** The page's own edge beside a panel that moves. */
-function pageEdge(edge: "start" | "end", at: number): HTMLElement {
+function pageEdge(edge: "start" | "end" | "bottom", at: number): HTMLElement {
   const line = document.createElement("i");
   line.className = "panel-seam";
   line.dataset.edge = edge;
   line.setAttribute("aria-hidden", "true");
-  line.style.left = `${at}px`;
+  line.style[edge === "bottom" ? "top" : "left"] = `${at}px`;
   return line;
 }
 
@@ -261,6 +261,54 @@ export function holdEdge(root: HTMLElement, which: "side" | "right", [least, mos
   };
   to(box.width);
   return { end, to };
+}
+
+/**
+ * The edge between the inspector and the AI dock under it, in the hand. Both
+ * are as high as they can get, one under the other, and only pictures move.
+ * What is under the messages stays at the bottom of the window. `least` and
+ * `most` are the heights the dock may have, as percents of the column.
+ */
+export function holdDock(column: HTMLElement, [least, most]: readonly [number, number]): { to: (percent: number) => void; end: () => void } | undefined {
+  const dock = part(column, "agent-dock"), inspector = part(column, "ctx"), grip = part(column, "ai-grip");
+  const scroll = part(inspector, "ctx-scroll"), talk = part(dock, "ai-empty") ?? part(dock, "ai-messages");
+  if (!dock || !inspector || !grip || !scroll || !talk) return;
+  const all = column.clientHeight, high = dock.offsetHeight, top = inspector.offsetTop + inspector.offsetHeight;
+  const more = Math.max(0, all * most / 100 - high), less = Math.max(0, high - all * least / 100);
+  const under = Array.from(dock.children).slice(Array.from(dock.children).indexOf(talk) + 1) as HTMLElement[];
+  const empty = talk.classList.contains("ai-empty");
+  // At its end a chat goes along with the line to write in; otherwise what is read stays under the dock's head.
+  const atEnd = !empty && talk.scrollTop + talk.clientHeight > talk.scrollHeight - 4;
+  const read = scroll.scrollTop;
+  const line = pageEdge("bottom", top), rim = pageEdge("bottom", all), moved = [dock, grip, line, talk, ...under];
+  column.dataset.dock = "";
+  Object.assign(dock.style, { flexBasis: `${high + more}px`, marginBlockEnd: `${-more}px` });
+  inspector.style.marginBlockEnd = `${-less}px`;
+  scroll.style.paddingBlockEnd = `calc(var(--space-4) + ${less}px)`;
+  if (!empty && !atEnd) talk.style.paddingBlockEnd = `calc(var(--space-2) + ${more}px)`;
+  // Behind the corners of the dock.
+  line.style.zIndex = "1";
+  column.append(line, rim);
+  for (const element of moved) element.style.willChange = "transform";
+  const to = (percent: number) => {
+    const by = Math.round(high - all * percent / 100);
+    const move = (element: HTMLElement, y: number) => { element.style.transform = `translateY(${y}px)`; };
+    for (const element of [dock, grip, line]) move(element, by);
+    for (const element of under) move(element, -by - more);
+    if (empty || atEnd) move(talk, (-by - more) / (empty ? 2 : 1));
+  };
+  to(100 * high / all);
+  return { to, end: () => {
+    delete column.dataset.dock;
+    for (const element of moved) element.style.transform = element.style.willChange = "";
+    dock.style.flexBasis = dock.style.marginBlockEnd = inspector.style.marginBlockEnd = scroll.style.paddingBlockEnd = talk.style.paddingBlockEnd = "";
+    line.remove();
+    rim.remove();
+    if (atEnd) talk.scrollTop = talk.scrollHeight;
+    // A list that was at its end has less under it now, and glides to where that puts it.
+    const by = scroll.scrollTop - read;
+    if (Math.abs(by) >= 1 && !stillness()) for (const item of scroll.children) holdStart(item.animate({ translate: [`0 ${by}px`, "0 0"] }, { duration: duration("--motion-normal"), easing: EASE }));
+  } };
 }
 
 /**
