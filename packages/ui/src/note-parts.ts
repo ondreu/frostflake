@@ -142,14 +142,23 @@ export const textStart = (units: Unit[]): number => {
 /** The block of properties a note begins with, as written; "" when it has none. */
 export const propertiesOf = async (host: Reader, source: string): Promise<string> => sliceBytes(source, 0, textStart(await unitsOf(host, source)));
 
-/** The language and the text of a block of code. */
-export function codeOf(unit: Unit, source: string): { info: string; code: string } {
+function fenceOf(unit: Unit, source: string) {
   const lines = visible(sliceBytes(source, unit.start, unit.end)).replace(/\n$/, "").split("\n");
   const mark = /^\s*(`{3,}|~{3,})(.*)$/.exec(lines[0]);
-  if (!mark) return { info: "", code: lines.join("\n") };
   const last = lines.length > 1 ? lines[lines.length - 1].trim() : "";
-  const closed = last.length >= mark[1].length && [...last].every((char) => char === mark[1][0]);
-  return { info: mark[2].trim(), code: lines.slice(1, closed ? -1 : undefined).join("\n") };
+  return { lines, mark, closed: !!mark && last.length >= mark[1].length && [...last].every((char) => char === mark[1][0]) };
+}
+
+/** The language and the text of a block of code. */
+export function codeOf(unit: Unit, source: string): { info: string; code: string } {
+  const { lines, mark, closed } = fenceOf(unit, source);
+  return mark ? { info: mark[2].trim(), code: lines.slice(1, closed ? -1 : undefined).join("\n") } : { info: "", code: lines.join("\n") };
+}
+
+/** The fence that closes a block of code nobody closed; "" for any other block. */
+export function unclosedFence(unit: Unit, source: string): string {
+  const { mark, closed } = fenceOf(unit, source);
+  return unit.kind === "fence" && mark && !closed ? mark[1] : "";
 }
 
 export type Line = { kind: "heading" | "text" | "item" | "row" | "code"; text: string; level?: number };

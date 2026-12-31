@@ -180,6 +180,19 @@ fn closes_fence(text: &str, mark: u8, count: usize) -> bool {
     columns <= 3 && run >= count && is_blank(&rest[run..])
 }
 
+/// The fence that closes a block of code nobody closed; `None` for any other block.
+pub fn unclosed_fence(source: &str, block: &Block) -> Option<String> {
+    if block.kind != BlockKind::Fence {
+        return None;
+    }
+    let text = &source[block.start..block.end];
+    let lines = lines(text, 0);
+    let line = |line: &Line| &text[line.start..line.text_end];
+    let (mark, count) = fence(line(lines.first()?))?;
+    let closed = lines.len() > 1 && closes_fence(line(lines.last()?), mark, count);
+    (!closed).then(|| char::from(mark).to_string().repeat(count))
+}
+
 fn is_rule(text: &str) -> bool {
     let (columns, at) = indent(text);
     if columns > 3 {

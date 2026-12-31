@@ -6,13 +6,16 @@
 //! `packages/ui/src/ai-rules.ts` does the same; `tests/fixtures/agent-rules.json`
 //! pins both.
 
+use crate::blocks::{Block, BlockKind, blocks, unclosed_fence};
+use pkm_syntax::{parse, query::words};
+
 pub const RULES_FILE: &str = "AGENTS.md";
 /// Longest rule, in characters.
 pub const MAX_RULE: usize = 500;
 /// How much of the file a client is given, in characters.
 pub const MAX_RULES: usize = 20_000;
 
-const HEADING: &str = "## Rules";
+const HEADING: &str = "Rules";
 const START: &str = "# AGENTS.md\n\nRules for every AI that works with this vault: the chat in Frostflake, connected agents and other tools.\nOne rule on a line. An AI adds a rule here when you give it one that should last.\n\n## Rules\n";
 
 /// One rule as a line of a list, or `None` when there is nothing in it or it is too long.
@@ -31,6 +34,11 @@ pub fn new_rules_file(line: &str) -> String {
     format!("{START}\n{line}\n")
 }
 
+/// Without the empty lines and blanks at its end.
+fn kept(text: &str) -> &str {
+    text.trim_end_matches([' ', '\t', '\r', '\n'])
+}
+
 /// Where `line` goes in the file and what is written there: the end of the
 /// part named Rules, or a new such part at the end. `None`: it is there.
 pub fn add_rule(source: &str, line: &str) -> Option<(usize, String)> {
@@ -39,50 +47,48 @@ pub fn add_rule(source: &str, line: &str) -> Option<(usize, String)> {
     } else {
         "\n"
     };
-    let (mut at, mut end, mut inside, mut fence) = (0, None, false, None::<char>);
-    for raw in source.split_inclusive('\n') {
-        let text = raw.trim_end();
-        if text.to_lowercase() == line.to_lowercase() {
-            return None;
-        }
-        let mark = ['`', '~']
-            .into_iter()
-            .find(|mark| text.trim_start().starts_with(&mark.to_string().repeat(3)));
-        match (fence, mark) {
-            (None, Some(mark)) => fence = Some(mark),
-            (Some(open), Some(mark)) if open == mark => fence = None,
-            (None, None) if text == HEADING && end.is_none() => {
-                inside = true;
-                end = Some(at + text.len());
-            }
-            (None, None) if text.starts_with("# ") || text.starts_with("## ") => inside = false,
-            _ => {}
-        }
-        if inside && !text.is_empty() {
-            end = Some(at + text.len());
-        }
-        at += raw.len();
+    let blocks: Vec<Block> = blocks(source)
+        .into_iter()
+        .filter(|block| block.kind != BlockKind::Blank)
+        .collect();
+    let is_there = |block: &Block| {
+        block.kind == BlockKind::ListItem
+            && rule_line(&source[block.start..block.end])
+                .is_some_and(|rule| rule.to_lowercase() == line.to_lowercase())
+    };
+    if blocks.iter().any(is_there) {
+        return None;
     }
-    // A code block nobody closed would swallow a new part.
-    let Some(end) = end else {
-        let kept = source.trim_end();
-        let close = fence.map_or(String::new(), |mark| {
-            format!("{eol}{}", mark.to_string().repeat(3))
-        });
-        let gap = if kept.is_empty() {
+    let is_part = |block: &Block| block.kind == BlockKind::Heading && block.level <= 2;
+    let tree = parse(source);
+    let start = blocks.iter().position(|block| {
+        is_part(block)
+            && block.level == 2
+            && words(source, &tree, block.content_start..block.content_end) == HEADING
+    });
+    let part = start.map(|start| {
+        let rest = &blocks[start + 1..];
+        &rest[..rest.iter().position(is_part).unwrap_or(rest.len())]
+    });
+    let last = part.map_or(blocks.last(), |part| {
+        part.last().or(start.map(|start| &blocks[start]))
+    });
+    let end = last.map_or(kept(source).len(), |last| kept(&source[..last.end]).len());
+    // A code block nobody closed would swallow what comes after it.
+    let close = last
+        .and_then(|last| unclosed_fence(source, last))
+        .map_or(String::new(), |mark| format!("{eol}{mark}"));
+    if start.is_none() {
+        let gap = if end == 0 {
             String::new()
         } else {
             format!("{eol}{eol}")
         };
-        return Some((kept.len(), format!("{close}{gap}{HEADING}{eol}{eol}{line}")));
-    };
-    let last = source[..end].rsplit('\n').next().unwrap_or_default();
-    let gap = if last.trim_start().starts_with(['-', '*']) {
-        ""
-    } else {
-        eol
-    };
-    Some((end, format!("{eol}{gap}{line}")))
+        return Some((end, format!("{close}{gap}## {HEADING}{eol}{eol}{line}")));
+    }
+    let in_list = last.is_some_and(|last| last.kind == BlockKind::ListItem && !last.ordered);
+    let gap = if in_list { "" } else { eol };
+    Some((end, format!("{close}{eol}{gap}{line}")))
 }
 
 /// What a client that starts to work with the vault is told.
