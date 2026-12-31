@@ -28,6 +28,7 @@ import { clearCloseDraft, closeDraftFor, decideDraftAsync, DraftQueue, draftForO
 import { footnoteReads, hasFootnoteText, jumpToFootnote, nextFootnote, planFootnote } from "./footnotes";
 import { addressesIn, noteLinkTarget } from "./attachment-paths";
 import { dateLink, displayMarkers, findUnit, footnoteDefinitions, lineEnding, mathBlockOf, safeHref, sessionPatch, visible, webHref, wholeNotePatches, type Inline, type Patch, type Unit } from "./units";
+import { unitsOf as sharedUnits } from "./note-parts";
 import { addedBySave, undoPatches } from "./history";
 import { TaskActions, nextKeptText, sameTask, taskEnd, type TaskPlan, type TaskWriter, type Written } from "./task-actions";
 import { PopMenu, type MenuPoint } from "./pop-menu";
@@ -2790,7 +2791,7 @@ class NoteController {
   /** The note's units, its tasks marked. */
   private async unitsOf({ source, path, revision }: Snapshot): Promise<Unit[]> {
     const { host, tasks } = this.env;
-    const units = await host.blocks(source);
+    const units = await sharedUnits(host, source);
     if (!tasks || host.cardOnly || !host.noteTasks) { this.objectTask = null; return units; }
     try {
       const object = /^\ufeff?---/.test(source)
