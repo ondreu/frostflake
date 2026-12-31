@@ -596,6 +596,18 @@ pub fn publish(vault: &Vault, registry: &Registry, by: Publisher) -> Result<bool
     for agent in &settings.agents {
         match publish_one(vault, registry, &settings, agent, &knows, by) {
             Ok(changed) => wrote |= changed,
+            // Connected again on this computer outside the sandbox: that one
+            // can be started, so it takes the place of this one.
+            Err(Error::Taken(place))
+                if place == settings.place
+                    && matches!(
+                        by,
+                        Publisher::Runner { starts: false, .. }
+                            | Publisher::Closing { starts: false }
+                    ) =>
+            {
+                forget(registry, &agent.name)?;
+            }
             // The app shows it; said here it would be said every round.
             Err(Error::Taken(_)) => {}
             // One damaged file must not hide the others.

@@ -166,8 +166,16 @@ try {
   await until("About", () => run("const b = [...document.querySelectorAll('nav[aria-label=\"Settings sections\"] button')].find((b) => b.textContent.trim() === 'About'); b?.click(); return !!b && document.querySelector('.settings').innerText.includes('Check for updates')"));
   await run("[...document.querySelectorAll('.settings *')].find((e) => !e.children.length && e.textContent.trim() === 'Check for updates')?.scrollIntoView({ block: 'center' })");
   await shot("settings-flatpak");
-  assert.equal(await invoke("mcp_program"), "flatpak");
   step("Settings says where the updates come from");
+  // The helper for agents runs outside: by a path that stays, with the folder's real name.
+  const helper = await invoke("mcp_program", { folder: path });
+  assert.ok(helper.keeps && helper.command.length === 1 && helper.command[0].endsWith(`/app/${ID}/current/active/files/bin/pkm-mcp`), JSON.stringify(helper));
+  // An older portal does not tell the app; the helper then asks for itself.
+  assert.ok([outside, path].includes(helper.folder), helper.folder);
+  const said = execFileSync(helper.command[0], ["connect", "robot", helper.folder, "--", "/bin/cat"], { encoding: "utf8" });
+  assert.match(said, /Connected: "robot"/);
+  assert.ok(said.includes(helper.command[0]) && said.includes(`the vault ${outside}.`), said);
+  step("the helper for agents runs outside the sandbox");
 } catch (error) {
   console.error(error);
   console.error((await readFile(join(work, "log"), "utf8").catch(() => "")).slice(-3000));

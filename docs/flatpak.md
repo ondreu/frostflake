@@ -37,6 +37,33 @@ new notebook, a folder from the dialog edited to the byte, changes from
 outside, a saved file, a key in the keyring, a restart, a link in the browser,
 video, and sync with another device.
 
+## The user's own agents
+
+The sandbox cannot start Claude Code or Codex, and the app does not get around
+that. The package brings a second program, `files/bin/pkm-mcp`, which the user
+runs outside: Settings → AI → Connect your agent gives one command, the agent
+runs it, and from then on messages in the chat start the agent.
+
+That command adds the vault's MCP server to the agent's settings and makes one
+systemd service of the user's own for the vault
+(`~/.config/systemd/user/frostflake-agents-….service`), without administrator
+rights. The service (`crates/pkm-agents/src/keeper.rs`)
+
+- starts only programs from a list in `~/.local/share/frostflake/agents`, where
+  the sandbox cannot write. The app can cut an agent off or stop its work, like
+  any other device; it cannot name a program or a folder. Only messages signed
+  by a device that was allowed start anything;
+- runs from the login to the logout, opens no port and loads no search model;
+- ends after an update, when no agent works, and starts again as the new version;
+- ends and takes away the service and the agent's MCP setting when the last
+  agent is removed or Frostflake is uninstalled. Uninstalled while nobody is
+  logged in, the unit file stays and starts nothing.
+
+An agent connected before this existed runs its server in the sandbox
+(`flatpak run dev.frostflake.Frostflake mcp FOLDER`) and is not started by
+messages. Connecting it again replaces it. On a system without systemd the
+command prints what has to be kept running.
+
 ## The repository (once, by the owner)
 
 The `flatpak` job of `nightly.yml` makes it from the `.flatpak` of each
@@ -64,16 +91,6 @@ A lost key means that everybody installs the Flatpak once more.
 - **A new notebook elsewhere than in `Documents/Frostflake`.** The sandbox
   would keep it in memory and lose it, so the app refuses, also for an import and for backups. Make the folder
   first and open it with the dialog.
-- **AI programs on the computer** (Claude Code, Codex) cannot be started from
-  the sandbox, and the app does not try to get around that. AI services over
-  the network work. An agent can still be connected and use the vault, but a
-  message in the chat does not start it: Settings and the chat say so. For
-  that, connect it from the AppImage or a package of the same release, or from
-  `pkm-mcp` on any computer that has the vault.
-- **AI apps that use the vault (MCP)** have to start
-  `flatpak run dev.frostflake.Frostflake mcp FOLDER`. The instruction in Settings
-  → AI → Your own agent holds that command. FOLDER
-  has to be one that the sandbox may see.
 - **System notifications** (reminders of tasks) go through the notification
   portal, which needs no permission of its own. Not tried in the sandbox yet.
 - Not tried: the camera for a pairing code (typing the code works), moving a

@@ -80,7 +80,7 @@ function Row({ host, row, local, canWrite, onChanged, onWrite }: {
     {on && !row.taken && (startable ? <label className="ai-agent-line"><span>{t("connected.auto", "Starts by itself when you write to it")}
       {autoLocked && <small>{t("connected.autoLocked", "Turned off on {place}, and can only be turned on there.", { place: row.place })}</small>}</span>
       <Toggle label={t("connected.autoOf", "Start {name} when a message comes", { name: title })} on={auto} disabled={busy || autoLocked || !can} onChange={(next) => void change({ auto: next })} /></label>
-      : <p className="ai-quiet">{mine && !local!.starts ? t("connected.flatpak", "This Frostflake is a Flatpak and cannot start programs of the computer. Open the agent and tell it to look at its messages from Frostflake, or connect it from the AppImage or a package of the same release: that one starts it.")
+      : <p className="ai-quiet">{mine && !local!.starts ? t("connected.flatpak", "It was connected without the helper that starts it when you write to it. Connect it again to have that, or open it and tell it to look at its messages from Frostflake.")
         : row.write ? t("connected.never", "Nothing starts it. It answers when it runs and looks at its messages.") : t("connected.readOnly", "It works with these notes from its own window. It cannot answer in the chat.")}</p>)}
     {problem && <p className="ai-error" role="alert">{problem}</p>}
     {editing && mine ? <ProgramForm host={host} agent={mine} place={local!.place} onDone={() => { setEditing(false); onChanged(); }} /> : asking ? <div className="ai-page-actions">

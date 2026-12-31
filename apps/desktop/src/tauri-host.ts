@@ -7,7 +7,7 @@ import type { StorageUse } from "../../../packages/ui/src/storage-use.ts";
 import type { HearthLayout, HearthSnapshot } from "../../../packages/ui/src/hearth-types";
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { ExportProgress, ExportReport } from "../../../packages/ui/src/vault-export-model.ts";
-import type { LocalAgentList, LocalAgents, AttachmentUrl, BasePage, BaseResult, PathsFound, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, DrawingElements, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkEdits, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, RulePreview, VaultRules, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchChoices, SearchModelStatus, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksFound, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
+import type { AgentProgram, LocalAgentList, LocalAgents, AttachmentUrl, BasePage, BaseResult, PathsFound, BaseViewEdit, CaptureNoteRequest, Comment, ConvertedTask, ConflictCopy, ConflictComparison, Conventions, CsvBlockData, CsvBlockEdit, CreateObjectRequest, DailyNote, DailyNotePage, DrawingData, DrawingElements, FileBacklinks, FileInfo, FileKind, FolderPage, GraphData, InboxGroup, LinkEdits, LinkTarget, MermaidModelResult, MermaidOperation, NoteDraft, NoteHost, NoteVersion, PinnedEntry, ProcessedReceipt, RulePreview, VaultRules, SimilarPair, ObjectReceipt, ObjectTypes, ObjectTypesFile, Patch, Properties, SearchChoices, SearchModelStatus, SearchPage, SheetFormulas, SheetGrid, Snapshot, SyntaxResult, Unit, VaultTask, VaultTaskSettings, BrokenLink, DeleteNoteRequest, RenameNoteRequest, CreateNoteRequest, ImportAttachmentRequest, ImportedAttachment, NoteReceipt, Step, PendingConflict, ConflictExit, TasksFound, TasksQueryResult, InsertTemplateReceipt, InsertTemplateRequest, TemplateList } from "../../../packages/ui/src/host";
 import { item, requestId, type LinkUpdate } from "../../../packages/ui/src/batch-item";
 import { searchRequest } from "../../../packages/ui/src/search-request.ts";
 import { taskFailure, taskMethods, type TaskCall } from "../../../packages/ui/src/task-api.ts";
@@ -408,7 +408,7 @@ export const tauriHost: NoteHost = {
   }),
   attachmentVersions: (path) => invoke<LocalVersion[]>("attachment_versions", { path }),
   readAttachmentVersion: async (path, revision) => new Uint8Array(await invoke<ArrayBuffer>("read_attachment_version", { path, revision })),
-  mcpProgram: () => invoke<string | null>("mcp_program"),
+  mcpProgram: (folder) => invoke<AgentProgram | null>("mcp_program", { folder }),
   async clipboardPicture() {
     const bytes = new Uint8Array(await invoke<ArrayBuffer>("clipboard_picture"));
     return bytes.length ? bytes : null;

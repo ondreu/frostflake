@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { allowDevice, askToBeKnown, deviceCode, deviceId, deviceOf, newDevicePair, refuseDevice, setThisDevice, type Device } from "../src/agent-device.ts";
 import { connectCommand, connectInstruction, type ConnectChoice } from "../src/agent-instruction.ts";
-import { askAgent, agentsView, askingDevices, cutOff, holdOf, refreshAgents, subscribeAgents, switchAgent, type OutsideAgent } from "../src/ai-agents.ts";
+import { askAgent, agentsView, askingDevices, cutOff, holdOf, refreshAgents, setHelperPlace, subscribeAgents, switchAgent, type OutsideAgent } from "../src/ai-agents.ts";
 import { rowsOf } from "../src/ai-connected-list.ts";
 import { eventText, isAiPath, parseCard, parseDevice, parseLive, parseSwitch, signedMessage, signedVouch, type AgentEvent } from "../src/ai-files.ts";
 import type { AiFiles, LocalAgentList, NoteHost } from "../src/host.ts";
@@ -123,6 +123,13 @@ test("the chat says what is in the way of an answer, and where", () => {
   assert.equal(away.kind, "away");
   assert.match(away.text, /NAS looks switched off or offline.*3 h ago/);
   assert.equal(holdOf(agent(), "me", 5 * 60_000)?.kind, "slow");
+  // In a Flatpak on that computer itself the helper is what is missing.
+  setHelperPlace("NAS");
+  assert.match(holdOf(agent({ closed: true }), "me")!.text, /helper that starts Claude Code on this computer is not running/);
+  assert.equal(holdOf(agent(), "me"), null);
+  setHelperPlace("Laptop");
+  assert.match(holdOf(agent({ closed: true }), "me")!.text, /closed on NAS/);
+  setHelperPlace(null);
   assert.match(holdOf(agent({ knows: [] }), "me")!.text, /Connect Claude Code again/);
   assert.match(cutOff(agent({ off: true }))!, /on NAS/);
   assert.match(cutOff(agent({ starts: "never", write: false }))!, /only read/);
@@ -146,9 +153,9 @@ test("this computer's agents and the others make one list, and a taken name is t
 });
 
 test("one instruction connects an agent, without sudo and without a word the shell could take apart", () => {
-  const choice: ConnectChoice = { kind: "claude", write: true, here: { folder: "/home/me/My 'notes'; ls", app: "/home/me/Apps/Frostflake.AppImage" }, vault: "My notes", device: "KEY" };
+  const choice: ConnectChoice = { kind: "claude", write: true, here: { folder: "/home/me/My 'notes'; ls", command: ["/home/me/Apps/Frostflake.AppImage", "mcp"], keeps: false }, vault: "My notes", device: "KEY" };
   assert.equal(connectCommand(choice), "/home/me/Apps/Frostflake.AppImage mcp connect claude '/home/me/My '\\''notes'\\''; ls' --for KEY");
-  assert.equal(connectCommand({ ...choice, here: { folder: "/v", app: "flatpak" }, write: false }), "flatpak run dev.frostflake.Frostflake mcp connect claude /v --read-only --for KEY");
+  assert.equal(connectCommand({ ...choice, here: { folder: "/v", command: ["/f/pkm-mcp"], keeps: true }, instead: "r1", write: false }), "/f/pkm-mcp connect claude /v --read-only --for KEY --keep-running --instead r1");
   const there = { ...choice, here: null };
   assert.equal(connectCommand(there), "pkm-mcp connect claude VAULT_FOLDER --for KEY --keep-running");
   assert.equal(connectCommand({ ...there, kind: "other", name: "My $agent", command: "my-agent --quiet", device: null }), "pkm-mcp connect 'My $agent' VAULT_FOLDER --keep-running -- my-agent --quiet");

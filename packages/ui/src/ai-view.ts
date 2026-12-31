@@ -3,7 +3,7 @@
 import type { PickedText } from "./ai-selection";
 import { proposalFor, proposalsNow, searchProposal, setConnectionHost, watchConnections, type Proposal } from "./ai-connection.ts";
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
-import { agentsView, askAgent, askingDevices, refreshAgents } from "./ai-agents.ts";
+import { agentsView, askAgent, askingDevices, refreshAgents, setHelperPlace } from "./ai-agents.ts";
 import { deviceName, thisDevice } from "./agent-device.ts";
 import { announceChatVault, chatState, chatVault, currentConversation, newChat, sendMessage, setChatVault, subscribeChat, type Conversation } from "./ai-chat-store.ts";
 import { assistantsOf, FROSTY, subscribeAssistants, type Assistant } from "./ai-assistants.ts";
@@ -12,7 +12,7 @@ import { skillsOf, subscribeSkills, withReady } from "./ai-skills.ts";
 import { agentConfig, agentKey, agentReady, announceAiVault, hasAiKey, loadAiKey, readAiConfig, setAiVault, subscribeAiConfig, type AiConfig } from "./ai-config.ts";
 import { useAiSetup } from "./ai-settings";
 import { useAgents } from "./agent-lines";
-import type { NoteHost } from "./host";
+import type { AgentProgram, NoteHost } from "./host";
 import { t } from "./i18n";
 
 /** `agent`: one outside the app, null for the app's own chat. `chat` null: a new conversation with the agent. */
@@ -32,14 +32,14 @@ let place: string | null = null;
 let open: NoteHost | null = null;
 /** The open vault, for the settings. */
 export const vaultHost = () => open;
-let program: (() => Promise<string | null>) | undefined;
+let program: ((folder: string) => Promise<AgentProgram | null>) | undefined;
 /** What an AI client starts to reach this vault, or null where the app cannot be started that way. */
-export const vaultProgram = (): Promise<string | null> => program?.().catch(() => null) ?? Promise.resolve(null);
+export const vaultProgram = (): Promise<AgentProgram | null> => place === null ? Promise.resolve(null) : program?.(place).catch(() => null) ?? Promise.resolve(null);
 /** The open vault's folder on this computer, or null where the browser keeps it. */
 export const vaultFolder = () => place;
 
 /** Chats, who answers and the AI settings follow the open vault, from its first drawing on. */
-export function useAiVault(vaultKey: string | null | undefined, folder: string | null = null, mcpProgram?: () => Promise<string | null>, host: NoteHost | null = null) {
+export function useAiVault(vaultKey: string | null | undefined, folder: string | null = null, mcpProgram?: (folder: string) => Promise<AgentProgram | null>, host: NoteHost | null = null) {
   place = folder;
   open = host;
   program = mcpProgram;
@@ -70,6 +70,15 @@ export function useAiVault(vaultKey: string | null | undefined, folder: string |
       await refreshAgents(host!);
       if (!agentsView(host!).devices.some((item) => item.id === device.id && item.off)) await local.knowDevice(device.key, deviceName());
     })().catch(() => { /* a message says then what is missing */ });
+  }, [vault, host]);
+  // Where a helper beside the app starts the agents, a chat says so when that is not running.
+  useEffect(() => {
+    const local = host?.localAgents;
+    setHelperPlace(null);
+    if (!local || !vault) return;
+    let active = true;
+    void vaultProgram().then(async (own) => { if (own?.keeps) { const { place: here } = await local.read(); if (active) setHelperPlace(here); } }).catch(() => { /* the ordinary words do */ });
+    return () => { active = false; };
   }, [vault, host]);
   // The user's own devices tell each other of the AI setup and the chats.
   useEffect(() => {

@@ -204,6 +204,10 @@ export function agentTitle(card: Pick<AgentCard, "label" | "place"> | undefined,
   return card?.place ? `${label}, ${card.place}` : label;
 }
 
+/** What this computer is called, where a helper beside the app starts the agents (a Flatpak). */
+let helper: string | null = null;
+export const setHelperPlace = (place: string | null): void => { helper = place; };
+
 const placeOf = (card: AgentCard) => card.place || t("agents.itsDevice", "its device");
 
 /** Why an agent gets no messages at all, or null. */
@@ -232,6 +236,7 @@ export function holdOf(card: OutsideAgent, me: string, since = 0, now = Date.now
     ? t("agents.hold.ask", "{place} does not know this device yet, so it does not start {name} for it. Open Frostflake on a device you already use with {name} and allow this one.", { name, place })
     : t("agents.hold.nobody", "{place} does not know any of your devices yet. Connect {name} again with the instruction from this device: Settings → AI.", { name, place }) };
   const seen = seenText(card, now);
+  if ((card.closed || !seen.here) && helper !== null && card.place === helper) return { kind: "away", text: t("agents.hold.helper", "The helper that starts {name} on this computer is not running. It starts when you log in; if that does not help, connect {name} again in Settings → AI.", { name }) };
   if (card.closed) return { kind: "away", text: t("agents.hold.closed", "Frostflake is closed on {place}. {name} starts when it is open there again.", { name, place }) };
   if (!seen.here) return { kind: "away", text: t("agents.hold.away", "{place} looks switched off or offline. It was last here {ago}. {name} starts when it is back.", { name, place, ago: agoText(card.seen, now) }) };
   if (since > SLOW) return { kind: "slow", text: t("agents.hold.slow", "{place} has not picked this up yet. It may be switched off or offline, or busy with another message.", { place }) };
