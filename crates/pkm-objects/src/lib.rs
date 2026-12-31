@@ -13,6 +13,7 @@ mod block;
 pub mod dates;
 pub mod join;
 pub mod notebook;
+pub mod rename;
 pub mod schema;
 pub mod seed;
 

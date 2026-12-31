@@ -37,7 +37,9 @@
 use std::ops::Range;
 
 use pkm_syntax::{Kind, front};
-use similar::{Algorithm, DiffOp, capture_diff_slices};
+use similar::DiffOp;
+
+use crate::changes::changes;
 
 /// The outcome of a three-way merge.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1815,7 +1817,7 @@ fn split_words(text: &str) -> Vec<&str> {
 /// For each base token, the matching token index in `other`.
 fn matches(base: &[&str], other: &[&str]) -> Vec<Option<usize>> {
     let mut found = vec![None; base.len()];
-    for op in capture_diff_slices(Algorithm::Myers, base, other) {
+    for op in changes(base, other) {
         if let DiffOp::Equal {
             old_index,
             new_index,

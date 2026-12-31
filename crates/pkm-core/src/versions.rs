@@ -12,7 +12,9 @@
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
-use similar::{Algorithm, DiffOp, capture_diff_slices};
+use similar::DiffOp;
+
+use crate::changes::changes;
 
 /// One earlier (or current) version of a note, as listed by
 /// `list_note_versions`.
@@ -80,7 +82,7 @@ fn removed(old: &[u8], new: &[u8]) -> Vec<Range<usize>> {
     if old_lines.len().saturating_mul(new_lines.len()) > MOST_CELLS {
         ranges.push(trimmed(0, old_lines.len(), &new_lines.concat()));
     } else {
-        for op in capture_diff_slices(Algorithm::Myers, old_lines, new_lines) {
+        for op in changes(old_lines, new_lines) {
             let (from, to) = (op.old_range(), op.new_range());
             if !matches!(op, DiffOp::Equal { .. }) {
                 ranges.push(trimmed(from.start, from.end, &new_lines[to].concat()));

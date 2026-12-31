@@ -239,7 +239,7 @@ pub(crate) fn entry_key(line: &str) -> Option<(&str, usize)> {
 }
 
 /// Whether an unindented line starts a new entry, whatever its key looks like.
-fn starts_entry(line: &str) -> bool {
+pub(crate) fn starts_entry(line: &str) -> bool {
     !line.trim().is_empty() && !line.starts_with([' ', '\t', '#', '-'])
 }
 
@@ -826,6 +826,40 @@ pub fn set_property_type_text(current: Option<&str>, property: &str, kind: Optio
             let (start, end) = entry.removal_span(bytes);
             format!("{}{}", &text[..start], &text[end..])
         }
+    }
+}
+
+/// The word a registry has for a property. Obsidian keeps them under `types`,
+/// this app beside each other; both are read.
+pub fn property_type_text(text: &str, property: &str) -> serde_json::Result<Option<String>> {
+    let registry: Value = serde_json::from_str(text)?;
+    let word = |value: &Value| value.get(property)?.as_str().map(str::to_owned);
+    Ok(word(&registry).or_else(|| word(registry.get("types")?)))
+}
+
+/// [`set_property_type_text`] for a property that belongs where `beside` is.
+pub fn set_property_type_beside(
+    text: &str,
+    beside: &str,
+    property: &str,
+    kind: Option<&str>,
+) -> String {
+    let nested = serde_json::from_str::<Value>(text).is_ok_and(|registry| {
+        registry.get(beside).is_none_or(|word| !word.is_string())
+            && registry
+                .get("types")
+                .is_some_and(|types| types.get(beside).is_some())
+    });
+    let types = nested
+        .then(|| find_json_entry(text.as_bytes(), "types"))
+        .flatten();
+    match types {
+        Some(types) => {
+            let place = types.value_start..types.value_end;
+            let inner = set_property_type_text(Some(&text[place.clone()]), property, kind);
+            format!("{}{inner}{}", &text[..place.start], &text[place.end..])
+        }
+        None => set_property_type_text(Some(text), property, kind),
     }
 }
 
@@ -1425,7 +1459,7 @@ fn edit_expression(line: &str, edit: impl Fn(&str) -> String) -> String {
 }
 
 /// Where the quoted YAML scalar that `text` starts with ends.
-fn quoted_end(text: &str) -> Option<usize> {
+pub(crate) fn quoted_end(text: &str) -> Option<usize> {
     let quote = text
         .chars()
         .next()
@@ -1478,7 +1512,7 @@ fn pieces(text: &str) -> Vec<(Piece, &str)> {
 }
 
 /// Names that never read a property of the note by themselves.
-const RESERVED: [&str; 11] = [
+pub(crate) const RESERVED: [&str; 11] = [
     "true", "false", "null", "this", "file", "note", "formula", "value", "index", "acc", "values",
 ];
 

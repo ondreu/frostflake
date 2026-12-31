@@ -52,7 +52,7 @@ impl NotebookKind {
         let Marker {
             version,
             kind: MarkerKind::Objects,
-        } = serde_json::from_slice(bytes)?;
+        } = serde_json::from_str(std::str::from_utf8(bytes).map_err(serde::de::Error::custom)?)?;
         if version != 1 {
             return Err(serde::de::Error::custom(
                 "unsupported notebook marker version",

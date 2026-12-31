@@ -861,6 +861,9 @@ export function loadAttachments(url = wasmUrl("pkm_attachments.wasm")): Promise<
   }));
 }
 
+/** How the page fetches the texts of the sample notebook. Workers, which are one file each, make none. */
+export const sample: { texts?: () => Promise<typeof import("./snowbox-files")> } = {};
+
 export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
   const { instance } = await WebAssembly.instantiateStreaming(fetch(url), {});
   const wasm = instance.exports as unknown as Exports;
@@ -1448,7 +1451,13 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
       if (hearthStatus !== 0) {
         throw { code: hearthOutput.code ?? "invalid_hearth", message: "The Hearth seed files could not be made." };
       }
-      return [...(output.files ?? []), ...(hearthOutput.files ?? [])];
+      let files = output.files ?? [];
+      // The texts of the sample notebook are not in the module, which only names them.
+      if (files.some((file) => file.source.startsWith("\u0001"))) {
+        if (!sample.texts) throw { code: "missing_text", message: "The texts of the sample notebook are not here." };
+        files = (await sample.texts()).withTexts(files, today);
+      }
+      return [...files, ...(hearthOutput.files ?? [])];
     },
     async detectConventions(request) {
       const bytes = new TextEncoder().encode(JSON.stringify(request));

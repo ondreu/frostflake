@@ -38,6 +38,8 @@ export type CellTable = {
   redo?: () => void;
   /** It says itself what it saved, with its own Undo. */
   tells?: boolean;
+  /** A pasted block takes the place of what is there, with its empty cells. */
+  empties?: boolean;
   /** Another order of rows or columns: what was selected is no longer there. */
   order?: string;
   /** Reads the rows of these blocks where a long table does not hold them all; those are `NOT_HERE`. Words say why it cannot. */
@@ -249,13 +251,13 @@ export function useCellSelection(table: CellTable) {
   function paste(pasted: string[][], from: GridRange) {
     const own = csv && copied.current?.text === toTsv(pasted) ? copied.current : null;
     const tiled = tilePasted(pasted, from);
-    const cells = pasteCells(latest.current.room, { row: from.top, column: from.left }, tiled).map((place) => {
+    const cells = pasteCells(latest.current.room, { row: from.top, column: from.left }, tiled, table.empties).map((place) => {
       const [down, right] = [place.row - from.top, place.column - from.left];
       const value = tiled[down][right];
       return { at: place, value: own ? shiftFormula(value, from.top + down - down % pasted.length - own.row, from.left + right - right % pasted[0].length - own.column) : toStored(value) };
     });
     if (!cells.length) return;
-    const all = tiled.reduce((sum, line) => sum + line.filter((value) => value !== "").length, 0);
+    const all = tiled.reduce((sum, line) => sum + line.filter((value) => table.empties || value !== "").length, 0);
     const text = t("grid.pasted", "Pasted {count} cells.", { count: cells.length });
     void withCells([{ ...from, bottom: Math.max(...cells.map((cell) => cell.at.row)) }], () =>
       write(cells, "paste", from, text, cells.length < all ? t("cells.noRoom", "{count} did not fit.", { count: all - cells.length }) : ""));

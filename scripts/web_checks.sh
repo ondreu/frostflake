@@ -162,6 +162,7 @@ rest2() {
   probe node scripts/web_ui_slice2.mjs "$@"
   probe node scripts/web_run13_probe.mjs "$@"
   probe node scripts/web_bases.mjs "$@"
+  strict node scripts/web_base_fixes_probe.mjs
   probe node scripts/web_new_base.mjs "$@"
   probe node scripts/web_large_base_probe.mjs
 }

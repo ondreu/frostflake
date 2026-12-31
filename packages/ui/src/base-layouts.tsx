@@ -9,7 +9,7 @@ import { KIND_ICONS, Value, editable } from "./base-values";
 import { cellValue, copyText, keepsValue, type CellEdit } from "./base-cells.ts";
 import { canDragRow } from "./base-write.ts";
 import { escapeCell, unescapeCell } from "./grid-parity.ts";
-import { PopMenu, pointBox, type MenuPoint } from "./pop-menu";
+import { PopMenu, pointBox, type MenuPoint, type PopItem } from "./pop-menu";
 import { cardTitle, opensHere } from "./display-copy.ts";
 import { errorMessage, type BaseResult, type BaseRow, type Json, type NoteHost } from "./host";
 import { isStopped, MOST_CELL_ROWS, type BaseRows, type RowList } from "./base-rows.ts";
@@ -51,7 +51,12 @@ export type LayoutProps = {
   loadRemote: boolean;
   selected: ReadonlySet<string> | null;
   onSelect: (path: string, on: boolean) => void;
+  /** Follows a link in a value. */
   onOpen: (path: string) => void;
+  /** Opens the file of a row: here, or in the system's app. */
+  onOpenRow: (path: string) => void;
+  /** What a row's own menu has besides the cells'. */
+  rowItems?: (path: string) => PopItem[];
   /** Opens the value editor of one property, at the element that shows it. */
   onEdit: (row: Row, column: string, at: Element) => void;
   onSet: (row: Row, column: string, value: Json) => void;
@@ -78,8 +83,8 @@ export const canEdit = (row: Row, column: string, value: Json | undefined): bool
 const keyOf = (key: Json): string => key === null || key === "" ? "" : JSON.stringify(key);
 
 function Title({ row, onOpen }: { row: Row; onOpen: (path: string) => void }) {
-  if (!opensHere(row.path)) return <span className="bv-title" title={row.path}>{row.path.split("/").pop()}</span>;
-  return <button type="button" className="bv-title base-open" data-note-path={row.path} title={row.path} onClick={() => onOpen(row.path)}>{rowTitle(row)}</button>;
+  // A file of another app says with its ending what it is.
+  return <button type="button" className="bv-title base-open" data-note-path={row.path} title={row.path} onClick={() => onOpen(row.path)}>{opensHere(row.path) ? rowTitle(row) : row.path.split("/").pop()}</button>;
 }
 
 function Checkbox({ row, column, name, value, disabled, onSet }: { row: Row; column: string; name: string; value: Json; disabled: boolean; onSet: LayoutProps["onSet"] }) {
@@ -242,7 +247,7 @@ export function TableLayout(props: LayoutProps) {
       if (column !== nameAt && !isBlank(value)) kept.current.set(copyText(value, kinds[column]), { value: value!, from: kinds[column] });
     }
   };
-  const picked = useCellSelection({ rows: textsNow(), columns: result.columns.length, canWrite: canWrite && !!props.onCells, tells: true,
+  const picked = useCellSelection({ rows: textsNow(), columns: result.columns.length, canWrite: canWrite && !!props.onCells, tells: true, empties: true,
     order: `${result.order} ${open.map(Number).join("")} ${result.columns.map((column) => column.id).join("\n")}`,
     load: async (blocks) => {
       const wanted = blocks.reduce((sum, { top, bottom }) => sum + bottom - top + 1, 0);
@@ -268,8 +273,8 @@ export function TableLayout(props: LayoutProps) {
         const key = column && columnProperty(column.id);
         const now = row?.cells[at.column];
         if (!row || !column) continue;
-        if (!key || !canEdit(row, column.id, now)) { if (act !== "clear" || !isBlank(now)) fixed.push(column.name); continue; }
         const text = unescapeCell(stored);
+        if (!key || !canEdit(row, column.id, now)) { if (text || !isBlank(now)) fixed.push(column.name); continue; }
         const own = kept.current.get(text);
         let value = own && act !== "clear" && keepsValue(own.value, kinds[at.column], own.from) ? own.value : cellValue(kinds[at.column], text);
         // Several links are a list, also when only one is pasted.
@@ -293,6 +298,11 @@ export function TableLayout(props: LayoutProps) {
         if (cell && here && canEdit(here, result.columns[column].id, here.cells[column])) props.onEdit(here, result.columns[column].id, cell);
       }
     } });
+  const menuItems = (place: { row: number; column: number }): PopItem[] => {
+    const row = rowAt(place.row);
+    const more = row && props.rowItems?.(row.path);
+    return more?.length ? [...picked.items(place), "-", ...more] : picked.items(place);
+  };
   return (
     <div className="bv-scroll" ref={table}>
       <table className="bv-table" {...picked.table} onContextMenu={(event) => {
@@ -333,7 +343,7 @@ export function TableLayout(props: LayoutProps) {
                 if (index === nameAt) return <th key={column.id} data-column-cell={columnProperty(column.id) ?? column.id} scope="row" tabIndex={-1} {...picked.cell(place)}><span className="bv-name">
                   {props.selected && <input type="checkbox" className="prop-check bv-select" data-on={props.selected.size > 0 || undefined} checked={props.selected.has(row.path)}
                     aria-label={t("bases.select", "Select {name}", { name: rowTitle(row) })} onChange={(event) => props.onSelect(row.path, event.currentTarget.checked)} />}
-                  <Title row={row} onOpen={props.onOpen} /></span>{picked.grip(place)}</th>;
+                  <Title row={row} onOpen={props.onOpenRow} /></span>{picked.grip(place)}</th>;
                 const edits = canWrite && canEdit(row, column.id, value);
                 const kind = kinds[index];
                 const label = t("bases.editCell", "Edit {column} of {row}", { column: column.name, row: rowTitle(row) });
@@ -363,7 +373,7 @@ export function TableLayout(props: LayoutProps) {
             : text}</td>;
         })}<td className="bv-fill" /></tr></tfoot>}
       </table>
-      {menu && <PopMenu at={menu.at} label={t("grid.actions", "Cell actions")} items={picked.items(menu.place)} onClose={() => setMenu(null)} />}
+      {menu && <PopMenu at={menu.at} label={t("grid.actions", "Cell actions")} items={menuItems(menu.place)} onClose={() => setMenu(null)} />}
       {picked.bar}
     </div>
   );
@@ -383,7 +393,7 @@ export function ListLayout(props: LayoutProps) {
       {drawn.items.map(({ at: line, row }) => !row ? <li key={line} className="bv-wait" aria-busy="true" /> : <li key={row.path} data-path={row.path}>
       {props.selected && props.selected.size > 0 && <input type="checkbox" className="prop-check" checked={props.selected.has(row.path)}
         aria-label={t("bases.select", "Select {name}", { name: rowTitle(row) })} onChange={(event) => props.onSelect(row.path, event.currentTarget.checked)} />}
-      <Title row={row} onOpen={props.onOpen} />
+      <Title row={row} onOpen={props.onOpenRow} />
       <span className="bv-props">{shown.map(({ index }) => <Prop key={index} row={row} index={index} props={props} />)}</span>
     </li>)}
       {drawn.after > 0 && <li data-space="" style={{ height: drawn.after }} aria-hidden="true" />}</ul>}{drawn.bar}
@@ -454,16 +464,16 @@ function Card({ row, props, drag, tools }: {
   const about = media?.kind === "file" ? media.target : undefined;
   return <article ref={ref} className="bv-card base-card" data-path={row.path} draggable={!!drag} onDragStart={drag}>
     {covers && (media ? <MediaView host={host} from={row.path} media={media} loadRemote={props.loadRemote} on={near} className="bv-cover" contain={result.definition.imageFit === "contain"} fallback={(state) => none(about, state)} />
-      : preview?.text ? <div className="bv-cover bv-page" aria-hidden="true" onClick={() => props.onOpen(row.path)}><Suspense fallback={null}><NoteBeginning host={host} path={row.path} text={preview.text} /></Suspense></div>
+      : preview?.text ? <div className="bv-cover bv-page" aria-hidden="true" onClick={() => props.onOpenRow(row.path)}><Suspense fallback={null}><NoteBeginning host={host} path={row.path} text={preview.text} /></Suspense></div>
         : none(undefined))}
-    {picture && <div className="bv-cover bv-picture" onClick={() => props.onOpen(row.path)}>{near && <Suspense fallback={null}>
+    {picture && <div className="bv-cover bv-picture" onClick={() => props.onOpenRow(row.path)}>{near && <Suspense fallback={null}>
       {/\.canvas$/i.test(row.path) ? <CanvasPicture host={host} path={row.path} /> : <DrawingPicture host={host} path={row.path} />}</Suspense>}</div>}
     {ownImage && <MediaView host={host} from={row.path} media={whole} loadRemote={false} on={near} className="bv-cover" contain fallback={(state) => none(row.path, state)} />}
     <div className="bv-card-in">
       <span className="bv-name">
         {props.selected && props.selected.size > 0 && <input type="checkbox" className="prop-check" checked={props.selected.has(row.path)}
           aria-label={t("bases.select", "Select {name}", { name: rowTitle(row) })} onChange={(event) => props.onSelect(row.path, event.currentTarget.checked)} />}
-        <Title row={row} onOpen={props.onOpen} />{tools}</span>
+        <Title row={row} onOpen={props.onOpenRow} />{tools}</span>
       {/* What the picture shows is not said again under it. */}
       <div className="bv-props">{shownProps(result, board ? result.groupBy : cover).map((item) => <Prop key={item.index} row={row} index={item.index} props={props} />)}</div>
     </div>
@@ -603,7 +613,7 @@ function Calendar({ props, field }: { props: LayoutProps; field: string }) {
     {mobile && <section className="bv-agenda">
       <h3>{longDay(anchor)}{newOn && <button type="button" className="icobtn" aria-label={t("bases.newOnDay", "New note on {day}", { day: longDay(anchor) })} onClick={newOn(anchor)}><Icon name="plus" /></button>}</h3>
       {!agenda.count && <p className="bv-faint">{t("bases.nothingHere", "Nothing on this day.")}</p>}
-      <ul className="bv-rows">{agenda.rows.map((row) => <li key={row.path} data-path={row.path}><Title row={row} onOpen={props.onOpen} />
+      <ul className="bv-rows">{agenda.rows.map((row) => <li key={row.path} data-path={row.path}><Title row={row} onOpen={props.onOpenRow} />
         <span className="bv-props">{shownProps(result).map((item) => <Prop key={item.index} row={row} index={item.index} props={props} />)}</span></li>)}</ul>
       {agenda.count > agenda.rows.length && <button type="button" className="ghost bv-show-more" onClick={() => setMost(most + DAY)}>{t("bases.showMore", "Show more notes")}</button>}
     </section>}
@@ -625,8 +635,8 @@ function CalendarDay({ day, today, out, of: { count, rows }, writable, props, fi
     {rows.slice(0, count > limit ? limit - 1 : limit).map((row) => {
       const value = cellOf(props.result, row, field);
       const drag = canDragRow(row, writable, phone) ? dragRow(row) : undefined;
-      return <button key={row.path} type="button" className="bv-event" data-path={row.path} title={rowTitle(row)} draggable={!!drag} onDragStart={drag}
-        onClick={() => props.onOpen(row.path)}>{typeof value === "string" && value.length > 10 && <time>{value.slice(11, 16)}</time>}{rowTitle(row)}</button>;
+      return <button key={row.path} type="button" className="bv-event" data-path={row.path} data-note-path={row.path} title={rowTitle(row)} draggable={!!drag} onDragStart={drag}
+        onClick={() => props.onOpenRow(row.path)}>{typeof value === "string" && value.length > 10 && <time>{value.slice(11, 16)}</time>}{rowTitle(row)}</button>;
     })}
     {count > limit && <button type="button" className="bv-more" onClick={onMore}>{t("bases.moreCount", "{count} more", { count: count - limit + 1 })}</button>}
   </div>;
@@ -645,7 +655,7 @@ function Undated({ writable, field, props, onDrop }: { writable: boolean; field:
       if (!row) return <span key={at} className="bv-undated-item bv-wait" aria-busy="true" />;
       const drag = canDragRow(row, writable, props.mobile) ? dragRow(row) : undefined;
       return <span key={row.path} className="bv-undated-item" data-path={row.path} draggable={!!drag} onDragStart={drag}>
-        <Title row={row} onOpen={props.onOpen} />{writable && <button type="button" className="icobtn" aria-label={t("bases.setDate", "Set the date of {name}", { name: rowTitle(row) })}
+        <Title row={row} onOpen={props.onOpenRow} />{writable && <button type="button" className="icobtn" aria-label={t("bases.setDate", "Set the date of {name}", { name: rowTitle(row) })}
           onClick={(event) => props.onEdit(row, field, event.currentTarget)}><Icon name="calendar" /></button>}</span>;
     })}</div>
     {shown < count && !props.print && <button type="button" className="ghost bv-show-more" onClick={() => setMost(most + ALL)}>{t("bases.showMore", "Show more notes")}</button>}
@@ -693,12 +703,12 @@ export function TimelineLayout(props: LayoutProps) {
         if (!row) return <div key={at} className="bv-tl-row bv-wait" aria-busy="true" />;
         const { begins, end } = daysOf(row);
         return <div key={row.path} className="bv-tl-row" data-path={row.path}>
-        <span className="bv-tl-name"><Title row={row} onOpen={props.onOpen} /></span>
+        <span className="bv-tl-name"><Title row={row} onOpen={props.onOpenRow} /></span>
         <span className="bv-tl-track">
           {start! <= today && daysBetween(start!, today) < total && <i className="bv-tl-today" style={{ left: daysBetween(start!, today) * scale }} />}
           <button type="button" className="bv-tl-bar" style={style(begins, daysBetween(begins, end) + 1)} title={begins === end ? dateLabel(begins) : `${dateLabel(begins)} – ${dateLabel(end)}`}
             aria-label={`${rowTitle(row)}, ${begins === end ? dateLabel(begins) : `${dateLabel(begins)} – ${dateLabel(end)}`}`}
-            onClick={(event) => props.canWrite && canEdit(row, dateField, cellOf(result, row, dateField)) ? props.onEdit(row, dateField, event.currentTarget) : props.onOpen(row.path)} /></span>
+            onClick={(event) => props.canWrite && canEdit(row, dateField, cellOf(result, row, dateField)) ? props.onEdit(row, dateField, event.currentTarget) : props.onOpenRow(row.path)} /></span>
       </div>;
       })}
       <Space of={drawn.after} />

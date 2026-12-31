@@ -155,6 +155,19 @@ pub fn object_seed_plan(today: &str, guide: bool) -> Vec<SeedFile> {
 
 const TASK_SETTING: &[u8] = b"{\"filter\":\"#task\"}\n";
 
+/// The text of a Snowbox file. A browser module only names it, after a mark no
+/// text has: the page fetches the texts when somebody makes a Snowbox, not with
+/// everything else this code is there for (`apps/web/src/snowbox-files.ts`).
+macro_rules! guide {
+    ($file:literal) => {{
+        #[cfg(not(target_arch = "wasm32"))]
+        const TEXT: &str = include_str!(concat!("guide/", $file));
+        #[cfg(target_arch = "wasm32")]
+        const TEXT: &str = concat!("\u{1}", $file);
+        TEXT
+    }};
+}
+
 /// The files of Snowbox, the sample notebook. Everybody and everything in them is made
 /// up. `{{TODAY}}` stands for the day the notebook is made.
 const GUIDE: &[(&str, &str)] = &[
@@ -163,101 +176,47 @@ const GUIDE: &[(&str, &str)] = &[
         ".frostflake/pinned.json",
         "{\n  \"pinned\": [\n    \"Notes/Start here.md\"\n  ]\n}\n",
     ),
-    ("Notes/Start here.md", include_str!("guide/start-here.md")),
-    (
-        "Notes/Write and format.md",
-        include_str!("guide/write-and-format.md"),
-    ),
-    (
-        "Notes/Objects and types.md",
-        include_str!("guide/objects-and-types.md"),
-    ),
+    ("Notes/Start here.md", guide!("start-here.md")),
+    ("Notes/Write and format.md", guide!("write-and-format.md")),
+    ("Notes/Objects and types.md", guide!("objects-and-types.md")),
     (
         "Notes/Lists that work like tables.md",
-        include_str!("guide/lists-that-work-like-tables.md"),
+        guide!("lists-that-work-like-tables.md"),
     ),
-    (
-        "Notes/Tables and sheets.md",
-        include_str!("guide/tables-and-sheets.md"),
-    ),
+    ("Notes/Tables and sheets.md", guide!("tables-and-sheets.md")),
     (
         "Notes/Drawings, canvases and artifacts.md",
-        include_str!("guide/drawings-canvases-and-artifacts.md"),
+        guide!("drawings-canvases-and-artifacts.md"),
     ),
-    (
-        "Notes/Find your way.md",
-        include_str!("guide/find-your-way.md"),
-    ),
+    ("Notes/Find your way.md", guide!("find-your-way.md")),
     (
         "Notes/Days, tasks and Inbox.md",
-        include_str!("guide/days-tasks-and-inbox.md"),
+        guide!("days-tasks-and-inbox.md"),
     ),
-    (
-        "Notes/Nothing gets lost.md",
-        include_str!("guide/nothing-gets-lost.md"),
-    ),
-    ("Daily/{{TODAY}}.md", include_str!("guide/daily.md")),
-    (
-        "Inbox/Welcome capture.md",
-        include_str!("guide/welcome-capture.md"),
-    ),
-    ("Projects/Atlas.md", include_str!("guide/atlas.md")),
-    (
-        "Projects/Seed library.md",
-        include_str!("guide/seed-library.md"),
-    ),
-    (
-        "People/Ada Example.md",
-        include_str!("guide/ada-example.md"),
-    ),
-    (
-        "People/Ben Example.md",
-        include_str!("guide/ben-example.md"),
-    ),
-    (
-        "Books/The Slow Garden.md",
-        include_str!("guide/the-slow-garden.md"),
-    ),
-    (
-        "Books/Soil and Patience.md",
-        include_str!("guide/soil-and-patience.md"),
-    ),
-    (
-        "Meetings/Garden planning.md",
-        include_str!("guide/garden-planning.md"),
-    ),
-    ("Ideas/Swap shelf.md", include_str!("guide/swap-shelf.md")),
-    (
-        "Tasks/Plan the week.md",
-        include_str!("guide/plan-the-week.md"),
-    ),
-    (
-        "Files/Seed packet.svg.md",
-        include_str!("guide/seed-packet.md"),
-    ),
-    (
-        "Attachments/Seed packet.svg",
-        include_str!("guide/seed-packet.svg"),
-    ),
-    (
-        "Templates/Reading notes.md",
-        include_str!("guide/reading-notes.md"),
-    ),
-    (
-        "Tables/Garden budget.csv",
-        include_str!("guide/garden-budget.csv"),
-    ),
+    ("Notes/Nothing gets lost.md", guide!("nothing-gets-lost.md")),
+    ("Daily/{{TODAY}}.md", guide!("daily.md")),
+    ("Inbox/Welcome capture.md", guide!("welcome-capture.md")),
+    ("Projects/Atlas.md", guide!("atlas.md")),
+    ("Projects/Seed library.md", guide!("seed-library.md")),
+    ("People/Ada Example.md", guide!("ada-example.md")),
+    ("People/Ben Example.md", guide!("ben-example.md")),
+    ("Books/The Slow Garden.md", guide!("the-slow-garden.md")),
+    ("Books/Soil and Patience.md", guide!("soil-and-patience.md")),
+    ("Meetings/Garden planning.md", guide!("garden-planning.md")),
+    ("Ideas/Swap shelf.md", guide!("swap-shelf.md")),
+    ("Tasks/Plan the week.md", guide!("plan-the-week.md")),
+    ("Files/Seed packet.svg.md", guide!("seed-packet.md")),
+    ("Attachments/Seed packet.svg", guide!("seed-packet.svg")),
+    ("Templates/Reading notes.md", guide!("reading-notes.md")),
+    ("Tables/Garden budget.csv", guide!("garden-budget.csv")),
     (
         "Drawings/Garden plan.excalidraw.md",
-        include_str!("guide/garden-plan.excalidraw.md"),
+        guide!("garden-plan.excalidraw.md"),
     ),
-    (
-        "Canvases/Garden map.canvas",
-        include_str!("guide/garden-map.canvas"),
-    ),
+    ("Canvases/Garden map.canvas", guide!("garden-map.canvas")),
     (
         "Artifacts/Watering counter.artifact.html",
-        include_str!("guide/watering-counter.artifact.html"),
+        guide!("watering-counter.artifact.html"),
     ),
 ];
 

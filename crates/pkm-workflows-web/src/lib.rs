@@ -23,6 +23,15 @@ thread_local! {
     static RESULT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Reads a request as text: serde_json makes every reader twice, for bytes and
+/// for text, and the crates below read text.
+pub(crate) fn from_request<'a, T: serde::Deserialize<'a>>(
+    request: &'a [u8],
+) -> Result<T, serde_json::Error> {
+    let text = std::str::from_utf8(request).map_err(serde::de::Error::custom)?;
+    serde_json::from_str(text)
+}
+
 fn set_result(bytes: Vec<u8>) {
     RESULT.with(|result| *result.borrow_mut() = bytes);
 }
@@ -169,7 +178,7 @@ pub fn tag_rename_plan(request: &[u8]) -> (i32, String) {
 /// and whether that note is among them; the same rule as native devices
 /// ([`pkm_core::paths::conflict_note`]). Hidden paths are skipped.
 pub fn conflicts(request: &[u8]) -> (i32, String) {
-    let Ok(paths) = serde_json::from_slice::<Vec<String>>(request) else {
+    let Ok(paths) = from_request::<Vec<String>>(request) else {
         return (
             status::INVALID_REQUEST,
             serde_json::json!({ "code": "invalid_request" }).to_string(),
@@ -238,7 +247,7 @@ pub fn moved_note(header: &[u8], bytes: &[u8]) -> (i32, String) {
             serde_json::json!({ "code": "invalid_request" }).to_string(),
         )
     };
-    let Ok(header) = serde_json::from_slice::<Header>(header) else {
+    let Ok(header) = from_request::<Header>(header) else {
         return invalid();
     };
     let Some(copy) = bytes.get(..header.copy_len) else {
@@ -316,7 +325,7 @@ fn daily_error(error: pkm_daily::DailyError) -> (i32, String) {
 /// rules file (for `task_filter`, of the task settings) or null, `request`
 /// one question. Refusals are `{"code", "message"}`.
 pub fn rules(request: &[u8]) -> (i32, String) {
-    let mut request: serde_json::Value = match serde_json::from_slice(request) {
+    let mut request: serde_json::Value = match from_request(request) {
         Ok(request) => request,
         Err(error) => return invalid_request(error),
     };
@@ -334,7 +343,7 @@ pub fn rules(request: &[u8]) -> (i32, String) {
 /// The vault path of the daily note for a date ([`pkm_daily::daily_path`]);
 /// result `{"path"}` or `{"code", "message"}`.
 pub fn daily_path(request: &[u8]) -> (i32, String) {
-    let request = match serde_json::from_slice::<DailyPathRequest>(request) {
+    let request = match from_request::<DailyPathRequest>(request) {
         Ok(request) => request,
         Err(error) => return invalid_request(error),
     };
@@ -348,7 +357,7 @@ pub fn daily_path(request: &[u8]) -> (i32, String) {
 /// and how many tasks were carried over. The browser host reads the template
 /// and the earlier notes and writes the result itself.
 pub fn daily_plan(request: &[u8]) -> (i32, String) {
-    let request = match serde_json::from_slice::<DailyPlanRequest>(request) {
+    let request = match from_request::<DailyPlanRequest>(request) {
         Ok(request) => request,
         Err(error) => return invalid_request(error),
     };
@@ -381,7 +390,7 @@ pub fn daily_plan(request: &[u8]) -> (i32, String) {
 /// The daily notes among the given paths, as `{"notes": [{"date", "path"}]}`
 /// in the order given; other files are skipped.
 pub fn daily_dates(request: &[u8]) -> (i32, String) {
-    let request = match serde_json::from_slice::<DailyDatesRequest>(request) {
+    let request = match from_request::<DailyDatesRequest>(request) {
         Ok(request) => request,
         Err(error) => return invalid_request(error),
     };
@@ -460,7 +469,7 @@ fn object_error(code: &str, message: String) -> (i32, String) {
 /// The vault's object types ([`pkm_objects::TypeSet::parse`]); no file is no
 /// types, not an error for a reader.
 pub fn object_types(request: &[u8]) -> (i32, String) {
-    let request = match serde_json::from_slice::<ObjectTypesRequest>(request) {
+    let request = match from_request::<ObjectTypesRequest>(request) {
         Ok(request) => request,
         Err(error) => return invalid_request(error),
     };
@@ -483,7 +492,7 @@ pub fn object_types(request: &[u8]) -> (i32, String) {
 /// and the type's base path and generated source. The browser host reads the
 /// template, writes both files, and reports the base status itself.
 pub fn create_object(request: &[u8]) -> (i32, String) {
-    let request = match serde_json::from_slice::<ObjectCreateRequest>(request) {
+    let request = match from_request::<ObjectCreateRequest>(request) {
         Ok(request) => request,
         Err(error) => return invalid_request(error),
     };
@@ -525,7 +534,7 @@ pub fn create_object(request: &[u8]) -> (i32, String) {
 /// The module never touches storage: the host passes bounded note prefixes and
 /// the small `.obsidian` configs through the same store API sync settings use.
 pub fn detect_conventions(request: &[u8]) -> (i32, String) {
-    let input = match serde_json::from_slice::<pkm_core::conventions::DetectionFiles>(request) {
+    let input = match from_request::<pkm_core::conventions::DetectionFiles>(request) {
         Ok(input) => input,
         Err(error) => {
             return (
@@ -852,7 +861,7 @@ pub unsafe extern "C" fn pkm_notebook(ptr: *const u8, len: usize) -> i32 {
 /// refused by the host before it writes (the native check lives in
 /// `Vault::seed`).
 pub fn seed_plan(request: &[u8]) -> (i32, String) {
-    let request: serde_json::Value = match serde_json::from_slice(request) {
+    let request: serde_json::Value = match from_request(request) {
         Ok(request) => request,
         Err(error) => {
             return (

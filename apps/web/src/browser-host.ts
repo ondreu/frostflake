@@ -1,7 +1,7 @@
 import { companionOwner, companionPath } from "../../../packages/ui/src/companion.ts";
 import { clearLeftover, removeCompanion, withCompanion } from "./companions.ts";
 import type { BulkChange, BulkPlan, ByteSplice, NotebookKind, ObjectOperationReceipt, SchemaChange, SchemaChangePlan, TypeChangeMode, TypeChangePlan } from "../../../packages/ui/src/host.ts";
-import { sameValue, type FolderChange, type FolderSession } from "./folder-storage.ts";
+import { editSession, sameValue, type FolderChange, type FolderSession } from "./folder-storage.ts";
 import { sha256 } from "./storage.ts";
 import { noteSearch, noticing } from "./note-search.ts";
 import { searchModel } from "./search-model.ts";
@@ -643,9 +643,10 @@ async function previewBrowserBulk(
 }
 
 function objectNotebookMethods(core: Core, store: NoteStore, onWrite: () => void, changed: () => void): Partial<NoteHost> {
-  if (!store.withFolders) return {};
-  const run = <T>(task: (session: FolderSession, view: LockedNotebook) => Promise<T>) =>
-    store.withFolders!(async (session) => {
+  // A folder the user picked has no journal: it takes edits of files, no more.
+  const plain = store.withFolders ? null : editSession(store, (bytes) => core.revision(bytes));
+  const run = <T>(task: (session: FolderSession, view: LockedNotebook) => Promise<T>, anyNotebook = false) =>
+    (plain ? (act: (session: FolderSession) => Promise<T>) => act(plain) : store.withFolders!.bind(store) as (act: (session: FolderSession) => Promise<T>) => Promise<T>)(async (session) => {
       const view: LockedNotebook = {
         readBytes: (path) => session.readBytes(path),
         list: async () => (await session.inventory())
@@ -655,7 +656,7 @@ function objectNotebookMethods(core: Core, store: NoteStore, onWrite: () => void
           .filter(({ path, directory }) => { const owner = companionOwner(path); return !directory && owner !== null && !hidden(owner); })
           .map(({ path }) => path).sort(),
       };
-      if (await notebookKind(core, view) !== "objects") throw failed("not_object_notebook", "This operation requires an object notebook.");
+      if (!anyNotebook && await notebookKind(core, view) !== "objects") throw failed("not_object_notebook", "This operation requires an object notebook.");
       return task(session, view);
     });
   const idFor = (operation: NotebookOperation, id: string) => {
@@ -663,7 +664,7 @@ function objectNotebookMethods(core: Core, store: NoteStore, onWrite: () => void
     return id;
   };
   const apply = <P extends { id: string }>(
-    operation: NotebookOperation, id: string, prepare: (view: LockedNotebook, session: FolderSession) => Promise<ObjectMutation<P>>,
+    operation: NotebookOperation, id: string, prepare: (view: LockedNotebook, session: FolderSession) => Promise<ObjectMutation<P>>, anyNotebook = false,
   ) => run(async (session, view) => {
     const existing = await session.receipt(idFor(operation, id));
     if (existing) return mutationReceipt(id, existing.changes);
@@ -673,43 +674,55 @@ function objectNotebookMethods(core: Core, store: NoteStore, onWrite: () => void
     changed();
     onWrite();
     return mutationReceipt(id, changes);
-  });
-  const undo = (operation: NotebookOperation, id: string) => run(async (session) => {
+  }, anyNotebook);
+  const undo = (operation: NotebookOperation, id: string, keep = false) => run(async (session) => {
     const original = await session.receipt(idFor(operation, id));
     if (!original) throw failed("invalid_receipt", "No matching operation receipt.");
     const undoId = `${id}-undo`;
     const existing = await session.receipt(undoId);
     if (existing) return mutationReceipt(undoId, existing.changes);
     const changes = original.changes.map(({ path, before, after }) => ({ path, before: after, after: before }));
+    // Only files that were edited where they are can be left out one by one.
+    const partial = keep && changes.every(({ before, after }) => before instanceof Uint8Array && after instanceof Uint8Array);
+    const kept: string[] = [];
     for (const change of changes) {
-      if (!sameValue(await session.readBytes(change.path), change.before)) {
-        throw failed("conflict", "A file changed after the notebook operation.");
-      }
+      if (sameValue(await session.readBytes(change.path), change.before)) continue;
+      if (!partial) throw failed("conflict", "A file changed after the notebook operation.");
+      kept.push(change.path);
     }
-    await session.commit({ receipt: { id: undoId, from: "", to: "" }, changes });
+    const back = changes.filter(({ path }) => !kept.includes(path));
+    if (!back.length) throw failed("conflict", "Every file changed after the notebook operation.");
+    await session.commit({ receipt: { id: undoId, from: "", to: "" }, changes: back });
     changed();
     onWrite();
-    return mutationReceipt(undoId, changes);
-  });
+    return { ...mutationReceipt(undoId, back), ...(kept.length ? { kept } : {}) };
+  }, operation === "bulk");
   const newPreview = <P extends { id: string }>(plan: P): P => ({
     ...plan, id: `${plan.id}-${crypto.randomUUID().replaceAll("-", "")}`,
   });
-  return {
-    previewSchemaChange: (type, change) => run(async (_, view) => newPreview((await previewBrowserSchema(core, view, type, change)).plan)),
-    applySchemaChange: (type, change, id) => apply("schema", id, (view) => previewBrowserSchema(core, view, type, change)),
-    undoSchemaChange: (id) => undo("schema", id),
-    previewTypeChange: (path, type, mode) => run(async (_, view) => newPreview((await previewBrowserType(core, view, path, type, mode)).plan)),
-    applyTypeChange: (path, type, mode, id) => apply("type", id, (view) => previewBrowserType(core, view, path, type, mode)),
-    undoTypeChange: (id) => undo("type", id),
-    previewBulkChange: (change) => run(async (session, view) => newPreview((await previewBrowserBulk(core, session, view, change)).plan)),
+  /** A rename in the notes a base lists needs no types. */
+  const listed = (change: BulkChange) => change.action === "rename_property" && !!change.only;
+  const bulk: Partial<NoteHost> = {
+    previewBulkChange: (change) => run(async (session, view) => newPreview((await previewBrowserBulk(core, session, view, change)).plan), listed(change)),
     applyBulkChange: (change, id) => apply("bulk", id, async (view, session) => {
       const made = await previewBrowserBulk(core, session, view, change);
       if (made.plan.differences.some(({ picked }) => picked === null)) {
         throw failed("undecided", "Choose a value for every property that differs.");
       }
       return made;
-    }),
-    undoBulkChange: (id) => undo("bulk", id),
+    }, listed(change)),
+    undoBulkChange: (id, keep) => undo("bulk", id, keep),
+  };
+  if (plain) return { renameListed: true, ...bulk };
+  return {
+    renameListed: true,
+    previewSchemaChange: (type, change) => run(async (_, view) => newPreview((await previewBrowserSchema(core, view, type, change)).plan)),
+    applySchemaChange: (type, change, id) => apply("schema", id, (view) => previewBrowserSchema(core, view, type, change)),
+    undoSchemaChange: (id) => undo("schema", id),
+    previewTypeChange: (path, type, mode) => run(async (_, view) => newPreview((await previewBrowserType(core, view, path, type, mode)).plan)),
+    applyTypeChange: (path, type, mode, id) => apply("type", id, (view) => previewBrowserType(core, view, path, type, mode)),
+    undoTypeChange: (id) => undo("type", id),
+    ...bulk,
   };
 }
 

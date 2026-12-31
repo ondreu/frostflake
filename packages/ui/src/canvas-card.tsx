@@ -1,10 +1,11 @@
 import { calloutIcon, calloutLabel } from "./callout-form";
+import { namedBase } from "./base-block.ts";
 import { calloutSource } from "./callouts";
 import { closesFence } from "./edit-map";
 import { Icon } from "./icons";
 import { createContext, Fragment, memo, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { NoteHost, Snapshot, Unit } from "./host";
-import { BaseEmbed, BlockBody, InlineView, PdfEmbed, type PartsContext } from "./preview-parts";
+import { BaseBlock, BaseEmbed, BlockBody, InlineView, PdfEmbed, type PartsContext } from "./preview-parts";
 import { sanitizeHtmlBlock } from "./sanitized-html";
 import { headingInline, headingSection, mathBlockOf, sliceBytes, type Inline } from "./units";
 import { MathSpan } from "./math";
@@ -156,8 +157,8 @@ function fenceView(unit: Unit, content: string, ctx: CardContext, own: OwnText |
     case "mermaid": return <div className="canvas-picture" inert>{body}</div>;
     case "tasks": return <Live>{body}</Live>;
     case "base": {
-      const path = code.trim().split("\n")[0]?.trim() ?? "";
-      return <Live>{path ? <BaseEmbed host={ctx.host} path={path} ctx={ctx} own /> : body}</Live>;
+      const path = namedBase(code);
+      return <Live>{path === null ? <BaseBlock code={code} ctx={ctx} own /> : path ? <BaseEmbed host={ctx.host} path={path} ctx={ctx} own /> : body}</Live>;
     }
     // A page kept in the canvas file itself has no place its saved state could go.
     case "artifact": return own && artifactFence(info)?.type === "html" ? null : <Live>{body}</Live>;
@@ -333,7 +334,8 @@ function SoleTitle({ fence, ctx }: { fence: SoleFence; ctx: CardContext }) {
     return <button type="button" className="canvas-file" onClick={() => ctx.openTasks?.()}>{queryTitle(fence.body) || t("tasks.title", "Tasks")}</button>;
   }
   if (fence.kind === "base") {
-    const path = fence.body.trim().split("\n")[0]?.trim() ?? "";
+    const path = namedBase(fence.body);
+    if (path === null) return <span className="canvas-file">{t("bases.base", "Base")}</span>;
     return <button type="button" className="canvas-file" title={path} onClick={() => ctx.openPath(path)}>{fileName(path).replace(/\.base$/i, "")}</button>;
   }
   return <span className="canvas-file">{(typeof card === "object" && card?.title) || fence.body.split("\n")[1]?.trim() || t("hearth.title", "Hearth")}</span>;

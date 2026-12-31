@@ -167,13 +167,16 @@ export function escapeCell(value: string): string {
 
 /** TSV as spreadsheets write it: tabs between fields, CRLF between rows, quotes when needed. */
 export function toTsv(rows: string[][]): string {
+  const last = rows[rows.length - 1];
+  // A line end after the last row ends that row: an empty one needs its own to be there.
+  const end = last?.length === 1 && unescapeCell(last[0]) === "" ? "\r\n" : "";
   return rows.map((row) => row.map((field) => {
     const text = unescapeCell(field);
     return /[\t\r\n"]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-  }).join("\t")).join("\r\n");
+  }).join("\t")).join("\r\n") + end;
 }
 
-/** Parse pasted TSV (including quoted fields) into cells. */
+/** Parse pasted TSV (including quoted fields) into cells. An empty line is a row, so every row below it keeps its place. */
 export function parseTsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
@@ -190,25 +193,26 @@ export function parseTsv(text: string): string[][] {
     else if (char === "\t") { row.push(field); field = ""; }
     else if (char === "\n") {
       row.push(field);
-      if (row.length > 1 || row[0] !== "") rows.push(row);
+      rows.push(row);
       row = [];
       field = "";
     } else if (char !== "\r") field += char;
   }
   row.push(field);
+  // What follows the last line end is no row.
   if (row.length > 1 || row[0] !== "") rows.push(row);
   return rows;
 }
 
-/** Cells a pasted block would write, clipped to the existing table. */
-export function pasteCells(target: Bounds, at: Position, pasted: string[][]): Position[] {
+/** Cells a pasted block would write, clipped to the existing table. `empties`: an empty cell empties the one it goes to. */
+export function pasteCells(target: Bounds, at: Position, pasted: string[][], empties = false): Position[] {
   const cells: Position[] = [];
   pasted.forEach((line, rowOffset) => {
     const row = at.row + rowOffset;
     if (row >= target.rows) return;
     line.forEach((value, columnOffset) => {
       const column = at.column + columnOffset;
-      if (column < target.columns && value !== "") cells.push({ row, column });
+      if (column < target.columns && (empties || value !== "")) cells.push({ row, column });
     });
   });
   return cells;

@@ -8,7 +8,9 @@ use serde_json::{Map, Value};
 /// second set of readers serde builds for that: they are a tenth of a browser
 /// module, whose size is capped. A variant without fields is `Name {}`.
 pub fn by_op<T: DeserializeOwned>(request: &[u8]) -> Result<T, serde_json::Error> {
-    named_by("op", serde_json::from_slice(request)?)
+    // As text: serde_json makes a second reader for bytes, and most crates read text.
+    let text = std::str::from_utf8(request).map_err(Error::custom)?;
+    named_by("op", serde_json::from_str(text)?)
 }
 
 /// [`by_op`] for fields already read, the variant named in the field `tag`.
