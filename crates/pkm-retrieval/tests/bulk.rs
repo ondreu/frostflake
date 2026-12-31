@@ -1058,7 +1058,9 @@ fn a_rename_from_a_base_writes_its_notes_and_everything_that_reads_them() {
     let base = &files["Work.base"];
     assert!(!base.contains("stav"), "{base}");
     assert!(!base.contains("Stav prace"), "{base}");
-    assert_eq!(base.matches("Stav úkolu").count(), 6, "{base}");
+    // Filter, formula, the property and its label, column, sort and group.
+    assert_eq!(base.matches("Stav úkolu").count(), 7, "{base}");
+    assert!(base.contains("displayName: Stav úkolu"), "{base}");
     pkm_retrieval::bases::Base::parse(base).unwrap();
     assert!(files["Other.base"].contains("[Stav úkolu]"));
     assert!(files["Home.md"].contains("note[\"Stav úkolu\"] == \"open\""));
