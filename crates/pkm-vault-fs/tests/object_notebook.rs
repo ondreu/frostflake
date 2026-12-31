@@ -710,3 +710,36 @@ fn a_refused_file_object_leaves_old_properties_where_they_are() {
             .exists()
     );
 }
+
+#[test]
+fn a_new_day_starts_from_the_template_of_its_type() {
+    let (dir, _state, vault) = fixture();
+    let settings = vault.daily_settings();
+    let template = dir.path().join("Templates/Daily.md");
+    let own = fs::read_to_string(&template).unwrap().replacen(
+        "type: Daily\n",
+        "type: Daily\nmood: calm\n",
+        1,
+    ) + "\n## Plan for {{date}}\n\n- [ ] Water the plants\n";
+    fs::write(&template, own).unwrap();
+    let made = vault
+        .daily_note("2026-12-30", &settings, Some("2026-12-31T07:15:00+01:00"), true)
+        .unwrap();
+    let source = fs::read_to_string(dir.path().join(&made.path)).unwrap();
+    for wanted in [
+        "type: Daily\n",
+        "mood: calm\n",
+        "date: 2026-12-30\n",
+        "## Plan for 2026-12-30\n\n- [ ] Water the plants\n",
+    ] {
+        assert!(source.contains(wanted), "{wanted:?} in {source}");
+    }
+    assert!(!source.contains("frostflake:"), "{source}");
+
+    // A template nobody can use does not keep the user from the day.
+    fs::write(&template, "---\ntype: Daily\nbroken: [\n---\n").unwrap();
+    let made = vault
+        .daily_note("2026-12-31", &settings, Some("2026-12-31T07:15:00+01:00"), true)
+        .unwrap();
+    assert!(made.created);
+}

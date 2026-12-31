@@ -163,10 +163,23 @@ async function run(name, settings, phone) {
     await file("Board.canvas").click();
     await page.locator(".canvas-view").waitFor();
     await page.locator('details:has([data-export-canvas]) > summary').click();
+    const away = page.locator("[data-delete-note]");
+    assert.equal(await away.innerText(), "Delete…");
+    assert.equal(await away.evaluate((button) => getComputedStyle(button).color), await page.evaluate(() => {
+      const probe = document.body.appendChild(document.createElement("i"));
+      probe.style.color = "var(--color-danger)";
+      const wanted = getComputedStyle(probe).color;
+      probe.remove();
+      return wanted;
+    }), "deleting is red");
     await shot("canvas-menu");
     const saved = page.waitForEvent("download");
     await page.locator('[data-export-canvas="svg"]').click();
     assert.match((await saved).suggestedFilename(), /\.svg$/);
+    await page.locator('details:has([data-export-canvas]) > summary').click();
+    await away.click();
+    await page.locator("dialog.new-object button.danger").click();
+    await file("Board.canvas").waitFor({ state: "detached" });
 
     await page.getByRole("button", { name: "Databases" }).or(page.getByRole("tab", { name: "Databases" })).or(page.getByRole("radio", { name: "Databases" })).first().click();
     await page.locator('[data-base="Views/Books.base"]').click({ button: "right" });

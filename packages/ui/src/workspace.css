@@ -223,9 +223,10 @@
 .editor-options-menu > button > .option-state { margin-inline-start: auto; padding-inline-start: var(--space-5); color: var(--color-text-muted); }
 .editor-options-menu > button[aria-pressed="true"] > .option-state { color: var(--color-accent-ink); font-weight: 600; }
 .editor-options-menu > button[aria-pressed="true"] > .icon { color: var(--color-accent-ink); }
+.editor-options-menu > button.danger { color: var(--color-danger); }
 .editor-options-menu > button { justify-content: flex-start; padding: var(--pad-item); border-radius: var(--radius-control); }
 .doc .editor > label textarea { background: var(--color-canvas); font-family: var(--mono); color: var(--color-text); border-color: var(--color-border); }
-.glacier-shell .doc-scroll { padding: clamp(var(--space-5), 3vw, var(--space-9)) clamp(var(--space-5), 4vw, var(--space-10)) var(--space-11); }
+.glacier-shell .doc-scroll { --room-top: clamp(var(--space-5), 3vw, var(--space-9)); padding: var(--room-top) clamp(var(--space-5), 4vw, var(--space-10)) var(--space-11); }
 .glacier-shell .doc-inner { max-width: min(100%, var(--line-width)); }
 .glacier-shell .doc-scroll:has(.doc-inner > .base-view) { padding: var(--panel-gap); }
 .glacier-shell .doc-inner:has(> .base-view) { max-width: 100%; }
@@ -572,7 +573,8 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .block-controls { position: static; }
 .format-stack {
   position: sticky;
-  top: calc(-1 * var(--space-3));
+  /* Up to the very edge: a sticky place is counted from inside the padding of what scrolls. */
+  top: calc(-1 * var(--room-top, var(--space-3)));
   z-index: 6;
   display: grid;
   gap: var(--space-2);
