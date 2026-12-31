@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use pkm_core::tasks::TaskSettings;
 use pkm_retrieval::metadata::{self, TagMatch, Task, tag_matches};
 use pkm_retrieval::task_api::query_task;
-use pkm_retrieval::task_objects;
 
 use crate::bases::is_template_file;
 use crate::note_cache::{Need, NoteTasks};
@@ -227,7 +226,7 @@ impl Vault {
         };
         let text_fits = |path: &str, tasks: &NoteTasks, at: usize| {
             let task = &tasks.tasks[at];
-            let title = || task_objects::plain_title(&task.text).to_lowercase();
+            let title = || task.plain().to_lowercase();
             let name = || pkm_retrieval::find::label(path).to_lowercase();
             let tagged = |own: &String| tag_matches(own, &tag, TagMatch::Descendants);
             (tag.is_empty() || task.tags.iter().any(tagged))

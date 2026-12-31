@@ -845,22 +845,13 @@ impl TypeSet {
 /// line: Knap trims the whitespace before a standalone tag, and our frontmatter
 /// assembly needs its closing `---` line to stay on its own line.
 fn protect_frontmatter(source: &str) -> std::borrow::Cow<'_, str> {
-    if !source.starts_with("---\n") {
-        return std::borrow::Cow::Borrowed(source);
+    match frontmatter_block(source) {
+        Some((_, end, _)) if source[end..].starts_with('{') => {
+            let (head, body) = source.split_at(end);
+            std::borrow::Cow::Owned(format!("{head}{}{body}", first_eol(source)))
+        }
+        _ => std::borrow::Cow::Borrowed(source),
     }
-    let rest = &source[4..];
-    let Some(end) = rest.find("\n---") else {
-        return std::borrow::Cow::Borrowed(source);
-    };
-    let after = end + 5;
-    if rest[after..].starts_with('{') && !rest[after..].starts_with("\n") {
-        let mut owned = String::with_capacity(source.len() + 1);
-        owned.push_str(&source[..4 + after]);
-        owned.push('\n');
-        owned.push_str(&rest[after..]);
-        return std::borrow::Cow::Owned(owned);
-    }
-    std::borrow::Cow::Borrowed(source)
 }
 
 /// The template without its `frostflake:` block, which describes the type and
@@ -901,7 +892,7 @@ fn fill_lines(
     let Some((start, end, inner)) = frontmatter_block(source) else {
         return Ok((source.to_owned(), filled));
     };
-    let offset = inner.as_ptr() as usize - source.as_ptr() as usize;
+    let offset = offset_in(source, inner);
     let mut text = source[..offset].to_owned();
     for (from, to) in line_spans(inner) {
         let line = &inner[from..to];
@@ -1078,26 +1069,16 @@ fn assemble(
     filled: &BTreeMap<String, Json>,
     defaults: &BTreeMap<String, Json>,
 ) -> Result<String, ObjectError> {
-    let (bom, rest) = match text.strip_prefix('\u{feff}') {
-        Some(rest) => ("\u{feff}", rest),
-        None => ("", text),
-    };
-    let (eol, open) = if rest.starts_with("---\r\n") {
-        ("\r\n", 5)
-    } else if rest.starts_with("---\n") {
-        ("\n", 4)
-    } else {
-        ("\n", 0)
-    };
-    let (frontmatter, body) = if open > 0 {
-        let close = closing_line(rest, open).ok_or_else(|| {
-            ObjectError::InvalidTemplate(
+    let start = text.len() - text.trim_start_matches('\u{feff}').len();
+    let bom = &text[..start];
+    let (eol, frontmatter, body) = match frontmatter_block(text) {
+        Some((_, end, inner)) => (first_eol(text), inner, &text[end..]),
+        None if opens_frontmatter(text) => {
+            return Err(ObjectError::InvalidTemplate(
                 "the template's frontmatter has no closing --- line".into(),
-            )
-        })?;
-        (&rest[open..close.0], &rest[close.1..])
-    } else {
-        ("", rest)
+            ));
+        }
+        None => ("\n", "", &text[start..]),
     };
     let mut keys = frontmatter_keys(frontmatter)?;
     let mut kept = String::new();
@@ -1163,7 +1144,7 @@ fn assemble(
     source.push_str(&written);
     source.push_str("---");
     source.push_str(eol);
-    if !body.trim_start_matches(['\r', '\n']).starts_with("# ") {
+    if !pkm_syntax::query::opens_with_title(&format!("{source}{body}")) {
         source.push_str("# ");
         source.push_str(title);
         source.push_str(eol);
@@ -1171,19 +1152,6 @@ fn assemble(
     }
     source.push_str(body);
     Ok(source)
-}
-
-/// The frontmatter's closing `---` line: (start, end after its newline).
-fn closing_line(text: &str, open: usize) -> Option<(usize, usize)> {
-    let mut start = open;
-    while start <= text.len() {
-        let end = text[start..].find('\n')? + start;
-        if text[start..end].trim_end_matches('\r') == "---" {
-            return Some((start, end + 1));
-        }
-        start = end + 1;
-    }
-    None
 }
 
 /// Byte spans of each line, including its ending.
@@ -2236,21 +2204,36 @@ pub fn derived_base(kind: &ObjectType) -> String {
     }
 }
 
+/// Where a note's frontmatter starts and ends, and its lines, as the whole
+/// app reads them.
 fn frontmatter_block(source: &str) -> Option<(usize, usize, &str)> {
-    let rest = source.strip_prefix('\u{feff}').map_or(source, |rest| rest);
-    let open = if rest.starts_with("---\r\n") {
-        5
-    } else if rest.starts_with("---\n") {
-        4
-    } else {
-        return None;
-    };
-    let close = closing_line(rest, open)?;
-    Some((
-        source.len() - rest.len(),
-        close.1 + (source.len() - rest.len()),
-        &rest[open..close.0],
-    ))
+    let block = pkm_syntax::front::block(source)?;
+    Some((block.start, block.end(), &source[block.body.clone()]))
+}
+
+/// Whether the first line opens frontmatter, closed or not.
+fn opens_frontmatter(source: &str) -> bool {
+    let text = source.strip_prefix('\u{feff}').unwrap_or(source);
+    text.split_once('\n')
+        .is_some_and(|(line, _)| line.trim_end() == "---")
+}
+
+/// The line that closes a note's frontmatter, without its ending.
+fn closing_mark(source: &str) -> &str {
+    pkm_syntax::front::block(source).map_or("---", |block| source[block.close].trim_end())
+}
+
+/// The ending of the first line.
+fn first_eol(source: &str) -> &'static str {
+    match source.split_once('\n') {
+        Some((line, _)) if line.ends_with('\r') => "\r\n",
+        _ => "\n",
+    }
+}
+
+/// Where a part of `source` starts in it.
+fn offset_in(source: &str, part: &str) -> usize {
+    part.as_ptr() as usize - source.as_ptr() as usize
 }
 
 fn split_frontmatter(source: &str) -> Option<(String, String, String)> {
@@ -2785,7 +2768,7 @@ pub fn sync_template(current: &str, before: &ObjectType, next: &ObjectType) -> S
         out.push_str(eol);
         kept_keys.insert(property.key.clone());
     }
-    out.push_str("---");
+    out.push_str(closing_mark(current));
     out.push_str(eol);
     out.push_str(&body);
     sync_block(&out, next, before).unwrap_or(out)

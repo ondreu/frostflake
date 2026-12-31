@@ -34,7 +34,7 @@ fn a_title_of_a_markdown_link_survives_a_move() {
 fn every_kind_of_link_follows_its_file() {
     let note = "---\nauthor: \"[[People/Ada Example|Ada]]\"\n---\n\
         [[Ada Example]] ![[img/photo.png|200]] ![p](../img/photo.png) [m](Ada%20Example.md)\n\
-        <img src=\"../img/photo.png\"> `[[People/Ada Example]]`\n[ref]: ../img/photo.png\n[[Nowhere]]\n";
+        <img src=\"../img/photo.png\"> `[[People/Ada Example]]`\n\n[ref]: ../img/photo.png\n[[Nowhere]]\n";
     let canvas = r#"{"nodes":[{"id":"a","type":"file","file":"Books/Dune.md","x":0,"y":0,"width":1,"height":1},{"id":"b","type":"text","text":"[[Books/Dune]]","x":0,"y":0,"width":1,"height":1}],"edges":[]}"#;
     let moved = |path: &str| match path {
         "Books/Dune.md" => "Read/Dune.md".to_owned(),
@@ -54,7 +54,7 @@ fn every_kind_of_link_follows_its_file() {
         applied(note, "Read/Dune.md", &result.plan.edits),
         "---\nauthor: \"[[Contacts/Ada Example|Ada]]\"\n---\n\
         [[Ada Example]] ![[Attachments/photo.png|200]] ![p](../Attachments/photo.png) [m](../Contacts/Ada%20Example.md)\n\
-        <img src=\"../Attachments/photo.png\"> `[[People/Ada Example]]`\n[ref]: ../Attachments/photo.png\n[[Nowhere]]\n"
+        <img src=\"../Attachments/photo.png\"> `[[People/Ada Example]]`\n\n[ref]: ../Attachments/photo.png\n[[Nowhere]]\n"
     );
     let new_canvas = applied(canvas, "Canvases/map.canvas", &result.plan.edits);
     assert!(
@@ -93,7 +93,7 @@ fn names_that_differ_only_in_case_stay_apart() {
 fn every_link_to_a_renamed_picture_follows_it_and_no_other_changes() {
     let note = "---\nfile: \"[[Assets/My photo.png]]\"\n---\n\
         ![[My photo.png|200]] ![[Assets/My photo.png]] ![p](../Assets/My%20photo.png) ![q](<../Assets/My photo.png>)\n\
-        <img src=\"../Assets/My photo.png\"> `![[My photo.png]]`\n[ref]: ../Assets/My%20photo.png\n\
+        <img src=\"../Assets/My photo.png\"> `![[My photo.png]]`\n\n[ref]: ../Assets/My%20photo.png\n\
         [other](Elsewhere.md) ![[assets/OTHER.png]] <img src=\"../assets/other.png\"> [[Nowhere]]\n";
     let canvas = r#"{"nodes":[{"id":"a","type":"file","file":"Assets/My photo.png","x":0,"y":0,"width":1,"height":1},{"id":"b","type":"text","text":"![[My photo.png]] [[elsewhere]]","x":0,"y":0,"width":1,"height":1},{"id":"c","type":"file","file":"assets/other.png","x":0,"y":0,"width":1,"height":1}],"edges":[]}"#;
     let notes = [("Notes/A.md", note), ("Deep/Elsewhere.md", "")];

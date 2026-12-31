@@ -2,7 +2,8 @@ import type { CustomTaskStatus, NoteHost, Patch, TaskPriority, TaskTally, VaultT
 import { monthYear, shortDate, weekday } from "./date-format.ts";
 import { t } from "./i18n.ts";
 import type { Inline, Unit } from "./units";
-import { fileStem, shownLink, shownName } from "./note-names.ts";
+import { fileStem, shownName } from "./note-names.ts";
+import { linesOf, partsOf, type Reader } from "./note-parts.ts";
 
 // The Tasks view's logic, pure and tested: grouping, filters, board columns,
 // the Eisenhower matrix, sorting, date labels, and the status edit. The core
@@ -139,19 +140,15 @@ export function taskWords(task: Pick<VaultTask, "text" | "tags" | "object">): { 
 }
 
 /** The words as plain text: links read as their labels. For names, sorting and the overview. */
-export function plainTitle(task: Pick<VaultTask, "text" | "tags" | "object">): string {
-  const { title } = taskWords(task);
-  return title.replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_all, target: string, label?: string) => label ?? shownLink(target))
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|~~|==|`)/g, "") || t("tasks.untitled", "Untitled task");
+export function plainTitle(task: Pick<VaultTask, "text" | "tags" | "object" | "title">): string {
+  return taskWords({ ...task, text: task.title ?? task.text }).title || t("tasks.untitled", "Untitled task");
 }
 
 /** The text under a task as a few plain words for a list: no list marks, further tasks, links or emphasis. */
-export function plainDetail(detail: string): string {
+export async function plainDetail(host: Reader, detail: string): Promise<string> {
   // A task of its own in there has its own row.
-  return detail.split("\n").filter((line) => !/^\s*(?:[-*+]|\d+[.)])\s+\[.\]\s/.test(line)).map((line) => line.replace(/^\s*(?:(?:>|#{1,6}|[-*+]|\d+[.)])\s+)*/, "").trim())
-    .filter((line) => line && !/^(?:`{3,}|~{3,}|[-*_=]{3,}$)/.test(line)).join(" · ")
-    .replace(/!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_all, target: string, label?: string) => label ?? shownLink(target))
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|~~|==|`)/g, "").slice(0, 240);
+  const parts = (await partsOf(host, detail)).filter(({ unit }) => !unit.task);
+  return linesOf(parts, { pictures: true, code: true }).map(({ text }) => text.replace(/^• /, "")).join(" · ").slice(0, 240);
 }
 
 /** How pressing a task is: the Tasks plugin's sum, as the core counts it for queries. */

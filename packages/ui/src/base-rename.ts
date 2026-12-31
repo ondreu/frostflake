@@ -33,7 +33,7 @@ export async function listedByOthers(host: NoteHost, paths: readonly string[]): 
     // One that cannot be read stays unsure, and is named.
     try {
       if (/\.base$/i.test(path)) listed.push({ path, notes: (await listedNotes(host, path)).notes });
-      else for (const fence of baseBlocks((await host.readNote(path)).source)) {
+      else for (const fence of await baseBlocks(host, (await host.readNote(path)).source)) {
         if (namedBase(fence) === null) listed.push({ path, fence, notes: (await listedNotes(host, null, { source: fence, thisPath: path })).notes });
       }
     } catch { /* named as it is */ }

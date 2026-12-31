@@ -7,6 +7,8 @@ import { FileCard, GroupBackground, TextCard, fileName, type CardContext } from 
 import { LinkCard } from "./canvas-link";
 import type { NoteHost, Snapshot } from "./host";
 import { t } from "./i18n";
+import { previewOf } from "./note-parts";
+import { useRead } from "./use-read";
 
 // One card and one connection as the board draws them. Each is drawn again
 // only when something about it changed, so a board of hundreds follows the
@@ -15,9 +17,13 @@ import { t } from "./i18n";
 export const SIDES: Side[] = ["top", "right", "bottom", "left"];
 const CORNERS: Corner[] = ["nw", "ne", "sw", "se"];
 
+/** The first line of a card, as words. */
+const firstWords = async (host: NoteHost, text: string) => (await previewOf(host, text, "", 160, 1)).replace(/^[•☑☐] /u, "");
+
 /** How a card is named to assistive technology and in connection labels. */
-export function nodeLabel(node: CanvasNode): string {
-  return node.type === "text" ? node.text.split("\n")[0].replace(/^#+\s*/, "") || t("canvas.textCard", "Text card")
+function useNodeLabel(host: NoteHost, node: CanvasNode): string {
+  const words = useRead(host, node.type === "text" ? node.text : null, firstWords);
+  return node.type === "text" ? words || t("canvas.textCard", "Text card")
     : node.type === "file" ? fileName(node.file) : node.type === "link" ? node.url : node.label ?? t("canvas.group", "Group");
 }
 
@@ -87,6 +93,7 @@ export const BoardCard = memo(function BoardCard({ node, text, look, host, ctx, 
 }) {
   const { selected, active, corners, aim, edited, ready, visible } = look;
   const color = canvasColor(node.color);
+  const label = useNodeLabel(host, node);
   const large = node.type === "text" && node.textSize === "large";
   const editable = canWrite && (node.type === "text" || node.type === "file");
   const common = {
@@ -94,7 +101,7 @@ export const BoardCard = memo(function BoardCard({ node, text, look, host, ctx, 
       + `${selected ? " selected" : ""}${aim ? " link-target" : ""}${edited ? " editing" : ""}${active ? " live" : ""}`,
     style: { left: node.x, top: node.y, width: node.width, height: node.height, ...(color ? { "--card": color } : {}) } as CSSProperties,
     "data-id": node.id, tabIndex: 0,
-    "aria-label": `${node.type === "group" ? t("canvas.groupNamed", "Group") : t("canvas.cardNamed", "Card")}: ${nodeLabel(node)}`,
+    "aria-label": `${node.type === "group" ? t("canvas.groupNamed", "Group") : t("canvas.cardNamed", "Card")}: ${label}`,
     "aria-selected": selected,
     // Focus on something inside the card is not on the card.
     onFocus: (event: FocusEvent) => { if (event.target === event.currentTarget) calls.focused(node.id); },
@@ -146,11 +153,12 @@ export function drawnCurve(edge: CanvasEdge, from: Rect, to: Rect, loose: LooseE
   return looseEdgeCurve(kept, side, loose.end, loose.point);
 }
 
-export const BoardEdge = memo(function BoardEdge({ edge, from, to, loose, selected, held, calls }: {
-  edge: CanvasEdge; from: CanvasNode; to: CanvasNode; loose: LooseEnd | null; selected: boolean; held: boolean; calls: BoardCalls;
+export const BoardEdge = memo(function BoardEdge({ host, edge, from, to, loose, selected, held, calls }: {
+  host: NoteHost; edge: CanvasEdge; from: CanvasNode; to: CanvasNode; loose: LooseEnd | null; selected: boolean; held: boolean; calls: BoardCalls;
 }) {
   const curve = drawnCurve(edge, from, to, loose);
   const { path, middle } = drawCurve(curve);
+  const [fromLabel, toLabel] = [useNodeLabel(host, from), useNodeLabel(host, to)];
   const words = labelLines(edge.label ?? "");
   const color = canvasColor(edge.color);
   const arrows = [edge.fromArrow && "from", edge.toArrow && "to"].filter(Boolean).join(" ");
@@ -159,7 +167,7 @@ export const BoardEdge = memo(function BoardEdge({ edge, from, to, loose, select
       onPointerEnter={(event) => { if (event.pointerType !== "touch") calls.hoverEdge(edge.id); }} onPointerLeave={() => calls.hoverEdge(null)}
       data-id={edge.id} data-glide={edge.id}
       style={color ? { color } : undefined} tabIndex={0} role="img" aria-selected={selected}
-      aria-label={`${t("canvas.connection", "Connection")}: ${nodeLabel(from)} → ${nodeLabel(to)}${edge.label ? ` (${edge.label})` : ""}`}
+      aria-label={`${t("canvas.connection", "Connection")}: ${fromLabel} → ${toLabel}${edge.label ? ` (${edge.label})` : ""}`}
       onFocus={() => calls.edgeFocused(edge.id)}>
       <path className="canvas-edge-hit" d={path} />
       <path className="canvas-edge-line" d={path} />

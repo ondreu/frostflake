@@ -83,12 +83,11 @@ export function undoPatches(before: string, patches: BytePatch[], saved: string)
     : { ...patch, startByte: patch.startByte + added.by, endByte: patch.endByte + added.by });
 }
 
-/** An earlier version's text with the note's present `updated`: putting a version back is an edit, not a journey in time. */
-export function keepUpdated(version: string, current: string): string {
+/** An earlier version's text with the note's present `updated`: putting a version back is an edit, not a journey in time. `properties` are the blocks both begin with. */
+export function keepUpdated(version: string, current: string, properties: { version: string; current: string }): string {
   const line = /^(["']?)updated\1[ \t]*:[^\r\n]*/m;
-  const head = (source: string) => /^\uFEFF?---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?=\r?\n|$)/.exec(source)?.[0] ?? "";
-  const now = line.exec(head(current));
-  const old = head(version);
+  const now = line.exec(properties.current);
+  const old = properties.version;
   return now && line.test(old) ? old.replace(line, () => now[0]) + version.slice(old.length) : version;
 }
 

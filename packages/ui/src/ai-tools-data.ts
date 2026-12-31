@@ -30,8 +30,9 @@ type Table = { kind: "markdown"; at: number; unit: Unit } | { kind: "csv"; at: n
 /** The tables of a note in reading order: Markdown ones and ```csv blocks. A .csv file is one table. */
 async function tablesIn(host: NoteHost, path: string, source: string): Promise<Table[]> {
   if (/\.(csv|tsv)$/i.test(path)) return [{ kind: "csv", at: 0 }];
-  const markdown: Table[] = (await host.blocks(source)).filter((unit) => unit.kind === "table").map((unit) => ({ kind: "markdown", at: unit.start, unit }));
-  const fenced: Table[] = csvFences(source).map((fence, blockIndex) => ({ kind: "csv", at: fence.byteStart, blockIndex }));
+  const units = await host.blocks(source);
+  const markdown: Table[] = units.filter((unit) => unit.kind === "table").map((unit) => ({ kind: "markdown", at: unit.start, unit }));
+  const fenced: Table[] = csvFences(source, units).map((fence, blockIndex) => ({ kind: "csv", at: fence.byteStart, blockIndex }));
   return [...markdown, ...fenced].sort((a, b) => a.at - b.at);
 }
 
@@ -436,7 +437,7 @@ export const propose: AreaModule["propose"] = async (call, { host }) => {
       const planned = await core(host.planMermaidEdit!(note.source, fence.index, operations));
       needs(planned.changed, "Nothing would change.");
       const after = applyPatches(note.source, planned.patches);
-      await checkDiagrams(note.source, after);
+      await checkDiagrams(host, note.source, after);
       const change = rewriteChange(host, [{ path, revision: note.revision, before: note.source, after }], `Edit the diagram in ${path}`,
         { path, ...changedLines(note.source, after) });
       return operations.some((operation) => str(operation.op).startsWith("delete")) ? { ...change, ask: true } : change;

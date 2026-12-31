@@ -5,7 +5,8 @@ import { contextLinks, type ContextLink, type ContextLinks } from "./context-lin
 import type { BacklinkContext, FileInfo, FileKind, NoteHost, Properties } from "./host";
 import { wordCount } from "./daily-model";
 import { t } from "./i18n";
-import { plainContext } from "./plain-context";
+import { wordsAround } from "./note-parts";
+import { useRead } from "./use-read";
 import { Icon } from "./icons";
 import {
   ALL_SECTIONS, isCollapsed, isHidden, linkRequests, loadSections, resolveSections, withCollapsed, type SectionId, type SectionState,
@@ -28,14 +29,19 @@ function nameOf(path: string): { name: string; folder: string } {
   return { name: shownName(path), folder: parts.join(" / ") };
 }
 
+const aroundLink = (host: NoteHost, asked: string) => {
+  const [text, start, end] = JSON.parse(asked) as [string, number, number];
+  return wordsAround(host, text, start, end);
+};
+
 /** One block around a link, with the link's words marked. */
-function Snippet({ context }: { context: BacklinkContext }) {
+function Snippet({ host, context }: { host: NoteHost; context: BacklinkContext }) {
   const text = context.context;
-  const start = Math.max(0, Math.min(context.highlight.utf16_start, text.length));
-  const end = Math.max(start, Math.min(context.highlight.utf16_end, text.length));
   const words = useNoteWords();
-  const plain = useMemo(() => plainContext(text, start, end), [text, start, end]);
+  const plain = useRead(host, JSON.stringify([text, context.highlight.byte_start, context.highlight.byte_end]), aroundLink);
   if (!text.trim()) return null;
+  // Its room is held until the words are there.
+  if (!plain) return <p className="ctx-snippet" aria-hidden="true">{"\u00a0"}</p>;
   return <p className="ctx-snippet">
     {words(plain.before)}<mark>{plain.hit}</mark>{words(plain.after)}
   </p>;
@@ -58,14 +64,14 @@ function Row({ link, onOpen }: { link: ContextLink; onOpen: (path: string) => vo
 }
 
 /** A backlink as the draft shows it: title, folder, and the surrounding text. */
-function Backlink({ link, onOpen }: { link: ContextLink; onOpen: (path: string) => void }) {
+function Backlink({ host, link, onOpen }: { host: NoteHost; link: ContextLink; onOpen: (path: string) => void }) {
   if (link.missing) return <Row link={link} onOpen={onOpen} />;
   return <article className="ctx-backlink">
     <div className="ctx-backlink-head">
       <button type="button" className="ctx-backlink-title" data-note-path={link.path} onClick={() => onOpen(link.path)} title={shownPath(link.path)}><FileIcon path={link.path} /><span>{link.name}</span></button>
       {link.folder && <small>{link.folder}</small>}
     </div>
-    {link.contexts.slice(0, 2).map((context, index) => <Snippet key={index} context={context} />)}
+    {link.contexts.slice(0, 2).map((context, index) => <Snippet key={index} host={host} context={context} />)}
     {link.contexts.length > 2 && <small className="ctx-more">and {link.contexts.length - 2} more mentions</small>}
   </article>;
 }
@@ -262,7 +268,7 @@ export function NoteSections({ host, path, revision, refresh, onOpen, properties
     backlinks: (
       <PanelSection id="backlinks" title={t("panel.backlinks", "Backlinks")} count={links?.backlinks.length} busy={!links}>
         {links && links.backlinks.length === 0 && <p className="ctx-empty">{t("panel.noBacklinks", "No notes link here yet.")}</p>}
-        {links?.backlinks.map((link) => <Backlink key={link.path} link={link} onOpen={onOpen} />)}
+        {links?.backlinks.map((link) => <Backlink host={host} key={link.path} link={link} onOpen={onOpen} />)}
       </PanelSection>
     ),
     outgoing: (
@@ -304,7 +310,7 @@ type FileLinks = { rows: FileBacklinkRow[]; total: number; shown: number } | { f
  * once the host reports them.
  */
 export function AttachmentSections({ host, path, kind, refresh, onOpen, onPlace }: {
-  host: Pick<NoteHost, "attachmentBacklinks" | "fileInfo">;
+  host: NoteHost;
   path: string;
   kind: FileKind;
   /** Changes when files were added, moved, or removed. */
@@ -337,7 +343,7 @@ export function AttachmentSections({ host, path, kind, refresh, onOpen, onPlace 
         <PanelSection id="backlinks" title={t("panel.backlinks", "Backlinks")} count={found?.rows.length} busy={!links}>
           {links && "failed" in links && <p className="ctx-empty" role="status">{t("panel.backlinksFailed", "Backlinks could not be read.")}</p>}
           {found && found.rows.length === 0 && <p className="ctx-empty">{t("panel.noBacklinks", "No notes link here yet.")}</p>}
-          {found?.rows.map((row) => <Backlink key={row.path} link={{ ...row, missing: false }} onOpen={onOpen} />)}
+          {found?.rows.map((row) => <Backlink host={host} key={row.path} link={{ ...row, missing: false }} onOpen={onOpen} />)}
           {found && found.total > found.shown && <small className="ctx-more">
             {t("panel.firstLinks", "Showing the first {shown} of {total} links.", { shown: found.shown, total: found.total })}
           </small>}

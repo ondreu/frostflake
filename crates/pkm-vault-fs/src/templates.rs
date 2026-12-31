@@ -78,44 +78,6 @@ fn template_error(code: &'static str, message: impl Into<String>) -> VaultError 
     }
 }
 
-/// The note title a template renders with: the file name without `.md`, or
-/// the running head when the note opens with one.
-fn note_title(source: &str, path: &str) -> String {
-    for line in source.lines() {
-        let line = line.trim();
-        if let Some(heading) = line.strip_prefix("# ") {
-            let heading = heading.trim();
-            if !heading.is_empty() {
-                return heading.to_owned();
-            }
-        }
-        if !line.is_empty() && line != "---" {
-            break;
-        }
-    }
-    path.rsplit('/')
-        .next()
-        .unwrap_or(path)
-        .strip_suffix(".md")
-        .unwrap_or(path)
-        .to_owned()
-}
-
-/// The frontmatter `type` of a note, for `{{type}}` (empty when unset or
-/// unreadable).
-fn note_type(source: &str) -> String {
-    let Some(frontmatter) = pkm_retrieval::metadata::frontmatter(source) else {
-        return String::new();
-    };
-    frontmatter
-        .value
-        .as_ref()
-        .and_then(|value| value.get("type"))
-        .and_then(|value| value.as_str())
-        .unwrap_or("")
-        .to_owned()
-}
-
 impl Vault {
     /// Lists the template notes of the vault's templates folder (see
     /// [`TemplateList`]). Read-only; respects the read scope.
@@ -286,8 +248,7 @@ impl Vault {
         let clock = local_time(now)?;
         let date = format!("{:04}-{:02}-{:02}", clock.year, clock.month, clock.day);
         let time = format!("{:02}:{:02}", clock.hour, clock.minute);
-        let title = note_title(source, path);
-        let kind = note_type(source);
+        let (title, kind) = pkm_retrieval::template_names(source, path);
         let rendered = pkm_daily::render_note(&template, &title, &kind, &time, &date)
             .map_err(VaultError::Daily)?;
         let plan = pkm_daily::plan_insert_template(source, &rendered, at_byte, replace_len)

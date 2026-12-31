@@ -55,14 +55,14 @@ pub fn join_frontmatter(
     let mut text = keep.to_owned();
     if bare {
         let bom = keep.len() - keep.trim_start_matches('\u{feff}').len();
-        if keep[bom..].starts_with("---\n") || keep[bom..].starts_with("---\r\n") {
+        if crate::opens_frontmatter(keep) {
             return Err("invalid_frontmatter");
         }
         text.insert_str(bom, &format!("---{eol}---{eol}"));
     }
-    let (bom, _, ours) = frontmatter_block(&text).ok_or("invalid_frontmatter")?;
+    let (_, _, ours) = frontmatter_block(&text).ok_or("invalid_frontmatter")?;
     let mut expected = read_mapping(ours)?;
-    let start = bom + 3 + eol.len();
+    let start = crate::offset_in(&text, ours);
     let end = start + ours.len();
     let own = entries(ours);
     let mut seen = std::collections::BTreeSet::new();

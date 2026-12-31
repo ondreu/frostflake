@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { PanelSection } from "./context-panel";
+import type { NoteHost } from "./host";
 import { t } from "./i18n";
+import { unitsOf } from "./note-parts";
 import { currentHeading, outlineOf, type OutlineItem } from "./outline";
 
 /** How far below the top of the document pane a heading still counts as being read. */
@@ -45,12 +47,19 @@ export function jumpInSource(item: OutlineItem, source: string): boolean {
  * The open note's headings. A click jumps to the heading (the editor decides
  * how, by view); the heading at the reading position is marked.
  */
-export function OutlineSection({ source, view, onJump }: {
+export function OutlineSection({ host, source, view, onJump }: {
+  host: NoteHost;
   source: string;
   view: "preview" | "source";
   onJump: (item: OutlineItem) => void;
 }) {
-  const items = useMemo(() => outlineOf(source), [source]);
+  // The headings stay until the core has read the text that is there now.
+  const [items, setItems] = useState<OutlineItem[]>([]);
+  useEffect(() => {
+    let live = true;
+    unitsOf(host, source).then((units) => { if (live) setItems(outlineOf(units, source)); }, () => { if (live) setItems([]); });
+    return () => { live = false; };
+  }, [host, source]);
   const [current, setCurrent] = useState(-1);
   const top = items.length ? Math.min(...items.map((item) => item.level)) : 1;
 

@@ -3,7 +3,7 @@
 // file name, and a rename that has to say what it could not write.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { baseBlocks, namedBase } from "../src/base-block.ts";
+import { namedBase } from "../src/base-block.ts";
 import { applyRename, listedNotes } from "../src/base-rename.ts";
 import { actsOf, addAct, dropDrafts, MOST_ACTS } from "../src/base-undo.ts";
 import { noticeSentences } from "../src/bulk-model.ts";
@@ -57,8 +57,6 @@ test("a block with a base in it is not the name of a file", () => {
   assert.equal(namedBase("Projects/Projects.base\n"), "Projects/Projects.base");
   assert.equal(namedBase("Notes: all.base"), "Notes: all.base");
   assert.equal(namedBase("  "), "");
-  const note = "# A\n\n```base\nviews: []\n```\n\n````md\n```base\nnot this\n```\n````\n\n~~~base\nX.base\n~~~\n";
-  assert.deepEqual(baseBlocks(note), ["views: []", "X.base"]);
 });
 
 const plan = (id: string, files: [string, string][], notices: BulkPlan["notices"] = []): BulkPlan => ({

@@ -11,6 +11,7 @@ import { newId } from "./id.ts";
 import { finishCapture, inboxDone } from "./inbox-finish.ts";
 import { DEFAULT_INBOX_SETTINGS } from "./inbox-model.ts";
 import type { InboxDone, NoteHost, Snapshot } from "./host.ts";
+import { textStart, unitsOf } from "./note-parts.ts";
 import { taskEnd } from "./task-actions.ts";
 import { carryMode, carryRows, carryTo, changeTypes } from "./type-changes.ts";
 import { sliceBytes, wholeNotePatches } from "./units.ts";
@@ -310,8 +311,7 @@ export const propose: AreaModule["propose"] = async (call, context) => {
       const template = templates.find((item) => item.path.toLowerCase() === wanted || item.name.toLowerCase() === wanted)?.path
         ?? oneFile(templates.map((item) => item.path), str(args.template), "template");
       const note = await host.readNote(path);
-      const head = /^\uFEFF?---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$)/.exec(note.source)?.[0] ?? "";
-      const atByte = args.at === "start" ? bytes(head) : bytes(note.source);
+      const atByte = args.at === "start" ? textStart(await unitsOf(host, note.source)) : bytes(note.source);
       return {
         id: changeId(), title: `Add the template ${template} to ${path}`, reversible: true,
         preview: { path, before: "", after: (await host.readNote(template)).source },

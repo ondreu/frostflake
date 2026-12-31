@@ -385,6 +385,15 @@ async function run(browser, config) {
     done("10 properties fold");
 
     // 3. Source view: the editor's font and column, editable, byte-exact.
+    // Looked at in the first task after the view stands there: its colours come with it, not a moment later.
+    await page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        if (!document.querySelector(".source-layer")) return;
+        observer.disconnect();
+        setTimeout(() => { window.firstColours = document.querySelectorAll(".source-layer [class^='sx-']").length; });
+      });
+      observer.observe(document, { subtree: true, childList: true });
+    });
     await setView(page, "Source", phone);
     const field = page.locator("textarea.source-input[data-state]");
     await field.waitFor();
@@ -399,6 +408,7 @@ async function run(browser, config) {
     assert.equal(look.sizes[0], look.sizes[1]);
     assert.equal(look.border, "0px", "no boxed field");
     assert.ok(await page.locator(".source-layer .sx-heading, .source-layer [class^='sx-']").count() > 0, "Markdown syntax colouring");
+    assert.ok(await page.evaluate(() => window.firstColours) > 0, "the source is never shown without its colours");
     // The BOM is kept but never shown: Backspace at the very start changes nothing.
     assert.ok(!(await field.inputValue()).startsWith("\uFEFF"), "the field does not show the BOM");
     await field.evaluate((node) => { node.focus(); node.setSelectionRange(0, 0); });

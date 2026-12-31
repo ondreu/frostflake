@@ -10,7 +10,9 @@ import { attachmentFolder } from "../../../packages/ui/src/settings-store.ts";
 import { searchRequest } from "../../../packages/ui/src/search-request.ts";
 import { noteTexts } from "./note-texts.ts";
 import { baseDesk } from "./base-desk.ts";
+import { textStart, titleHeading } from "../../../packages/ui/src/note-parts.ts";
 import { isTemplatePath } from "../../../packages/ui/src/objects-model.ts";
+import { sliceBytes } from "../../../packages/ui/src/units.ts";
 import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type ConflictExit, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type Json, type PropertyEdit, type RulePreview, type VaultRules } from "../../../packages/ui/src/host.ts";
 import { loadSheets, loadTables, localNow, modelRuntime, type Core, type DetectionRequest, type PlannedObject } from "./core.ts";
 import type { WebSnapshotStore } from "./snapshots.ts";
@@ -25,7 +27,7 @@ import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import { planNewTask, queryResult, readTaskSettings, taskMethods, taskPatch } from "../../../packages/ui/src/task-api.ts";
 import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict-host.ts";
 import { afterMove } from "../../../packages/ui/src/drawing-model.ts";
-import { captureFileName, capturePath, captureTitle, finishedPath, hasCaptureName, inboxGroups, renderCapture, shownTitle } from "../../../packages/ui/src/inbox-model.ts";
+import { captureFileName, capturePath, captureTitle, finishedPath, hasCaptureName, inboxGroups, renderCapture, shownTitle, taskLineOf } from "../../../packages/ui/src/inbox-model.ts";
 import { restorePatch } from "../../../packages/ui/src/text-patch.ts";
 import { inboxCandidates, pairs, previewCandidates, ruledDaily } from "./vault-rules.ts";
 import type { NoteStore } from "./storage.ts";
@@ -737,11 +739,6 @@ function derivedBase(type: { folder: string; name: string }): string {
   return `${type.folder.replace(/\/+$/, "")}/${type.name}.base`;
 }
 
-function typeBody(source: string): string {
-  const match = source.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n/);
-  return match ? source.slice(match[0].length) : source;
-}
-
 /** The vault's `.frostflake/pinned.json` text, or null when it has none. */
 async function pinnedText(store: NoteStore): Promise<string | null> {
   const bytes = await store.readBytes(PINNED_PATH);
@@ -889,21 +886,15 @@ function coreType(kind: any): any {
   return clean;
 }
 
-/** Applying a template never copies its namespaced definition into a note. */
-function stripDefinitionBlock(source: string): string {
-  const eol = source.includes("\r\n") ? "\r\n" : "\n";
-  const kept: string[] = [];
+/** Applying a template never copies its namespaced definition into a note. Only properties are looked at: the text may say the same words. */
+function stripDefinitionBlock(core: Core, source: string): string {
+  const head = sliceBytes(source, 0, textStart(core.blocks(source)));
   let inDefinition = false;
-  for (const line of source.split(/\r?\n/)) {
-    if (/^frostflake\s*:/.test(line)) {
-      inDefinition = true;
-      continue;
-    }
-    if (inDefinition && /^[ \t]/.test(line)) continue;
-    inDefinition = false;
-    kept.push(line);
-  }
-  return kept.join(eol);
+  const kept = head.split(/(?<=\n)/).filter((line) => {
+    inDefinition = /^frostflake\s*:/.test(line) || (inDefinition && /^[ \t]/.test(line));
+    return !inDefinition;
+  });
+  return kept.join("") + source.slice(head.length);
 }
 
 /**
@@ -1058,7 +1049,7 @@ export function browserHost(
       let note = taskCache.get(path);
       if (!note || note.revision !== revision || note.filter !== (filter ?? "")) {
         // Most notes have neither a checkbox nor a Task type: do not ask about them.
-        const tasks = /\[.\]|^type:/mu.test(source)
+        const tasks = /\[.\]|^["']?type["']?\s*:/mu.test(source)
           ? await core.tasks(source, { op: "list", path, filter }) as Omit<VaultTask, "revision">[] : [];
         note = { path, revision, filter: filter ?? "", tasks: tasks.map((task) => ({ ...task, revision })) };
         taskCache.set(path, note);
@@ -2590,7 +2581,7 @@ export function browserHost(
         const notes = inboxCandidates(rules, await allNotes());
         return notes.length === 0 ? [] : await ruled(text, { op: "inbox", templates: await templatesFolder(store), notes: pairs(notes) }) as HostInboxGroup[];
       }
-      const candidates = [];
+      const candidates = [], sources = new Map<string, string>();
       for (const { path, source } of await allNotes()) {
         // Without the word in it a note outside the folder has no inbox property.
         if (!path.startsWith("Inbox/") && !/inbox/i.test(source)) continue;
@@ -2601,13 +2592,14 @@ export function browserHost(
           const indexed = type === "Inbox item" && path.startsWith("Inbox/")
             ? [...fields, ["inbox", typeof origin === "string" ? origin : "capture"] as [string, string]]
             : fields;
-          candidates.push({ path, properties: indexed, source });
+          candidates.push({ path, properties: indexed });
+          sources.set(path, source);
         } catch { /* properties this app cannot read */ }
       }
-      return inboxGroups(candidates).map((group) => ({
+      return Promise.all(inboxGroups(candidates).map(async (group) => ({
         source: group.source,
-        notes: group.notes.map((note) => ({ path: note.path, title: note.title, source: note.source, created: note.created, preview: note.preview })),
-      }));
+        notes: await Promise.all(group.notes.map(async (note) => ({ path: note.path, title: note.title, source: note.source, created: note.created, preview: await taskLineOf(this, sources.get(note.path)!) }))),
+      })));
     },
     async processInboxNote(path, revision, mode, folder) {
       const note = await this.readNote(path);
@@ -3271,7 +3263,7 @@ export function browserHost(
         } catch (error) {
           throw shapedObject(error);
         }
-        plan.source = stripDefinitionBlock(plan.source);
+        plan.source = stripDefinitionBlock(core, plan.source);
       } else {
         let made: { ok: true; note: { path: string; source: string; missing_required: string[] } } | { ok: false; error: { code: string; message: string } };
         try {
@@ -3379,13 +3371,14 @@ export function browserHost(
       } catch { throw failed("template_missing", `The template note ${request.templatePath} is not text.`); }
       const now = localNow();
       const pad = (n: number) => String(n).padStart(2, "0");
-      const title = target.match(/^#\s+(.+)$/m)?.[1]?.trim()
-        || request.path.split("/").pop()?.replace(/\.md$/i, "") || "";
-      const kind = target.match(/^type:\s*(.+)$/m)?.[1]?.trim().replace(/^["']|["']$/g, "") || "";
       let plan: { patches: { start_byte: number; end_byte: number; replacement: string }[]; cursor_byte: number };
       try {
+        // What the native host reads with `pkm_retrieval::template_names`.
+        const kind = core.properties(target).properties?.find(([key]) => key === "type")?.[1];
         plan = await core.planTemplateInsert({
-          target, template, title, kind,
+          target, template,
+          title: titleHeading(core.blocks(target)) || request.path.split("/").pop()?.replace(/\.md$/i, "") || "",
+          kind: typeof kind === "string" ? kind : "",
           date: `${now.year}-${pad(now.month)}-${pad(now.day)}`,
           time: `${pad(now.hour)}:${pad(now.minute)}`,
           at_byte: request.atByte, replace_len: request.replaceLen ?? 0,

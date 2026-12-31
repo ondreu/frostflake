@@ -243,7 +243,7 @@ export async function proposeWrite(call: ToolCall, context: ToolContext): Promis
         templatePath = templates.find((item) => item.name.toLowerCase() === wanted || item.path.toLowerCase() === wanted)?.path;
         needs(templatePath, `No template matches “${str(args.template)}”. The templates are: ${templates.map((item) => item.name).join(", ") || "none"}.`);
       }
-      await checkDiagrams("", body);
+      await checkDiagrams(host, "", body);
       const preview = { path, before: "", after: templatePath ? `From the template ${templatePath}\n${body}` : body };
       return {
         id: changeId(), title: `Create ${path}`, preview, reversible: !!host.deleteNote, creates: true,
@@ -279,7 +279,7 @@ export async function proposeWrite(call: ToolCall, context: ToolContext): Promis
       const after = note.source.slice(0, plan.index) + replace + note.source.slice(plan.index + find.length);
       const change = patchChange(host, path, note.revision, note.source, plan.startByte, plan.endByte, replace, `Edit ${path}`,
         { path, before, after: around(after, plan.index, plan.index + replace.length) });
-      await checkDiagrams(note.source, after);
+      await checkDiagrams(host, note.source, after);
       // Taking a passage out altogether is a deletion.
       return replace === "" ? { ...change, ask: true } : change;
     }
@@ -292,7 +292,7 @@ export async function proposeWrite(call: ToolCall, context: ToolContext): Promis
       const joiner = note.source === "" || note.source.endsWith("\n\n") ? "" : note.source.endsWith("\n") ? "\n" : "\n\n";
       const addition = `${joiner}${text}${text.endsWith("\n") ? "" : "\n"}`;
       const end = bytes(note.source);
-      await checkDiagrams("", text);
+      await checkDiagrams(host, "", text);
       // Nothing is removed: the card shows only what is added.
       return patchChange(host, path, note.revision, note.source, end, end, addition, `Add to ${path}`,
         { path, before: "", after: text.replace(/\n+$/, "") });

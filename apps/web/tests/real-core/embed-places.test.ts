@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { embedsIn, showAt } from "../src/embed-places.ts";
+import { realVault } from "./host.ts";
+
+const { embedsIn, showAt } = await import("../../../../packages/ui/src/embed-places.ts");
+const { host: core } = await realVault({});
 
 function vault(source: string, paths: Record<string, string> = {}) {
   const note = { path: "Note.md", source, revision: "1" };
   let meanwhile: string | null = null;
   return {
-    note, writes: 0,
+    note, writes: 0, blocks: core.blocks.bind(core),
     change(next: string) { meanwhile = next; },
     async resolveLink(_from: string, link: string) { const path = paths[link] ?? link; return { path }; },
     async readNote() { return { ...note }; },
@@ -24,9 +27,9 @@ type Host = Parameters<typeof showAt>[0];
 const show = (host: ReturnType<typeof vault>, nth: number | null, of: number, path = "a.png") =>
   showAt(host as unknown as Host, { from: "Note.md", path, nth, of }, "a (edited).png");
 
-test("embeds are found where they show a picture, not in code", () => {
+test("embeds are found where they show a picture, not in code", async () => {
   const source = "![[a.png|300]] `![[no.png]]` ![x](b%20c.png \"t\")\n```\n![[no.png]]\n```\n\\![[no.png]] ![[d.png]]\n";
-  assert.deepEqual(embedsIn(source).map(({ target }) => target), ["a.png", "b%20c.png", "d.png"]);
+  assert.deepEqual((await embedsIn(core, source)).map(({ target }) => target), ["a.png", "b%20c.png", "d.png"]);
 });
 
 test("only the name changes, bytes before it with letters of any size", async () => {

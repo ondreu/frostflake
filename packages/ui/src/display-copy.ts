@@ -3,7 +3,7 @@
 
 import { companionOwner } from "./companion.ts";
 import type { t } from "./i18n.ts";
-import { hasCaptureName, shownLink, titleOf } from "./note-names.ts";
+import { titleOf } from "./note-names.ts";
 
 export type CellPart = { kind: "text"; text: string } | { kind: "link"; text: string; path: string } | { kind: "web"; text: string; target: string };
 
@@ -63,26 +63,6 @@ export function cardTitle(path: string, name?: unknown): string {
   const raw = name === null || name === undefined ? path : String(name);
   const leaf = raw.split(/[\\/]/).pop() ?? raw;
   return leaf.replace(/(\.excalidraw\.md|\.artifact\.html|\.(md|base|canvas|csv|tsv|excalidraw))$/i, "").trim();
-}
-
-/** Frontmatter-stripped plain text for a card, cut at a word boundary. */
-export function plainSnippet(source: string, limit = 140): string {
-  let text = source.replace(/^\uFEFF/, "");
-  text = text.replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, " ");
-  text = text.replace(/```[\s\S]*?```/g, " ");
-  text = text.replace(/\[\[([^\[\]]+)\]\]/g, (_all, inner: string) => {
-    const pipe = inner.indexOf("|");
-    const target = (pipe < 0 ? inner : inner.slice(0, pipe));
-    return pipe < 0 && hasCaptureName(`${target.split(/[#^]/, 1)[0]}.md`) ? shownLink(target.split(/[#^]/, 1)[0]) : target.split(/[#^]/, 1)[0];
-  });
-  text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
-  text = text.replace(/^\s{0,3}#{1,6}\s+/gm, "").replace(/^\s*[>*+-]\s+/gm, "");
-  text = text.replace(/\[[ xX]\]\s*/g, "").replace(/[*_`~]/g, "");
-  text = text.replace(/\s+/g, " ").trim();
-  if (text.length <= limit) return text;
-  const cut = text.slice(0, Math.max(1, limit - 1));
-  const space = cut.lastIndexOf(" ");
-  return `${(space > 0 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
 /**

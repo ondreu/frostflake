@@ -148,7 +148,15 @@ pub fn new_note(request: &[u8]) -> (i32, String) {
     let profile = request.profile.unwrap_or_else(pkm_profile::Profile::plain);
     let made = pkm_profile::Additions::from_json(&request.metadata, request.body.as_deref())
         .and_then(|additions| {
-            profile.new_note_with(&request.note_type, &request.title, request.now, &additions)
+            // The app creates typed notes by their own templates, not by a
+            // profile's, so this small module goes without the syntax tree.
+            profile.new_note_with(
+                &request.note_type,
+                &request.title,
+                request.now,
+                &additions,
+                |_| false,
+            )
         });
     match made {
         Ok(note) => (

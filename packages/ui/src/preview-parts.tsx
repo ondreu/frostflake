@@ -30,7 +30,7 @@ import { MediaEmbed } from "./sound-embed";
 import { PopMenu, pointBox, type MenuPoint, type PopItem } from "./pop-menu";
 import { cardOf, pageOf } from "./embed-edit";
 import { linkShapes } from "./menu-targets";
-import { plainSnippet } from "./display-copy";
+import { cellInline, snippetOf, titleHeading, unitsOf } from "./note-parts";
 import { addressesIn, hasScheme, imageSrcToVaultPath, isImageName, isRemoteSource, noteLinkTarget } from "./attachment-paths";
 import { baseViews } from "./base-rows.ts";
 import type { FileKind, NoteHost, PropertyEdit, Snapshot, TableEdit, Unit } from "./host";
@@ -644,8 +644,9 @@ function NoteCard({ host, path, heading, words, open }: { host: NoteHost; path: 
   useEffect(() => {
     let live = true;
     setText(null);
-    host.readNote(path).then((note) => {
-      if (live) setText(plainSnippet(note.source.replace(/^#\s+.*$/m, "")));
+    // The card says the title already.
+    host.readNote(path).then(async ({ source }) => snippetOf(host, source, { title: titleHeading(await unitsOf(host, source)) })).then((words) => {
+      if (live) setText(words);
     }, () => { if (live) setText(""); });
     return () => { live = false; };
   }, [host, path]);
@@ -812,13 +813,6 @@ function PlacedEmbed({ node, ctx }: { node: Inline; ctx: PartsContext }): ReactN
   const place = useContext(EmbedPlaceContext);
   const view = <InlineAtomView node={node} ctx={ctx} />;
   return place && !(node.t === "wikilink" && node.target.startsWith("#")) ? <EmbedActionsContext.Provider value={place(node)}>{view}</EmbedActionsContext.Provider> : view;
-}
-
-/** In a table's cell a wiki link's own `|` is written `\|`; the parser leaves that `\` on the word before it. */
-export function cellInline(nodes: Inline[]): Inline[] {
-  const clean = (text: string) => text.replace(/\\(?=\||$)/g, "");
-  return nodes.map((node) => "children" in node ? { ...node, children: cellInline(node.children) }
-    : node.t === "embed" || node.t === "wikilink" ? { ...node, target: clean(node.target), label: clean(node.label) } : node);
 }
 
 /** Inline nodes as React elements (today's renderInline). */

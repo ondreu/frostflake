@@ -9,7 +9,9 @@ import { TEMPLATE_CODE, vaultToolName } from "./artifact-vault-names.ts";
 import type { DailySettings, Json, NoteHost, VaultTask } from "./host.ts";
 import { addressesIn, codedIn, filledAddresses, hostOf, NO_CLEVER_TEMPLATE, NO_PAGE_TEMPLATE, NO_PLACE, pagesIn, pageWithCode, refusedWrite, withoutPages, wordsOf } from "./artifact-vault-guard.ts";
 import { shownName } from "./note-names.ts";
+import { allInline, inlineOf, partsOf, textStart, unitsOf } from "./note-parts.ts";
 import { tagProperty } from "./note-tags.ts";
+import { sliceBytes } from "./units.ts";
 
 const hidden = (path: string) => path.split(/[\\/]/).some((part) => part.startsWith("."));
 const page = (path: string) => /\.html?$/i.test(path);
@@ -248,19 +250,23 @@ export function vaultArguments(name: string, given: unknown[], takes: readonly s
   return { args, revision };
 }
 
-const text = (source: string) => source.replace(/^\uFEFF?---\r?\n(?:[\s\S]*?\r?\n)?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/, "");
-/** Tags written in the text; those in code are none. */
-const written = (body: string) => [...body.replace(/^(```|~~~)[\s\S]*?^\1/gm, "").replace(/`[^`\n]*`/g, "").matchAll(/(?<![\p{L}\p{N}_/&#])#([\p{L}\p{N}_/-]*[\p{L}_/-][\p{L}\p{N}_/-]*)/gu)].map((match) => match[1]);
+/** What stands under a note's properties, and the tags written in it. */
+async function textOf(host: NoteHost, path: string, source: string): Promise<{ body: string; tags: string[] }> {
+  if (!/\.md$/i.test(path)) return { body: source, tags: [] };
+  const parts = await partsOf(host, source);
+  return { body: sliceBytes(source, textStart(await unitsOf(host, source)), Infinity),
+    tags: parts.flatMap(({ unit }) => allInline(inlineOf(unit))).flatMap((node) => node.t === "tag" ? [node.tag] : []) };
+}
 
 async function readNote(host: NoteHost, named: unknown) {
   const path = await resolvePath(host, str(named));
   needs(path, `No note matches “${str(named)}”.`);
   const note = await host.readNote(path);
   const pairs = /\.md$/i.test(path) ? (await host.properties(note.source)).properties ?? [] : [];
-  const body = text(note.source);
+  const { body, tags } = await textOf(host, path, note.source);
   const filter = await host.taskFilter?.() ?? "#task", marks = filter.replace(/^#/, "").toLowerCase();
   const found = host.noteTasks && /\.md$/i.test(path) ? await host.noteTasks(note.source, path, filter) : [];
-  return { path, title: shownName(path), text: body, properties: Object.fromEntries(pairs), tags: [...new Set([...tagProperty(pairs).tags, ...written(body)])].filter((tag) => tag.toLowerCase() !== marks),
+  return { path, title: shownName(path), text: body, properties: Object.fromEntries(pairs), tags: [...new Set([...tagProperty(pairs).tags, ...tags])].filter((tag) => tag.toLowerCase() !== marks),
     tasks: await taskRows(host, found.map((task) => ({ ...task, revision: note.revision }) as VaultTask), true), revision: note.revision };
 }
 

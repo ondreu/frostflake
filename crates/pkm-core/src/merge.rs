@@ -2462,7 +2462,8 @@ mod tests {
                 text.push_str(LINES[next(LINES.len())]);
                 text.push_str(eol);
             }
-            match next(10) {
+            let closed = next(10);
+            match closed {
                 0 => {}
                 1 => text.push_str("---"),
                 2 => text.push_str("..."),
@@ -2472,8 +2473,19 @@ mod tests {
             }
             text.push_str("Body\n");
 
-            let old = legacy::split_front(&text);
             let new = split_front(&text);
+            if closed == 3 {
+                // Blanks after the closing mark, which the former scanner did not know: every
+                // reader takes them as the end, and they stay where they are.
+                let (block, rest) = new.expect("closed");
+                assert_eq!(
+                    (block.ends_with("--- \n"), rest),
+                    (true, "Body\n"),
+                    "{text:?}"
+                );
+                continue;
+            }
+            let old = legacy::split_front(&text);
             assert_eq!(old, new, "{text:?}");
             let Some((block, _)) = old else {
                 refused += 1;

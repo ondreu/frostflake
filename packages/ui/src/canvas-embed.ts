@@ -1,14 +1,18 @@
 // The live blocks a text card can hold, as Markdown fences: any other program
 // shows them as code, so the canvas file stays plain JSON Canvas.
 
+import { codeOf, type Reader } from "./note-parts.ts";
+
 /** The kinds that, alone in a card, make the card theirs. */
 export type SoleFence = { kind: "tasks" | "base" | "hearth"; body: string };
 
 /** The one live fence a card's text consists of, or null when there is anything else in it. */
-export function soleFence(text: string): SoleFence | null {
-  const found = /^\s*(`{3,}|~{3,})[ \t]*(tasks|base|hearth)[ \t]*\r?\n([\s\S]*?)(?:\r?\n)?\1[ \t]*\s*$/i.exec(text);
-  if (!found || found[3].split(/\r?\n/).some((line) => line.trimStart().startsWith(found[1]))) return null;
-  return { kind: found[2].toLowerCase() as SoleFence["kind"], body: found[3].replace(/\r/g, "") };
+export async function soleFence(host: Reader, text: string): Promise<SoleFence | null> {
+  if (!/^\s*(?:`{3}|~{3})/.test(text)) return null;
+  const [unit, ...others] = (await host.blocks(text)).filter(({ kind }) => kind !== "blank");
+  if (others.length || unit?.kind !== "fence") return null;
+  const { info, code } = codeOf(unit, text), kind = info.toLowerCase();
+  return kind === "tasks" || kind === "base" || kind === "hearth" ? { kind, body: code } : null;
 }
 
 /** A card of the user's Hearth: its id, then its name for whoever reads the file elsewhere. */

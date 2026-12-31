@@ -6,6 +6,8 @@ import { isMissing } from "./base-write.ts";
 import { bytes, changeId, needs, patchChange, removeCreated, str, type ProposedChange } from "./ai-change.ts";
 import type { ToolCall, ToolSpec } from "./ai-providers.ts";
 import type { NoteHost, Snapshot } from "./host.ts";
+import { headingWords, unclosedFence, unitsOf, type Reader } from "./note-parts.ts";
+import { sliceBytes, type Unit } from "./units.ts";
 
 export const RULES_FILE = "AGENTS.md";
 const MAX_RULE = 500;
@@ -28,29 +30,21 @@ export function ruleLine(rule: string): string | null {
 /** The file with its first rule; without one, as the user starts it. */
 export const newRulesFile = (line = "") => line ? `${START}\n${line}\n` : START;
 
-/** Where `line` goes and what is written there, `at` in characters; null when the rule is there. */
-export function addRule(source: string, line: string): { at: number; text: string } | null {
+/** Where `line` goes, in bytes, and what is written there; null when the rule is there. */
+export async function addRule(host: Reader, source: string, line: string): Promise<{ at: number; text: string } | null> {
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
-  let at = 0, end = -1, inside = false, fence = "";
-  for (const raw of source.split(/(?<=\n)/)) {
-    const text = raw.trimEnd();
-    if (text.toLowerCase() === line.toLowerCase()) return null;
-    const mark = /^\s*(```|~~~)/.exec(text)?.[1] ?? "";
-    if (mark && !fence) fence = mark;
-    else if (mark && mark === fence) fence = "";
-    else if (!mark && !fence) {
-      if (text === "## Rules" && end < 0) { inside = true; end = at + text.length; }
-      else if (/^##? /.test(text)) inside = false;
-    }
-    if (inside && text) end = at + text.length;
-    at += raw.length;
-  }
-  if (end < 0) {
-    const kept = source.trimEnd();
-    return { at: kept.length, text: `${fence ? eol + fence : ""}${kept ? eol + eol : ""}## Rules${eol}${eol}${line}` };
-  }
-  const last = source.slice(0, end).split("\n").pop()!;
-  return { at: end, text: `${eol}${/^\s*[-*]/.test(last) ? "" : eol}${line}` };
+  const units = (await unitsOf(host, source)).filter(({ kind }) => kind !== "blank");
+  if (units.some((unit) => unit.kind === "list_item" && ruleLine(sliceBytes(source, unit.start, unit.end))?.toLowerCase() === line.toLowerCase())) return null;
+  const isPart = (unit: Unit) => unit.kind === "heading" && unit.level <= 2;
+  const start = units.findIndex((unit) => isPart(unit) && unit.level === 2 && headingWords(unit) === "Rules");
+  const next = units.findIndex((unit, index) => index > start && isPart(unit));
+  const last = start < 0 || next < 0 ? units.at(-1) : units[next - 1];
+  // Up to the end of its words, not of the empty lines below them.
+  const at = bytes(sliceBytes(source, 0, last?.end ?? 0).replace(/[ \t\r\n]+$/, ""));
+  // A code block nobody closed would swallow what comes after it.
+  const fence = last ? unclosedFence(last, source) : "", close = fence && eol + fence;
+  if (start < 0) return { at, text: `${close}${at ? eol + eol : ""}## Rules${eol}${eol}${line}` };
+  return { at, text: `${close}${eol}${last!.kind === "list_item" && !last!.ordered ? "" : eol}${line}` };
 }
 
 async function readRules(host: NoteHost): Promise<Snapshot | null> {
@@ -92,8 +86,7 @@ export async function proposeRule(call: ToolCall, host: NoteHost): Promise<Propo
       said: () => "",
       async apply() { return removeCreated(host, RULES_FILE, await host.aiFiles!.write(RULES_FILE, text, null)); } };
   }
-  const add = addRule(note.source, line);
+  const add = await addRule(host, note.source, line);
   needs(add, "This rule is there already.");
-  const at = bytes(note.source.slice(0, add.at));
-  return patchChange(host, RULES_FILE, note.revision, note.source, at, at, add.text, title, { path: RULES_FILE, before: "", after: line });
+  return patchChange(host, RULES_FILE, note.revision, note.source, add.at, add.at, add.text, title, { path: RULES_FILE, before: "", after: line });
 }

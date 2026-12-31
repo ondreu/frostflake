@@ -8,7 +8,6 @@ import {
   inboxSourceOf,
   isInboxNote,
   appendCaptureBody,
-  captureBody,
   captureFileName,
   capturePath,
   captureTitle,
@@ -20,15 +19,13 @@ import {
   renderCapture,
   byDay,
   capturedWhen,
-  captureExcerpt,
   inboxNotes,
-  previewLine,
   toInboxNote,
   type InboxCandidate,
 } from "../src/inbox-model.ts";
 
-const candidate = (path: string, properties: InboxCandidate["properties"], source = ""): InboxCandidate =>
-  ({ path, properties, source });
+const candidate = (path: string, properties: InboxCandidate["properties"]): InboxCandidate =>
+  ({ path, properties });
 
 test("a note is in the inbox by its inbox property, unless processed", () => {
   for (const source of ["agent", "mobile", "webclip", "anything-else"]) {
@@ -73,25 +70,17 @@ test("groups are by source, newest first by created, then by path", () => {
   assert.equal(groups.reduce((sum, group) => sum + group.notes.length, 0), 5);
 });
 
-test("a note carries its title, source, created, and a preview line", () => {
+test("a note carries its title, source and created", () => {
   const note = toInboxNote(candidate("Inbox/Phone capture.md", [
     ["inbox", "mobile"], ["created", "2026-12-07"],
-  ], "---\ninbox: mobile\ncreated: 2026-12-07\n---\n\n# Phone capture\n\nPhotograph   the nameplate.\nMore.\n"));
-  assert.deepEqual(note && { title: note.title, source: note.source, created: note.created, preview: note.preview },
-    { title: "Phone capture", source: "mobile", created: "2026-12-07", preview: "Photograph the nameplate." });
+  ]));
+  assert.deepEqual(note && { title: note.title, source: note.source, created: note.created },
+    { title: "Phone capture", source: "mobile", created: "2026-12-07" });
   assert.equal(toInboxNote(candidate("Plain.md", [["title", "x"]])), null);
   // A numeric created reads as its digits; a missing one stays empty.
   const undated = toInboxNote(candidate("Inbox/x.md", [["inbox", "agent"], ["created", 20261209]]));
   assert.equal(undated?.created, "20261209");
   assert.equal(toInboxNote(candidate("Inbox/y.md", [["inbox", "agent"]]))?.created, "");
-});
-
-test("the preview skips frontmatter, blanks, and headings", () => {
-  assert.equal(previewLine("---\ninbox: agent\n---\n# Title\n\nFirst body line.\nSecond."), "First body line.");
-  assert.equal(previewLine("# Only a heading\n"), "Only a heading");
-  assert.equal(previewLine("---\ninbox: agent\n---\n\n"), "");
-  assert.equal(previewLine("Plain opening line.\n\n# Later"), "Plain opening line.");
-  assert.equal(previewLine("\uFEFF---\r\ninbox: agent\r\n---\r\n\r\nBody after CRLF.\r\n"), "Body after CRLF.");
 });
 
 test("a capture that is moved keeps its file name", () => {
@@ -121,13 +110,11 @@ test("capture bytes match the Rust bytes exactly", () => {
   assert.equal(capturePath("", "Idea", 1), "Idea.md");
 });
 
-test("the body strips frontmatter and appends with one blank line", () => {
-  const capture = "---\ntitle: Idea\ninbox: agent\n---\n\nIdea body.\n";
-  assert.equal(captureBody(capture), "Idea body.\n");
+test("a capture's text is appended with one blank line", () => {
+  const capture = "Idea body.\n";
   assert.equal(appendCaptureBody("# Notes\n\nFirst.\n", capture), "\nIdea body.\n");
   assert.equal(appendCaptureBody("# Notes", capture), "\n\nIdea body.\n");
   assert.equal(appendCaptureBody("# Notes\r\n", capture), "\r\nIdea body.\n");
-  assert.equal(captureBody("# No frontmatter\n"), "# No frontmatter\n");
 });
 
 test("an object notebook's unprocessed Inbox item counts as a capture by its source; a processed one does not", () => {
@@ -147,13 +134,6 @@ test("the Inbox item template is not counted as a capture", () => {
     { path: "Templates/Inbox item.md", properties: item },
     { path: "Inbox/Welcome capture.md", properties: [...item, ["source", "welcome"]] },
   ]).reduce((sum, group) => sum + group.notes.length, 0), 1);
-});
-
-test("the excerpt is what stands under the title, in plain words", () => {
-  const source = "---\ninbox: app\n---\n\nCall Eva\n- [ ] about **the** [[Plan|plan]]\n\nand [the site](https://example.com)\n";
-  assert.equal(captureExcerpt(source, "Call Eva"), "about the Plan and the site");
-  assert.equal(captureExcerpt("---\ninbox: app\n---\n\nOnly a title\n", "Only a title"), "");
-  assert.equal(captureExcerpt("# Heading\n\nBody", "Other"), "Heading Body");
 });
 
 test("captures stand by day, in the order given", () => {
@@ -177,7 +157,7 @@ test("one list, newest first, whatever the source", () => {
 });
 
 test("what the host's own list has is a capture, whatever its properties", () => {
-  const note = toInboxNote({ path: "Notes/Idea 2.md", properties: [["title", "Idea"], ["tags", ["inbox"]]], source: "---\ntags: [inbox]\n---\nMore\n", listed: { source: "capture", created: "2026-12-22" } });
+  const note = toInboxNote({ path: "Notes/Idea 2.md", properties: [["title", "Idea"], ["tags", ["inbox"]]], excerpt: "More", listed: { source: "capture", created: "2026-12-22" } });
   assert.deepEqual(note && [note.title, note.source, note.created, note.excerpt], ["Idea", "capture", "2026-12-22", "More"]);
   assert.equal(toInboxNote({ path: "Notes/Idea.md", properties: [["tags", ["inbox"]]] }), null);
 });

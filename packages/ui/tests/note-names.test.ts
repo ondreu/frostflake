@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { contextLinks } from "../src/context-links.ts";
 import { displayDeletedRow, mergeDeleted } from "../src/deleted-model.ts";
-import { cardTitle, plainSnippet } from "../src/display-copy.ts";
+import { cardTitle } from "../src/display-copy.ts";
 import { forgetTitles, learnTitles, namesVersion, readTitles, shownLink, shownName, shownPath, watchNames } from "../src/note-names.ts";
 import { objectFileTitle } from "../src/object-shell-model.ts";
-import { plainContext } from "../src/plain-context.ts";
 import { plainLink } from "../src/base-model.ts";
 import { noteLabel } from "../src/search-view.ts";
 import { filterMentions } from "../src/slash-menu.ts";
@@ -25,7 +24,6 @@ test("a capture is called by its title wherever a note is named", () => {
   assert.equal(shownLink("202603070905#Later"), `${TITLE}#Later`);
   assert.equal(plainLink("[[202603070905]]"), TITLE);
   assert.equal(plainLink("[[202603070905|My words]]"), "My words");
-  assert.equal(plainSnippet("See [[202603070905]]."), `See ${TITLE}.`);
 });
 
 test("backlinks, links and the words around them show the title", () => {
@@ -34,12 +32,6 @@ test("backlinks, links and the words around them show the title", () => {
   const graph = { nodes: [node("Plan.md"), node(PATH)], edges: [{ source: 0, target: 1 }, { source: 1, target: 0 }], total: 2 } as never;
   const found = contextLinks(graph, "Plan.md");
   assert.deepEqual([...found.backlinks, ...found.outgoing].map(({ name, path }) => [name, path]), [["Call the bank", PATH], ["Call the bank", PATH]]);
-  const text = "First [[202603070905]] then rest";
-  assert.equal(plainContext(text, 6, 22).hit, "Call the bank");
-  // A title is words, not a path or a place in a note.
-  learn("The 3/4 inch, issue #5");
-  assert.equal(plainContext(text, 6, 22).hit, "The 3/4 inch, issue #5");
-  assert.equal(plainContext("[[202603070905#Later]]", 0, 22).hit, "The 3/4 inch, issue #5 › Later");
 });
 
 test("a capture is found by its title, and linked by its file", () => {

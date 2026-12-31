@@ -6,6 +6,7 @@ import { csvFences } from "./csv-fence.ts";
 import { displayedOrder } from "./grid-parity.ts";
 import { shiftFormula } from "./grid-formula.ts";
 import { t } from "./i18n.ts";
+import { unitsOf } from "./note-parts.ts";
 import { csvBeside, fileValues, shownForSort, type FilesBeside } from "./sheet-book.ts";
 import type { CsvBlockEdit, DraggedCells, NoteHost, Snapshot, TableEdit } from "./host.ts";
 import { applyPatch, wholeNotePatches } from "./units.ts";
@@ -38,10 +39,8 @@ export async function readRows(host: CellHost, place: CellPlace): Promise<Rows> 
   return grid.rows;
 }
 
-/** Which CSV block of `next` is block `index` of `source`; undefined when it is not certain. */
-export function sameBlock(source: string, index: number, next: string): number | undefined {
-  const before = csvFences(source).map((fence) => fence.text);
-  const after = csvFences(next).map((fence) => fence.text);
+/** Which CSV block of a note is now the one at `index` before; undefined when it is not certain. Both are the texts of all its blocks. */
+export function sameBlock(before: string[], index: number, after: string[]): number | undefined {
   // Of two alike, one may have gone and another come: which is which cannot be told.
   const alike = (all: string[]) => all.filter((text) => text === before[index]).length;
   if (alike(before) > 1 || alike(after) > 1) return undefined;
@@ -68,7 +67,8 @@ export function sameCell(before: Rows, after: Rows, at: Position): boolean {
 async function follow(host: CellHost, place: CellPlace): Promise<CellPlace | null> {
   const note = await host.readNote(place.note.path);
   if (note.source === place.note.source || place.blockIndex === undefined) return { ...place, note };
-  const blockIndex = sameBlock(place.note.source, place.blockIndex, note.source);
+  const texts = async (source: string) => csvFences(source, await unitsOf(host, source)).map((fence) => fence.text);
+  const blockIndex = sameBlock(await texts(place.note.source), place.blockIndex, await texts(note.source));
   return blockIndex === undefined ? null : { note, blockIndex };
 }
 

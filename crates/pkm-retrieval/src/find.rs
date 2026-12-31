@@ -19,6 +19,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
+use pkm_syntax::front;
+use pkm_syntax::parsed::with_parsed;
+use pkm_syntax::query::{HeadingQuery, line_words};
 use serde::{Deserialize, Serialize};
 
 use crate::metadata::{TagMatch, frontmatter, normalize_tag, tag_matches};
@@ -532,33 +535,23 @@ fn value_text(value: &serde_json::Value) -> String {
     }
 }
 
-/// An ATX heading's level and text.
-fn heading(line: &str) -> Option<(usize, &str)> {
-    let trimmed = line.trim_start_matches(' ');
-    if line.len() - trimmed.len() > 3 {
-        return None;
-    }
-    let level = trimmed.bytes().take_while(|byte| *byte == b'#').count();
-    if !(1..=6).contains(&level) {
-        return None;
-    }
-    let text = &trimmed[level..];
-    if !(text.is_empty() || text.starts_with([' ', '\t'])) {
-        return None;
-    }
-    Some((level, text.trim().trim_end_matches('#').trim_end()))
-}
-
-fn is_fence(line: &str) -> bool {
-    let trimmed = line.trim_start();
-    line.len() - trimmed.len() <= 3 && (trimmed.starts_with("```") || trimmed.starts_with("~~~"))
-}
-
 /// One line of a note that can be shown.
 struct Line<'a> {
     start: usize,
     text: &'a str,
     place: Place,
+    /// The heading it is, with its level.
+    heading: Option<HeadingQuery>,
+}
+
+/// Whether the text may have a heading or a block of code: without either
+/// every line is text, and the note need not be parsed to know that.
+fn has_blocks(source: &str) -> bool {
+    source.contains(['#', '`', '~'])
+        || source.lines().any(|line| {
+            let line = line.trim_start_matches([' ', '\t', '>']).trim_end();
+            line.starts_with(['=', '-']) && line.bytes().all(|byte| matches!(byte, b'=' | b'-'))
+        })
 }
 
 /// Every line a search may show, in order: the frontmatter's as properties,
@@ -570,40 +563,60 @@ fn each_line<'a>(path: &str, source: &'a str, drawing: bool, mut visit: impl FnM
                 start: passage.start,
                 text: &source[passage.start..passage.end],
                 place: Place::Text,
+                heading: None,
             });
         }
         return;
     }
-    let body = pkm_syntax::front::block(source).map_or(0, |block| block.end());
     let mut at = if source.starts_with('\u{feff}') { 3 } else { 0 };
-    let mut fenced = false;
-    for raw in source[at..].split_inclusive('\n') {
-        let start = at;
-        at += raw.len();
-        let text = raw.trim_end_matches(['\n', '\r']);
-        if text.trim().is_empty() {
-            continue;
-        }
-        if start < body {
-            if text.trim_end() != "---" {
+    if let Some(block) = front::block(source) {
+        for line in front::line_ranges(source, block.body.clone()) {
+            let text = front::content(source, &line);
+            if !text.trim().is_empty() {
                 visit(Line {
-                    start,
+                    start: line.start,
                     text,
                     place: Place::Property,
+                    heading: None,
                 });
             }
+        }
+        at = block.end();
+    }
+    let (headings, fences) = if has_blocks(&source[at..]) {
+        with_parsed(source, |parsed| {
+            let fences = pkm_syntax::query::fence_lines(source, parsed.tree());
+            (parsed.headings(), fences)
+        })
+    } else {
+        Default::default()
+    };
+    let mut headings = headings
+        .into_iter()
+        .filter(|heading| !heading.quoted)
+        .peekable();
+    let mut above_end = 0;
+    for line in front::line_ranges(source, at..source.len()) {
+        let text = front::content(source, &line);
+        // The line under a heading that is underlined belongs to it.
+        if text.trim().is_empty()
+            || line.start < above_end
+            || fences.binary_search(&line.start).is_ok()
+        {
             continue;
         }
-        if is_fence(text) {
-            fenced = !fenced;
-            continue;
-        }
-        let place = if !fenced && heading(text).is_some() {
-            Place::Heading
-        } else {
-            Place::Text
-        };
-        visit(Line { start, text, place });
+        let heading = headings.next_if(|heading| heading.range.start < line.end);
+        above_end = heading.as_ref().map_or(0, |heading| heading.range.end);
+        visit(Line {
+            start: line.start,
+            text,
+            place: if heading.is_some() {
+                Place::Heading
+            } else {
+                Place::Text
+            },
+            heading,
+        });
     }
 }
 
@@ -855,17 +868,19 @@ impl FindIndex {
             let mut title = None;
             each_line(file.path, source, drawing, |line| match line.place {
                 Place::Heading => {
-                    let (level, text) = heading(line.text).unwrap_or((6, line.text));
-                    if level == 1 && title.is_none() && !text.is_empty() {
-                        title = Some(text.to_owned());
+                    let Some(heading) = line.heading else {
+                        return;
+                    };
+                    add(&heading.text, IN_HEADING);
+                    if heading.level == 1 && title.is_none() && !heading.text.is_empty() {
+                        title = Some(heading.text);
                     }
-                    add(text, IN_HEADING);
                 }
                 Place::Text => add(line.text, IN_TEXT),
                 Place::Property | Place::Name => {}
             });
             if let Some(title) = title {
-                doc.title = reading_form(&title);
+                doc.title = line_words(&title);
                 // Mostly the file's name, which is looked at as well.
                 doc.folded_title = Some(fold(&doc.title))
                     .filter(|title| *title != doc.name)
@@ -1477,7 +1492,12 @@ impl<S: Shelf> Search<'_, S> {
         hit.start_byte = line.start;
         hit.headings = headings_above(source, line.start, doc.is_drawing());
         let marked: Vec<&Term> = asked.terms.iter().chain(&asked.shown).collect();
-        (hit.excerpt, hit.marks) = excerpt(line.text, line.place, &marked);
+        (hit.excerpt, hit.marks) = excerpt(
+            source,
+            line.start..line.start + line.text.len(),
+            line.place,
+            &marked,
+        );
         Some(hit)
     }
 
@@ -1565,7 +1585,8 @@ impl<S: Shelf> Search<'_, S> {
             .filter_map(|(_, id, doc, passage)| {
                 let source = &*self.0.text(id)?;
                 let passage = place(doc.path(), source, &passage)?;
-                let (excerpt, marks) = excerpt(source.get(passage.clone())?, Place::Text, &marked);
+                source.get(passage.clone())?;
+                let (excerpt, marks) = excerpt(source, passage.clone(), Place::Text, &marked);
                 Some(NoteHit {
                     path: doc.path().to_owned(),
                     title: doc.title().to_owned(),
@@ -1804,92 +1825,24 @@ fn in_order(letters: &str, text: &str) -> bool {
 
 /// The headings a line stands under, outermost first, without the note's title.
 fn headings_above(source: &str, at: usize, drawing: bool) -> Vec<String> {
-    let mut stack: Vec<(usize, String)> = Vec::new();
+    let mut stack: Vec<(u8, String)> = Vec::new();
     if drawing {
         return Vec::new();
     }
     let mut titled = false;
     each_line("", source, false, |line| {
         if line.start < at
-            && line.place == Place::Heading
-            && let Some((level, text)) = heading(line.text)
+            && let Some(heading) = line.heading
         {
-            stack.retain(|(depth, _)| *depth < level);
-            if level == 1 && !titled {
+            stack.retain(|(depth, _)| *depth < heading.level);
+            if heading.level == 1 && !titled {
                 titled = true;
             } else {
-                stack.push((level, reading_form(text)));
+                stack.push((heading.level, line_words(&heading.text)));
             }
         }
     });
     stack.into_iter().map(|(_, text)| text).collect()
-}
-
-/// A line without the marks of Markdown, as it is read in the note.
-fn reading_form(line: &str) -> String {
-    let mut text = line.trim();
-    loop {
-        let before = text;
-        for mark in ["> ", "- ", "* ", "+ ", "[ ] ", "[x] ", "[X] "] {
-            text = text.strip_prefix(mark).unwrap_or(text).trim_start();
-        }
-        if text == ">" {
-            text = "";
-        }
-        if text == before {
-            break;
-        }
-    }
-    if let Some((_, rest)) = heading(text) {
-        text = rest;
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(next) = rest.chars().next() {
-        if let Some(inner) = rest.strip_prefix("![[").or_else(|| rest.strip_prefix("[["))
-            && let Some(end) = inner.find("]]")
-        {
-            let link = &inner[..end];
-            // The folder in a link only says which note is meant; the page shows the name.
-            out.push_str(link.split_once('|').map_or_else(
-                || {
-                    let name_end = link.find('#').unwrap_or(link.len());
-                    let name = link[..name_end].rfind('/').map_or(0, |slash| slash + 1);
-                    &link[name..]
-                },
-                |(_, alias)| alias,
-            ));
-            rest = &inner[end + 2..];
-            continue;
-        }
-        if next == '['
-            && let Some(middle) = rest.find("](")
-            && !rest[1..middle].contains(['[', ']'])
-            && let Some(end) = rest[middle..].find(')')
-        {
-            out.push_str(&rest[1..middle]);
-            rest = &rest[middle + end + 1..];
-            continue;
-        }
-        if let Some(after) = ["**", "__", "==", "~~", "`"]
-            .iter()
-            .find_map(|mark| rest.strip_prefix(mark))
-        {
-            rest = after;
-            continue;
-        }
-        out.push(next);
-        rest = &rest[next.len_utf8()..];
-    }
-    if text.starts_with('|') {
-        out = out
-            .split('|')
-            .map(str::trim)
-            .filter(|cell| !cell.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ");
-    }
-    out.trim().to_owned()
 }
 
 fn marks_in(text: &str, terms: &[&Term]) -> Vec<Range<usize>> {
@@ -1904,11 +1857,19 @@ fn marks_in(text: &str, terms: &[&Term]) -> Vec<Range<usize>> {
 
 /// A line as shown: in reading form, cut around its first marked word when it
 /// is long, with the marks as UTF-16 ranges for the browser.
-fn excerpt(line: &str, place: Place, terms: &[&Term]) -> (String, Vec<(usize, usize)>) {
+fn excerpt(
+    source: &str,
+    range: Range<usize>,
+    place: Place,
+    terms: &[&Term],
+) -> (String, Vec<(usize, usize)>) {
+    let line = &source[range.clone()];
     let mut text = if place == Place::Property {
         line.trim().to_owned()
     } else {
-        reading_form(line)
+        with_parsed(source, |parsed| {
+            pkm_syntax::query::words(source, parsed.tree(), range)
+        })
     };
     let mut marks = marks_in(&text, terms);
     if marks.is_empty() && !marks_in(line, terms).is_empty() {

@@ -48,8 +48,8 @@ export function workbookSheets(source: string, units: Unit[], tableName: (index:
   for (const unit of units) {
     if (unit.kind === "heading") heading = headingText(unit.inline).trim();
     if (unit.kind === "table") sheets.push({ unit, name: heading });
-    if (unit.kind === "fence" && /^ {0,3}(?:`{3,}|~{3,})\s*[ct]sv[ \t]*(?:\r?\n|$)/i.test(sliceBytes(source, unit.start, unit.end))) {
-      const csvIndex = csvFenceIndex(source, unit.start);
+    if (unit.kind === "fence") {
+      const csvIndex = csvFenceIndex(source, units, unit.start);
       if (csvIndex !== undefined) sheets.push({ unit, csvIndex, name: heading });
     }
   }

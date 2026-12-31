@@ -363,51 +363,16 @@ pub fn ask(data: &Path, kind: &str, id: u64) {
 /// A task's words for one line of plain text: no closing tags and block id, a
 /// link as its label (`plainTitle` in the app's `tasks-model.ts`).
 pub(crate) fn title(task: &QueryTask) -> String {
-    let mut words = task.text.trim();
-    while !task.object
-        && let Some(last) = words.split_whitespace().next_back()
-        && (last.starts_with('^') || last.starts_with('#'))
-        && last.len() > 1
-    {
-        words = words[..words.len() - last.len()].trim_end();
+    let words = if task.object {
+        task.text.clone()
+    } else {
+        pkm_retrieval::metadata::plain_title(&task.text)
+    };
+    if words.is_empty() {
+        "Untitled task".into()
+    } else {
+        words
     }
-    let mut out = String::new();
-    let mut rest = words;
-    while let Some(at) = rest.find('[') {
-        let (before, link) = rest.split_at(at);
-        if let Some((inner, after)) = link
-            .strip_prefix("[[")
-            .and_then(|link| link.split_once("]]"))
-        {
-            out.push_str(before.strip_suffix('!').unwrap_or(before));
-            let label = match inner.split_once('|') {
-                Some((_, label)) => label,
-                None => {
-                    let name = inner.rsplit('/').next().unwrap_or(inner);
-                    name.strip_suffix(".md").unwrap_or(name)
-                }
-            };
-            out.push_str(label);
-            rest = after;
-        } else if let Some((label, after)) = link[1..].split_once("](")
-            && !label.contains('[')
-            && let Some((_, after)) = after.split_once(')')
-        {
-            out.push_str(before);
-            out.push_str(label);
-            rest = after;
-        } else {
-            out.push_str(before);
-            out.push('[');
-            rest = &link[1..];
-        }
-    }
-    out.push_str(rest);
-    for mark in ["**", "__", "~~", "==", "`"] {
-        out = out.replace(mark, "");
-    }
-    let out = out.trim();
-    if out.is_empty() { "Untitled task" } else { out }.to_owned()
 }
 
 /// What the widget calls, whether the app is open or not (`FrostflakeCore.kt`).

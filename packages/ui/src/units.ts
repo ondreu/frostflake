@@ -474,7 +474,9 @@ export function relativeDate(iso: string, today: Date): string {
  * retains their exact bytes in its character map. */
 export function headingInline(unit: Unit): Inline[] {
   const last = unit.inline.at(-1);
-  if (!unit.listHeading || last?.t !== "text") return unit.inline;
+  // Under an underlined heading (`===`) the marks are words: it has no `#` before its text.
+  const marked = unit.listHeading || (unit.kind === "heading" && unit.content_start - unit.start > unit.level && unit.end - unit.content_end <= 2);
+  if (!marked || last?.t !== "text") return unit.inline;
   const text = last.text.replace(/[ \t]+#+[ \t]*$/, "");
   return text === last.text ? unit.inline : [...unit.inline.slice(0, -1), { ...last, text }];
 }

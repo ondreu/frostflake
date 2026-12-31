@@ -117,15 +117,12 @@ export function mediaPropertyFor(
 }
 
 /** The picture a card of the note shows when its view names none: its cover, its picture, or the file it is about. */
-export function ownPicture(source: string): { key: string; value: string } | null {
-  const block = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(source)?.[1];
-  if (!block) return null;
+export function ownPicture(properties: readonly (readonly [string, unknown])[]): { key: string; value: string } | null {
   let best: { key: string; value: string; rank: number } | null = null;
-  for (const [, key, raw] of block.matchAll(/^([\p{L}\p{N}_-]+):[ \t]+(\S.*?)[ \t]*\r?$/gmu)) {
+  for (const [key, value] of properties) {
     const role = mediaRole(key);
     const rank = role === "cover" ? 0 : role === "picture" ? 1 : key === "file" ? 2 : 3;
-    if (rank === 3 || (best && best.rank <= rank)) continue;
-    const value = raw.replace(/^"(.*)"$/, (_all, inner: string) => inner.replace(/\\(["\\])/g, "$1")).replace(/^'(.*)'$/, (_all, inner: string) => inner.replaceAll("''", "'"));
+    if (typeof value !== "string" || rank === 3 || (best && best.rank <= rank)) continue;
     // The file of a File object is its own whatever it is: nothing else is drawn for it.
     if (key === "file" ? /^!?\[\[.+\]\]$/.test(value) : mediaOf(value)) best = { key, value, rank };
   }

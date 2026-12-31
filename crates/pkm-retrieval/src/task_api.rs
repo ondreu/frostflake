@@ -47,10 +47,10 @@ impl TaskError {
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     /// The settings file's text (`source`; empty when it is missing).
-    Settings,
+    Settings {},
     /// The tasks of one note.
     List {
         path: String,
@@ -123,10 +123,10 @@ enum Request {
 
 /// Answers one request about `source`.
 pub fn call(source: &str, request: &str) -> Result<String, TaskError> {
-    let request: Request = serde_json::from_str(request)
+    let request: Request = pkm_core::request::by_op(request.as_bytes())
         .map_err(|error| TaskError::new("invalid_request", error.to_string()))?;
     match request {
-        Request::Settings => {
+        Request::Settings {} => {
             let settings = settings_of(source)?;
             Ok(serde_json::to_string(&settings).unwrap_or_default())
         }
@@ -294,6 +294,7 @@ pub fn query_task(path: &str, task: &Task, heading: Option<String>) -> QueryTask
         end_byte: task.end_byte,
         status: task.state.clone(),
         text: task.text.clone(),
+        title: task.title.clone(),
         due: task.due.clone(),
         scheduled: task.scheduled.clone(),
         start: task.start.clone(),

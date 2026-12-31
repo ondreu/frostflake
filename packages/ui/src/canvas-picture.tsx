@@ -1,4 +1,3 @@
-import { plain } from "./canvas-words";
 import { useEffect, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { canvasColor, arrowPath, drawCurve, edgeCurve, groupsInOrder, parseCanvas, pictureBounds, type Canvas, type CanvasNode } from "./canvas";
 import type { NoteHost } from "./host";
@@ -6,6 +5,8 @@ import { Icon } from "./icons";
 import { t } from "./i18n";
 import "./canvas-picture.css";
 import { titleOf } from "./note-names.ts";
+import { linesOf, partsOf, startOf } from "./note-parts";
+import { useRead } from "./use-read";
 
 // A canvas as a picture: its cards with their words, its groups and its
 // connections. Drawn from the file alone, so a note that embeds a canvas
@@ -13,15 +14,15 @@ import { titleOf } from "./note-names.ts";
 
 const nameOf = (path: string) => titleOf(path) ?? (path.split("/").pop() ?? path).replace(/\.(md|canvas)$/i, "");
 
+/** The lines of a card; more than its first words would not be seen. */
+const cardLines = async (host: NoteHost, text: string) => linesOf(await partsOf(host, startOf(text, 2000)), { pictures: true, code: true });
+
 /** What a card says, as far as a picture needs it. */
-function Words({ node }: { node: CanvasNode }) {
+function Words({ host, node }: { host: NoteHost; node: CanvasNode }) {
+  const lines = useRead(host, node.type === "text" ? node.text : null, cardLines);
   if (node.type === "file") return <b>{nameOf(node.file)}</b>;
   if (node.type === "link") return <>{node.url.replace(/^https?:\/\//, "")}</>;
-  if (node.type !== "text") return null;
-  return <>{node.text.slice(0, 2000).split("\n").map((line, index) => {
-    const heading = /^#{1,6}\s+(.*)$/.exec(line);
-    return <span key={index}>{heading ? <b>{plain(heading[1])}</b> : plain(line)}{"\n"}</span>;
-  })}</>;
+  return <>{lines?.map(({ kind, text }, index) => <span key={index}>{kind === "heading" ? <b>{text}</b> : text}{"\n"}</span>)}</>;
 }
 
 /** The canvas of a file, read again with `refresh`. */
@@ -38,7 +39,7 @@ function useCanvas(host: NoteHost, path: string, refresh?: number) {
 /** Room around a picture for the lines and shadows at its edge. */
 const EDGE = 8;
 
-export function Drawing({ canvas, own = false, marks }: { canvas: Canvas; own?: boolean;
+export function Drawing({ host, canvas, own = false, marks }: { host: NoteHost; canvas: Canvas; own?: boolean;
   /** What became of its cards, beside another version of it. */
   marks?: ReadonlyMap<string, string> }) {
   const box = pictureBounds(canvas);
@@ -63,7 +64,7 @@ export function Drawing({ canvas, own = false, marks }: { canvas: Canvas; own?: 
     })}
     {canvas.nodes.filter((node) => node.type !== "group").map((node) => <g key={node.id} className={node.color ? `${node.type} colored` : node.type} data-mark={marks?.get(node.id)} style={paint(node.color)}>
       <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={10} />
-      <foreignObject x={node.x} y={node.y} width={node.width} height={node.height}><div className={node.type === "text" && node.textSize === "large" ? "canvas-mini-words large" : "canvas-mini-words"}><Words node={node} /></div></foreignObject>
+      <foreignObject x={node.x} y={node.y} width={node.width} height={node.height}><div className={node.type === "text" && node.textSize === "large" ? "canvas-mini-words large" : "canvas-mini-words"}><Words host={host} node={node} /></div></foreignObject>
     </g>)}
   </svg>;
 }
@@ -73,7 +74,7 @@ export function CanvasPicture({ host, path, refresh }: { host: NoteHost; path: s
   const canvas = useCanvas(host, path, refresh);
   if (canvas === "missing") return <p className="canvas-missing">{path}</p>;
   if (canvas && !canvas.nodes.length) return <p className="canvas-missing">{t("canvas.empty", "Empty canvas")}</p>;
-  return canvas && <Drawing canvas={canvas} />;
+  return canvas && <Drawing host={host} canvas={canvas} />;
 }
 
 /** A canvas embedded in a note (`![[Board.canvas]]`): the whole picture opens it. */
@@ -92,6 +93,6 @@ export default function CanvasEmbed({ host, path, label, width, onOpen }: {
   };
   return <span className="canvas-shown" role="button" tabIndex={0} data-canvas-embed={path} style={width ? { width } : undefined}
     aria-label={t("canvas.openNamed", "Open canvas {name}", { name: nameOf(path) })} onClick={onOpen} onKeyDown={onKey}>
-    {canvas.nodes.length ? <Drawing canvas={canvas} own /> : <span className="canvas-shown-empty"><Icon name="canvas" /> {t("canvas.empty", "Empty canvas")}</span>}
+    {canvas.nodes.length ? <Drawing host={host} canvas={canvas} own /> : <span className="canvas-shown-empty"><Icon name="canvas" /> {t("canvas.empty", "Empty canvas")}</span>}
   </span>;
 }

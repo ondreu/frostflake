@@ -145,58 +145,51 @@ fn is_closing(text: &str, marker: char, len: usize) -> bool {
         && text.chars().all(|c| c == marker)
 }
 
-/// Every `csv`/`tsv` fence of `source`, in order.
+/// Every `csv`/`tsv` fence of `source`, in order: those the editor has as a
+/// block of code, so one that is itself inside a longer fence is none.
 pub fn blocks(source: &str) -> Vec<CsvBlock> {
     let mut out = Vec::new();
-    let mut offset = 0;
-    while offset < source.len() {
-        let (start, end, next) = line(source, offset);
-        if let Some((fence_len, info)) = opening(&source[start..end]) {
-            let info = info.to_ascii_lowercase();
-            let delimiter = match info.as_str() {
-                "csv" => Some(','),
-                "tsv" => Some('\t'),
-                _ => None,
-            };
-            if let Some(delimiter) = delimiter {
-                let marker = opening(&source[start..end])
-                    .map(|_| {
-                        let text = source[start..end].trim_end_matches([' ', '\t']);
-                        let indent = text.len() - text.trim_start_matches(' ').len();
-                        text[indent..].chars().next().unwrap_or('`')
-                    })
-                    .unwrap_or('`');
-                let mut cursor = next;
-                let mut body_end = source.len();
-                let mut block_end = source.len();
-                while cursor < source.len() {
-                    let (line_start, line_end, line_next) = line(source, cursor);
-                    if is_closing(&source[line_start..line_end], marker, fence_len) {
-                        body_end = line_start;
-                        block_end = line_next.min(source.len());
-                        break;
-                    }
-                    cursor = line_next;
-                }
-                let eol = if source[start..end].contains('\r') {
-                    "\r\n"
-                } else {
-                    "\n"
-                };
-                out.push(CsvBlock {
-                    index: out.len(),
-                    range: start..block_end,
-                    body: next.min(source.len())..body_end,
-                    info,
-                    delimiter,
-                    fence_len,
-                    eol,
-                });
-                offset = block_end.max(next);
-                continue;
-            }
+    // Most notes have no such fence, and need not be split to know that.
+    if !source.contains("```") && !source.contains("~~~") {
+        return out;
+    }
+    for unit in crate::blocks::blocks(source) {
+        if unit.kind != crate::blocks::BlockKind::Fence {
+            continue;
         }
-        offset = next;
+        let (start, end, next) = line(source, unit.start);
+        let Some((fence_len, info)) = opening(&source[start..end]) else {
+            continue;
+        };
+        let info = info.to_ascii_lowercase();
+        let delimiter = match info.as_str() {
+            "csv" => ',',
+            "tsv" => '\t',
+            _ => continue,
+        };
+        let marker = source[start..].trim_start().chars().next().unwrap_or('`');
+        let mut last = next;
+        let mut cursor = next;
+        while cursor < unit.end {
+            (last, _, cursor) = line(source, cursor);
+        }
+        let closed = last > start && last < unit.end && {
+            let (from, to, _) = line(source, last);
+            is_closing(&source[from..to], marker, fence_len)
+        };
+        out.push(CsvBlock {
+            index: out.len(),
+            range: start..unit.end,
+            body: next.min(unit.end)..if closed { last } else { unit.end },
+            info,
+            delimiter,
+            fence_len,
+            eol: if source[start..next].contains('\r') {
+                "\r\n"
+            } else {
+                "\n"
+            },
+        });
     }
     out
 }

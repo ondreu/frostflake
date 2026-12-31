@@ -2,12 +2,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { Drawing } from "./canvas-picture";
 import { isCanvas, parseCanvas, type Canvas } from "./canvas";
 import { useCellMarkdown, useCellParts, CsvCell } from "./cell-markdown";
-import { plain } from "./canvas-words";
 import { Picture } from "./drawing-embed";
+import { cellParts } from "./display-copy";
 import { isDrawingPath, parseScene } from "./drawing-model";
 import { isDrawing } from "./excalidraw";
 import { isSheet } from "./grid";
-import { align, canvasChanges, drawingChanges, gridChanges, notePassages, passages, propertyChanges, sayGrid, sayNote,
+import { align, canvasChanges, drawingChanges, gridChanges, notePassages, propertyChanges, readPassages, sayGrid, sayNote,
   type GridChanges, type Paired, type Passage, type PictureChanges, type Property } from "./history-changes.ts";
 import { BesideNow } from "./history-view";
 import type { NoteHost } from "./host";
@@ -42,7 +42,7 @@ function shownValue(value: unknown): string {
   if (value === null || value === undefined || value === "") return t("history.emptyValue", "empty");
   if (value === true || value === false) return value ? t("history.yes", "Yes") : t("history.no", "No");
   if (Array.isArray(value)) return value.length ? value.map(shownValue).join(", ") : t("history.emptyValue", "empty");
-  return typeof value === "object" ? Object.entries(value).map(([key, one]) => `${key}: ${shownValue(one)}`).join(", ") : plain(String(value));
+  return typeof value === "object" ? Object.entries(value).map(([key, one]) => `${key}: ${shownValue(one)}`).join(", ") : cellParts(String(value)).map(({ text }) => text).join("");
 }
 
 async function readNote(host: NoteHost, kind: "note" | "text", source: string) {
@@ -52,8 +52,8 @@ async function readNote(host: NoteHost, kind: "note" | "text", source: string) {
       ordered: false, task: null, hash: "", inline: [{ t: "text", text, start: 0, end: 0 }], cells: [], aligns: [] }));
     return { passages: units.map((unit): Passage => { const { text } = unit.inline[0] as { text: string }; return { unit, key: text, words: text }; }), properties: new Map<string, string>() };
   }
-  const [units, { properties }] = await Promise.all([host.blocks(source), host.properties(source)]);
-  return { passages: passages(source, units), properties: new Map((properties ?? []).map(([name, value]) => [name, shownValue(value)])) };
+  const [found, { properties }] = await Promise.all([readPassages(host, source), host.properties(source)]);
+  return { passages: found, properties: new Map((properties ?? []).map(([name, value]) => [name, shownValue(value)])) };
 }
 
 async function readSheet(host: NoteHost, path: string, source: string, values: boolean): Promise<Sheet> {
@@ -68,7 +68,7 @@ export async function compareVersions(host: NoteHost, path: string, then: string
   const kind = kindOf(path, now || then);
   if (kind === "canvas") {
     const [one, other] = [parseCanvas(then), parseCanvas(now)];
-    const changes = canvasChanges(one, other);
+    const changes = await canvasChanges(host, one, other);
     return { kind, says: changes.say, changes, then: one, now: other };
   }
   if (kind === "drawing") {
@@ -78,7 +78,7 @@ export async function compareVersions(host: NoteHost, path: string, then: string
   if (kind === "table") {
     const [one, other] = await Promise.all([readSheet(host, path, then, look), readSheet(host, path, now, look)]);
     const changes = gridChanges(one.rows, other.rows);
-    return { kind, says: sayGrid(changes, one.rows, other.rows), changes, then: one, now: other };
+    return { kind, says: await sayGrid(host, changes, one.rows, other.rows), changes, then: one, now: other };
   }
   const [one, other] = await Promise.all([readNote(host, kind, then), readNote(host, kind, now)]);
   const steps = notePassages(one.passages, other.passages);
@@ -231,8 +231,8 @@ function TableChanges({ compared, host, ctx }: { compared: Extract<Compared, { k
 
 // ---------- pictures ----------
 
-const CanvasView = ({ canvas, changes }: { canvas: Canvas; changes?: PictureChanges }) =>
-  canvas.nodes.length ? <Drawing canvas={canvas} own marks={changes?.marks} /> : <p className="instruction">{t("canvas.empty", "Empty canvas")}</p>;
+const CanvasView = ({ host, canvas, changes }: { host: NoteHost; canvas: Canvas; changes?: PictureChanges }) =>
+  canvas.nodes.length ? <Drawing host={host} canvas={canvas} own marks={changes?.marks} /> : <p className="instruction">{t("canvas.empty", "Empty canvas")}</p>;
 const isEmpty = (scene: string) => !(parseScene(scene).elements as { isDeleted?: boolean }[]).some((element) => !element.isDeleted);
 const DrawingView = ({ scene }: { scene: string }) =>
   isEmpty(scene) ? <p className="instruction">{t("history.emptyDrawing", "Empty drawing")}</p> : <Picture scene={scene} />;
@@ -249,7 +249,7 @@ export function Comparison({ host, path, compared }: { host: NoteHost; path: str
   const ctx = useParts(host, path);
   if (compared.kind === "note") return <NoteChanges compared={compared} ctx={ctx} />;
   if (compared.kind === "table") return <TableChanges compared={compared} host={host} ctx={ctx} />;
-  if (compared.kind === "canvas") return <BesideNow then={<CanvasView canvas={compared.then} changes={compared.changes} />} now={<CanvasView canvas={compared.now} changes={compared.changes} />} />;
+  if (compared.kind === "canvas") return <BesideNow then={<CanvasView host={host} canvas={compared.then} changes={compared.changes} />} now={<CanvasView host={host} canvas={compared.now} changes={compared.changes} />} />;
   return <BesideNow then={<DrawingView scene={compared.then} />} now={<DrawingView scene={compared.now} />} />;
 }
 
@@ -270,7 +270,7 @@ export function WholeVersion({ host, path, source }: { host: NoteHost; path: str
   if (kind === "text") return <pre className="history-text">{source}</pre>;
   if (!read) return <p role="status">{t("history.loadingVersion", "Loading version…")}</p>;
   if (read === "unreadable") return <p className="instruction">{t("history.unreadable", "This version cannot be shown here. It can still be restored.")}</p>;
-  if ("canvas" in read) return <CanvasView canvas={read.canvas} />;
+  if ("canvas" in read) return <CanvasView host={host} canvas={read.canvas} />;
   if ("scene" in read) return <DrawingView scene={read.scene} />;
   const { rows, values } = read.sheet;
   const wide = rows.reduce((most, row) => Math.max(most, row.length), 0);

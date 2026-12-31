@@ -1,3 +1,4 @@
+import { simpleReader } from "./fixtures/simple-reader.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { NoteHost, VaultTask } from "../src/host.ts";
@@ -10,7 +11,7 @@ const task: VaultTask = {
 };
 function options(host: Partial<NoteHost>, extra: Record<string, unknown> = {}) {
   return {
-    host: host as NoteHost, artifactId: "card", contentHash: "hash", vaultKey: "vault",
+    host: { ...simpleReader, ...host } as unknown as NoteHost, artifactId: "card", contentHash: "hash", vaultKey: "vault",
     canWrite: () => true, hasPermission: () => true,
     approveAction: async () => true, ...extra,
   };

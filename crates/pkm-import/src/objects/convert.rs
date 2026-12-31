@@ -503,29 +503,27 @@ fn names_moved(text: &str, renamed: &BTreeSet<String>) -> bool {
 }
 
 fn stale_query(text: &str, renamed: &BTreeSet<String>) -> bool {
-    let mut open: Option<usize> = None;
-    for line in pkm_syntax::front::line_ranges(text, 0..text.len()) {
-        let mark = text[line.clone()].trim();
-        match open {
-            None if mark.starts_with("```dataview") => open = Some(line.end),
-            Some(start) if mark.starts_with("```") => {
-                let query = &text[start..line.start];
-                let lower = query.to_lowercase();
-                if lower.contains("from \"")
-                    || lower.contains("from '")
-                    || lower.contains("dv.pages(")
-                    || lower.contains("file.folder")
-                    || lower.contains("type")
-                    || names_moved(query, renamed)
-                {
-                    return true;
-                }
-                open = None;
-            }
-            _ => {}
-        }
+    if !text.contains("dataview") {
+        return false;
     }
-    false
+    let tree = pkm_syntax::parse(text);
+    tree.nodes().any(|id| {
+        let query = tree.kind(id) == pkm_syntax::Kind::Fence
+            && tree
+                .detail(id)
+                .is_some_and(|info| info.trim().starts_with("dataview"));
+        // The first line only names the language.
+        let Some((_, query)) = text[tree.range(id)].split_once('\n').filter(|_| query) else {
+            return false;
+        };
+        let lower = query.to_lowercase();
+        lower.contains("from \"")
+            || lower.contains("from '")
+            || lower.contains("dv.pages(")
+            || lower.contains("file.folder")
+            || lower.contains("type")
+            || names_moved(query, renamed)
+    })
 }
 
 /// The type a source template makes, when the notebook has it.

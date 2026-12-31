@@ -15,6 +15,7 @@ use std::path::Path;
 use pkm_core::Revision;
 use pkm_core::blocks::{BlockKind, blocks};
 use pkm_core::tasks_query::QueryTask;
+use pkm_retrieval::link_update::target_span;
 use pkm_retrieval::links::LinkResolver;
 use pkm_retrieval::metadata::{self, LinkKind, Task, TaskChanges, TaskEdit, TaskField};
 use pkm_retrieval::task_api::{note_tasks, query_task};
@@ -1333,6 +1334,7 @@ fn said(task: &QueryTask) -> QueryTask {
         indent: 0,
         twin: false,
         invalid_dates: Vec::new(),
+        title: String::new(),
         tags: Vec::new(),
         heading: None,
         ..task.clone()
@@ -2108,46 +2110,9 @@ impl Vault {
     }
 }
 
-/// The byte range of a link's file part, relative to `source` (the same
-/// computation the shared link planner uses).
-fn target_span_of(
-    source: &str,
-    link: &pkm_retrieval::metadata::Link,
-) -> Option<(usize, usize, bool)> {
-    let text = source.get(link.start_byte..link.end_byte)?;
-    let (start, end, angle) = match link.kind {
-        LinkKind::Wikilink | LinkKind::Embed => {
-            let open = if link.kind == LinkKind::Embed { 3 } else { 2 };
-            let inner = &text[open..text.len().saturating_sub(2)];
-            let target = pkm_syntax::query::split_alias(inner).0;
-            let stop = target.find('#').unwrap_or(target.len());
-            (open, open + stop, false)
-        }
-        LinkKind::Markdown => {
-            let open = text.rfind("](")? + 2;
-            let inner = &text[open..text.len().saturating_sub(1)];
-            let leading = inner.len() - inner.trim_start().len();
-            let trimmed = inner.trim();
-            if let Some(angled) = trimmed
-                .strip_prefix('<')
-                .and_then(|value| value.strip_suffix('>'))
-            {
-                let stop = angled.find('#').unwrap_or(angled.len());
-                (open + leading + 1, open + leading + 1 + stop, true)
-            } else {
-                let stop = trimmed.find('#').unwrap_or(trimmed.len());
-                (open + leading, open + leading + stop, false)
-            }
-        }
-    };
-    let raw = &text[start..end];
-    let lead = raw.len() - raw.trim_start().len();
-    let trail = raw.len() - raw.trim_end().len();
-    Some((
-        link.start_byte + start + lead,
-        link.start_byte + end - trail,
-        angle,
-    ))
+/// The folder a note is in; "" at the top of the vault.
+fn folder_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
 fn encode_path(path: &str) -> String {
@@ -2182,11 +2147,11 @@ fn rewrite_section_links(
         let inserted = match link.kind {
             LinkKind::Wikilink | LinkKind::Embed => wikilink_target(&link, &target),
             LinkKind::Markdown => {
-                let rel = pkm_retrieval::link_update::relative_to(new_path, &target);
+                let rel = pkm_retrieval::link_update::relative_to(folder_of(new_path), &target);
                 encode_path(&rel)
             }
         };
-        let Some((start, end, _)) = target_span_of(section, &link) else {
+        let Some((start, end, _)) = target_span(section, &link) else {
             continue;
         };
         if &section[start..end] == inserted.as_str() {
@@ -2235,11 +2200,11 @@ fn rewrite_heading_link(
     link: &pkm_retrieval::metadata::Link,
     new_path: &str,
 ) -> Option<(usize, usize, String)> {
-    let (start, end, _angle) = target_span_of(source, link)?;
+    let (start, end, _angle) = target_span(source, link)?;
     let inserted = match link.kind {
         LinkKind::Wikilink | LinkKind::Embed => wikilink_target(link, new_path),
         LinkKind::Markdown => encode_path(&pkm_retrieval::link_update::relative_to(
-            source_path,
+            folder_of(source_path),
             new_path,
         )),
     };

@@ -871,6 +871,8 @@ export type VaultTask = {
   status: TaskStatus;
   /** Display text: fields, the filter tag, and the checkbox removed. An object's text is its note's name. */
   text: string;
+  /** The words of `text` as a reader sees them, when it holds Markdown. */
+  title?: string;
   /** Normalized, the global filter excluded. */
   tags: string[];
   /** YYYY-MM-DD. */

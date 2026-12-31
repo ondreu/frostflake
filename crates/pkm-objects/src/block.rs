@@ -95,12 +95,8 @@ pub(crate) fn set(
     key: &str,
     value: Option<&str>,
 ) -> Result<String, &'static str> {
-    let (bom, _, inner) = frontmatter_block(source).ok_or("missing_frontmatter")?;
-    let eol = if source[bom..].starts_with("---\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
+    let (_, _, inner) = frontmatter_block(source).ok_or("missing_frontmatter")?;
+    let eol = crate::first_eol(source);
     let before = read(inner)?;
     let current = match section {
         Some(section) => &before["frostflake"][section][key],

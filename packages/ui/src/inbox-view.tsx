@@ -24,6 +24,7 @@ import { inboxGroups, inboxNotes, type InboxGroup, type InboxNote } from "./inbo
 import { useSettings } from "./settings";
 import type { InboxDone } from "./host";
 import { shownPath } from "./note-names.ts";
+import { capturedOf } from "./note-parts.ts";
 import { noteMoved } from "./use-note-names.ts";
 
 const MakeWindow = lazy(() => import("./inbox-convert").then((module) => ({ default: module.MakeWindow })));
@@ -106,7 +107,7 @@ function useInbox(host: NoteHost, refresh: number): {
       openTaskDialog({
         draft: { text: note.title, tags },
         capture: {
-          rest: captureRest(source, note.title),
+          rest: captureRest(await capturedOf(host, source), note.title),
           keep: (make) => actions.run(note.path, () => withDrawingSaved(note.path, async () => {
             const made = await convertCapture(host, note.path, source, make);
             const undo = async () => { await made.undo(); window.dispatchEvent(new CustomEvent(TASKS_CHANGED_EVENT, { detail: { path: made.path } })); };
@@ -244,9 +245,9 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
     if (!host.captureNote) return false;
     let saved = false;
     await actions.run("capture", async (before) => {
-      const first = text.split(/\r?\n/)[0].replace(/^#+\s*/, "").trim();
+      const { lead } = await capturedOf(host, text);
       // A plain new note would get properties of its own and never show up here.
-      await host.captureNote!({ title: first || "Untitled capture", body: text, source: "app" });
+      await host.captureNote!({ title: lead.trim() || "Untitled capture", body: text, source: "app" });
       saved = true;
       return { text: t("inbox.saved", "Saved to the Inbox."), undo: before?.undo, undoes: before?.undoes };
     });

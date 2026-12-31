@@ -36,7 +36,7 @@ export function noteTime(now = new Date()): string {
 }
 
 /** Whether a text can have a type at all; spares plain notes the check. */
-const typed = (source: string) => /^\uFEFF?---\r?\n/.test(source) && /^["']?type["']?\s*:/m.test(source);
+const typed = (source: string) => /^\uFEFF?---[ \t]*\r?\n/.test(source) && /^["']?type["']?\s*:/m.test(source);
 
 /** Whether the note may be a day's page: every name of one says a number. */
 const mayBeDay = (path: string) => /\d/.test(path);

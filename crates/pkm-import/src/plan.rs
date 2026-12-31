@@ -75,8 +75,7 @@ pub(crate) fn note_kind(entry: &SourceEntry) -> bool {
 }
 
 pub(crate) fn has_frontmatter(text: &str) -> bool {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    text.starts_with("---\n") || text.starts_with("---\r\n")
+    pkm_syntax::front::block(text).is_some()
 }
 
 /// Applies edits to one file's text, last first.

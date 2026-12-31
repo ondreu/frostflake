@@ -5,8 +5,8 @@ use serde_json::Value;
 use yaml_rust2::{Yaml, YamlLoader, yaml::Hash};
 
 use crate::{
-    PropertyKind, VARIABLES, empty_line, eol_of, frontmatter_block, line_spans, property_value,
-    valid_property_key, yaml_key, yaml_line, yaml_to_json,
+    PropertyKind, VARIABLES, closing_mark, empty_line, eol_of, first_eol, frontmatter_block,
+    line_spans, offset_in, property_value, valid_property_key, yaml_key, yaml_line, yaml_to_json,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -291,10 +291,10 @@ pub fn plan_schema_edit(source: &str, change: &SchemaChange) -> Result<SchemaEdi
         splice: None,
         former_value: None,
     };
-    let Some((bom, _, inner)) = frontmatter_block(source) else {
+    let Some((_, _, inner)) = frontmatter_block(source) else {
         if let SchemaChange::Add { .. } = change {
             let bom = source.len() - source.trim_start_matches('\u{feff}').len();
-            if source[bom..].starts_with("---\n") || source[bom..].starts_with("---\r\n") {
+            if crate::opens_frontmatter(source) {
                 return Err("invalid_frontmatter");
             }
             let eol = eol_of(source);
@@ -307,12 +307,8 @@ pub fn plan_schema_edit(source: &str, change: &SchemaChange) -> Result<SchemaEdi
         return Ok(result);
     };
 
-    let eol = if source[bom..].starts_with("---\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let offset = bom + 3 + eol.len();
+    let eol = first_eol(source);
+    let offset = offset_in(source, inner);
     let mut expected = read_mapping(inner)?;
     let old = Yaml::String(change.key().to_owned());
     let current = expected.get(&old).cloned();
@@ -433,12 +429,8 @@ pub(crate) fn plan_value(
     key: &str,
     value: &Value,
 ) -> Result<ByteSplice, &'static str> {
-    let (bom, _, inner) = frontmatter_block(source).ok_or("missing_frontmatter")?;
-    let eol = if source[bom..].starts_with("---\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
+    let (_, _, inner) = frontmatter_block(source).ok_or("missing_frontmatter")?;
+    let eol = first_eol(source);
     let entries = entries(inner);
     let mut found = entries.iter().filter(|entry| entry.key == Some(key));
     let entry = found.next().ok_or("unsupported_frontmatter_layout")?;
@@ -459,7 +451,7 @@ pub(crate) fn plan_value(
     {
         return Err("unsupported_frontmatter_layout");
     }
-    let offset = bom + 3 + eol.len();
+    let offset = offset_in(source, inner);
     Ok(ByteSplice {
         start_byte: offset + entry.start,
         end_byte: offset + entry.end,
@@ -550,11 +542,7 @@ fn map_type(
     mapping: &std::collections::BTreeMap<String, Option<String>>,
 ) -> Result<TypeEdit, &'static str> {
     let (bom, end, inner) = frontmatter_block(source).ok_or("missing_frontmatter")?;
-    let eol = if source[bom..].starts_with("---\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
+    let eol = first_eol(source);
     let old = read_mapping(inner)?;
     let value_of = |key: &str| old.get(&Yaml::String(key.to_owned()));
     let mut moves = std::collections::BTreeMap::<&str, (&str, Option<Value>)>::new();
@@ -706,7 +694,7 @@ fn map_type(
             (!fits).then(|| key.to_owned())
         })
         .collect();
-    let mut replacement = format!("---{eol}{next}---");
+    let mut replacement = format!("---{eol}{next}{}", closing_mark(source));
     if source[..end].ends_with('\n') {
         replacement.push_str(eol);
     }
@@ -752,11 +740,7 @@ pub fn plan_type_frontmatter(
     if let TypeChangeMode::Map { mapping } = mode {
         return map_type(source, destination, mapping);
     }
-    let eol = if source[bom..].starts_with("---\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
+    let eol = first_eol(source);
     let mut replacement = format!("---{eol}");
     replacement.push_str(&yaml_line(
         "type",
@@ -779,7 +763,7 @@ pub fn plan_type_frontmatter(
             (None, None) => replacement.push_str(&empty_line(&key, property.value_kind(), eol)),
         }
     }
-    replacement.push_str("---");
+    replacement.push_str(closing_mark(source));
     if source[..end].ends_with('\n') {
         replacement.push_str(eol);
     }

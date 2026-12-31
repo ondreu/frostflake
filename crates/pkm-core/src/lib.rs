@@ -19,6 +19,7 @@ pub mod merge;
 pub mod paths;
 pub mod pinned;
 pub mod portable;
+pub mod request;
 pub mod sheet;
 pub mod sheet_exchange;
 pub mod table;

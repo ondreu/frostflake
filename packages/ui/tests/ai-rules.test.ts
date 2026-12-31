@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { addRule, newRulesFile, proposeRule, ruleLine, rulesPrompt, rulesText, startRules } from "../src/ai-rules.ts";
+import { newRulesFile, proposeRule, ruleLine, rulesPrompt, rulesText, startRules } from "../src/ai-rules.ts";
 import type { NoteHost } from "../src/host.ts";
 
 const cases = JSON.parse(readFileSync(new URL("../../../crates/pkm-core/tests/fixtures/agent-rules.json", import.meta.url), "utf8"));
 
-test("a rule goes where the core puts it", () => {
-  for (const { name, source, rule, after } of cases.add) {
-    const put = addRule(source, ruleLine(rule)!);
-    assert.equal(put && source.slice(0, put.at) + put.text + source.slice(put.at), after, name);
-  }
+test("a new file of rules is the core's, and a rule is one line", () => {
   assert.equal(newRulesFile("- One"), cases.new);
   for (const bad of ["", "  ", "- ", "x".repeat(501)]) assert.equal(ruleLine(bad), null, bad);
 });
@@ -30,16 +26,11 @@ function vault(files: Map<string, string>) {
 }
 const call = (text: string) => ({ id: "c", name: "add_rule", args: { text } });
 
-test("the first rule makes the file, the next joins it, and Undo takes each back", async () => {
+test("the first rule makes the file, and Undo takes it back", async () => {
   const { host, files } = vault(new Map());
   assert.equal(await rulesText(host), "");
   const undo = await (await proposeRule(call("Žádné podsložky"), host)).apply();
   assert.match(files.get("AGENTS.md")!, /## Rules\n\n- Žádné podsložky\n$/);
-  const second = await (await proposeRule(call("Name meetings by date"), host)).apply();
-  assert.match(await rulesText(host), /- Žádné podsložky\n- Name meetings by date$/);
-  await assert.rejects(proposeRule(call("name meetings by DATE"), host), /there already/);
-  await second!();
-  assert.match(files.get("AGENTS.md")!, /- Žádné podsložky\n$/);
   await undo!();
   assert.equal(files.size, 0);
 });

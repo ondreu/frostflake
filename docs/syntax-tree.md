@@ -4,25 +4,27 @@ Status: **A2 done**
 
 ## Why
 
-Markdown is currently read by several independent hand-written parsers,
-each with its own idea of where code, frontmatter, and prose are:
+Markdown was once read by several independent hand-written parsers, each with
+its own idea of where code, frontmatter and prose are, so a note could show a
+tag that a merge treated as code. Since December 31, 2026 the core decides for
+everything that shows or searches a note:
 
-| Parser | Where | Used for |
+| Reader | Where | Used for |
 | --- | --- | --- |
-| Block splitter | `pkm-core/src/blocks.rs` | Editor units (byte ranges, headings, list items, tasks) for desktop, web, and Android |
-| Prose mask, frontmatter merge | `pkm-core/src/merge.rs` (`prose_mask`, `merge_frontmatter`; entries from `pkm_syntax::front`) | Where the three-way merge may merge word by word |
-| Metadata | `pkm-retrieval/src/metadata.rs` (`prose_lines`, `code_spans`, `frontmatter`, `tags`, `links`, `tasks`, `edit_frontmatter`; block and entries from `pkm_syntax::front`) | Search, tags, tasks, bases, graph, backlinks, link updates on move, property edits |
-| Inline renderer and properties | `packages/ui/src/units.ts` (`inline`, `properties`, `tableCells`) | The live preview (TypeScript, a separate implementation) |
+| Syntax tree | `pkm-syntax` (`query`, `front`) | Links, tags, tasks, headings, properties, code, search and its snippets, moves, merges, bulk changes, imports |
+| Block splitter | `pkm-core/src/blocks.rs` | The editor's units (byte ranges, inline pieces, table cells) and its save path |
+| The app | `packages/ui/src/note-parts.ts` | Nothing of its own: titles, outlines, previews, cards, captures and the agents' files take the units of the block splitter |
 
-They disagree. For example, `metadata::prose_lines` switches fenced code on
-and off at any line starting with three backticks or tildes, whatever the
-opening fence's character and length, and does not see fences inside
-quotes. `merge::prose_mask` matches the fence character and length and looks
-past quote markers. So a note can show a tag that the merge treats as code,
-or the other way round. The bugs Iris found in the merge (word merges inside
-`$$`, inside a fence in a quote, inside inline math) were this kind of bug.
+The two in the core are held together by shared cases,
+`crates/pkm-retrieval/tests/fixtures/reading-cases.json` (line ends, byte order
+mark, nested lists, links in tables, brackets in code, escapes, names in other
+alphabets). `pkm-retrieval/tests/reading_cases.rs` and
+`apps/web/tests/real-core/reading-cases.test.ts` run every surface over them. A
+new place that needs to know what a note says uses `note-parts.ts` or
+`pkm_syntax::query`, never a pattern of its own. What still looks at single
+characters works on a piece the core has already cut out, or writes text.
 
-What is missing is **one parser that every consumer shares**: a lossless
+What was missing is **one parser that every consumer shares**: a lossless
 concrete syntax tree (CST). Not an AST printed back to Markdown: printing an
 AST normalizes list markers, escapes, spacing, tables, and line endings, and
 would break the byte-preservation guarantee. In a lossless tree every byte of

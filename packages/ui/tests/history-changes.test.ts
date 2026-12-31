@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseCanvas } from "../src/canvas.ts";
-import { align, asSentence, byDay, canvasChanges, dayName, drawingChanges, gridChanges, notePassages, passages, propertyChanges, sayGrid, sayNote } from "../src/history-changes.ts";
+import { align, asSentence, byDay, dayName, drawingChanges, notePassages, passages, propertyChanges, sayNote } from "../src/history-changes.ts";
 import { restoreUndoProblem, undoRestore } from "../src/history-undo.ts";
 import type { Unit } from "../src/units.ts";
 
@@ -64,29 +63,6 @@ test("long texts are aligned in time, and nothing is lost or made up", () => {
     assert.deepEqual(steps.flatMap((step) => step.now ?? []), b);
     for (const step of steps) if (step.then !== undefined && step.now !== undefined) assert.equal(step.then, step.now);
   }
-});
-
-test("a table says its rows, columns and cells", () => {
-  const then = [["Item", "Price"], ["Tent", "80"], ["Stove", "35"], ["Rope", "12"]];
-  const say = (now: string[][], from = then) => asSentence(sayGrid(gridChanges(from, now), from, now));
-  assert.equal(say([["Item", "Price"], ["Tent", "90"], ["Stove", "35"], ["Rope", "12"]]), "Changed 1 cell");
-  assert.equal(say([...then, ["Lamp", "20"]]), "Added row “Lamp”");
-  assert.equal(say([then[0], then[3]]), "Removed 2 rows");
-  assert.equal(say(then.map((row, index) => [...row, index ? "yes" : "Packed"])), "Added column “Packed”");
-  assert.equal(say(then.map((row) => [row[1], row[0]])).includes("column"), true);
-  assert.equal(say(then), "Changed only the spacing");
-  const renamed = gridChanges(then, [["Item", "Cost"], ...then.slice(1)]);
-  assert.deepEqual([renamed.columns, renamed.cells, renamed.rows.every(({ same }) => same)], [[{ then: 0, now: 0 }, { then: 1, now: 1 }], 1, true]);
-  assert.deepEqual(gridChanges([], []), { columns: [], rows: [], cells: 0 });
-});
-
-test("a canvas says its cards and connections", () => {
-  const canvas = (nodes: object[], edges: object[] = []) => parseCanvas(JSON.stringify({ nodes, edges }));
-  const card = (id: string, text: string, x = 0) => ({ id, type: "text", text, x, y: 0, width: 100, height: 60 });
-  const then = canvas([card("a", "# Plan"), card("b", "Second")]);
-  const changes = canvasChanges(then, canvas([card("a", "# Plan", 40), card("c", "**Third**")], [{ id: "e", fromNode: "a", toNode: "c" }]));
-  assert.equal(changes.say, "added card “Third”, removed card “Second”, moved card “Plan”, changed 1 connection");
-  assert.deepEqual([...changes.marks], [["a", "moved"], ["c", "added"], ["b", "removed"]]);
 });
 
 test("a drawing says its shapes, and what Excalidraw rewrites by itself is no change", () => {

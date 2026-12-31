@@ -4,9 +4,9 @@
 // `then` is always the older side. No React, so `node --test` runs it.
 
 import type { Canvas, CanvasNode } from "./canvas";
-import { plain } from "./canvas-words.ts";
 import { t } from "./i18n.ts";
-import { sliceBytes, visible, visibleInlineText, type Unit } from "./units.ts";
+import { lineWords, previewOf, unitsOf, wordsOf, type Reader } from "./note-parts.ts";
+import { sliceBytes, visible, type Unit } from "./units.ts";
 
 export type Step<T> = { then?: T; now?: T };
 
@@ -122,10 +122,16 @@ export type Passage = { unit: Unit; key: string; words: string };
 export function passages(source: string, units: readonly Unit[]): Passage[] {
   return units.filter(({ kind }) => kind !== "bom" && kind !== "frontmatter" && kind !== "blank").map((unit) => {
     const raw = visible(sliceBytes(source, unit.start, unit.end)).trimEnd();
-    const words = unit.kind === "table" ? unit.cells.map((row) => row.map((cell) => visibleInlineText(cell.inline)).join(" ")).join(" ")
-      : visibleInlineText(unit.titleInline ?? unit.inline).replace(/^\s*\[![\w-]+\][+-]?\s*/, "").trim() || visible(sliceBytes(source, unit.content_start, unit.content_end));
+    const words = unit.kind === "table" ? unit.cells.map((row) => row.map((cell) => wordsOf(cell.inline)).join(" ")).join(" ")
+      : wordsOf(unit.titleInline ?? unit.inline).replace(/^\s*\[![\w-]+\][+-]?\s*/, "").trim() || visible(sliceBytes(source, unit.content_start, unit.content_end));
     return { unit, key: `${unit.kind} ${unit.level} ${raw}`, words };
   });
+}
+
+/** The passages of a note, with the lines of a quote and the title of a callout set apart. */
+export async function readPassages(host: Reader, source: string): Promise<Passage[]> {
+  return Promise.all(passages(source, await unitsOf(host, source)).map(async (passage) => passage.unit.kind !== "quote" ? passage
+    : { ...passage, words: await lineWords(host, sliceBytes(source, passage.unit.start, passage.unit.end)) || passage.words }));
 }
 
 /** What a passage is called: its words, or what it is when its text would only be marks. */
@@ -207,16 +213,16 @@ export function gridChanges(then: readonly string[][], now: readonly string[][])
   return { columns, rows: rows.map((step) => ({ then: step.then?.at, now: step.now?.at, same: step.same })), cells };
 }
 
-export function sayGrid(changes: GridChanges, then: readonly string[][], now: readonly string[][]): string {
+export async function sayGrid(host: Reader, changes: GridChanges, then: readonly string[][], now: readonly string[][]): Promise<string> {
   const one = (side: "then" | "now", items: readonly { then?: number; now?: number }[]) => items.filter((item) => item[side] !== undefined && item[side === "then" ? "now" : "then"] === undefined);
   const [newRows, oldRows, newColumns, oldColumns] = [one("now", changes.rows), one("then", changes.rows), one("now", changes.columns), one("then", changes.columns)];
-  const rowName = (rows: readonly string[][], at: number) => {
+  const rowName = async (rows: readonly string[][], at: number) => {
     const name = rows[at]?.find((value) => value.trim() !== "");
-    return name ? t("history.what.rowNamed", "row {name}", { name: quoted(plain(name)) }) : t("history.what.rowEmpty", "an empty row");
+    return name ? t("history.what.rowNamed", "row {name}", { name: quoted(await lineWords(host, name) || name) }) : t("history.what.rowEmpty", "an empty row");
   };
   const told: string[] = [];
-  if (newRows.length) told.push(tell({ does: "added", what: newRows.length === 1 ? rowName(now, newRows[0].now!) : t("history.what.rows", "{count} rows", { count: newRows.length }) }));
-  if (oldRows.length) told.push(tell({ does: "removed", what: oldRows.length === 1 ? rowName(then, oldRows[0].then!) : t("history.what.rows", "{count} rows", { count: oldRows.length }) }));
+  if (newRows.length) told.push(tell({ does: "added", what: newRows.length === 1 ? await rowName(now, newRows[0].now!) : t("history.what.rows", "{count} rows", { count: newRows.length }) }));
+  if (oldRows.length) told.push(tell({ does: "removed", what: oldRows.length === 1 ? await rowName(then, oldRows[0].then!) : t("history.what.rows", "{count} rows", { count: oldRows.length }) }));
   if (newColumns.length) told.push(tell({ does: "added", what: newColumns.length === 1 ? t("history.what.columnNamed", "column {name}", { name: quoted(now[0]?.[newColumns[0].now!] ?? "") }) : t("history.what.columns", "{count} columns", { count: newColumns.length }) }));
   if (oldColumns.length) told.push(tell({ does: "removed", what: oldColumns.length === 1 ? t("history.what.columnNamed", "column {name}", { name: quoted(then[0]?.[oldColumns[0].then!] ?? "") }) : t("history.what.columns", "{count} columns", { count: oldColumns.length }) }));
   if (changes.cells) told.push(tell({ does: "changed", what: changes.cells === 1 ? t("history.what.cell", "1 cell") : t("history.what.cells", "{count} cells", { count: changes.cells }) }));
@@ -238,10 +244,11 @@ function sayMarks(marks: ReadonlyMap<string, Mark>, name: (id: string, mark: Mar
   return [...told, ...more].join(", ");
 }
 
-const cardWords = (node: CanvasNode) => node.type === "text" ? node.text.split("\n").map((line) => plain(line.replace(/^#{1,6}\s+/, ""))).find((line) => line.trim()) ?? ""
+/** What a card is called: the first line of its words, or the name of what it shows. */
+const cardWords = async (host: Reader, node: CanvasNode) => node.type === "text" ? (await previewOf(host, node.text, "", 160, 1)).replace(/^[•☑☐] /u, "")
   : node.type === "file" ? (node.file.split("/").pop() ?? "").replace(/\.(excalidraw\.md|md|canvas)$/i, "") : node.type === "link" ? node.url.replace(/^https?:\/\//, "") : node.label ?? "";
 
-export function canvasChanges(then: Canvas, now: Canvas): PictureChanges {
+export async function canvasChanges(host: Reader, then: Canvas, now: Canvas): Promise<PictureChanges> {
   const before = new Map(then.nodes.map((node) => [node.id, node])), after = new Map(now.nodes.map((node) => [node.id, node]));
   const marks = new Map<string, Mark>();
   const place = ({ x, y, width, height }: CanvasNode) => [x, y, width, height].join();
@@ -256,8 +263,11 @@ export function canvasChanges(then: Canvas, now: Canvas): PictureChanges {
   const lines = new Map(then.edges.map((edge) => [edge.id, JSON.stringify(edge)]));
   let changed = now.edges.filter((edge) => { const was = lines.get(edge.id); lines.delete(edge.id); return was !== JSON.stringify(edge); }).length;
   changed += lines.size;
+  // Only a card that is alone in what became of it is named.
+  const kinds = [...marks.values()], names = new Map<string, string>();
+  for (const [id, mark] of marks) if (kinds.indexOf(mark) === kinds.lastIndexOf(mark)) names.set(id, await cardWords(host, (after.get(id) ?? before.get(id))!));
   const say = sayMarks(marks, (id) => {
-    const words = cardWords((after.get(id) ?? before.get(id))!);
+    const words = names.get(id);
     return words ? t("history.what.cardNamed", "card {name}", { name: quoted(words) }) : null;
   }, (count) => count === 1 ? t("history.what.card", "1 card") : t("history.what.cards", "{count} cards", { count }),
   changed ? [tell({ does: "changed", what: changed === 1 ? t("history.what.line1", "1 connection") : t("history.what.lines", "{count} connections", { count: changed }) })] : []);

@@ -66,6 +66,60 @@
       "source": "## Rules\n\n- One\n",
       "rule": "  - Name   meetings\n by date ",
       "after": "## Rules\n\n- One\n- Name meetings by date\n"
+    },
+    {
+      "name": "the rule in code is not there",
+      "source": "```\n- Name meetings by date\n```\n\n## Rules\n\n- One\n",
+      "rule": "- Name meetings by date",
+      "after": "```\n- Name meetings by date\n```\n\n## Rules\n\n- One\n- Name meetings by date\n"
+    },
+    {
+      "name": "a shorter fence closes nothing",
+      "source": "````\n```\n## Rules\n````\n",
+      "rule": "- Name meetings by date",
+      "after": "````\n```\n## Rules\n````\n\n## Rules\n\n- Name meetings by date\n"
+    },
+    {
+      "name": "code nobody closed",
+      "source": "~~~~\nx\n",
+      "rule": "- Name meetings by date",
+      "after": "~~~~\nx\n~~~~\n\n## Rules\n\n- Name meetings by date\n"
+    },
+    {
+      "name": "code nobody closed in the part",
+      "source": "## Rules\n\n```\nx\n",
+      "rule": "- Name meetings by date",
+      "after": "## Rules\n\n```\nx\n```\n\n- Name meetings by date\n"
+    },
+    {
+      "name": "a heading of the same words, written otherwise",
+      "source": "Rules\n-----\n\n- One\n\n# Next\n",
+      "rule": "- Name meetings by date",
+      "after": "Rules\n-----\n\n- One\n- Name meetings by date\n\n# Next\n"
+    },
+    {
+      "name": "hashes at the end of a heading",
+      "source": "## Rules ##\n\n- One\n\nOther\n=====\n\n- Two\n",
+      "rule": "- Name meetings by date",
+      "after": "## Rules ##\n\n- One\n- Name meetings by date\n\nOther\n=====\n\n- Two\n"
+    },
+    {
+      "name": "a rule over two lines",
+      "source": "## Rules\n\n- One\n  and more\n",
+      "rule": "- Name meetings by date",
+      "after": "## Rules\n\n- One\n  and more\n- Name meetings by date\n"
+    },
+    {
+      "name": "it is there, over two lines",
+      "source": "## Rules\n\n* Name meetings\n  by date\n",
+      "rule": "- Name meetings by date",
+      "after": null
+    },
+    {
+      "name": "properties and a byte order mark",
+      "source": "﻿---\ntitle: '## Rules'\n---\n",
+      "rule": "- Name meetings by date",
+      "after": "﻿---\ntitle: '## Rules'\n---\n\n## Rules\n\n- Name meetings by date\n"
     }
   ]
 }

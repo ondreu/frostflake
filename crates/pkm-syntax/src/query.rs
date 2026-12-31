@@ -56,6 +56,8 @@ pub struct HeadingQuery {
     pub level: u8,
     pub text: String,
     pub range: Range<usize>,
+    /// It stands in a quote or callout, so nothing below it is its section.
+    pub quoted: bool,
 }
 
 /// What stands between `[[` and `]]`, cut at its first `|`. In a table that
@@ -129,16 +131,16 @@ pub fn links(source: &str, tree: &Tree) -> Vec<LinkQuery> {
     found
 }
 
-/// The label of a Markdown link or image: the source between the brackets,
-/// with nested brackets and escapes respected.
-fn markdown_label(raw: &str) -> Option<String> {
-    let raw = raw.strip_prefix('!').unwrap_or(raw);
-    if !raw.starts_with('[') {
+/// Where the `](` of a Markdown link or image is, nested brackets, code and
+/// escapes respected; `None` for a link of another form.
+fn label_end(raw: &str) -> Option<usize> {
+    let from = if raw.starts_with('!') { 1 } else { 0 };
+    if !raw[from..].starts_with('[') {
         return None;
     }
     let mut depth = 0usize;
     let mut escaped = false;
-    for (index, character) in raw.char_indices().skip(1) {
+    for (index, character) in raw.char_indices().skip(from + 1) {
         if escaped {
             escaped = false;
             continue;
@@ -148,8 +150,7 @@ fn markdown_label(raw: &str) -> Option<String> {
             '[' => depth += 1,
             ']' if depth == 0 => {
                 if raw[index + 1..].starts_with('(') {
-                    let label = raw[1..index].trim();
-                    return (!label.is_empty()).then(|| label.to_owned());
+                    return Some(index);
                 }
             }
             ']' => depth = depth.saturating_sub(1),
@@ -157,6 +158,54 @@ fn markdown_label(raw: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The label of a Markdown link or image: the source between the brackets.
+fn markdown_label(raw: &str) -> Option<String> {
+    let from = if raw.starts_with('!') { 2 } else { 1 };
+    let label = raw[from..label_end(raw)?].trim();
+    (!label.is_empty()).then(|| label.to_owned())
+}
+
+/// Where the file part of a link's target stands in `raw`, the whole link as
+/// written: without heading, alias, title and the spaces around it. The flag
+/// says that it is written as `<…>`. `None` when the link names its target
+/// elsewhere (`[a][b]`, `<https://…>`). The one rule for whoever rewrites a
+/// link.
+pub fn target_range(raw: &str) -> Option<(Range<usize>, bool)> {
+    let (from, target, angle) = if let Some(open) = ["![[", "[["]
+        .into_iter()
+        .find(|open| raw.starts_with(open))
+        .map(str::len)
+    {
+        let inner = raw[open..].strip_suffix("]]")?;
+        (open, split_alias(inner).0, false)
+    } else {
+        let open = label_end(raw)? + 2;
+        let inner = raw[open..].strip_suffix(')')?;
+        let open = open + inner.len() - inner.trim_start().len();
+        let inner = inner.trim();
+        match inner
+            .strip_prefix('<')
+            .and_then(|rest| rest.split_once('>'))
+        {
+            Some((target, _)) => (open + 1, target, true),
+            None => {
+                // A title after the target (`(A.md "Title")`) is not part of it.
+                let title = inner
+                    .char_indices()
+                    .zip(inner.chars().skip(1))
+                    .find(|((_, space), next)| {
+                        space.is_whitespace() && matches!(next, '"' | '\'' | '(')
+                    })
+                    .map_or(inner.len(), |((at, _), _)| at);
+                (open, &inner[..title], false)
+            }
+        }
+    };
+    let file = &target[..target.find('#').unwrap_or(target.len())];
+    let from = from + file.len() - file.trim_start().len();
+    Some((from..from + file.trim().len(), angle))
 }
 
 /// Inline tags in source order, without frontmatter (YAML values are not
@@ -212,9 +261,30 @@ pub fn headings(source: &str, tree: &Tree) -> Vec<HeadingQuery> {
                 level: tree.detail(id)?.parse().ok()?,
                 text: heading_text(raw),
                 range,
+                quoted: above(tree, id, is_quote) > 0,
             })
         })
         .collect()
+}
+
+/// Where the heading of the first level that opens a note stands, right after
+/// its properties: the note's title.
+pub fn opening_heading(source: &str, tree: &Tree) -> Option<Range<usize>> {
+    let start = crate::front::block(source).map_or_else(
+        || source.len() - source.trim_start_matches('\u{feff}').len(),
+        |block| block.end(),
+    );
+    let first = tree.children(tree.root()).find(|id| {
+        let end = tree.range(*id).end;
+        end > start && !source[start..end].trim().is_empty()
+    })?;
+    (tree.kind(first) == Kind::Heading && tree.detail(first) == Some("1"))
+        .then(|| tree.range(first))
+}
+
+/// Whether a note opens with its own title.
+pub fn opens_with_title(source: &str) -> bool {
+    opening_heading(source, &crate::parse(source)).is_some()
 }
 
 /// The plain text of a heading: the first line without the ATX marker or the
@@ -237,6 +307,207 @@ fn heading_text(raw: &str) -> String {
         line.trim_end()
     };
     text.to_owned()
+}
+
+/// What a reader sees of `range`: the words without the Markdown around them.
+/// A link reads as its label, or as the note and heading it names; code and
+/// math keep their text; comments, fields, footnote marks, HTML tags and block
+/// names say nothing; the cells of a table's row are set apart by a dot. One
+/// space stands for every gap.
+pub fn words(source: &str, tree: &Tree, range: Range<usize>) -> String {
+    let mut out = String::new();
+    let mut from = range.start;
+    for id in tree.nodes() {
+        let node = tree.range(id);
+        if node.start < from || node.end > range.end {
+            continue;
+        }
+        let raw = &source[node.clone()];
+        match tree.kind(id) {
+            Kind::Wikilink | Kind::Embed => push_link_words(&mut out, raw),
+            Kind::CodeSpan => {
+                // Code in a table has every `|` written as `\|`.
+                let cell = above(tree, id, |kind| kind == Kind::TableCell) > 0;
+                let code = raw.trim_matches('`');
+                for (at, part) in code.split('|').enumerate() {
+                    if at > 0 {
+                        out.push('|');
+                    }
+                    let last = cell && at < code.matches('|').count();
+                    out.push_str(part.strip_suffix('\\').filter(|_| last).unwrap_or(part));
+                }
+            }
+            Kind::InlineMath => out.push_str(raw.trim_matches('$')),
+            Kind::Escape => out.push_str(&raw[1..]),
+            Kind::Content => out.push_str(&raw[quote_marks(source, tree, id)..]),
+            Kind::Text | Kind::Tag | Kind::Entity => out.push_str(raw),
+            Kind::TableRow => {
+                let mut first = true;
+                for cell in tree.children(id) {
+                    if tree.kind(cell) != Kind::TableCell {
+                        continue;
+                    }
+                    let said = words(source, tree, tree.range(cell));
+                    if !said.is_empty() {
+                        if !first {
+                            out.push_str(" \u{b7} ");
+                        }
+                        first = false;
+                        out.push_str(&said);
+                    }
+                }
+            }
+            Kind::Whitespace | Kind::LineEnding | Kind::SoftBreak | Kind::HardBreak => {
+                out.push(' ');
+            }
+            Kind::Marker
+            | Kind::LinkTail
+            | Kind::TaskMarker
+            | Kind::Comment
+            | Kind::InlineField
+            | Kind::FootnoteReference
+            | Kind::HtmlInline
+            | Kind::HtmlBlock
+            | Kind::BlockId
+            | Kind::TableDelimiter
+            | Kind::Frontmatter
+            | Kind::FenceInfo => {}
+            // The words are in the nodes inside it.
+            _ => continue,
+        }
+        from = node.end;
+    }
+    one_spaced(&out)
+}
+
+fn one_spaced(text: &str) -> String {
+    let mut out = String::new();
+    for word in text.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
+}
+
+/// The words of one line of Markdown that stands on its own, such as a task's
+/// text: a `#` or `1.` it begins with is part of what it says.
+pub fn line_words(line: &str) -> String {
+    // Without any mark there is nothing to read.
+    if !line.bytes().any(|byte| byte.is_ascii_punctuation()) {
+        return one_spaced(line);
+    }
+    let source = format!("a {line}");
+    words(&source, &crate::parse(&source), 2..source.len())
+}
+
+/// How many of the nodes around `id` are of a kind.
+fn above(tree: &Tree, id: NodeId, wanted: fn(Kind) -> bool) -> usize {
+    let mut count = 0;
+    let mut node = tree.parent(id);
+    while let Some(id) = node {
+        count += usize::from(wanted(tree.kind(id)));
+        node = tree.parent(id);
+    }
+    count
+}
+
+fn is_quote(kind: Kind) -> bool {
+    matches!(kind, Kind::Quote | Kind::Callout)
+}
+
+/// How many of the first bytes of a piece of code are the `>` of the quotes it
+/// stands in: the tree keeps the lines of a block of code whole.
+fn quote_marks(source: &str, tree: &Tree, id: NodeId) -> usize {
+    let start = tree.range(id).start;
+    if !source[start..].starts_with('>') {
+        return 0;
+    }
+    // Those already read on this line, when nothing else stands before.
+    let mut read = 0;
+    for byte in source[..start]
+        .bytes()
+        .rev()
+        .take_while(|byte| *byte != b'\n')
+    {
+        match byte {
+            b'>' => read += 1,
+            b' ' | b'\t' => {}
+            _ => return 0,
+        }
+    }
+    let marks = source[start..tree.range(id).end]
+        .bytes()
+        .take_while(|byte| *byte == b'>')
+        .count();
+    marks.min(above(tree, id, is_quote).saturating_sub(read))
+}
+
+/// Where the lines start that open or close a block of code: they are no text.
+pub fn fence_lines(source: &str, tree: &Tree) -> Vec<usize> {
+    let line_start = |at: usize| source[..at].rfind('\n').map_or(0, |at| at + 1);
+    let mut lines = Vec::new();
+    for id in tree.nodes() {
+        let range = tree.range(id);
+        let raw = source[range.clone()].trim_end();
+        // One that is never closed is no block the tree knows by its name.
+        let open =
+            tree.kind(id) == Kind::Unknown && (raw.starts_with("```") || raw.starts_with("~~~"));
+        if tree.kind(id) != Kind::Fence && !open {
+            continue;
+        }
+        let Some(mark) = raw.chars().next() else {
+            continue;
+        };
+        let length = raw.chars().take_while(|next| *next == mark).count();
+        lines.push(line_start(range.start));
+        if let Some(last) = raw.rfind('\n') {
+            let text = raw[last + 1..].trim_start_matches([' ', '\t', '>']);
+            if text.len() >= length && text.chars().all(|next| next == mark) {
+                lines.push(range.start + last + 1);
+            }
+        }
+    }
+    lines
+}
+
+/// What a wikilink or embed says: its label, or the note and heading it names.
+fn push_link_words(out: &mut String, raw: &str) {
+    let inner = raw
+        .trim_start_matches('!')
+        .trim_matches(|mark| mark == '[' || mark == ']');
+    let (target, label) = split_alias(inner);
+    let size = |part: &str| {
+        part.split('x')
+            .all(|side| !side.is_empty() && side.bytes().all(|byte| byte.is_ascii_digit()))
+    };
+    if let Some(label) = label.map(str::trim) {
+        let label = match label.rfind('|') {
+            Some(at) if size(label[at + 1..].trim()) => label[..at].trim_end_matches('\\'),
+            _ => label,
+        };
+        if !label.is_empty() && !(raw.starts_with('!') && size(label)) {
+            return out.push_str(label);
+        }
+    }
+    let from = out.len();
+    for (at, place) in target.split('#').map(str::trim).enumerate() {
+        let place = if at == 0 {
+            let name = place.rfind('/').map_or(place, |slash| &place[slash + 1..]);
+            name.strip_suffix(".md").unwrap_or(name)
+        } else if place.starts_with('^') {
+            continue;
+        } else {
+            place
+        };
+        if !place.is_empty() {
+            if out.len() > from {
+                out.push_str(" \u{203a} ");
+            }
+            out.push_str(place);
+        }
+    }
 }
 
 /// The byte spans a word-level merge may touch: prose text in paragraphs,

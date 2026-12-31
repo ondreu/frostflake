@@ -61,17 +61,21 @@ pub struct Entry {
 }
 
 /// Finds the frontmatter block at the start of `source`, after an optional
-/// BOM. The opening line is `---`, the closing line `---` or `...`; a line
-/// ending is `\n` or `\r\n`. A block that is never closed is not frontmatter.
+/// BOM. The opening line is `---`, the closing line `---` or `...`, with
+/// blanks after them allowed; a line ending is `\n` or `\r\n`. A block that is
+/// never closed is not frontmatter.
 pub fn block(source: &str) -> Option<Block> {
     let start = if source.starts_with('\u{feff}') { 3 } else { 0 };
     let mut lines = line_ranges(source, start..source.len());
     let open = lines.next()?;
-    if content(source, &open) != "---" {
+    fn mark<'a>(source: &'a str, line: &Range<usize>) -> &'a str {
+        content(source, line).trim_end_matches([' ', '\t'])
+    }
+    if mark(source, &open) != "---" {
         return None;
     }
     let body_start = open.end;
-    let close = lines.find(|line| matches!(content(source, line), "---" | "..."))?;
+    let close = lines.find(|line| matches!(mark(source, line), "---" | "..."))?;
     Some(Block {
         start,
         body: body_start..close.start,
@@ -308,14 +312,15 @@ mod tests {
             "",
             "\n---\na: 1\n---\n",
             " ---\na: 1\n---\n",
-            "--- \na: 1\n---\n",
             "---x\na: 1\n---\n",
             "# Title\n---\na: 1\n---\n",
         ] {
             assert_eq!(block(source), None, "{source:?}");
         }
-        // A trailing space on the closing fence does not close.
-        assert_eq!(block("---\na: 1\n--- \n"), None);
+        // Blanks after a fence change nothing.
+        assert!(block("--- \na: 1\n---\n").is_some());
+        assert!(block("---\na: 1\n--- \t\r\nText\n").is_some());
+        assert_eq!(block("---\na: 1\n --- \n"), None);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use yaml_rust2::{
 };
 
 use crate::{
-    frontmatter_block, line_spans,
+    frontmatter_block, line_spans, offset_in,
     schema::{ByteSplice, RESERVED, read_mapping, starts_entry},
 };
 
@@ -72,7 +72,7 @@ pub fn rename_in_note(
     key: &str,
     to: &str,
 ) -> Result<Option<ByteSplice>, &'static str> {
-    let Some((bom, _, inner)) = frontmatter_block(source) else {
+    let Some((_, _, inner)) = frontmatter_block(source) else {
         return Ok(None);
     };
     let mut expected = read_mapping(inner)?;
@@ -105,13 +105,7 @@ pub fn rename_in_note(
     {
         return Err("unsupported_frontmatter_layout");
     }
-    let offset = bom
-        + 3
-        + if source[bom..].starts_with("---\r\n") {
-            2
-        } else {
-            1
-        };
+    let offset = offset_in(source, inner);
     Ok(Some(ByteSplice {
         start_byte: offset + place.start,
         end_byte: offset + place.end,
@@ -628,6 +622,13 @@ views:
             rename_in_base(base, "k", "z", all).unwrap(),
             "filters: a.file.properties.z == this.z && this.note.z == this.file.properties[\"z\"] && z.k\n"
         );
+    }
+
+    #[test]
+    fn blanks_after_the_first_line_do_not_move_the_edit() {
+        let note = "\u{feff}--- \t\r\nk: 1\r\n--- \r\nText\r\n";
+        let edit = rename_in_note(note, "k", "z").unwrap().unwrap();
+        assert_eq!(&note[edit.start_byte..edit.end_byte], "k");
     }
 
     #[test]

@@ -115,6 +115,7 @@ impl Out {
             end_byte,
             state,
             text,
+            title,
             due,
             scheduled,
             start,
@@ -141,6 +142,7 @@ impl Out {
         self.0.push(u8::from(*object) | u8::from(*twin) << 1);
         self.text(state);
         self.text(text);
+        self.text(title);
         for field in [
             due,
             scheduled,
@@ -294,6 +296,7 @@ impl<'a> In<'a> {
             twin: flags & 2 != 0,
             state: self.text()?.to_owned(),
             text: self.text()?.to_owned(),
+            title: self.text()?.to_owned(),
             due: self.owned()?,
             scheduled: self.owned()?,
             start: self.owned()?,

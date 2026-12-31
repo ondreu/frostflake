@@ -23,6 +23,7 @@ import { useSettings } from "./settings";
 import { TemplatePicker, useTemplates } from "./templates";
 import { withDrawingSaved } from "./drawing-model";
 import { shownName } from "./note-names.ts";
+import { capturedOf, type Captured } from "./note-parts.ts";
 import { usePaths } from "./use-paths.ts";
 import { foldersOfVault, NOTES, pathsOf } from "./vault-paths.ts";
 
@@ -73,7 +74,7 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
   const [folder, setFolder] = useState("");
   const [template, setTemplate] = useState("");
   const [folders, setFolders] = useState<string[]>([]);
-  const [source, setSource] = useState<string | null>(null);
+  const [capture, setCapture] = useState<Captured | null>(null);
   /** What the window read from the capture; null until it did, or when somebody typed first. */
   const [read, setRead] = useState<Record<string, Json> | null>(null);
   const touched = useRef(false);
@@ -86,11 +87,11 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
     let live = true;
     foldersOfVault(host).then((all) => { if (live) setFolders(all.filter((path) => !path.startsWith("."))); }, () => {});
     host.readNote(note.path).then(async ({ source }) => {
-      const tags = captureTags((await host.properties(source)).properties ?? [], null);
+      const [tags, capture] = [captureTags((await host.properties(source)).properties ?? [], null), await capturedOf(host, source)];
       if (!live) return;
-      setSource(source);
+      setCapture(capture);
       if (!types || touched.current) return;
-      const found = recognise(captureText(source, note.title, ""), usable, { made: note.created || null, title: note.title, tags });
+      const found = recognise(captureText(capture, note.title, ""), usable, { made: note.created || null, title: note.title, tags });
       if (!found.type) return;
       const said = saidValues(usable.find(({ name }) => name === found.type), found.properties);
       setTypeName(found.type);
@@ -108,13 +109,13 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
     return () => { live = false; };
   }, [host, types]);
 
-  const rest = source === null ? "" : captureText(source, note.title, name);
+  const rest = capture === null ? "" : captureText(capture, note.title, name);
   /** Another type: its own properties, filled with what the text says of them. What somebody typed stays. */
   function choose(next: ObjectType) {
     touched.current = true;
     setTypeName(next.name);
-    if (source === null) return;
-    const found = saidOf(captureText(source, note.title, ""), next, note.created || null);
+    if (capture === null) return;
+    const found = saidOf(captureText(capture, note.title, ""), next, note.created || null);
     const said = saidValues(next, found);
     const before = read ?? usualOf(type);
     const typed = Object.fromEntries(Object.entries(values).filter(([key, value]) => !same(value, before[key])));
@@ -139,7 +140,7 @@ export function MakeWindow({ host, note, types, rules, actions, onClose }: {
         const capture = await host.readNote(note.path);
         const tags = captureTags((await host.properties(capture.source)).properties ?? [], rules);
         const title = name.trim();
-        const body = captureText(capture.source, note.title, title);
+        const body = captureText(await capturedOf(host, capture.source), note.title, title);
         const made = await convertCapture(host, note.path, capture.source, async () => {
           if (type) {
             const own = type.properties.filter(({ auto }) => !auto);
@@ -301,7 +302,7 @@ export function ProcessedItems({ host, refresh, onOpen }: { host: NoteHost; refr
         try {
           const note = await host.readNote(path);
           const properties = (await host.properties(note.source)).properties ?? [];
-          found.push({ path, properties, preview: captureExcerpt(note.source, shownTitle(path, properties)) });
+          found.push({ path, properties, preview: await captureExcerpt(host, note.source, shownTitle(path, properties)) });
         } catch { /* gone since it was listed */ }
       }));
       if (live) setItems(inboxOrder(found).processed);

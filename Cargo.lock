@@ -3867,6 +3867,7 @@ version = "0.1.0"
 dependencies = [
  "pkm-core",
  "pkm-retrieval",
+ "pkm-syntax",
  "pkm-template",
  "serde",
 ]
@@ -3954,6 +3955,7 @@ name = "pkm-inbox"
 version = "0.1.0"
 dependencies = [
  "pkm-profile",
+ "pkm-syntax",
  "pkm-template",
  "serde",
  "serde_json",
@@ -4129,6 +4131,7 @@ dependencies = [
 name = "pkm-profile"
 version = "0.1.0"
 dependencies = [
+ "pkm-syntax",
  "pkm-template",
  "serde",
  "serde_json",

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { curvePoint, edgeCurve, looseEdgeCurve, reconnectChange, reconnected } from "../src/canvas.ts";
-import { fileCardSize, hearthFence, hearthText, soleFence, TASKS_TEXT } from "../src/canvas-embed.ts";
+import { fileCardSize, hearthFence, hearthText } from "../src/canvas-embed.ts";
 import { inSight, toolbarPlace } from "../src/canvas-place.ts";
 import { watchedHost } from "../src/canvas-card-host.ts";
 import type { NoteHost } from "../src/host.ts";
@@ -58,16 +58,10 @@ test("a handle stands on the curve, a set way from its end and never past the mi
   assert.ok(Math.abs(curvePoint(line, "from", 900).x - 150) < 0.5);
 });
 
-test("a fence owns a card only when it is all the card holds", () => {
-  assert.deepEqual(soleFence(TASKS_TEXT), { kind: "tasks", body: "not done\nsort by due" });
-  assert.deepEqual(soleFence("\n```base\nviews: []\n```\n"), { kind: "base", body: "views: []" });
-  for (const other of ["Words\n\n```tasks\nnot done\n```", "```tasks\na\n```\n\n```tasks\nb\n```", "```js\n1\n```", "```tasks\nnot done"]) assert.equal(soleFence(other), null, other);
-});
-
 test("a Hearth card is its id and its name, whatever the name holds", () => {
   const text = hearthText({ id: "card-1", title: "My ```\ncard" });
   assert.equal(text, "```hearth\ncard-1\nMy card\n```");
-  assert.deepEqual(hearthFence("hearth", soleFence(text)!.body), { id: "card-1", title: "My card" });
+  assert.deepEqual(hearthFence("hearth", "card-1\nMy card"), { id: "card-1", title: "My card" });
   assert.equal(hearthFence("hearth", ""), null);
   assert.equal(hearthFence("js", "card-1"), null);
 });
