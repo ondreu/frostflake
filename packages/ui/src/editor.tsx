@@ -1863,6 +1863,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   }
   // The type's own template goes with the type: it is not renamed, retyped or deleted on its own.
   const isDefinition = objectShell && !!note && objects.types.some((type) => type.template === note.path);
+  const canDelete = !!note && canWrite && !!host.deleteNote && !isDefinition && movesAsNote(note.path) && !/\.base$/i.test(note.path);
+  const deleteLabel = note && /\.md$/i.test(note.path) ? t("note.deleteTitle", "Delete this note…") : t("file.delete", "Delete…");
   const previewLabel = note ? (isSheet(note.path) ? "Grid" : isCanvas(note.path) ? "Canvas" : drawing ? "Drawing" : "Preview") : "Preview";
   const phoneMenu: MobileMenuItem[] = phoneNote ? [
     { id: "links-info", label: linksAndInfo(), icon: "link", onSelect: () => setNoteSheet(true) },
@@ -1891,8 +1893,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       id: "merge-object", label: t("bulk.mergeCommand", "Merge with another object…"), icon: "link" as const,
       onSelect: () => setMerging(true),
     }] : []),
-    ...(canWrite && host.deleteNote && !isDefinition && /\.md$/i.test(note.path) ? [{
-      id: "delete-note", label: t("note.deleteTitle", "Delete this note…"), icon: "trash" as const,
+    ...(canDelete ? [{
+      id: "delete-note", label: deleteLabel, icon: "trash" as const, danger: true,
       onSelect: () => setOrganising({ what: "delete", path: note.path }),
     }] : []),
   ] : shownAttachment && !remotePicture ? [
@@ -1981,6 +1983,13 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   if (found) lastType.current = found;
   const editedType = typeOpen === null ? null : found ?? lastType.current;
   const typePanelOn = !!editedType && !overlay && (base ? base.base === editedType.base : !!noteShown);
+  // Another object, a canvas or a drawing came to the front: the panel was about the type of the one before.
+  const shownType = templateType ?? noteType;
+  const shownPlace = base ? null : noteShown ? note?.path : null;
+  useEffect(() => {
+    if (!shownPlace || !found || (/\.md$/i.test(shownPlace) && !drawing && (!shownType || shownType.name === found.name))) return;
+    setTypeOpen(null);
+  }, [shownPlace, shownType?.name]); // eslint-disable-line react-hooks/exhaustive-deps
   function editType(name: string) {
     if (!mobile && typePanelOn && typeOpen === name) { setTypeOpen(null); return; }
     setTypeOpen(name);
@@ -2343,12 +2352,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
                       setMerging(true);
                     }}>{t("bulk.mergeCommand", "Merge with another object…")}</button>}
-                  {canWrite && host.deleteNote && !isDefinition && /\.md$/i.test(note.path) && <button type="button" className="secondary"
+                  {canDelete && <button type="button" className="secondary danger" data-delete-note
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
                       setOrganising({ what: "delete", path: note.path });
-                    }}>{t("note.deleteTitle", "Delete this note…")}</button>}
+                    }}><Icon name="trash" />{deleteLabel}</button>}
                 </div>
               </details>
             </>

@@ -2496,6 +2496,17 @@ export function browserHost(
       }
       const now = new Date();
       const time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      if (template === null && await notebookKind(core, store) === "objects") {
+        // The template of the type Daily; one that cannot be used must not keep the user from today's note.
+        try {
+          const types = await browserObjectTypes(core, store);
+          const type = types.types.find(({ name }) => name === "Daily");
+          const text = type && await readTextFile(store, type.default_template ?? type.template);
+          const [year, month, day] = date.split("-").map(Number);
+          if (type && text) template = (await core.createObject({ types: JSON.stringify(types), type: type.name, template: text, properties: {},
+            title: path.split("/").pop()!.replace(/\.md$/i, ""), now: { ...localNow(), year, month, day } })).source;
+        } catch { /* as without a template */ }
+      }
       let plan: { path: string; source: string; carried: number };
       try {
         plan = await core.dailyPlan({ date, time, settings, template, earlier });
