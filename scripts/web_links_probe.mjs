@@ -99,6 +99,23 @@ async function run(name, settings, phone) {
     await shot("base-links");
     await link(".base-view", "Ada Berg").click();
     await ada.waitFor();
+    // Deleted, it gives its place back to the base it was opened from; from there Back leads on.
+    await page.locator('details.editor-options > summary').click();
+    await page.locator("[data-delete-note]").click();
+    await page.locator("dialog.new-object button.danger").click();
+    await page.locator(".base-view .bv-link", { hasText: "Ada Berg" }).first().waitFor();
+    // A view is a place to come back to as well, and a closed tab leaves the one that was open before it.
+    const shownTab = page.locator('.workspace-tab[data-active="true"]');
+    await page.getByRole("button", { name: "Tasks", exact: true }).first().click();
+    await until("Tasks has a tab", async () => /Tasks/.test(await shownTab.innerText()));
+    await page.locator('[data-base="Views/Books.base"]').click();
+    await until("the base took its place", async () => /Books/.test(await shownTab.innerText()));
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await until("Back leads to Tasks", async () => /Tasks/.test(await shownTab.innerText()));
+    await page.getByRole("button", { name: "Forward", exact: true }).click();
+    await until("Forward leads to the base", async () => /Books/.test(await shownTab.innerText()));
+    await shownTab.getByRole("button", { name: /^Close/ }).click();
+    await until("the base from before is open", async () => /Work/.test(await shownTab.innerText()));
     await page.getByRole("button", { name: "Files" }).or(page.getByRole("tab", { name: "Files" })).or(page.getByRole("radio", { name: "Files" })).first().click();
     await file("Start.md").click();
     await page.locator(".ProseMirror", { hasText: "Read here." }).waitFor();

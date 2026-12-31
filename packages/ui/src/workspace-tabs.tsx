@@ -8,7 +8,7 @@ import { isUnsaved, unsavedFiles, watchFiles } from "./open-files";
 
 import type { Tab, Workspace } from "./workspace-navigation";
 import { shownPath, titleOf } from "./note-names.ts";
-export { activateTab, applyHomeChoice, historyTarget, navigateTab } from "./workspace-navigation";
+export { activateTab, applyHomeChoice, historyTarget, leaveGone, navigateTab } from "./workspace-navigation";
 export type { Tab, Workspace } from "./workspace-navigation";
 
 export const QUICK: Tab = { id: "quick", label: t("workspace.quick", "Quick access"), icon: "spark" };
@@ -28,12 +28,14 @@ export function readWorkspace(key: string, home: Tab = QUICK): Workspace {
 /** What a tab is called: a note by the title it has now, whatever was remembered with the tab. */
 export const tabLabel = (tab: Tab): string => (!tab.workbook && tab.path ? titleOf(tab.path) : null) ?? tab.label;
 
-export function closeTab(workspace: Workspace, id: string, home: Tab = QUICK): Workspace {
+/** After the open tab comes the one that was open before it: `used` names them, the last one at the end. */
+export function closeTab(workspace: Workspace, id: string, home: Tab = QUICK, used: readonly string[] = []): Workspace {
   const index = workspace.tabs.findIndex((tab) => tab.id === id);
   if (index < 0) return workspace;
   const tabs = workspace.tabs.filter((tab) => tab.id !== id);
   if (!tabs.length) return { tabs: [home], active: home.id };
-  return { tabs, active: workspace.active === id ? tabs[Math.min(index, tabs.length - 1)].id : workspace.active };
+  const before = [...used].reverse().find((one) => tabs.some((tab) => tab.id === one));
+  return { tabs, active: workspace.active === id ? before ?? tabs[Math.min(index, tabs.length - 1)].id : workspace.active };
 }
 
 export function WorkspaceTabs({ workspace, onActivate, onClose, onMove, onNew, onClear, panelId, settingsOpen }: {

@@ -93,7 +93,7 @@ import { DeepSearch } from "./deep-search";
 import { VaultSheet, VaultSwitcher } from "./vault-switcher";
 import type { PhoneTabs } from "./phone-tabs";
 import { blankTab, nextOpen } from "./phone-tabs-model.ts";
-import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, navigateTab, QUICK, readWorkspace, SEARCH, tabLabel, WorkspaceTabs, type Tab, type Workspace } from "./workspace-tabs";
+import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, leaveGone, navigateTab, QUICK, readWorkspace, SEARCH, tabLabel, WorkspaceTabs, type Tab, type Workspace } from "./workspace-tabs";
 import { t } from "./i18n";
 import { readHomeStart, useSettings, type SettingsSection } from "./settings";
 import { readSettings, setSettingsVault } from "./settings-store.ts";
@@ -971,8 +971,16 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   function goHistory(delta: number) {
     const target = historyTarget(activeTab, delta);
-    if (!target || !place(target) || busy) return false;
+    if (!target || busy) return false;
     const index = activeTab.history!.index + delta;
+    if (!place(target)) {
+      // A view: Tasks, the Inbox, a new tab. The phone goes back to its own screens.
+      if (mobile) return false;
+      settingsBridge.current.leave?.();
+      const view = /^(quick|hearth)(:|$)/.test(target.id) ? homeTab : target;
+      setWorkspace((current) => navigateTab(current, view, index));
+      return true;
+    }
     if (target.files || target.tag) { openFileTab(target, index); return true; }
     if (!target.path) return false;
     void openPath(target.path, undefined, index);
@@ -1443,6 +1451,24 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     else selectView(tab);
   }
 
+  /** The tabs in the order they were last open. */
+  const usedTabs = useRef<string[]>([]);
+  useEffect(() => { usedTabs.current = [...usedTabs.current.filter((id) => id !== workspace.active).slice(-50), workspace.active]; }, [workspace.active]);
+
+  /** The open file was deleted: what was there before it comes back. */
+  function goFromGone(path: string) {
+    const { workspace } = menuState.current;
+    const next = (mobile ? null : leaveGone(workspace, path)) ?? closeTab(workspace, workspace.active, homeTab, usedTabs.current);
+    setWorkspace(next);
+    const target = next.tabs.find((tab) => tab.id === next.active);
+    if (!target?.path || target.baseView !== undefined) return;
+    if (NOTE_LIKE.test(target.path)) void loadNote(target.path, { request: ++request.current, restoring: target });
+    else {
+      behindSettings.current = true;
+      void openPath(target.path, undefined, undefined, target);
+    }
+  }
+
   /** Tabs closed in this window, the last one at the end. */
   const closedTabs = useRef<{ tab: Tab; index: number }[]>([]);
   function rememberClosed(tabs: readonly Tab[], ids: readonly string[]) {
@@ -1465,7 +1491,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (file?.state.unsaved && !await mayLeave([file])) return false;
     // As they are after that question.
     const { workspace } = menuState.current;
-    const next = closeTab(workspace, id, homeTab);
+    const next = closeTab(workspace, id, homeTab, usedTabs.current);
     rememberClosed(workspace.tabs, [id]);
     if (workspace.active === id && next.active !== id) {
       const closed = workspace.tabs.find((tab) => tab.id === id)!;
@@ -2244,7 +2270,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               const file = findFile(path);
               // Its marks are nowhere else: the tab stays and says so.
               if (file?.state.unsaved || file?.state.busy) { file.set({ gone: true }); return; }
-              if ((shownAttachment ?? note)?.path === path) { setAttachment(null); void removeTab(activeTab.id); }
+              if (activeTab.path === path && !activeTab.workbook) { setAttachment(null); goFromGone(path); }
             }}
             open={chooseFile} openBeside={mobile ? undefined : openBeside} />
           {recent.length > 0 && !mobile && (
@@ -2266,7 +2292,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       </button>}
       docHead={(
         <div className="document-actions">
-          {activeTab.path && <div className="document-navigation">
+          {(activeTab.path || activeTab.history) && <div className="document-navigation">
             <button type="button" className="icobtn" aria-label={t("workspace.back", "Back")} title={t("workspace.back", "Back")}
               disabled={busy || !historyTarget(activeTab, -1)} onClick={() => goHistory(-1)}><Icon name="chevron" className="back-icon" /></button>
             <button type="button" className="icobtn" aria-label={t("workspace.forward", "Forward")} title={t("workspace.forward", "Forward")}
@@ -2578,9 +2604,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onDeleted={(path, broken, trashPath) => {
                 setOrganising(null);
                 setTrashUndo(trashPath ? { trashPath, path } : null);
-                const next = closeTab(workspace, activeTab.id, homeTab);
-                setWorkspace(next);
                 setNote(undefined);
+                goFromGone(path);
                 setRecent((paths) => paths.filter((item) => item !== path));
                 refreshFiles();
                 setStatus(trashPath
@@ -2588,8 +2613,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                   : broken.length
                     ? t("note.deletedBroken", "Deleted. {count} link(s) to it no longer work.", { count: broken.length })
                     : t("note.deleted", "Deleted {path}.", { path }));
-                const target = next.tabs.find((tab) => tab.id === next.active);
-                if (target?.path && target.baseView === undefined) void loadNote(target.path, { request: ++request.current });
               }} />
           )}
         </>
