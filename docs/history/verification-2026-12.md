@@ -3734,6 +3734,7 @@ window and the Flatpak.
 - Speed, five runs of each build in turn, a note of 135 KB with 1,500 blocks, medians: opened in 1,343 ms (`main` 1,390), a letter to the next frame 504 ms (513), long tasks over 40 letters 3,658 ms (3,724). A first version that read the note twice was 7% slower to open; the editor, the title and the outline now share one reading. That the editor never changes what it shares was tried with every unit frozen (block, note, tasks, formulas, empty lines).
 - Web modules, Brotli bytes (cap): web 528,275 (570,000), tasks 428,985 (435,000), workflows 654,568 (660,000), template 119,032 (120,000).
 - `web_canvas_export_probe.mjs` failed on the first version: a card drawn a second time stayed raw text. `real-core/use-read.test.ts` fails without the fix.
+- `web_editor_polish_probe.mjs` failed on CI: Source stood without colours for 7 to 14 ms. A note up to 20,000 characters now has them in its first frame; the probe looks in the first task after the view appears and fails on the build before. A note of 110 KB, medians of five against `main` `1af9879`: words after 626 ms (823), colours after 1,443 ms (829); a letter in Source 137 ms (154), the slowest 199 ms (308), long tasks over 24 letters 4,996 ms (3,129).
 - `web_editor_input_probe.mjs`, which no job runs, fails here and on `main` alike: it expects that an empty line writes nothing.
 
 ## Version history and the session through an own server (December 31, 2026)

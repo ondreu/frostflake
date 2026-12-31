@@ -25,6 +25,8 @@ import { savesOnLeave } from "./leave-safely";
 const SAVE_AFTER_MS = 800;
 /** How long the typing rests before the text is read for its colours. */
 const READ_AFTER_MS = 150;
+/** A longer note shows its words first and its colours after: reading it would hold them back. */
+const SHORT = 20_000;
 /** How often what is typed is merged anew because more was typed during the merge. */
 const MOST_MERGES = 8;
 
@@ -40,16 +42,19 @@ export function SourceHighlight({ host, source }: { host: NoteHost; source: stri
   const [, again] = useState(0);
   // The letters show at once; what they are is read when the typing pauses.
   const tokens = useMemo(() => movedTokens(read.current.tokens, read.current.source, source), [source, read.current]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (read.current.source === source) return;
     let live = true;
-    const timer = window.setTimeout(() => {
-      readTokens(host, source).then((next) => {
-        if (!live) return;
-        read.current = { source, tokens: next };
-        again((count) => count + 1);
-      }, () => {});
-    }, read.current.source ? READ_AFTER_MS : 0);
+    const first = !read.current.source, short = source.length <= SHORT;
+    const colour = () => void readTokens(host, source).then((next) => {
+      if (!live) return;
+      read.current = { source, tokens: next };
+      // Drawn in the same task, so the first look at a note is not one without colours.
+      if (first && short) flushSync(() => again((count) => count + 1));
+      else again((count) => count + 1);
+    }, () => {});
+    const timer = first && short ? undefined : window.setTimeout(colour, first ? 0 : READ_AFTER_MS);
+    if (first && short) colour();
     return () => { live = false; window.clearTimeout(timer); };
   }, [host, source]);
   return <pre className="source-layer" aria-hidden="true">
