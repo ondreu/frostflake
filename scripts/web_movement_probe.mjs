@@ -101,6 +101,7 @@ async function movement(page, name, act, { relaid = 1, restyled = 1, moves = tru
     layouts > relaid && `the lines of the note were broken ${layouts} times`,
     styles > restyled && `the style of the whole page was worked out ${styles} times`,
     moves && !animated.length && "nothing moved",
+    typeof moves === "string" && !animated.some((what) => what.startsWith(moves)) && `nothing moved by ${moves}`,
   ].filter(Boolean);
   if (faults.length) { failures.push(`${name}: ${faults.join("; ")}`); console.error(`FAIL ${failures.at(-1)}`); } else console.log(`PASS ${line}`);
 }
@@ -155,7 +156,8 @@ const middle = async (locator) => { const box = await locator.boundingBox(); ret
   // A modal dialog makes all that is behind it inert, and the browser has to tell each element once.
   await movement(page, "the command menu opens", () => page.keyboard.press("Control+k"), { relaid: 0, restyled: 2 });
   await movement(page, "the command menu closes", () => page.keyboard.press("Escape"), { relaid: 0, restyled: 2, moves: false });
-  await movement(page, "the properties fold", () => page.locator(".props-fold > summary").first().click());
+  await movement(page, "the properties unfold", () => page.locator(".props-fold > summary").first().click(), { moves: "translate" });
+  await movement(page, "the properties fold", () => page.locator(".props-fold > summary").first().click(), { moves: "translate" });
   await movement(page, "the note is scrolled", async () => {
     await page.mouse.move(700, 500);
     for (let notch = 0; notch < 6; notch += 1) { await page.mouse.wheel(0, 120); await page.waitForTimeout(80); }

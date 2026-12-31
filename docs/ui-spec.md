@@ -52,6 +52,11 @@ tabs), context, and the agent dock under the context panel.
 
 - **Side panels** open and close in one movement: the column and its content
   together, and at once when the system or Settings asks for less motion.
+  The page has its new width at once and its lines are broken once; only
+  pictures move. An edge in the hand moves the same way, and the page takes its
+  width when it is let go. This holds for everything that moves: `transform` and
+  `opacity`, never a size, and nothing behind it is blurred
+  ([measured](perf/2026-12-31-movements.md)).
 - **The start.** Every platform opens the last vault. "Welcome screen" in the
   vault switcher leads to the welcome screen (`?welcome=1` on the web).
 - **Focus rings** show the keyboard's place, never the mouse's or a finger's.
@@ -1143,6 +1148,9 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   where its versions come from. When a version waits, one small notice says
   "Update ready" with Restart (Install on Android) and Later; it also says why
   when a restart did not happen (docs/updates.md).
+  At its end, closed, "Does something move unevenly?" records for up to 30
+  seconds how evenly the app moves and gives a text file of times, without text,
+  names or paths. Its bar lies over everything, at the top on a phone.
 - **About**: logo, motto, source code, "Built with love in the EU",
   report a bug, suggest a feature. Links open in the system's browser.
 - **Search** above the pages finds a setting by its name or a related word,

@@ -109,7 +109,8 @@ const film = (panel, content, button) => page.evaluate(async ([panel, content, b
     frames.push({
       at: Math.round(note.getBoundingClientRect().left), page: note.offsetWidth,
       panel: Math.round(document.querySelector(panel).offsetWidth),
-      text: inside && getComputedStyle(inside).display !== "none" ? inside.offsetWidth : 0,
+      // A closed panel keeps its content laid out, out of sight and out of reach.
+      text: inside?.checkVisibility({ visibilityProperty: true }) ? inside.offsetWidth : 0,
     });
   }
   return frames;

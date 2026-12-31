@@ -95,7 +95,7 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
   function onKey(event: KeyboardEvent<HTMLElement>) {
     if (event.altKey || !["ArrowDown", "ArrowUp"].includes(event.key) || !(event.target as Element).matches("[data-object-row]")) return;
     event.preventDefault();
-    const all = Array.from(panel.current!.querySelectorAll<HTMLElement>("[data-object-row]")).filter((row) => row.offsetParent);
+    const all = Array.from(panel.current!.querySelectorAll<HTMLElement>("[data-object-row]")).filter((row) => row.checkVisibility({ visibilityProperty: true }));
     all[all.indexOf(event.target as HTMLElement) + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
   }
 

@@ -429,6 +429,8 @@ export function glideFold(fold: HTMLDetailsElement): void {
   if (stillness()) return;
   const before = under(fold);
   const opened = new MutationObserver(() => {
+    // Some of what a fold holds is made only once it is open.
+    if (fold.open && fold.childElementCount < 2) return;
     opened.disconnect();
     const timing = { duration: duration("--motion-normal"), easing: EASE };
     const moves = Array.from(before, ([item, top]) => ({ item, by: top - item.getBoundingClientRect().top }));
@@ -437,6 +439,6 @@ export function glideFold(fold: HTMLDetailsElement): void {
     // Seen once most of what covered it has gone.
     for (const inside of fold.children) if (inside.localName !== "summary") holdStart(inside.animate({ opacity: [0, 0, 1] }, { duration: timing.duration, easing: "linear" }));
   });
-  opened.observe(fold, { attributes: true, attributeFilter: ["open"] });
-  window.setTimeout(() => opened.disconnect(), 100);
+  opened.observe(fold, { attributes: true, attributeFilter: ["open"], childList: true });
+  window.setTimeout(() => opened.disconnect(), 400);
 }
