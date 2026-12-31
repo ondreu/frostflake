@@ -307,6 +307,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_vault_with_a_link_in_it_stays_whole_and_so_does_what_it_leads_to() {
         use std::os::unix::fs::symlink;

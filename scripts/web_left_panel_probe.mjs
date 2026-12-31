@@ -68,7 +68,7 @@ async function run({ name, width, height, dark = false }) {
   } else {
     const gap = await page.evaluate(() => document.querySelector(".explorer-title").getBoundingClientRect().top - document.querySelector(".sidebar-shortcuts").getBoundingClientRect().bottom);
     ok(gap < 20, `${name}: Explorer starts right below the shortcuts (${gap}px)`);
-    ok(await page.locator(".side-scroll").evaluate((node) => getComputedStyle(node).maskImage !== "none"), `${name}: the list fades out above Graph`);
+    ok(await page.locator(".side-bottom").evaluate((node) => getComputedStyle(node, "::before").backgroundImage.includes("gradient")), `${name}: the list fades out above Graph`);
   }
   await shot("files");
 
