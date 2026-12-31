@@ -338,7 +338,7 @@ fn callers_fill_declared_properties_and_add_a_body() {
         body: Some("Decided: ship the survey in April.".into()),
     };
     let note = profile
-        .new_note_with("Meeting", "Survey plan", NOW, &additions)
+        .new_note_with("Meeting", "Survey plan", NOW, &additions, |_| false)
         .unwrap();
     assert_eq!(note.path, "2026-03-07 Survey plan.md");
     assert_eq!(
@@ -355,7 +355,7 @@ fn callers_fill_declared_properties_and_add_a_body() {
         body: None,
     };
     let person = profile
-        .new_note_with("Person", "Ada", NOW, &literal)
+        .new_note_with("Person", "Ada", NOW, &literal, |_| false)
         .unwrap();
     assert!(
         person.source.contains("organization: \"{{year}} Ltd\""),
@@ -377,7 +377,7 @@ fn missing_required_properties_are_reported() {
         body: None,
     };
     let note = profile
-        .new_note_with("Project", "Atlas", NOW, &blank)
+        .new_note_with("Project", "Atlas", NOW, &blank, |_| false)
         .unwrap();
     assert_eq!(note.missing_required, ["status", "due"]);
 }
@@ -397,7 +397,8 @@ fn undeclared_and_reserved_properties_are_refused() {
             &with(vec![
                 ("mood".into(), text("good")),
                 ("tags".into(), text("a"))
-            ])
+            ]),
+            |_| false
         ),
         Err(ProfileError::UnknownMetadata(vec![
             "mood".into(),
@@ -406,7 +407,13 @@ fn undeclared_and_reserved_properties_are_refused() {
     );
     for key in ["type", "title", " ", "a\nb"] {
         assert_eq!(
-            profile.new_note_with("Note", "x", NOW, &with(vec![(key.into(), text("v"))])),
+            profile.new_note_with(
+                "Note",
+                "x",
+                NOW,
+                &with(vec![(key.into(), text("v"))]),
+                |_| false
+            ),
             Err(ProfileError::InvalidMetadata(key.into())),
             "{key:?}"
         );
@@ -419,7 +426,8 @@ fn undeclared_and_reserved_properties_are_refused() {
             &with(vec![
                 ("created".into(), text("1")),
                 ("created".into(), text("2"))
-            ])
+            ]),
+            |_| false
         ),
         Err(ProfileError::InvalidMetadata("created".into()))
     );
@@ -433,13 +441,27 @@ fn undeclared_and_reserved_properties_are_refused() {
         additional_properties: true,
     });
     let note = profile
-        .new_note_with("Note", "x", NOW, &with(vec![("mood".into(), text("good"))]))
+        .new_note_with(
+            "Note",
+            "x",
+            NOW,
+            &with(vec![("mood".into(), text("good"))]),
+            |_| false,
+        )
         .unwrap();
     assert_eq!(note.source, "---\nmood: good\n---\n# x\n");
 }
 
 #[test]
 fn a_template_with_its_own_title_heading_gets_no_second_one() {
+    let made = |profile: &Profile| {
+        let read = pkm_syntax::query::opens_with_title;
+        profile.new_note_with("Meeting", "Kickoff", NOW, &Additions::default(), read)
+    };
+    let made = |profile: &Profile| {
+        let read = pkm_syntax::query::opens_with_title;
+        profile.new_note_with("Meeting", "Kickoff", NOW, &Additions::default(), read)
+    };
     let profile = Profile {
         preset: Preset::Kepano,
         nesting: 0,
@@ -454,8 +476,12 @@ fn a_template_with_its_own_title_heading_gets_no_second_one() {
             additional_properties: false,
         }],
     };
-    let note = profile.new_note("Meeting", "Kickoff", NOW).unwrap();
+    let note = made(&profile).unwrap();
     assert_eq!(note.source, "# Kickoff\n\nAgenda.\n");
+    let mut underlined = profile.clone();
+    underlined.custom_types[0].template = "{{title}}\n===\n\nAgenda.\n".into();
+    let note = made(&underlined).unwrap();
+    assert_eq!(note.source, "Kickoff\n===\n\nAgenda.\n");
     // A template without one still starts with the generated heading.
     let plain = Profile {
         custom_types: vec![ObjectType {
@@ -464,6 +490,6 @@ fn a_template_with_its_own_title_heading_gets_no_second_one() {
         }],
         ..profile
     };
-    let note = plain.new_note("Meeting", "Kickoff", NOW).unwrap();
+    let note = made(&plain).unwrap();
     assert_eq!(note.source, "# Kickoff\n\nAgenda.\n");
 }

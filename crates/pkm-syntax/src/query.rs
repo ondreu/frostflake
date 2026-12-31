@@ -282,6 +282,11 @@ pub fn opening_heading(source: &str, tree: &Tree) -> Option<Range<usize>> {
         .then(|| tree.range(first))
 }
 
+/// Whether a note opens with its own title.
+pub fn opens_with_title(source: &str) -> bool {
+    opening_heading(source, &crate::parse(source)).is_some()
+}
+
 /// The plain text of a heading: the first line without the ATX marker or the
 /// closing hashes, or the first line of a setext heading.
 fn heading_text(raw: &str) -> String {

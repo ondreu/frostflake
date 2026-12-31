@@ -389,18 +389,20 @@ impl Profile {
         title: &str,
         now: LocalTime,
     ) -> Result<NewNote, ProfileError> {
-        self.new_note_with(type_name, title, now, &Additions::default())
+        self.new_note_with(type_name, title, now, &Additions::default(), |_| false)
     }
 
     /// Like [`Profile::new_note`], with the caller's property values and
     /// body. Only declared properties may be set, unless the type allows
     /// additional ones; `title` and `type` never.
+    /// `opens_with_title` is the core's reader: whether a note has its own title.
     pub fn new_note_with(
         &self,
         type_name: &str,
         title: &str,
         now: LocalTime,
         additions: &Additions,
+        opens_with_title: fn(&str) -> bool,
     ) -> Result<NewNote, ProfileError> {
         self.check()?;
         let kind = self
@@ -495,7 +497,7 @@ impl Profile {
         let template = render(&kind.template, &variables, str::to_owned)?;
         // A template that opens with its own title heading replaces the
         // generated one, so the title never appears twice.
-        if template.starts_with("# ") {
+        if opens_with_title(&format!("{source}{template}")) {
             source.push_str(&template);
         } else {
             source.push_str("# ");

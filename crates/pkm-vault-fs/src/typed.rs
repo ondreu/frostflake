@@ -197,7 +197,13 @@ impl Vault {
         let additions = Additions::from_json(metadata, body).map_err(error)?;
         let mut note = self
             .profile
-            .new_note_with(note_type, title, local_time(now)?, &additions)
+            .new_note_with(
+                note_type,
+                title,
+                local_time(now)?,
+                &additions,
+                pkm_syntax::query::opens_with_title,
+            )
             .map_err(error)?;
         note.source = self.with_new_dates(note.source, now)?;
         Ok(note)

@@ -1143,7 +1143,7 @@ fn assemble(
     source.push_str(&written);
     source.push_str("---");
     source.push_str(eol);
-    if !body.trim_start_matches(['\r', '\n']).starts_with("# ") {
+    if !pkm_syntax::query::opens_with_title(&format!("{source}{body}")) {
         source.push_str("# ");
         source.push_str(title);
         source.push_str(eol);

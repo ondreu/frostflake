@@ -159,25 +159,21 @@ pub fn object_capture(source: &str) -> String {
 /// A new day's note as an object of the type Daily, which gives it the dates
 /// the app keeps. A template that names a type of its own keeps it.
 pub fn object_daily(source: &str) -> String {
-    let (mark, text) = match source.strip_prefix('\u{feff}') {
-        Some(text) => ("\u{feff}", text),
-        None => ("", source),
-    };
-    let Some((fence, rest)) = text
-        .split_once('\n')
-        .filter(|(fence, _)| fence.trim_end() == "---")
-    else {
+    let Some(block) = pkm_syntax::front::block(source) else {
+        let start = source.len() - source.trim_start_matches('\u{feff}').len();
+        let (mark, text) = source.split_at(start);
         return format!("{mark}---\ntype: Daily\n---\n{text}");
     };
-    let typed = rest
-        .lines()
-        .take_while(|line| line.trim_end() != "---")
-        .any(|line| line.starts_with("type:"));
+    let typed = pkm_syntax::front::entries(source, block.body.clone())
+        .into_iter()
+        .filter_map(|entry| entry.key)
+        .any(|key| source[key].trim().trim_matches(['"', '\'']) == "type");
     if typed {
         return source.to_owned();
     }
-    let end = if fence.ends_with('\r') { "\r\n" } else { "\n" };
-    format!("{mark}{fence}\ntype: Daily{end}{rest}")
+    let (open, rest) = source.split_at(block.body.start);
+    let end = if open.ends_with("\r\n") { "\r\n" } else { "\n" };
+    format!("{open}type: Daily{end}{rest}")
 }
 
 #[cfg(test)]
@@ -198,6 +194,20 @@ mod tests {
                 "\u{feff}---\r\ntype: Daily\r\na: 1\r\n---\r\n",
             ),
             ("---\ntype: Journal\n---\n", "---\ntype: Journal\n---\n"),
+            // The properties end at `...` too, and a line that opens none is a rule.
+            (
+                "---\na: 1\n...\ntype: x\n",
+                "---\ntype: Daily\na: 1\n...\ntype: x\n",
+            ),
+            ("---\n\nText\n", "---\ntype: Daily\n---\n---\n\nText\n"),
+            (
+                "---\n\"type\": Journal\n---\n",
+                "---\n\"type\": Journal\n---\n",
+            ),
+            (
+                "---\na: |\n  x\ntypes: 1\n---\n",
+                "---\ntype: Daily\na: |\n  x\ntypes: 1\n---\n",
+            ),
         ] {
             assert_eq!(object_daily(source), wanted);
         }

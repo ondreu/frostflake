@@ -85,6 +85,41 @@ fn a_conditional_section_renders_from_a_caller_value() {
 }
 
 #[test]
+fn a_template_with_a_title_of_any_form_gets_no_second_one() {
+    let kind = kind();
+    for title in ["{{title}}\n=====\n", " # {{title}}\n", "#\t{{title}}\n"] {
+        let source = format!("---\ntype: Person\n---\n{title}\nText\n");
+        let source = source.as_str();
+        let template = ObjectTemplate {
+            kind: &kind,
+            source,
+        };
+        let planned = plan_object(template, "Ada", now(), &BTreeMap::new()).unwrap();
+        assert_eq!(
+            planned.source.matches("Ada").count(),
+            1,
+            "{title:?}: {}",
+            planned.source
+        );
+    }
+    // Neither a comment in code nor a smaller heading is a title.
+    for body in ["```sh\n# comment\n```\n", "## Part\n"] {
+        let source = format!("---\ntype: Person\n---\n{body}");
+        let source = source.as_str();
+        let template = ObjectTemplate {
+            kind: &kind,
+            source,
+        };
+        let planned = plan_object(template, "Ada", now(), &BTreeMap::new()).unwrap();
+        assert!(
+            planned.source.contains(&format!("---\n# Ada\n\n{body}")),
+            "{}",
+            planned.source
+        );
+    }
+}
+
+#[test]
 fn a_conditional_section_can_use_a_declared_preset() {
     let kind = kind();
     let source = "---\ntype: Person\n---\n{% if active %}Active{% else %}Inactive{% endif %}\n";
