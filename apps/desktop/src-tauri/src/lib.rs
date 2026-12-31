@@ -35,10 +35,11 @@ mod reminders;
 mod sandbox;
 mod search_model;
 mod secret_store;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod shared_files;
 mod sync_setup;
 #[cfg(not(mobile))]
 mod system_trash;
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod task_widget;
 mod updates;
 mod uploads;
@@ -2627,6 +2628,12 @@ fn new_vault_path(config: &AppConfig, folder: &str) -> Result<PathBuf, CommandEr
 fn opened_vault_path(config: &AppConfig, folder: &str) -> Result<PathBuf, CommandError> {
     #[cfg(mobile)]
     {
+        if pkm_vault_fs::is_shared_storage(Path::new(folder)) {
+            shared_files::check(Path::new(folder))
+                .map_err(|words| failed("files_not_allowed", words))?;
+            return pkm_vault_fs::shared_vault_location(folder)
+                .map_err(|error| failed("invalid_folder", error.to_string()));
+        }
         pkm_vault_fs::vault_location(&config.data, folder)
             .map_err(|error| failed("invalid_folder", error.to_string()))
     }
@@ -2803,12 +2810,13 @@ async fn open_vault(
         return Err(failed("invalid_folder", "That folder does not exist."));
     }
     let name = vaults::folder_name(&path);
-    // On mobile every vault lives in the app's own storage, so it is the
-    // app's to write; the desktop opens an arbitrary folder read-only.
-    #[cfg(mobile)]
-    let kind = VaultKind::App;
-    #[cfg(not(mobile))]
-    let kind = VaultKind::External;
+    // A vault in a phone's app storage is the app's to write; a folder the
+    // user chose, there or on a computer, opens read-only until they say so.
+    let kind = if cfg!(mobile) && !pkm_vault_fs::is_shared_storage(&path) {
+        VaultKind::App
+    } else {
+        VaultKind::External
+    };
     switch_to(&session, &config, path, &name, kind).await
 }
 
@@ -2852,12 +2860,12 @@ async fn close_vault(session: tauri::State<'_, Session>) -> Result<(), CommandEr
     Ok(())
 }
 
-/// Forgets a vault in the list; its folder is not touched. On a phone the
-/// folder can be reached no other way, so there the vault is deleted instead
+/// Forgets a vault in the list; its folder is not touched. A vault in a phone's
+/// app storage can be reached no other way, so there it is deleted instead
 /// (`vault_trash`), and this refuses.
 #[tauri::command]
 fn forget_vault(config: tauri::State<'_, AppConfig>, folder: String) -> Result<(), CommandError> {
-    if cfg!(mobile) {
+    if cfg!(mobile) && !pkm_vault_fs::is_shared_storage(Path::new(&folder)) {
         return Err(failed("invalid_folder", "Delete the vault instead."));
     }
     forget(&config.registry, &config.data, &PathBuf::from(folder))
@@ -6130,6 +6138,7 @@ fn open_vault_at(
     app_data: Option<&std::path::Path>,
     vault_id: &str,
 ) -> Result<(Vault, Option<Arc<pkm_vault_fs::FileAuditLog>>), AnyError> {
+    shared_files::check(path)?;
     let session_state = |name| env::var_os(name).filter(|_| allow_write).map(PathBuf::from);
     let recovery = session_state("PKM_TEST_RECOVERY_STATE");
     let mut vault = if let Some(state) = session_state("PKM_BATCH_STATE") {

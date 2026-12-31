@@ -202,13 +202,13 @@ async function run(browser, config) {
     const paragraph = unit(page, "paragraph", "plain words");
     if (!phone) {
       // Hundreds of handles that only look absent made a long note slow in WebKit: they are hidden until needed, and Tab still reaches them.
-      const ready = () => page.locator(".preview .block-tools").evaluateAll((all) => all.filter((each) => getComputedStyle(each).visibility === "visible").length);
+      const ready = () => page.locator(".preview .block-tools").evaluateAll((all) => all.filter((each) => getComputedStyle(each).display !== "none").length);
       await page.mouse.move(2, 2);
-      await page.waitForFunction(() => [...document.querySelectorAll(".preview .block-tools")].every((each) => getComputedStyle(each).visibility === "hidden"));
+      await page.waitForFunction(() => [...document.querySelectorAll(".preview .block-tools")].every((each) => getComputedStyle(each).display === "none"));
       await page.keyboard.press("Tab");
       assert.equal(await ready(), await page.locator(".preview .block-tools").count(), "with Tab every handle can be reached");
       await page.mouse.move(4, 4);
-      await page.waitForFunction(() => [...document.querySelectorAll(".preview .block-tools")].filter((each) => getComputedStyle(each).visibility === "visible").length <= 1);
+      await page.waitForFunction(() => [...document.querySelectorAll(".preview .block-tools")].filter((each) => getComputedStyle(each).display !== "none").length <= 1);
     }
     const { grip, items: paragraphItems } = await blockMenu(page, paragraph);
     const geometry = await paragraph.evaluate((node) => {

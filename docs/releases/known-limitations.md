@@ -1,6 +1,6 @@
 # Known limitations
 
-Frostflake is alpha software. This list says what to expect now. It is not a
+Frostflake is in beta. This list says what to expect now. It is not a
 change log and not a promise that a vault is safe: keep a backup.
 
 - **Real use has only begun.** Everything is tested on synthetic vaults, and
@@ -8,8 +8,9 @@ change log and not a promise that a vault is safe: keep a backup.
 - **Formats can still change.** Until the first stable release a new version
   may not read settings or sync data of an old one. Notes are plain Markdown
   and are not affected. Update all devices that sync together at the same time.
-- **Android** keeps vaults in the app's own storage; a folder elsewhere on the
-  phone cannot be opened yet. It is little tested on real phones and keyboards.
+- **Android** opens a folder of the phone, such as an Obsidian vault, once you
+  allow the app access to the phone's files. It is little tested on real phones
+  and keyboards.
 - **Windows** passes its automated tests and has hardly been used by hand. The
   installer is not signed.
 - **macOS and iOS** are not available.

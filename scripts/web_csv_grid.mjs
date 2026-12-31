@@ -426,6 +426,7 @@ await check("the table in a note has the handles, menus and keys of a Markdown t
   await markdown.locator('[data-cell="1:0"] .table-handle-trigger').click();
   assert.deepEqual(own, await menu.getByRole("menuitem").allInnerTexts(), "the same row menu");
   await page.keyboard.press("Escape");
+  await first.hover();
   await first.locator(".table-handle-trigger").click();
   await menu.getByRole("menuitem", { name: "Move row down" }).click();
   await saved(page, note.replace("**Pump**,2\nFan,3\n", "Fan,3\n**Pump**,2\n"), notePath);

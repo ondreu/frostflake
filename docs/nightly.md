@@ -45,7 +45,7 @@ first, remove the old one, install the new one. On Windows and as an AppImage or
 The packages that update themselves are signed with the project's own key
 ([updates](updates.md)), and the APK with the project's lasting Android key.
 They have no publisher's certificate, so Windows warns at the first start. This
-is alpha software: keep a backup of your notes.
+is a beta: keep a backup of your notes.
 
 ## Manual run
 

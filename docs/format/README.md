@@ -548,7 +548,11 @@ below, no leading dot, no Windows device names.
 5. For a release, read `docs/releases/known-limitations.md` before claiming a
    behaviour is tested on real data.
 
-The optional [vault `AGENTS.md` template](AGENTS.md.template) is a committed
-file a user may copy into their vault themselves. Nothing writes it
-automatically; in a read-only external vault the existing scope rules refuse
-the write.
+`AGENTS.md` at the top of the vault holds the user's rules for every AI. It is
+an ordinary note. The chat in the app sends it with a message (after the same
+consent as an agent's memory), the MCP server puts it into its instructions, and
+other tools read it by its name. A new rule is one list line at the end of the
+part `## Rules`, added by the chat's `add_rule` or the MCP tool
+`add_agent_rule`; the file is made with the first rule or from the Agents page.
+A client whose folder scope does not hold the file neither gets nor adds rules.
+[More lines](AGENTS.md.template) are there for a user to copy.

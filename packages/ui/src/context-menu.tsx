@@ -17,6 +17,7 @@ import { noteLabel } from "./search-view.ts";
 import { linkName } from "./link-name";
 import { shownLink } from "./note-names.ts";
 import { t } from "./i18n";
+import { linksFrom } from "./follow-link.ts";
 
 // The app's one right-click menu. What is under the pointer decides what is in
 // it: a link, an embed, a tab, a file, text, a field or an empty place. Each
@@ -146,12 +147,9 @@ function textGroups(target: Element): { groups: Entry[][]; selection: Picked | n
 const menuTitle = (named: string) => shownLink(named) === linkName(named) ? noteLabel(named) : shownLink(named);
 
 /** Everything that opens a note names it: a row by its path, a link by its target. */
-const NOTE_OPENER = "[data-open-path], [data-note-path], [data-wikilink]";
-const openerPath = (element: HTMLElement) => element.dataset.openPath ?? element.dataset.notePath ?? element.dataset.wikilink ?? "";
+const NOTE_OPENER = "[data-open-path], [data-note-path]";
+const openerPath = (element: HTMLElement) => element.dataset.openPath ?? element.dataset.notePath ?? "";
 const INTERNAL_LINK = "[data-menu-link], button.wikilink";
-
-/** The note a link stands in, when that is not the one in the middle. */
-const linksFrom = (element: Element) => element.closest<HTMLElement>("[data-links-from]")?.dataset.linksFrom;
 
 /** Opens what is under the pointer in the side panel; null where that is no note, or there is no side panel. */
 function besideOf(target: Element): (() => void) | null {

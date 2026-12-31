@@ -104,7 +104,7 @@ function ShareCard({ entry, onOpen }: { entry: Extract<Entry, { kind: "share" }>
           <span>{item.missing.slice(0, 100).map(noteName).join(", ")}{item.missing.length > 100 ? "…" : ""}</span></details>}
       </li>)}</ul>
       {about?.once && !entry.previous && <p className="ai-share-note">{t("ai.share.onceOnly",
-        "After Send, this chat asks again only when the agent’s memory has something new.")}</p>}
+        "After Send, this chat asks again only when the agent’s memory or your rules have something new.")}</p>}
       {isLocalServer(about?.address ?? "") && <label className="ai-check"><input type="checkbox" checked={always} onChange={(event) => setAlways(event.currentTarget.checked)} />
         <span>{t("ai.share.always", "Always send to this server. It runs on this device.")}</span></label>}
       <footer>

@@ -23,7 +23,7 @@
       <li>Get earlier versions and deleted notes back</li>
     </ul>
     <p>
-      This is alpha software. Keep a backup of any folder you open with it.
+      This is a beta with a few rough edges. Keep a backup of your notes. Feedback is welcome.
     </p>
   </description>
   <launchable type="desktop-id">dev.frostflake.Frostflake.desktop</launchable>

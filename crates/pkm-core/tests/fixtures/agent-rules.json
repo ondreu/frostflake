@@ -1,0 +1,71 @@
+{
+  "new": "# AGENTS.md\n\nRules for every AI that works with this vault: the chat in Frostflake, connected agents and other tools.\nOne rule on a line. An AI adds a rule here when you give it one that should last.\n\n## Rules\n\n- One\n",
+  "add": [
+    {
+      "name": "at the end of the list",
+      "source": "# AGENTS.md\n\nRules for every AI that works with this vault: the chat in Frostflake, connected agents and other tools.\nOne rule on a line. An AI adds a rule here when you give it one that should last.\n\n## Rules\n\n- One\n",
+      "rule": "- Name meetings by date",
+      "after": "# AGENTS.md\n\nRules for every AI that works with this vault: the chat in Frostflake, connected agents and other tools.\nOne rule on a line. An AI adds a rule here when you give it one that should last.\n\n## Rules\n\n- One\n- Name meetings by date\n"
+    },
+    {
+      "name": "an empty file",
+      "source": "",
+      "rule": "- Name meetings by date",
+      "after": "## Rules\n\n- Name meetings by date"
+    },
+    {
+      "name": "no such part",
+      "source": "# Mine\n\nHello\n",
+      "rule": "- Name meetings by date",
+      "after": "# Mine\n\nHello\n\n## Rules\n\n- Name meetings by date\n"
+    },
+    {
+      "name": "a part follows",
+      "source": "## Rules\n\n- One\n\n## Other\n\ntext\n",
+      "rule": "- Name meetings by date",
+      "after": "## Rules\n\n- One\n- Name meetings by date\n\n## Other\n\ntext\n"
+    },
+    {
+      "name": "an empty part",
+      "source": "## Rules\n",
+      "rule": "- Name meetings by date",
+      "after": "## Rules\n\n- Name meetings by date\n"
+    },
+    {
+      "name": "words before the list",
+      "source": "## Rules\n\nBe kind.\n",
+      "rule": "- Name meetings by date",
+      "after": "## Rules\n\nBe kind.\n\n- Name meetings by date\n"
+    },
+    {
+      "name": "a heading in code is none",
+      "source": "```\n## Rules\n```\n",
+      "rule": "- Name meetings by date",
+      "after": "```\n## Rules\n```\n\n## Rules\n\n- Name meetings by date\n"
+    },
+    {
+      "name": "Windows line ends",
+      "source": "## Rules\r\n\r\n- One\r\n",
+      "rule": "- Name meetings by date",
+      "after": "## Rules\r\n\r\n- One\r\n- Name meetings by date\r\n"
+    },
+    {
+      "name": "letters of more bytes",
+      "source": "# Můj\n\n## Rules\n\n- Žádné složky\n",
+      "rule": "- Name meetings by date",
+      "after": "# Můj\n\n## Rules\n\n- Žádné složky\n- Name meetings by date\n"
+    },
+    {
+      "name": "it is there",
+      "source": "## Rules\n\n- name MEETINGS by date\n",
+      "rule": "- Name meetings by date",
+      "after": null
+    },
+    {
+      "name": "a rule as it is said",
+      "source": "## Rules\n\n- One\n",
+      "rule": "  - Name   meetings\n by date ",
+      "after": "## Rules\n\n- One\n- Name meetings by date\n"
+    }
+  ]
+}

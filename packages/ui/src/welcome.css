@@ -150,7 +150,7 @@
 .welcome-last[data-confirming]::before { display: none; }
 .welcome-last:hover > .welcome-cover { transform: translateY(-4px); }
 .welcome-last:active > .welcome-cover { transform: none; }
-.welcome-last-text { display: grid; justify-items: start; gap: var(--space-3); min-width: 0; }
+.welcome-last-text { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--space-3); min-width: 0; }
 .quiet-welcome .welcome-last .welcome-vault { justify-content: start; max-width: 100%; padding: 0; border-radius: var(--radius-subtle); }
 .quiet-welcome .welcome-last .welcome-vault:is(:hover, :active):not(:disabled) { background: none; }
 .welcome-last .welcome-vault::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-panel); }

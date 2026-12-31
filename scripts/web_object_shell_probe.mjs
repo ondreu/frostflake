@@ -448,6 +448,16 @@ async function objectButtons(browser, kind, viewport, theme, template) {
       const saved = await text(page, path);
       assert.ok(saved.includes("Extra instructions"));
       assert.equal(saved.split("---")[1], before.split("---")[1]);
+      if (!settings && !phone) {
+        // The panel of one type does not stay beside the template of another.
+        const panel = page.locator('[data-type-panel="Task"]');
+        if (!await panel.count()) await page.locator("[data-edit-type]").click();
+        await panel.waitFor();
+        await openTypeSettings(page, phone, "Project");
+        await page.locator('[data-type-panel="Project"] [data-template]').first().click();
+        await save.waitFor();
+        await panel.waitFor({ state: "detached" });
+      }
     } else {
       const path = "Views/Tasks.base";
       await page.locator(".bv-tabs").waitFor();
