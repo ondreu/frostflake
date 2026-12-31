@@ -191,8 +191,8 @@ fn a_withdrawn_question_ends_and_what_it_read_is_kept() {
     build(root.path(), 20_000);
     let vault = Vault::open(root.path()).unwrap();
     let looks = AtomicUsize::new(0);
-    // The walk asks once for each file; this is somewhere in the reading.
-    let stop = || looks.fetch_add(1, Ordering::Relaxed) > 28_000;
+    // The walk asks once for each file; this is well into the second batch of the reading.
+    let stop = || looks.fetch_add(1, Ordering::Relaxed) > 32_000;
     let refused = vault.ask_base(
         Some("Work.base"),
         &BaseSource::default(),

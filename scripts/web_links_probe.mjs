@@ -19,6 +19,9 @@ const SEED = {
   "Trips/Plain.md": "# Plain\n\nGo to [the lake](../Lakes/Big%20lake.md#Way%20in) and (https://example.com/map).\n\n`https://example.com/code`\n",
   "Lakes/Big lake.md": "# Big lake\n\n## Way in\n\nBy boat.\n",
   "Views/Books.base": "views:\n  - type: table\n    name: Table\n",
+  "Work/Garden plan.md": "---\nlead: \"[[Ada Berg]]\"\nnext: \"[[Nobody yet]]\"\n---\n# Garden plan\n\nDig first.\n",
+  "Work/People/Ada Berg.md": "# Ada Berg\n\nPlants trees.\n",
+  "Views/Work.base": "filters: file.inFolder(\"Work\")\nviews:\n  - type: table\n    name: Table\n    order: [file.name, note.lead, note.next]\n",
   "Board.canvas": '{"nodes":[{"id":"a","type":"text","text":"Card","x":0,"y":0,"width":200,"height":80}],"edges":[]}',
 };
 const { url, close } = await serve();
@@ -73,6 +76,33 @@ async function run(name, settings, phone) {
   await paste("https://example.com/a_(b)?x=1");
   await until("a pasted address is a link", async () => (await stored("Start.md")).includes("](https://example.com/a_%28b%29?x=1)"));
   await page.locator('.ProseMirror a[href^="https://example.com"]').waitFor();
+
+  // A property and a base name a note as its text does: by name, wherever its folder is.
+  if (!phone) {
+    const link = (within, words) => page.locator(`${within} .bv-link`, { hasText: words }).first();
+    const ada = page.locator(".ProseMirror", { hasText: "Plants trees." });
+    const work = page.locator('nav[aria-label="Files"] [data-explorer-folder="Work"]').first();
+    if (!await file("Work/Garden plan.md").isVisible()) await work.click();
+    await file("Work/Garden plan.md").click();
+    await page.locator(".ProseMirror", { hasText: "Dig first." }).waitFor();
+    await page.getByText("Properties · 2").click();
+    await shot("property-links");
+    await link(".prop-cell", "Ada Berg").click();
+    await ada.waitFor();
+    await file("Work/Garden plan.md").click();
+    await page.locator(".ProseMirror", { hasText: "Dig first." }).waitFor();
+    if (!await link(".prop-cell", "Nobody yet").isVisible()) await page.getByText("Properties · 2").click();
+    await link(".prop-cell", "Nobody yet").click();
+    await page.getByText("There is no note named Nobody yet.").first().waitFor();
+    await page.getByRole("button", { name: "Databases" }).or(page.getByRole("tab", { name: "Databases" })).or(page.getByRole("radio", { name: "Databases" })).first().click();
+    await page.locator('[data-base="Views/Work.base"]').click();
+    await shot("base-links");
+    await link(".base-view", "Ada Berg").click();
+    await ada.waitFor();
+    await page.getByRole("button", { name: "Files" }).or(page.getByRole("tab", { name: "Files" })).or(page.getByRole("radio", { name: "Files" })).first().click();
+    await file("Start.md").click();
+    await page.locator(".ProseMirror", { hasText: "Read here." }).waitFor();
+  }
 
   if (!phone) {
     await page.locator('.ProseMirror a[href^="https://example.com"]').click({ button: "right" });
