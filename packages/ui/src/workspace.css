@@ -128,7 +128,10 @@
 .side-pinned { flex: none; max-height: 42dvh; overflow: auto; padding: var(--space-1); }
 .side-pinned:empty { display: none; }
 /* The list fades out above Graph instead of being cut through a line. */
-.side-scroll { min-height: 0; flex: 1; overflow: auto; padding: var(--space-1) var(--space-1) var(--space-5); mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent); }
+.side-scroll { min-height: 0; flex: 1; overflow: auto; padding: var(--space-1) var(--space-1) var(--space-5); }
+/* Laid over the list and not a mask of it: with a mask WebKit drew the whole panel anew whenever the note beside it scrolled. */
+.side-bottom { position: relative; }
+.side-bottom::before { content: ""; position: absolute; inset: auto 0 calc(100% + var(--space-2)); height: 16px; background: linear-gradient(to bottom, transparent, var(--color-surface)); pointer-events: none; }
 .side-scroll > section { padding-block: 0 var(--space-4); }
 .side-scroll > section > .cap { margin-block-end: var(--space-1); padding-block-start: var(--space-2); }
 .side-scroll .row, .side-bottom .row { min-height: var(--row-height); font-size: inherit; }
@@ -864,10 +867,11 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 }
 .block-grip .icon { width: 16px; height: 16px; }
 @media (hover: hover) and (pointer: fine) {
-  /* Hidden and not only clear: WebKit draws each clear handle as a layer of its own, and with hundreds
-     of them a long note scrolled and slid beside a panel at half the speed. */
-  .block-tools { visibility: hidden; transition: visibility 0s .12s; }
-  .unit:is(:hover, :focus-within) > .block-controls > .block-tools, .block-tools[data-open], :root[data-tabbing] .block-tools { visibility: visible; transition: none; }
+  /* Not there at all until needed: WebKit goes through everything with a place of its own whenever the note
+     moves, and with hundreds of handles a long note scrolled and slid beside a panel at half the speed. */
+  .block-tools { display: none; }
+  .unit:is(:hover, :focus-within) > .block-controls > .block-tools, .block-tools[data-open], :root[data-tabbing] .block-tools { display: flex; }
+  .unit:hover > .block-controls > .block-tools { animation: fade-in .12s ease; }
   .block-grip { opacity: 0; }
   .unit:is(:hover, :focus-within) > .block-controls > .block-tools > .block-grip,
   .block-grip:focus-visible, .block-grip[aria-expanded="true"] { opacity: 1; }

@@ -144,6 +144,13 @@ th:hover > .table-col-handle .table-handle-trigger, tr:hover > td > .table-row-h
 .table-edge-add::after { content: ""; position: absolute; inset: -4px 0 0 -4px; }
 .table-edge-add:hover { background: var(--color-accent-soft); color: var(--color-accent-ink); filter: none; }
 .note-table:hover .table-edge-add, .table-edge-add:focus-visible { opacity: 1; }
+/* As with the handles of blocks: a table nobody points at has none, and its cells need no place of their own. */
+@media (hover: hover) and (pointer: fine) {
+  :root:not([data-tabbing]) .note-table:not(:hover, :focus-within, :has(.table-handle-trigger[data-open])) {
+    & :is(.table-handle, .table-edge-add) { display: none; }
+    & :is(td, th) { position: static; }
+  }
+}
 .csv-table .num { text-align: end; font-variant-numeric: tabular-nums; }
 .csv-table [data-formula] { color: var(--color-accent-ink); }
 .csv-table [data-csv-cell]:focus-visible, .u-table [data-cell]:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
