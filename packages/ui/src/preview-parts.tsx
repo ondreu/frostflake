@@ -1,4 +1,5 @@
 import { FileIcon, LinkIcon } from "./file-icon";
+import { namedBase } from "./base-block.ts";
 import { createElement, createContext, lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import { closesFence, readings } from "./edit-map";
@@ -444,6 +445,26 @@ export function BaseEmbed({ host, path, view, ctx, own = false }: {
             onOpen={ctx.openPath} onTarget={setTarget} />}
     </article>
   );
+}
+
+/** A base written in a note itself, with the note as its `this`. Its text is not shown; Edit source opens it. */
+export function BaseBlock({ code, ctx, own = false, onSource }: {
+  code: string; ctx: PartsContext;
+  /** There is no note around it to keep its undo: it writes and undoes by itself. */
+  own?: boolean;
+  /** Writes the block; false when it was refused. */
+  onSource?: (source: string) => Promise<boolean>;
+}) {
+  const [target, setTarget] = useState<BaseTarget>({ base: null, view: 0 });
+  const now = useRef(code);
+  now.current = code;
+  const same = (text: string) => text.replace(/\r\n/g, "\n").trimEnd();
+  return <article className="base-embed" data-base-embed="" data-base-block="">
+    <BaseView host={ctx.host} target={{ ...target, base: null, fence: code }} embedded thisPath={ctx.notePath}
+      canWrite={own ? !!ctx.canWrite : !!ctx.editBaseProperty} applyProperty={own ? undefined : ctx.editBaseProperty} refresh={ctx.refresh ?? 0}
+      onFence={onSource && (async (source, was) => same(now.current) === same(was) && !/^ {0,3}(```|~~~)/m.test(source) && onSource(source.trimEnd()))}
+      onOpen={ctx.openPath} onTarget={(next) => setTarget({ base: null, view: next.view })} />
+  </article>;
 }
 
 type FoundEmbed =
@@ -1111,9 +1132,11 @@ export function BlockBody({ unit, content, ctx }: { unit: Unit; content: string;
       if (kind === "tasks") return <TaskQueryBlock host={ctx.host} source={code} path={ctx.notePath} refresh={ctx.taskRefresh}
         onEdit={ctx.canWrite && ctx.editBlock ? (query) => ctx.editBlock!(unit, [lines[0], query, ...(closed ? [lines[lines.length - 1]] : [])].join("\n")) : undefined} />;
       if (kind === "base") {
-        const path = code.trim().split("\n")[0]?.trim() ?? "";
-        return path
-          ? <BaseEmbed host={ctx.host} path={path} ctx={ctx} />
+        const path = namedBase(code);
+        return path === null
+          ? <BaseBlock code={code} ctx={ctx} onSource={ctx.canWrite && ctx.editBlock
+            ? (source) => ctx.editBlock!(unit, [lines[0], source, ...(closed ? [lines[lines.length - 1]] : [])].join("\n")) : undefined} />
+          : path ? <BaseEmbed host={ctx.host} path={path} ctx={ctx} />
           : <figure className="u-code"><figcaption>base</figcaption>
             <p className="diagram-note">Name a .base file inside the fence.</p></figure>;
       }

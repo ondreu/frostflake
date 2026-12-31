@@ -656,11 +656,12 @@ async fn apply_bulk_change(
 async fn undo_bulk_change(
     session: tauri::State<'_, Session>,
     id: String,
+    keep: bool,
 ) -> Result<pkm_vault_fs::ObjectOperationReceipt, CommandError> {
     let open = session.current()?;
     require_writable(&open)?;
     let vault = Arc::clone(&open.vault);
-    let result = vault_task(move || vault.undo_bulk_change(&id)).await?;
+    let result = vault_task(move || vault.undo_bulk_change(&id, keep)).await?;
     open.wrote();
     Ok(result)
 }

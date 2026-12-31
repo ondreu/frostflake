@@ -13,10 +13,12 @@ use pkm_objects::{
     Definition, PropertyKind, dates,
     join::{self, Difference, Pick},
     notebook::NotebookKind,
+    rename::{self, Reach},
     schema::{
         ByteSplice, SchemaChange, TypeChangeMode, difference, plan_base_schema_edit,
         plan_link_retarget, plan_schema_edit, plan_template_schema_edit, plan_type_frontmatter,
-        property_kind_registry_word, set_property_type_text,
+        property_kind_registry_word, property_type_text, set_property_type_beside,
+        set_property_type_text,
     },
     value_kind,
 };
@@ -50,6 +52,33 @@ pub enum Selection {
     Folder {
         folder: String,
     },
+}
+
+/// The notes a property is renamed in: those a base lists. Which ones that
+/// are is for the caller to say, who shows them.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct RenameScope {
+    /// The base, or the note it is written in.
+    pub base: String,
+    /// The base's text when it is written in a note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fence: Option<String>,
+    pub notes: Vec<String>,
+    /// Notes that changed since the person agreed: left as they are, named.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip: Vec<String>,
+    /// What other bases list, for those that read the property too while some
+    /// notes keep the old name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub listed: Vec<ListedBase>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct ListedBase {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fence: Option<String>,
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -88,8 +117,14 @@ pub enum BulkChange {
         #[serde(default)]
         choices: BTreeMap<String, Pick>,
     },
-    /// Gives a property another name in every note, template and saved view.
-    RenameProperty { key: String, to: String },
+    /// Gives a property another name in every note, template and saved view,
+    /// or in the notes one base lists.
+    RenameProperty {
+        key: String,
+        to: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        only: Option<Box<RenameScope>>,
+    },
     /// Makes a property another kind everywhere. Values that fit are written
     /// as the new kind; one that does not fit stays as it is and is named.
     ChangeKind {
@@ -255,6 +290,38 @@ fn names_property(line: &str, key: &str) -> bool {
         .any(|(at, _)| !line[..at].ends_with(part) && !line[at + key.len()..].starts_with(part))
 }
 
+/// A base written in a note: where its text is, without the fence's lines.
+fn base_fences(source: &str) -> Vec<std::ops::Range<usize>> {
+    let mut found = Vec::new();
+    let mut open: Option<(char, usize, Option<usize>)> = None;
+    let mut at = 0;
+    for line in source.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let text = line.trim_start_matches(' ');
+        let mark = text.chars().next().unwrap_or_default();
+        let count = text.chars().take_while(|c| *c == mark).count();
+        if line.len() - text.len() > 3 || !matches!(mark, '`' | '~') || count < 3 {
+            continue;
+        }
+        let word = text[count..].trim();
+        match open {
+            None => open = Some((mark, count, (word == "base").then_some(at))),
+            Some((opened, least, body)) if mark == opened && count >= least && word.is_empty() => {
+                found.extend(body.map(|body| body..start));
+                open = None;
+            }
+            Some(_) => {}
+        }
+    }
+    found
+}
+
+/// The same lines, however they end.
+fn same_text(a: &str, b: &str) -> bool {
+    a.trim_end().lines().eq(b.trim_end().lines())
+}
+
 /// Whether a template's value is filled in when an object is made.
 fn is_variable(value: &Value, kind: PropertyKind) -> bool {
     let text = value.as_str().unwrap_or_default();
@@ -413,7 +480,10 @@ pub fn plan(vault: &BulkVault, change: &BulkChange) -> Result<BulkPlan, BulkErro
             other,
             choices,
         } => planner.merge_objects(keep, other, choices)?,
-        BulkChange::RenameProperty { key, to } => planner.rename_property(key, to)?,
+        BulkChange::RenameProperty { key, to, only } => match only {
+            Some(only) => planner.rename_listed(key, to, only)?,
+            None => planner.rename_property(key, to)?,
+        },
         BulkChange::ChangeKind {
             key,
             kind,
@@ -829,6 +899,262 @@ impl<'a> Planner<'a> {
         }
         self.notice_views_with(key);
         Ok(())
+    }
+
+    /// The notes among `paths` get the new name, with everything that reads
+    /// it there. A property of a type is renamed for the whole type.
+    fn rename_listed(&mut self, key: &str, to: &str, only: &RenameScope) -> Result<(), BulkError> {
+        self.own_property(key)?;
+        self.own_property(to)?;
+        if key == to || !rename::usable_name(to) {
+            return Err(at("invalid_property", to));
+        }
+        let vault = self.vault;
+        let set = |paths: &[String]| paths.iter().cloned().collect::<BTreeSet<_>>();
+        let (listed, skip) = (set(&only.notes), set(&only.skip));
+        let mut holders = Vec::new();
+        let mut keep: BTreeSet<String> = BTreeSet::new();
+        let mut taken: Vec<(&str, Option<String>)> = Vec::new();
+        for (path, source) in &vault.notes {
+            let start = join::body_start(source);
+            let head = &source[..start];
+            if !head.contains(key) && !head.contains(to) && !head.contains('\\') {
+                continue;
+            }
+            let name = shown(path);
+            let Ok(values) = join::values(source) else {
+                if head.lines().any(|line| names_property(line, key)) {
+                    if listed.contains(&name) {
+                        self.notice("not_renamed", Some(path), None);
+                    }
+                    keep.insert(name);
+                }
+                continue;
+            };
+            if values.contains_key(to) {
+                taken.push((path, dates::type_of(source)));
+            }
+            if !values.contains_key(key) {
+                continue;
+            }
+            if skip.contains(&name) {
+                self.notice("changed_meanwhile", Some(path), None);
+                keep.insert(name);
+            } else {
+                holders.push((path.as_str(), source.as_str(), dates::type_of(source)));
+            }
+        }
+        let has = |definition: &Definition, key: &str| {
+            definition
+                .properties
+                .iter()
+                .any(|property| property.key == key)
+        };
+        let mut types: BTreeMap<String, &str> = BTreeMap::new();
+        for (path, _, kind) in &holders {
+            if listed.contains(&shown(path))
+                && let Some((template, definition)) = kind
+                    .as_ref()
+                    .and_then(|kind| self.types.iter().find(|(_, d)| d.name == *kind))
+                && has(definition, key)
+            {
+                if has(definition, to) {
+                    return Err(at("property_exists", template));
+                }
+                types.insert(definition.name.clone(), template);
+            }
+        }
+        if !types.is_empty() && !pkm_objects::valid_property_key(to) {
+            return Err(at("invalid_property", to));
+        }
+        let of_type = |kind: &Option<String>| kind.as_ref().is_some_and(|k| types.contains_key(k));
+        // Two properties never become one without anybody being asked.
+        if let Some((path, _)) = taken
+            .iter()
+            .find(|(path, kind)| listed.contains(&shown(path)) || of_type(kind))
+        {
+            return Err(at("property_exists", path));
+        }
+        let mut renamed: BTreeSet<String> = BTreeSet::new();
+        for (path, source, kind) in holders {
+            let name = shown(path);
+            let defines = types.values().any(|template| *template == path);
+            if !defines && !listed.contains(&name) && !of_type(&kind) {
+                keep.insert(name);
+                continue;
+            }
+            let edit = if defines {
+                let rename = SchemaChange::Rename {
+                    key: key.to_owned(),
+                    to: to.to_owned(),
+                };
+                plan_template_schema_edit(source, &rename)
+                    .map_err(|code| at(code, path))?
+                    .splice
+            } else {
+                match rename::rename_in_note(source, key, to) {
+                    Ok(edit) => edit,
+                    Err(_) => {
+                        self.notice("not_renamed", Some(path), None);
+                        keep.insert(name);
+                        continue;
+                    }
+                }
+            };
+            let Some(splice) = edit else { continue };
+            self.write(path, source, &apply(source, &splice));
+            if !defines && !self.is_further(path, source) {
+                self.changed(path);
+            }
+            renamed.insert(name);
+        }
+        for name in types.keys() {
+            self.notice("type_follows", None, Some(name));
+        }
+        self.rename_kind(key, to, keep.is_empty())?;
+        self.rename_views(key, to, only, &renamed, &keep)
+    }
+
+    /// The new name is the same kind of property; the old one is forgotten
+    /// once nobody has it.
+    fn rename_kind(&mut self, key: &str, to: &str, forget: bool) -> Result<(), BulkError> {
+        let Some(text) = self.vault.registry.as_deref() else {
+            return Ok(());
+        };
+        let word =
+            |key| property_type_text(text, key).map_err(|()| BulkError::from("invalid_json"));
+        let Some(known) = word(key)? else {
+            return Ok(());
+        };
+        let mut next = text.to_owned();
+        match word(to)? {
+            Some(target) => {
+                let kind = |word: &str| pkm_objects::property_kind_from_registry(word);
+                if kind(&known) != kind(&target) {
+                    return Err(at("property_kind_conflict", to));
+                }
+            }
+            None => next = set_property_type_beside(&next, key, to, Some(&known)),
+        }
+        if forget {
+            next = set_property_type_beside(&next, key, key, None);
+        }
+        self.write_registry(Some(next));
+        Ok(())
+    }
+
+    fn rename_views(
+        &mut self,
+        key: &str,
+        to: &str,
+        only: &RenameScope,
+        renamed: &BTreeSet<String>,
+        keep: &BTreeSet<String>,
+    ) -> Result<(), BulkError> {
+        let vault = self.vault;
+        let everywhere = keep.is_empty();
+        let own = |path: &str, fence: Option<&str>| {
+            path == only.base
+                && match (&only.fence, fence) {
+                    (None, None) => true,
+                    (Some(own), Some(text)) => same_text(own, text),
+                    _ => false,
+                }
+        };
+        // The base's text afterwards; nothing when it stays as it is.
+        let follow =
+            |view: &str, path: &str, fence: bool| -> Result<Option<String>, &'static str> {
+                let in_renamed = fence && renamed.contains(path);
+                let is_own = own(path, fence.then_some(view));
+                let reach = Reach {
+                    this: everywhere || in_renamed,
+                    others: everywhere,
+                    label: is_own,
+                };
+                let next = rename::rename_in_base(view, key, to, reach);
+                if is_own {
+                    return next.map(Some).ok_or("view_not_changed");
+                }
+                let full = Reach {
+                    this: true,
+                    others: true,
+                    label: false,
+                };
+                let reads = match rename::rename_in_base(view, key, to, full) {
+                    Some(text) => text != view,
+                    None => view.lines().any(|line| names_property(line, key)),
+                };
+                if !reads {
+                    return Ok(None);
+                }
+                if !everywhere {
+                    let listed = only.listed.iter().find(|listed| {
+                        listed.path == path
+                            && match &listed.fence {
+                                Some(text) => fence && same_text(text, view),
+                                None => !fence,
+                            }
+                    });
+                    let Some(listed) = listed else {
+                        return Err("view_unsure");
+                    };
+                    let some =
+                        |of: &BTreeSet<String>| listed.notes.iter().any(|path| of.contains(path));
+                    if !some(renamed) && !(in_renamed && view.contains("this")) {
+                        return Ok(None);
+                    }
+                    if some(keep) || !some(renamed) {
+                        return Err("view_mixed");
+                    }
+                }
+                next.map(Some).ok_or("view_not_changed")
+            };
+        let mut found = false;
+        for (path, source) in &vault.bases {
+            found |= own(path, None);
+            match follow(source, path, false) {
+                Ok(Some(text)) => self.write(path, source, &text),
+                Ok(None) => {}
+                Err(code) if own(path, None) => return Err(at(code, path)),
+                Err(code) => self.notice(code, Some(path), None),
+            }
+        }
+        for (path, source) in &vault.notes {
+            if !source.contains("base") {
+                continue;
+            }
+            let mut edits = Vec::new();
+            for place in base_fences(source) {
+                let view = &source[place.clone()];
+                let is_own = own(path, Some(view));
+                found |= is_own;
+                match follow(view, path, true) {
+                    Ok(Some(text)) => edits.push((place, text)),
+                    Ok(None) => {}
+                    Err(code) if is_own => return Err(at(code, path)),
+                    Err(code) => self.notice(code, Some(path), None),
+                }
+            }
+            if edits.is_empty() {
+                continue;
+            }
+            // Its property may have changed already.
+            let written = self.plan.files.iter().position(|file| file.path == *path);
+            let before = written.and_then(|at| self.plan.files.remove(at).splice);
+            let mut text = source.clone();
+            for (place, next) in edits.into_iter().rev() {
+                text.replace_range(place, &next);
+            }
+            if let Some(splice) = before {
+                text = apply(&text, &splice);
+            }
+            self.write(path, source, &text);
+        }
+        if found {
+            Ok(())
+        } else {
+            Err(at("view_not_found", &only.base))
+        }
     }
 
     fn change_kind(

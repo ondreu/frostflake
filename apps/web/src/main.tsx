@@ -29,7 +29,10 @@ performance.mark("ff:boot:main");
 const root: Root = createRoot(document.getElementById("root")!);
 let corePromise: Promise<Core> | null = null;
 function loadCoreOnce(): Promise<Core> {
-  corePromise ??= import("./core.ts").then((module) => module.loadCore());
+  corePromise ??= import("./core.ts").then((module) => {
+    module.sample.texts = () => import("./snowbox-files");
+    return module.loadCore();
+  });
   return corePromise;
 }
 

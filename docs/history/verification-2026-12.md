@@ -2,6 +2,26 @@
 
 # Verification
 
+## Seven fixes in bases (December 31, 2026)
+
+Branch `claude/sharp-ramanujan-sn0j7t`. `scripts/web_base_fixes_probe.mjs` writes
+a synthetic vault into browser storage and uses it as a person does, on a desktop
+and a phone, light and dark. On the build before (`71e1a62`) its parts open,
+scroll, block, source, paste, undo, delete and rename fail.
+
+- Files: a `.zip` listed by a base was plain text. A click hands it to the system.
+- Scrollbar: the fill handle of a selection in the last row stood 3 px out of
+  the table (6 px on a phone), so the table scrolled by that much.
+- Block: drawn with `this`, its cells and view changed and taken back, its text
+  edited, broken text answered in words, the same on a canvas card.
+- Undo: over 100 single changes and a paste, taken back one by one.
+- Rename: the notes, the base's comment, filters, formulas and the other view; a
+  note changed while the window was open is skipped and named, with its new
+  text untouched; one Undo gives every file its old bytes. The core plans it, so
+  the plan covers all it read and a change in between refuses it.
+- The texts of the sample notebook left the browser's core for a file of their
+  own that loads when somebody makes one: `pkm_workflows.wasm` stays under its cap.
+
 ## Local safety net, slice 2 (December 14, 2026, `iris/safety-net-2`)
 
 Branch `iris/safety-net-2` from `origin/main` `561400deca` (slice 1 merged).

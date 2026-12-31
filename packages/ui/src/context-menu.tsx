@@ -9,7 +9,7 @@ import { openAi } from "./ai-open";
 import { useAiVisible, useSkills } from "./ai-view";
 import { canPaste, copyPicture, pasteInto } from "./menu-clipboard";
 import type { SelectedBytes } from "./ai-selection";
-import { appMenu, EDIT_LINK_EVENT, embedMenus, linkShapes, openMenu, spokenFor, textMenus, thingMenus } from "./menu-targets";
+import { appMenu, EDIT_LINK_EVENT, embedMenus, linkShapes, openMenu, rowMenus, spokenFor, textMenus, thingMenus } from "./menu-targets";
 import { Icon, type IconName } from "./icons";
 import type { PopItem } from "./pop-menu";
 import { SheetMenu, type SheetItem } from "./phone-sheet";
@@ -261,7 +261,12 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
             : send("pkm-object-row", { id, by: entry === "moveUp" ? -1 : 1 }))] };
   }
 
-  const file = target.closest<HTMLElement>(NOTE_OPENER);
+  // A row with a menu of its own has it all over, not on its name alone.
+  const ofRow = spokenFor(rowMenus, target);
+  const listRow = ofRow && target.closest<HTMLElement>("[data-path]");
+  // A link in a cell means the file it leads to: that is not the row's.
+  const rowPath = listRow?.dataset.path;
+  const file = target.closest<HTMLElement>(NOTE_OPENER) ?? listRow?.querySelector<HTMLElement>(NOTE_OPENER) ?? null;
   const typeName = target.closest<HTMLElement>("[data-object-type]")?.dataset.objectType;
   const typeSettings = typeName ? appMenu.current?.typeSettings : undefined;
   if (file) {
@@ -273,7 +278,7 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
       { id: "copyPath", label: t("common.copyPath", "Copy path") }, ...inFolder(),
       ...(explorerRoot() ? [{ id: "reveal", label: t("tab.reveal", "Reveal in Explorer") }] : []),
       ...(typeSettings ? [{ id: "typeSettings", label: t("objects.typeSettings", "Settings of {type}", { type: typeName! }) }] : []),
-    ], (id) => id === "typeSettings" ? () => typeSettings!(typeName!) : id === "open" ? () => file.click() : id === "openBeside" ? () => beside!(path) : id === "reveal" ? () => reveal(path) : id === "showInFolder" ? showInFolder(path) : copy(path))] };
+    ], (id) => id === "typeSettings" ? () => typeSettings!(typeName!) : id === "open" ? () => file.click() : id === "openBeside" ? () => beside!(path) : id === "reveal" ? () => reveal(path) : id === "showInFolder" ? showInFolder(path) : copy(path)), ...groupsOf(path === rowPath && ofRow ? ofRow(path) : [])] };
   }
 
   const field = fieldOf(target);

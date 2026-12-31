@@ -456,10 +456,12 @@ function FormulaHelp({ choices, onInsert }: { choices: PropertyChoice[]; onInser
 }
 
 /** Everything about one column: sort, group, summary, name, formula, hide. */
-export function ColumnPanel({ id, result, choices, change, onFilter, onAll, onDone }: PanelProps & {
+export function ColumnPanel({ id, result, choices, change, onFilter, onAll, onRename, onDone }: PanelProps & {
   id: string; onFilter?: () => void;
   /** Changes the property in every note, not only what this view calls it. */
-  onAll?: { rename: () => void; kind: () => void }; onDone: () => void;
+  onAll?: { rename: () => void; kind: () => void };
+  /** Asks to rename the property itself; without it a name is only what this base calls the column. */
+  onRename?: (to: string) => void; onDone: () => void;
 }) {
   const kind = kindOf(choices, id);
   const formula = id.startsWith("formula.") ? id.slice(8) : null;
@@ -477,6 +479,7 @@ export function ColumnPanel({ id, result, choices, change, onFilter, onAll, onDo
   const rename = () => {
     const clean = name.trim();
     if (clean === nameOf(choices, id)) return;
+    if (clean && onRename) { onRename(clean); return; }
     const plain = columnProperty(id) ?? formula;
     void apply({ displayNames: { [fileColumn(id)]: !clean || clean === plain ? null : clean } }, false);
   };
@@ -484,7 +487,7 @@ export function ColumnPanel({ id, result, choices, change, onFilter, onAll, onDo
   const isSorted = (ascending: boolean) => !!sorted && sameColumn(sorted[0], id) && sorted[1] === ascending;
   return (
     <div className="bv-menu" data-panel="column">
-      <input aria-label={t("bases.shownName", "Shown name")} value={name} onChange={(event) => setName(event.currentTarget.value)} onBlur={rename}
+      <input aria-label={onRename ? t("bases.propertyName", "Name of the property") : t("bases.shownName", "Shown name")} value={name} onChange={(event) => setName(event.currentTarget.value)} onBlur={rename}
         onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); rename(); } }} />
       {formula !== null && <textarea className="bv-code" rows={3} spellCheck={false} aria-label={t("bases.formula", "Formula")} value={source}
         onChange={(event) => setSource(event.currentTarget.value)}

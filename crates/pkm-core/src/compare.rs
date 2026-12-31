@@ -2,7 +2,9 @@
 //! conflict copy beside its note. Line endings are not compared, so a copy
 //! that differs only in CRLF shows as the same text.
 
-use similar::{Algorithm, DiffOp, capture_diff_slices};
+use similar::DiffOp;
+
+use crate::changes::changes;
 
 /// More lines than this on both sides together are not compared (the
 /// comparison's time grows with length times differences).
@@ -50,7 +52,7 @@ pub fn compare_lines(note: &str, copy: &str) -> Option<Vec<Line>> {
             text: text.clone(),
         })
     };
-    for op in capture_diff_slices(Algorithm::Myers, &ours, &theirs) {
+    for op in changes(&ours, &theirs) {
         match op {
             DiffOp::Equal { old_index, len, .. } => {
                 ours[old_index..old_index + len]

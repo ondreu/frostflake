@@ -56,7 +56,7 @@ fn read<'a, T: Deserialize<'a>>(
     request: &'a [u8],
     answer: impl FnOnce(T) -> Result<String, String>,
 ) -> Answer {
-    let answered = serde_json::from_slice(request)
+    let answered = crate::from_request(request)
         .map_err(|error| format!("invalid request: {error}"))
         .and_then(answer);
     match answered {

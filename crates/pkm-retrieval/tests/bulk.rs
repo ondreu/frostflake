@@ -6,7 +6,9 @@ use pkm_objects::{
     PropertyKind,
     join::{Pick, values},
 };
-use pkm_retrieval::bulk::{BulkChange, BulkError, BulkPlan, BulkVault, Selection, plan};
+use pkm_retrieval::bulk::{
+    BulkChange, BulkError, BulkPlan, BulkVault, ListedBase, RenameScope, Selection, plan,
+};
 use serde_json::json;
 
 const NOW: &str = "2026-12-22T10:00:00+01:00";
@@ -495,6 +497,7 @@ fn a_changed_canvas_is_named_by_its_file_and_stays_with_its_properties() {
     let rename = BulkChange::RenameProperty {
         key: "status".into(),
         to: "state".into(),
+        only: None,
     };
     let made = plan(&vault, &rename).unwrap();
     assert_eq!(made.objects, both);
@@ -624,6 +627,7 @@ fn rename(key: &str, to: &str) -> BulkChange {
     BulkChange::RenameProperty {
         key: key.into(),
         to: to.into(),
+        only: None,
     }
 }
 
@@ -975,4 +979,231 @@ fn one_value_reaches_every_object_without_its_own() {
     };
     assert_eq!(asked("type"), "reserved_property");
     assert_eq!(asked(" "), "invalid_request");
+}
+
+const LISTS: &str = "filters:\n  and:\n    - file.inFolder(\"Work\")\n    - 'stav != \"done\"'\nformulas:\n  late: if(stav == \"open\", termin, \"\")\nproperties:\n  note.stav:\n    displayName: Stav prace\nviews:\n  - type: table\n    name: All\n    order: [file.name, stav, note.termin]\n    sort:\n      - property: note.stav\n        direction: ASC\n  - type: board\n    name: Board\n    groupBy:\n      property: stav\n      direction: ASC\n";
+
+fn listed(key: &str, to: &str, notes: &[&str], more: RenameScope) -> BulkChange {
+    BulkChange::RenameProperty {
+        key: key.into(),
+        to: to.into(),
+        only: Some(Box::new(RenameScope {
+            base: if more.base.is_empty() {
+                "Work.base".into()
+            } else {
+                more.base
+            },
+            notes: notes.iter().map(|path| (*path).to_owned()).collect(),
+            ..more
+        })),
+    }
+}
+
+fn codes(plan: &BulkPlan) -> Vec<(&str, Option<&str>)> {
+    let told = plan.notices.iter();
+    told.map(|n| (n.code.as_str(), n.path.as_deref().or(n.name.as_deref())))
+        .collect()
+}
+
+fn folder(extra: &[(&str, &str)]) -> BulkVault {
+    let mut vault = vault(&[
+        (
+            "Work/A.md",
+            "---\nstav: open # now\ntermin: 2027-01-01\n---\nstav: text\n",
+        ),
+        ("Work/B.md", "---\r\ntermin:\r\n\"stav\": done\r\n---\r\n"),
+        ("Work/C.md", "no properties\n"),
+    ]);
+    for (path, text) in extra {
+        let into = if path.ends_with(".base") {
+            &mut vault.bases
+        } else {
+            &mut vault.notes
+        };
+        into.push(((*path).to_owned(), (*text).to_owned()));
+    }
+    vault.bases.push(("Work.base".into(), LISTS.into()));
+    vault
+}
+
+const WORK: [&str; 3] = ["Work/A.md", "Work/B.md", "Work/C.md"];
+
+#[test]
+fn a_rename_from_a_base_writes_its_notes_and_everything_that_reads_them() {
+    let mut vault = folder(&[
+        ("Other.base", "views:\n  - type: table\n    order: [stav]\n"),
+        (
+            "Home.md",
+            "Intro\n\n```base\nfilters: stav == \"open\"\nviews:\n  - type: list\n```\nstav\n",
+        ),
+    ]);
+    vault.registry = Some("{\"types\": {\"stav\": \"text\"}, \"x\": 1}".into());
+    let made = plan(
+        &vault,
+        &listed("stav", "Stav úkolu", &WORK, RenameScope::default()),
+    )
+    .unwrap();
+    assert_eq!(made.objects, ["Work/A.md", "Work/B.md"]);
+    assert_eq!(codes(&made), []);
+    let files = apply(&vault, &made);
+    assert_eq!(
+        files["Work/A.md"],
+        "---\nStav úkolu: open # now\ntermin: 2027-01-01\n---\nstav: text\n"
+    );
+    assert_eq!(
+        files["Work/B.md"],
+        "---\r\ntermin:\r\nStav úkolu: done\r\n---\r\n"
+    );
+    assert_eq!(files["Work/C.md"], "no properties\n");
+    let base = &files["Work.base"];
+    assert!(!base.contains("stav"), "{base}");
+    assert!(!base.contains("Stav prace"), "{base}");
+    assert_eq!(base.matches("Stav úkolu").count(), 6, "{base}");
+    pkm_retrieval::bases::Base::parse(base).unwrap();
+    assert!(files["Other.base"].contains("[Stav úkolu]"));
+    assert!(files["Home.md"].contains("note[\"Stav úkolu\"] == \"open\""));
+    assert!(files["Home.md"].ends_with("```\nstav\n"));
+    let kinds: serde_json::Value = serde_json::from_str(&files[".obsidian/types.json"]).unwrap();
+    assert_eq!(kinds, json!({"types": {"Stav úkolu": "text"}, "x": 1}));
+}
+
+#[test]
+fn notes_outside_the_base_keep_the_name_and_so_does_what_lists_them() {
+    let both = "views:\n  - type: table\n    order: [stav]\n";
+    let mut vault = folder(&[
+        ("Home/D.md", "---\nstav: open\n---\n"),
+        ("Both.base", both),
+        ("Home.base", both),
+        ("Inner.base", both),
+        ("Unknown.base", both),
+    ]);
+    vault.registry = Some("{\"stav\": \"text\"}".into());
+    let lists = |path: &str, notes: &[&str]| ListedBase {
+        path: path.into(),
+        fence: None,
+        notes: notes.iter().map(|path| (*path).to_owned()).collect(),
+    };
+    let more = RenameScope {
+        listed: vec![
+            lists("Both.base", &["Work/A.md", "Home/D.md"]),
+            lists("Home.base", &["Home/D.md"]),
+            lists("Inner.base", &["Work/A.md"]),
+        ],
+        ..RenameScope::default()
+    };
+    let made = plan(&vault, &listed("stav", "state", &WORK, more)).unwrap();
+    assert_eq!(
+        codes(&made),
+        [
+            ("view_mixed", Some("Both.base")),
+            ("view_unsure", Some("Unknown.base")),
+        ]
+    );
+    let files = apply(&vault, &made);
+    assert_eq!(files["Home/D.md"], "---\nstav: open\n---\n");
+    assert_eq!(files["Home.base"], both);
+    assert_eq!(files["Both.base"], both);
+    assert!(files["Inner.base"].contains("[state]"));
+    assert!(files["Work.base"].contains("state"));
+    let kinds: serde_json::Value = serde_json::from_str(&files[".obsidian/types.json"]).unwrap();
+    assert_eq!(kinds, json!({"stav": "text", "state": "text"}));
+}
+
+#[test]
+fn a_note_changed_meanwhile_or_unreadable_is_left_and_named() {
+    let vault = folder(&[("Work/Odd.md", "---\nstav: [a\n---\n")]);
+    let notes = ["Work/A.md", "Work/B.md", "Work/Odd.md"];
+    let more = RenameScope {
+        skip: vec!["Work/B.md".into()],
+        ..RenameScope::default()
+    };
+    let made = plan(&vault, &listed("stav", "state", &notes, more)).unwrap();
+    assert_eq!(made.objects, ["Work/A.md"]);
+    let mut told = codes(&made);
+    told.sort_unstable();
+    assert_eq!(
+        told,
+        [
+            ("changed_meanwhile", Some("Work/B.md")),
+            ("not_renamed", Some("Work/Odd.md")),
+        ]
+    );
+    assert!(made.files.iter().all(|file| file.path != "Work/B.md"));
+}
+
+#[test]
+fn a_base_in_a_note_is_renamed_with_the_note_it_is_in() {
+    let fence = "filters: file.folder == this.file.folder && stav != this.stav\nviews:\n  - type: table\n    order: [stav]\n";
+    let note = format!("---\nstav: open\n---\n~~~ base\n{fence}~~~\n");
+    let vault = folder(&[("Work/Home.md", &note), ("Far.md", "---\nstav: x\n---\n")]);
+    let more = RenameScope {
+        base: "Work/Home.md".into(),
+        fence: Some(fence.trim_end().into()),
+        ..RenameScope::default()
+    };
+    let made = plan(
+        &vault,
+        &listed("stav", "state", &["Work/A.md", "Work/Home.md"], more),
+    )
+    .unwrap();
+    assert_eq!(made.objects, ["Work/A.md", "Work/Home.md"]);
+    let files = apply(&vault, &made);
+    assert_eq!(
+        files["Work/Home.md"],
+        "---\nstate: open\n---\n~~~ base\nfilters: file.folder == this.file.folder && state != this.state\nviews:\n  - type: table\n    order: [state]\n~~~\n"
+    );
+}
+
+#[test]
+fn a_property_of_a_type_is_renamed_for_the_type() {
+    let mut vault = vault(&[
+        ("Books/A.md", "---\ntype: Book\nstatus: Read\n---\n"),
+        ("Books/B.md", "---\ntype: Book\nstatus: Reading\n---\n"),
+        ("Papers/P.md", "---\ntype: Paper\nstatus: Queued\n---\n"),
+    ]);
+    vault.bases = vec![(
+        "Work.base".into(),
+        "views:\n  - type: table\n    order: [status]\n".into(),
+    )];
+    let change = listed("status", "state", &["Books/A.md"], RenameScope::default());
+    let made = plan(&vault, &change).unwrap();
+    assert_eq!(made.objects, ["Books/A.md", "Books/B.md"]);
+    assert_eq!(codes(&made), [("type_follows", Some("Book"))]);
+    let files = apply(&vault, &made);
+    let types = pkm_objects::definition_of(&files["Templates/Book.md"]).unwrap();
+    assert!(
+        types
+            .properties
+            .iter()
+            .any(|p| p.key == "state" && p.choices.is_some())
+    );
+    assert_eq!(files["Templates/Paper.md"], PAPER);
+    let spaced = listed(
+        "status",
+        "The state",
+        &["Books/A.md"],
+        RenameScope::default(),
+    );
+    assert_eq!(refused(&vault, &spaced).0, "invalid_property");
+}
+
+#[test]
+fn a_rename_from_a_base_never_joins_two_properties() {
+    let vault = folder(&[("Work/D.md", "---\nstate: x\n---\n")]);
+    let notes = ["Work/A.md", "Work/D.md"];
+    let refuse = |to: &str, notes: &[&str]| {
+        refused(&vault, &listed("stav", to, notes, RenameScope::default()))
+    };
+    assert_eq!(
+        refuse("state", &notes),
+        ("property_exists", Some("Work/D.md".into()))
+    );
+    assert_eq!(refuse("tags", &WORK).0, "reserved_property");
+    assert_eq!(refuse("a: b", &WORK).0, "invalid_property");
+    let gone = RenameScope {
+        base: "Gone.base".into(),
+        ..RenameScope::default()
+    };
+    let change = listed("stav", "phase", &WORK, gone);
+    assert_eq!(refused(&vault, &change).0, "view_not_found");
 }

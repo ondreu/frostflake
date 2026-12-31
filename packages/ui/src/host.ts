@@ -1100,13 +1100,24 @@ export type BulkSelection =
   | { by: "tag"; tag: string }
   | { by: "property"; key: string; value?: unknown }
   | { by: "folder"; folder: string };
+/** The notes a property is renamed in: those a base lists. */
+export type RenameScope = {
+  /** The base, or the note it is written in; then `fence` is its text. */
+  base: string;
+  fence?: string;
+  notes: string[];
+  /** Notes that changed since the person agreed. */
+  skip?: string[];
+  /** What other bases list that read the property too. */
+  listed?: { path: string; fence?: string; notes: string[] }[];
+};
 export type BulkChange =
   | { action: "add_dates"; types: string[]; keys: string[] }
   | { action: "split_type"; from: string; name: string; plural: string; select: BulkSelection }
   | { action: "merge_types"; from: string; into: string; mapping: Record<string, string>; add: string[] }
   | { action: "merge_objects"; keep: string; other: string; choices: Record<string, BulkPick> }
   /** In every note, template and saved view. */
-  | { action: "rename_property"; key: string; to: string }
+  | { action: "rename_property"; key: string; to: string; only?: RenameScope }
   /** Values that do not fit stay as written and are named in the notices. */
   | { action: "change_kind"; key: string; kind: NotebookPropertyKind; target?: string; many?: boolean }
   /** What new objects of the type start from; null is the type's own template. */
@@ -1125,7 +1136,8 @@ export type BulkPlan = {
   /** What stays as it is, or needs the person's eye. */
   notices: { code: string; path?: string; name?: string }[];
 };
-export type ObjectOperationReceipt = { id: string; files: string[] };
+/** `kept`: files an undo left as they are, because they changed since. */
+export type ObjectOperationReceipt = { id: string; files: string[]; kept?: string[] };
 
 export type FolderReceipt = { id: string; from: string; to: string };
 
@@ -1265,7 +1277,10 @@ export interface NoteHost {
   /** Splits and merges types, merges two objects, adds dates to existing types: one preview, all or nothing, one Undo. */
   previewBulkChange?(change: BulkChange): Promise<BulkPlan>;
   applyBulkChange?(change: BulkChange, id: string): Promise<ObjectOperationReceipt>;
-  undoBulkChange?(id: string): Promise<ObjectOperationReceipt>;
+  /** `keep`: files changed since stay as they are and are named; without it one refuses the undo. */
+  undoBulkChange?(id: string, keep?: boolean): Promise<ObjectOperationReceipt>;
+  /** A property can be renamed in the notes a base lists, in any notebook. */
+  renameListed?: boolean;
   findFileWrapper?(path: string): Promise<string | null>;
   planFolder?(action: FolderAction): Promise<FolderPlan>;
   moveFolder?(plan: FolderPlan): Promise<FolderReceipt>;
