@@ -107,6 +107,8 @@ await Promise.all([
   }),
   check("the last block goes lower, by its menu and by the keyboard, and back up", async (page) => {
     await openNote(page, "Trip.md");
+    // Drawing the base above moves the last line away from under the pointer, and its handle goes with the hover.
+    await page.locator(".ProseMirror:visible").getByText("4 files").waitFor();
     await blockCommand(page, "Last line.", "Move down");
     await holds(page, "Trip.md", seed["Trip.md"].replace("\nLast", "\n\nLast"));
     await click(page, "Last line.");
