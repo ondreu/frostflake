@@ -458,10 +458,6 @@ fn a_template_with_its_own_title_heading_gets_no_second_one() {
         let read = pkm_syntax::query::opens_with_title;
         profile.new_note_with("Meeting", "Kickoff", NOW, &Additions::default(), read)
     };
-    let made = |profile: &Profile| {
-        let read = pkm_syntax::query::opens_with_title;
-        profile.new_note_with("Meeting", "Kickoff", NOW, &Additions::default(), read)
-    };
     let profile = Profile {
         preset: Preset::Kepano,
         nesting: 0,
