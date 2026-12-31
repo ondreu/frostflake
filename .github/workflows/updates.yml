@@ -185,11 +185,12 @@ jobs:
           npm --prefix apps/desktop run build
           cargo build --locked --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml
           strip --strip-debug apps/desktop/src-tauri/target/debug/pkm-desktop
-          cargo build --locked -p pkm-sync-server -p pkm-sync-native
+          cargo build --locked -p pkm-sync-server -p pkm-sync-native -p pkm-mcp
       - name: Pack and install the Flatpak
         run: |
           set -euo pipefail
-          packaging/flatpak/build.sh apps/desktop/src-tauri/target/debug/pkm-desktop 0.0.902 "$RUNNER_TEMP/Frostflake.flatpak"
+          strip target/debug/pkm-mcp -o "$RUNNER_TEMP/pkm-mcp"
+          FLATPAK_HELPER="$RUNNER_TEMP/pkm-mcp" packaging/flatpak/build.sh apps/desktop/src-tauri/target/debug/pkm-desktop 0.0.902 "$RUNNER_TEMP/Frostflake.flatpak"
           # Installed as a user does it: the file itself brings the runtime.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo

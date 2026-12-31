@@ -5,17 +5,18 @@
 use std::{
     ffi::OsString,
     fmt::Write as _,
-    fs, io,
+    io,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
 use pkm_vault_fs::Vault;
 
-use crate::{Agent, Error, Registry, check_program, connect, find_program, name_from};
+use crate::{
+    Agent, Error, Registry, check_program, connect, find_program, keeper, name_from, registry,
+};
 
-pub const USAGE: &str = "usage: connect AGENT VAULT [--read-only] [--folder FOLDER] [--place NAME] [--for DEVICE_KEY] [--no-start] [--keep-running] [-- PROGRAM ARGUMENT...]\n\
+pub const USAGE: &str = "usage: connect AGENT VAULT [--read-only] [--folder FOLDER] [--place NAME] [--for DEVICE_KEY] [--no-start] [--keep-running] [--instead RUNNER] [-- PROGRAM ARGUMENT...]\n\
      AGENT is claude, codex, hermes or a name of your own; after -- comes what starts it: a program that reads the message on standard input and prints its answer";
 
 /// The program that runs `connect`, as the agent has to call it later.
@@ -26,6 +27,8 @@ pub struct Host {
     pub app: bool,
     /// It sees no program of the computer (a Flatpak).
     pub sandboxed: bool,
+    /// It came with the Flatpak and runs outside it ([`keeper`]).
+    pub bundled: bool,
 }
 
 struct Known {
@@ -103,6 +106,7 @@ struct Asked {
     read_only: bool,
     no_start: bool,
     keep_running: bool,
+    instead: Option<String>,
     folder: Option<PathBuf>,
     place: Option<String>,
     device: Option<String>,
@@ -128,6 +132,7 @@ fn asked(mut args: impl Iterator<Item = OsString>) -> io::Result<Asked> {
             Some("--read-only") => asked.read_only = true,
             Some("--no-start") => asked.no_start = true,
             Some("--keep-running") => asked.keep_running = true,
+            Some("--instead") => asked.instead = Some(text(value()?)?),
             Some("--folder") => asked.folder = Some(value()?.into()),
             Some("--place") => asked.place = Some(text(value()?)?),
             Some("--for") => asked.device = Some(text(value()?)?),
@@ -143,30 +148,14 @@ fn asked(mut args: impl Iterator<Item = OsString>) -> io::Result<Asked> {
     Ok(asked)
 }
 
-/// Runs the agent's own command that adds an MCP server. It never waits for
-/// somebody to answer.
-fn ran(program: &Path, args: &[&str], more: &[String]) -> bool {
-    let child = Command::new(program)
-        .args(args)
-        .args(more)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-    let Ok(mut child) = child else {
-        return false;
+/// What the vault's server is called in an agent's own settings.
+pub(crate) fn server_name(vault: &Path) -> String {
+    let folder = vault.file_name().unwrap_or_default().to_string_lossy();
+    let server = match name_from(&folder).as_str() {
+        "agent" => "frostflake".to_owned(),
+        name => format!("frostflake-{}", &name[..name.len().min(16)]).replace("--", "-"),
     };
-    let end = Instant::now() + Duration::from_secs(45);
-    while Instant::now() < end {
-        match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(_) => return false,
-        }
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-    false
+    server.trim_end_matches('-').to_owned()
 }
 
 /// Connects the agent and returns what to tell it. `registry` finds this
@@ -185,12 +174,7 @@ pub fn run(
     })?;
     let root = asked.vault.canonicalize()?;
     let registry = registry(&root)?;
-    let folder_name = root.file_name().unwrap_or_default().to_string_lossy();
-    let server = match name_from(&folder_name).as_str() {
-        "agent" => "frostflake".to_owned(),
-        name => format!("frostflake-{}", &name[..name.len().min(16)]).replace("--", "-"),
-    };
-    let server = server.trim_end_matches('-').to_owned();
+    let server = server_name(&root);
 
     let name = name_from(&asked.agent);
     let known = KNOWN.iter().find(|known| {
@@ -235,6 +219,11 @@ pub fn run(
         }
     }
     let starts = !agent.program.is_empty();
+    // The same agent, connected inside the Flatpak before: that one could not
+    // be started, and would keep the name.
+    if let Some(runner) = asked.instead {
+        registry::clear(&vault, &runner, &name)?;
+    }
     let name = connect(
         &vault,
         &registry,
@@ -270,9 +259,9 @@ pub fn run(
             };
             let args = |action| [&["mcp", action], scope, &[server.as_str()]].concat();
             // One from before would refuse the new one.
-            ran(program, &args("remove"), &[]);
-            let more = [vec!["--".to_owned()], serve.clone()].concat();
-            ran(program, &args("add"), &more)
+            keeper::said(program, &args("remove"));
+            let more: Vec<&str> = serve.iter().map(String::as_str).collect();
+            keeper::said(program, &[&args("add")[..], &["--"], &more].concat()).is_some()
         }
         _ => false,
     };
@@ -304,7 +293,13 @@ pub fn run(
         );
         if !host.app || asked.keep_running {
             let serve = [&host.command[..], &["agents".into(), vault_path.clone()]].concat();
-            out.push_str(&keep(&serve, &registry, &vault_path, asked.keep_running));
+            out.push_str(&keep(
+                &serve,
+                &registry,
+                &vault_path,
+                asked.keep_running,
+                host.bundled,
+            ));
         } else if !registry.is_run() {
             out.push_str(
                 "Frostflake has to be open on this computer, with this vault, for that.\n",
@@ -329,12 +324,18 @@ pub fn run(
 }
 
 /// How the part that starts agents goes on running where there is no window.
-fn keep(command: &[String], registry: &Registry, vault: &str, install: bool) -> String {
+fn keep(
+    command: &[String],
+    registry: &Registry,
+    vault: &str,
+    install: bool,
+    bundled: bool,
+) -> String {
     let by_hand = format!(
         "This has to go on running for that, also after a restart of the computer:\n\n  {}\n",
         line(command)
     );
-    if registry.is_run() {
+    if registry.is_run() && (!bundled || keeper::is_installed(registry)) {
         return "It is running already.\n".into();
     }
     if !install {
@@ -342,17 +343,26 @@ fn keep(command: &[String], registry: &Registry, vault: &str, install: bool) -> 
             "{by_hand}\nThe same connect command with --keep-running sets that up for your own account, without administrator rights.\n"
         );
     }
-    match service(command, registry, vault) {
+    match keeper::install(command, registry, vault, bundled) {
         Ok(name) => {
             let end = Instant::now() + Duration::from_secs(10);
             while !registry.is_run() && Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(100));
             }
-            let lingers = std::env::var("USER")
-                .is_ok_and(|user| Path::new("/var/lib/systemd/linger").join(user).exists())
-                || ran(Path::new("loginctl"), &["enable-linger"], &[]);
+            // On a computer somebody sits at it goes with the session.
+            let lingers = bundled
+                || std::env::var("USER")
+                    .is_ok_and(|user| Path::new("/var/lib/systemd/linger").join(user).exists())
+                || keeper::said(Path::new("loginctl"), &["enable-linger"]).is_some();
             let mut out = if registry.is_run() {
-                format!("It runs as your own service {name} and starts again by itself.\n")
+                format!(
+                    "It runs as your own service {name} and starts again by itself.{}\n",
+                    if bundled {
+                        " It is updated with Frostflake, and gone when that is uninstalled or the last agent is removed."
+                    } else {
+                        ""
+                    }
+                )
             } else {
                 format!(
                     "The service {name} was set up but did not start. `systemctl --user status {name}` says why.\n"
@@ -364,67 +374,5 @@ fn keep(command: &[String], registry: &Registry, vault: &str, install: bool) -> 
             out
         }
         Err(error) => format!("A service could not be set up here ({error}).\n{by_hand}"),
-    }
-}
-
-/// `word` in a unit file, where `%` and `$` mean something.
-fn unit_word(word: &str) -> String {
-    let word = word
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('%', "%%")
-        .replace('$', "$$");
-    format!("\"{word}\"")
-}
-
-/// A service of the user's own systemd.
-fn service(command: &[String], registry: &Registry, vault: &str) -> io::Result<String> {
-    if !cfg!(target_os = "linux")
-        || !ran(Path::new("systemctl"), &["--user", "show-environment"], &[])
-    {
-        return Err(io::Error::other("no systemd for your account"));
-    }
-    if command.iter().any(|word| word.contains(['\n', '\r'])) {
-        return Err(io::Error::other("a path with a line break"));
-    }
-    let id = registry
-        .path()
-        .parent()
-        .and_then(Path::file_name)
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    let folder = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".config")))
-        .ok_or_else(|| io::Error::other("no home folder"))?
-        .join("systemd/user");
-    fs::create_dir_all(&folder)?;
-    let name = format!("frostflake-agents-{id}.service");
-    let words: Vec<String> = command.iter().map(|word| unit_word(word)).collect();
-    let data = std::env::var("XDG_DATA_HOME").map_or_else(
-        |_| String::new(),
-        |data| {
-            format!(
-                "Environment={}\n",
-                unit_word(&format!("XDG_DATA_HOME={data}"))
-            )
-        },
-    );
-    fs::write(
-        folder.join(&name),
-        format!(
-            "[Unit]\nDescription=Frostflake agents for {}\n\n[Service]\n{data}ExecStart={}\nRestart=on-failure\nRestartSec=10\n\n[Install]\nWantedBy=default.target\n",
-            vault.replace('%', "%%").replace(['\n', '\r'], " "),
-            words.join(" ")
-        ),
-    )?;
-    let control = Path::new("systemctl");
-    if ran(control, &["--user", "daemon-reload"], &[])
-        && ran(control, &["--user", "enable", "--now", &name], &[])
-    {
-        Ok(name)
-    } else {
-        Err(io::Error::other("systemctl refused it"))
     }
 }

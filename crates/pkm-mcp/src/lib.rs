@@ -18,7 +18,10 @@ use std::{
 };
 
 use identity::Identity;
-use pkm_agents::AgentService;
+use pkm_agents::{
+    AgentService,
+    keeper::{End, Keeper},
+};
 
 use pkm_core::ai_files;
 use pkm_core::at_rest;
@@ -10648,7 +10651,33 @@ pub fn run(
         return Ok(());
     }
     let only_agents = args.next_if(|word| word == "agents").is_some();
-    serve(args, host.state, only_agents)
+    match serve(args, host.state, only_agents)? {
+        0 => Ok(()),
+        code => std::process::exit(code),
+    }
+}
+
+/// What looks after the service of the Flatpak's own program.
+fn keeper(vault: &Path) -> Result<Option<Keeper>, Box<dyn std::error::Error>> {
+    let exe = env::current_exe()?;
+    let Some(program) = pkm_agents::keeper::bundled(&exe) else {
+        return Ok(None);
+    };
+    let registry = identity::registry(vault)?;
+    Ok(Some(Keeper::new(program, exe, registry, vault.to_owned())))
+}
+
+/// Until it is time to end, which it never is while `busy`.
+async fn until_over(keeper: &mut Option<Keeper>, busy: impl Fn() -> bool) -> End {
+    loop {
+        tokio::time::sleep(pkm_agents::keeper::EVERY).await;
+        if let Some(keeper) = keeper
+            && !busy()
+            && let Some(end) = keeper.look()
+        {
+            return end;
+        }
+    }
 }
 
 /// Lets the other devices hear that nobody is here before the process ends.
@@ -10691,7 +10720,7 @@ async fn serve(
     args: impl Iterator<Item = OsString>,
     state: Option<StateDir>,
     only_agents: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<i32, Box<dyn std::error::Error>> {
     let Arguments {
         vault: path,
         allow_write,
@@ -10714,7 +10743,23 @@ async fn serve(
     // A client that was connected gets its records without more settings.
     let state = state.or(name.as_ref().map(|_| identity::default_state as StateDir));
     if check {
-        return check_state(path);
+        return check_state(path).map(|()| 0);
+    }
+    let mut keeper = if only_agents { keeper(&path)? } else { None };
+    // At the login the disk with the notebook may not be there yet.
+    let looks = pkm_agents::keeper::EVERY.as_secs() / 5;
+    let mut waited = 0;
+    while let Some(keeper) = keeper.as_mut().filter(|_| !path.is_dir()) {
+        tokio::select! {
+            () = until_told() => return Ok(0),
+            () = tokio::time::sleep(std::time::Duration::from_secs(5)) => waited += 1,
+        }
+        if waited % looks == 0
+            && let Some(end) = keeper.look()
+        {
+            keeper.clean(end, None);
+            return Ok(end.code());
+        }
     }
     // Read the credentials before opening anything, so a bad file fails fast.
     let credentials = match http {
@@ -10780,7 +10825,8 @@ async fn serve(
         vault.set_audit_log_path(log.path().to_path_buf());
         audit_log = Some(log);
     }
-    if let Some(embedder) = load_embedder() {
+    // Starting agents searches nothing, and the model takes much memory.
+    if let Some(embedder) = (!only_agents).then(load_embedder).flatten() {
         vault.set_embedder(embedder);
         if let Some(dir) = index_dir {
             match vault.persist_vectors(&dir) {
@@ -10880,16 +10926,22 @@ async fn serve(
         None => None,
     };
     if only_agents {
-        until_told().await;
+        let end = tokio::select! {
+            () = until_told() => None,
+            end = until_over(&mut keeper, || agents.as_ref().is_some_and(AgentService::is_busy)) => Some(end),
+        };
         // Stops what runs, writes that it stopped, and that nobody is here.
         tokio::task::spawn_blocking(move || {
+            if let (Some(end), Some(keeper)) = (end, &keeper) {
+                keeper.clean(end, agents.as_ref());
+            }
             drop(agents);
             if let Some(replica) = &sync {
                 last_word(replica);
             }
         })
         .await?;
-        return Ok(());
+        return Ok(end.map_or(0, End::code));
     }
     let list = identity::registry(&path);
     let mut server = Server::new(
@@ -10991,12 +11043,12 @@ async fn serve(
             }
         })
         .await?;
-        return Ok(());
+        return Ok(0);
     }
     let service = server.serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     tokio::task::spawn_blocking(move || drop(agents)).await?;
-    Ok(())
+    Ok(0)
 }
 
 #[cfg(test)]

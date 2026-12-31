@@ -43,6 +43,7 @@ use pkm_core::ai_files::{self, CHATS_FOLDER, Event, From, Live, MAX_EVENT_TEXT, 
 use pkm_vault_fs::Vault;
 
 pub mod connect_command;
+pub mod keeper;
 mod prompt;
 mod registry;
 mod run;
@@ -378,6 +379,11 @@ impl AgentService {
         Ok(())
     }
 
+    /// Whether an agent works on an answer now.
+    pub fn is_busy(&self) -> bool {
+        !lock(&self.inner.running).is_empty()
+    }
+
     /// Looks for new messages now instead of at the next poll.
     pub fn wake(&self) {
         let _ = self.wake.send(());
@@ -409,7 +415,16 @@ impl Drop for AgentService {
 }
 
 impl Inner {
+    /// A vault that was deleted, or is on a disk that is off, must not come
+    /// back as a folder with nothing but an agent's card.
+    fn there(&self) -> bool {
+        self.vault.root_path().is_dir()
+    }
+
     fn may_write(&self) -> Result<(), Error> {
+        if !self.there() {
+            return Err(io::Error::from(io::ErrorKind::NotFound).into());
+        }
         if (self.hooks.writable)() {
             Ok(())
         } else {
@@ -478,7 +493,7 @@ impl Inner {
                     None
                 });
             }
-            if mine.is_some() && !agents.is_empty() && (self.hooks.writable)() {
+            if mine.is_some() && !agents.is_empty() && (self.hooks.writable)() && self.there() {
                 if first || said.elapsed() >= self.hooks.seen_every {
                     said = Instant::now();
                     self.say_seen();
@@ -498,7 +513,7 @@ impl Inner {
         while !lock(&self.running).is_empty() && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(20));
         }
-        if mine.is_some() && (self.hooks.writable)() {
+        if mine.is_some() && (self.hooks.writable)() && self.there() {
             let _cards = lock(&self.cards);
             if let Err(error) = self.publish() {
                 eprintln!("agents: {error}");

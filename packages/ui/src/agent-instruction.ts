@@ -3,6 +3,8 @@
 // the rest on the computer where the agent lives
 // (crates/pkm-agents/src/connect_command.rs).
 
+import type { AgentProgram } from "./host";
+
 export type AgentKind = "claude" | "codex" | "hermes" | "other";
 
 export type ConnectChoice = {
@@ -11,7 +13,9 @@ export type ConnectChoice = {
   name?: string; command?: string;
   write: boolean;
   /** The vault's folder and the program with `connect` in it, when the agent is on this computer. */
-  here: { folder: string; app: string } | null;
+  here: AgentProgram | null;
+  /** This installation, whose agent of the same name the new one takes the place of. */
+  instead?: string;
   /** What the user calls the vault, for an agent that has to find its folder. */
   vault: string;
   /** This device's public key, so that its messages start the agent. */
@@ -23,11 +27,12 @@ const word = (text: string) => /^[\w@%+=:,./~-]+$/.test(text) ? text : `'${text.
 export const FOLDER = "VAULT_FOLDER";
 
 /** The command alone, for a terminal. */
-export function connectCommand({ kind, name, command, write, here, device }: ConnectChoice): string {
-  const start = !here ? ["pkm-mcp"] : here.app === "flatpak" ? ["flatpak", "run", "dev.frostflake.Frostflake", "mcp"] : [here.app, "mcp"];
+export function connectCommand({ kind, name, command, write, here, device, instead }: ConnectChoice): string {
+  const start = here?.command ?? ["pkm-mcp"];
   const agent = kind === "other" ? name?.trim() || "my-agent" : kind;
   const words = [...start, "connect", agent, here ? here.folder : FOLDER, ...write ? [] : ["--read-only"],
-    ...device ? ["--for", device] : [], ...here ? [] : ["--keep-running"]].map(word).join(" ");
+    ...device ? ["--for", device] : [], ...!here || here.keeps ? ["--keep-running"] : [],
+    ...here?.keeps && instead ? ["--instead", instead] : []].map(word).join(" ");
   // What starts it is already a command: it goes in as it was typed.
   return kind === "other" && command?.trim() ? `${words} -- ${command.trim()}` : words;
 }

@@ -171,10 +171,20 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npx tauri build -b appimage -b deb --config '{"bundle":{"active":true,"targets":["appimage","deb"],"icon":["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.png","icons/icon.ico"],"linux":{"appimage":{"bundleMediaFramework":true}}}}' --config "$FROSTFLAKE_CONFIG"
+      # Runs outside the Flatpak's sandbox, on whatever system there is: one
+      # file that needs no library.
+      - name: Build the Flatpak's helper for agents
+        run: |
+          sudo apt-get install -y musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --locked -p pkm-mcp --target x86_64-unknown-linux-musl
+          strip target/x86_64-unknown-linux-musl/release/pkm-mcp
+          if ldd target/x86_64-unknown-linux-musl/release/pkm-mcp | grep '=>'; then exit 1; fi
       # Frostflake's own Flatpak, from the same program. Not for Flathub.
       - name: Pack the Flatpak
         env:
           KEY: ${{ secrets.FLATPAK_GPG_KEY }}
+          FLATPAK_HELPER: target/x86_64-unknown-linux-musl/release/pkm-mcp
         run: |
           set -euo pipefail
           export GNUPGHOME=$RUNNER_TEMP/gpg

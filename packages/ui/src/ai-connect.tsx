@@ -8,7 +8,7 @@ import type { ConnectedRow } from "./ai-connected-list";
 import { AiDialog } from "./ai-frame";
 import { openAi } from "./ai-open";
 import { vaultFolder, vaultProgram } from "./ai-view";
-import type { NoteHost } from "./host";
+import type { AgentProgram, NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import "./ai.css";
@@ -30,7 +30,7 @@ const keyOf = (row: ConnectedRow) => `${row.name}|${row.place}|${!!row.mine}`;
 export function ConnectForm({ host, onWrite }: { host: NoteHost; onWrite: () => void }) {
   const folder = vaultFolder();
   const { rows, local, me } = useConnected(host);
-  const [app, setApp] = useState<string | null>(null);
+  const [app, setApp] = useState<AgentProgram | null>(null);
   const [device, setDevice] = useState<string | null | undefined>(undefined);
   const [kind, setKind] = useState<AgentKind>("claude");
   const [there, setThere] = useState(false);
@@ -49,12 +49,12 @@ export function ConnectForm({ host, onWrite }: { host: NoteHost; onWrite: () => 
   }, []);
   const canHere = !!folder && !!app;
   const here = canHere && !there;
-  const choice = { kind, name, command, write, here: here ? { folder, app: app! } : null, vault: folder?.split(/[\\/]/).filter(Boolean).pop() ?? "", device: device ?? null };
+  const choice = { kind, name, command, write, here: here ? app : null, instead: local?.runner, vault: folder?.split(/[\\/]/).filter(Boolean).pop() ?? "", device: device ?? null };
   const copy = (text: string) => navigator.clipboard.writeText(text).then(() => { since.current = Date.now(); before.current = rows.map(keyOf); setCopied("yes"); },
     () => setCopied("failed"));
   const change = <T,>(set: (value: T) => void) => (value: T) => { set(value); setCopied(""); };
   // Connecting says "here now"; a clock that differs a little must not hide it.
-  const arrived = copied === "yes" ? rows.find((row) => row.fresh > since.current - 5_000 && (!before.current.includes(keyOf(row)) || row.name === kind)) : undefined;
+  const arrived = copied === "yes" ? rows.find((row) => row.fresh > since.current - 5_000 && (!before.current.includes(keyOf(row)) || (kind === "other" ? row.label === name.trim() : row.name === kind))) : undefined;
   if (arrived) {
     const hold = arrived.card ? holdOf(arrived.card, me) : null;
     return <div className="ai-form ai-connect" role="status">
@@ -77,7 +77,8 @@ export function ConnectForm({ host, onWrite }: { host: NoteHost; onWrite: () => 
     {!here && <p className="ai-quiet">{t("connect.thereHint", "The vault has to be a folder on the computer where the agent runs, for example by sync.")}</p>}
     <Choice label={t("connect.access", "What it may do in this vault")} value={write ? "write" : "read"} onChange={(value) => change(setWrite)(value === "write")} options={[
       { value: "read", label: t("ai.mode.read", "Read only") }, { value: "write", label: t("connect.write", "Read and change") }]} />
-    {here && local?.starts === false && <p className="ai-warn" role="note">{t("connect.flatpak", "This Frostflake is a Flatpak. The agent can use your notes, but a Flatpak cannot start programs of the computer, so writing to it in the chat does not start it. For that, install Frostflake as an AppImage or a package from the same release and connect the agent there.")}</p>}
+    {here && local?.starts === false && !app!.keeps && <p className="ai-warn" role="note">{t("connect.flatpak", "This Frostflake is a Flatpak. The agent can use your notes, but a Flatpak cannot start programs of the computer, so writing to it in the chat does not start it. For that, install Frostflake as an AppImage or a package from the same release and connect the agent there.")}</p>}
+    {here && app!.keeps && <p className="ai-quiet">{t("connect.helper", "This also sets up a small helper that runs in the background and starts the agent when you write to it. It is updated and removed together with Frostflake.")}</p>}
     {device === null && <p className="ai-warn" role="note">{t("connect.noKey", "This page can keep no key, so messages from here cannot start the agent. Copy the instruction from the app, or from a browser that keeps this vault and is opened over https.")}</p>}
     <div className="ai-page-actions">
       <button type="button" className="primary" disabled={device === undefined} onClick={() => void copy(connectInstruction(choice))}><Icon name="copy" />{t("connect.copy", "Copy the instruction")}</button>
