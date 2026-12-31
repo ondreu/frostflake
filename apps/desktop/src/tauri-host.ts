@@ -111,7 +111,7 @@ export const tauriHost: NoteHost = {
   undoTypeChange: (id) => invoke("undo_type_change", { id }),
   previewBulkChange: (change) => invoke("preview_bulk_change", { change }),
   applyBulkChange: (change, id) => invoke("apply_bulk_change", { change, id }),
-  undoBulkChange: (id, keep) => invoke("undo_bulk_change", { id, keep: keep ?? false }),
+  undoBulkChange: (id, keep) => invoke("undo_bulk_change", { id, keep }),
   renameListed: true,
   planFolder: (action: FolderAction) => invoke<FolderPlan>("plan_folder", { action }),
   moveFolder: (plan) => applyFolder(plan, "move"),
