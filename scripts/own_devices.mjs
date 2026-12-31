@@ -407,9 +407,12 @@ try {
   await until("the text before", async () => {
     for (const row of await history.locator(".history-revision").all()) {
       await row.click();
-      await sleep(400);
+      await history.locator(".history-restore p").filter({ hasText: /./ }).waitFor();
       // Compared with now is another text beside it; the version itself is what counts.
-      await history.getByRole("button", { name: "Whole version" }).click();
+      // The one that holds the text now has nothing to compare, and is shown whole.
+      const whole = history.getByRole("button", { name: "Whole version" });
+      if (await whole.count()) await whole.click();
+      await sleep(400);
       if (await history.locator(".history-body").getByText("version three").count()) return true;
       await history.getByRole("button", { name: "All versions" }).click();
     }

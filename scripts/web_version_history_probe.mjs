@@ -196,7 +196,22 @@ async function run(browser, phone, dark) {
     assert.equal(await read(page, path), before, `${name} ${kind}: Undo brought back every byte`);
     // What the restore wrote over is a version as well.
     await history(page, phone);
-    await rows.first().click();
+    // Every version opens, and on a phone leads back to the list. The one that holds the text now says so and offers nothing.
+    await rows.first().waitFor();
+    let now = 0;
+    for (const row of await rows.all()) {
+      await (phone ? row.tap({ timeout: 5000 }) : row.click({ timeout: 5000 }));
+      const says = dialog.locator(".history-restore p");
+      await says.filter({ hasText: /./ }).waitFor();
+      const same = /This is how it is now/.test(await says.innerText());
+      now += same;
+      assert.equal(await dialog.getByRole("button", { name: "Restore this version" }).count(), same ? 0 : 1, `${name} ${kind}: Restore where there is something to restore`);
+      assert.equal(await dialog.getByRole("button", { name: "Whole version" }).count(), same ? 0 : 1, `${name} ${kind}: two ways to look where they differ`);
+      assert.ok(await body.isVisible());
+      if (same && kind === "note") await shot("history-same");
+      if (phone) { await dialog.getByRole("button", { name: "All versions" }).tap(); await dialog.locator(".history-timeline").waitFor(); }
+    }
+    assert.equal(now, 1, `${name} ${kind}: one version is the text now`);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
   }
