@@ -551,6 +551,39 @@ fn renaming_a_type_updates_notes_folder_and_base_filter() {
 }
 
 #[test]
+fn a_type_with_more_objects_than_one_batch_holds_is_renamed() {
+    let fixture = fixture();
+    let vault = open(&fixture);
+    vault.create_type(book_kind(), false).unwrap();
+    for number in 0..15 {
+        vault
+            .create_object(
+                &format!("book-{number}"),
+                "Book",
+                &format!("Dune {number}"),
+                NOW,
+                &vars(&[]),
+            )
+            .unwrap();
+    }
+    let (_, revision) = vault.type_template_file("Templates/Book.md").unwrap();
+    let receipt = vault
+        .rename_type("Book", "Volume", &revision, "rename-many", false)
+        .unwrap();
+    assert_eq!(receipt.notes_updated, 15);
+    assert!(
+        receipt.notes_skipped.is_empty(),
+        "{:?}",
+        receipt.notes_skipped
+    );
+    for number in 0..15 {
+        let path = format!("Volumes/Dune {number}.md");
+        let note = fs::read_to_string(fixture.root.path().join(path)).unwrap();
+        assert!(note.contains("type: Volume\n"), "{note}");
+    }
+}
+
+#[test]
 fn renaming_a_type_takes_the_links_of_its_notes_along_and_names_what_stays() {
     let fixture = fixture();
     let vault = open(&fixture);

@@ -244,7 +244,7 @@ function noteVault(source: string) {
   const encoder = new TextEncoder(), decoder = new TextDecoder();
   const host = {
     listPaths: async () => ["A.md"],
-    readNote: async (path: string) => ({ path, source: state.source, revision: `r${state.revision}` }),
+    readNote: async (path: string) => { if (path === "AGENTS.md") throw { code: "note_not_found" }; return ({ path, source: state.source, revision: `r${state.revision}` }); },
     editNote: async ({ path, revision, patches }: any) => {
       if (revision !== `r${state.revision}`) throw new Error("conflict");
       let bytes = encoder.encode(state.source);

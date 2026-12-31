@@ -12,7 +12,7 @@ class TaskList(val today: String, val rows: List<Row>, val total: Int, val probl
 
 /** The app's Rust core, for screens that run without the app's own page (captures.rs, task_widget.rs, reminders.rs). */
 object FrostflakeCore {
-    private val ready: Boolean by lazy {
+    private val loaded: Boolean by lazy {
         try {
             System.loadLibrary("pkm_desktop_lib")
             true
@@ -22,6 +22,13 @@ object FrostflakeCore {
         }
     }
 
+    /** The core opens no notebook in the shared storage before it is told that it may (shared_files.rs). */
+    private val ready: Boolean get() = loaded && try { files(SharedFiles.allowed()); true } catch (_: UnsatisfiedLinkError) { false }
+
+    /** Tells the core again whether it may work in the phone's own folders. */
+    fun tellFiles() { ready }
+
+    @JvmStatic private external fun files(allowed: Boolean)
     @JvmStatic private external fun collect(dataDir: String): String?
     @JvmStatic private external fun live(id: String, live: Boolean)
     @JvmStatic private external fun claim(dataDir: String, id: String): Boolean

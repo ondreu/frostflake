@@ -12,15 +12,13 @@ What is known and not done, checked against the code on December 30, 2026. What 
 - **Automatic merge still prompts in 7 of 36 corpus cases** (same word/heading word/cell/frontmatter key, same-line inline code/math, delete-words versus edit). Source: `docs/sync-auto-merge.md`, `crates/pkm-core/src/merge.rs`.
 - **Windows manual checklist not run** on a real Windows machine. Source: `docs/windows.md`, known limitations, bug audit KL-WINDOWS.
 - **macOS/iOS builds and signing not verified locally** (no Mac or iPhone; signing needs an Apple Developer account). Source: known limitations, bug audit KL-MAC.
-- **Android opens no folder outside the app's own storage**, and pairing, camera, dictation, widgets and exports are little tried on a real phone. Source: [phone list](testing/android-phone-2026-12-25.md).
+- **A notebook in a phone's own folder needs "All files access".** Google Play wants that declared and may refuse it; a build for Play would then leave it out. On such storage only upper and lower case of a name cannot be changed, and a very large change takes longer. Pairing, camera, dictation, widgets and exports are little tried on a real phone. Source: [phone list](testing/android-phone-2026-12-25.md), `apps/desktop/src-tauri/android/README.md`.
 - **Direct sync and the private session are not tried between two real networks**, and no power cut on real storage. Source: [p2p](p2p.md).
 - **`SECURITY.md` has no contact yet**, and private vulnerability reports are not switched on at GitHub.
 - **The web app holds the whole file list and all tasks in the page**, and a vault of 1,000,000 files was measured on Linux only. Source: [large vault](perf/2026-12-26-large-vault.md).
 - **No app can allow a private session through an own server.** The link and the code come only from the command `pkm-sync-client add-session`; Add a device makes an ordinary device, which the session refuses. WebKit OPFS unverified. Source: `docs/web-server-mode.md`, bug audit KL-WEBSERVER.
 - **Cryptography has no external audit**, and open issues in `docs/crypto.md` §7 remain. Source: known limitations, `docs/crypto.md`.
-- **Optional vault `AGENTS.md` is a manual template**; no Settings action writes it. Source: known limitations, `docs/format/AGENTS.md.template`.
 - **OKF-style provenance fields** have no convention and no badges. Source: known limitations, bug audit KL-PROV.
-- **Object notebooks ignore a saved daily template path, and the Daily type's own template is not applied to new daily notes yet.** Source: plan decision December 23, 2026; `packages/ui/src/daily-model.ts` still blanks the template in an object vault.
 - **Mesh rename+edit concurrency keeps a second note.** A file moved and changed at once plus an edit elsewhere is not paired, so the edit stays in a second note at the old place. Source: plan open note December 22, 2026; no later fix found.
 - **The device map is the first, simple one.** The continuous fading of links and the node panel of the approved design are not built. Source: [sync graph](design/sync-mesh-graph.md).
 

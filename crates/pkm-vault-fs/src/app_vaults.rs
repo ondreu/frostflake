@@ -177,6 +177,30 @@ pub fn vault_location(app_data: &Path, location: &str) -> io::Result<PathBuf> {
     Ok(resolved)
 }
 
+/// Whether `path` is in the storage an Android phone shares between its apps.
+pub fn is_shared_storage(path: &Path) -> bool {
+    path.starts_with("/storage") || path.starts_with("/sdcard") || path.starts_with("/mnt")
+}
+
+/// A folder of the phone the user chose as a notebook: in the shared storage or
+/// on a card, but not all of it, and not the part Android keeps for each app.
+pub fn shared_vault_location(location: &str) -> io::Result<PathBuf> {
+    let path = Path::new(location);
+    let plain = path
+        .components()
+        .all(|part| matches!(part, Component::RootDir | Component::Normal(_)));
+    let inside = path
+        .strip_prefix("/storage/emulated")
+        .or_else(|_| path.strip_prefix("/storage"))
+        .map_err(|_| invalid("that is no folder of this phone"))?;
+    match inside.components().nth(1) {
+        Some(first) if plain && first.as_os_str() != "Android" => Ok(path.to_path_buf()),
+        _ => Err(invalid(
+            "choose one folder for the notebook, not the whole storage",
+        )),
+    }
+}
+
 /// What a vault that is being deleted is called, so that it is never half a
 /// vault under its own name.
 const LEAVING: &str = ".deleting-";
@@ -257,6 +281,31 @@ fn invalid(message: &str) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_notebook_in_shared_storage_is_one_folder_of_the_users() {
+        for good in [
+            "/storage/emulated/0/Documents/Notes",
+            "/storage/emulated/0/Notes",
+            "/storage/1A2B-3C4D/Notes",
+        ] {
+            assert_eq!(shared_vault_location(good).unwrap(), Path::new(good));
+            assert!(is_shared_storage(Path::new(good)));
+        }
+        for bad in [
+            "/storage/emulated/0",
+            "/storage/1A2B-3C4D/",
+            "/storage",
+            "/storage/emulated/0/Android/data/x",
+            "/storage/emulated/0/Notes/../../x",
+            "/data/data/x",
+            "Notes",
+            "",
+        ] {
+            assert!(shared_vault_location(bad).is_err(), "{bad}");
+        }
+    }
 
     #[cfg(unix)]
     #[test]

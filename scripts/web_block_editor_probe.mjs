@@ -94,7 +94,7 @@ const places = (rig) => rig.page.evaluate(() => {
   const editor = document.querySelector(".preview .ProseMirror");
   const top = editor.getBoundingClientRect().top;
   // Distinct boxes: a wrapper that comes or goes without a size of its own moves nothing.
-  return [...new Set([...editor.querySelectorAll("*")].filter((node) => !node.closest(".block-controls, .embed-bar, .katex, svg, .table-handle") && !node.matches(":is(td, th) :is(div, span)") && !/ProseMirror-|cell-text/.test(node.getAttribute("class") ?? "") || node.matches("td, th, [data-unit]"))
+  return [...new Set([...editor.querySelectorAll("*")].filter((node) => !node.closest(".block-controls, .embed-bar, .katex, svg, .table-handle, .table-edge-add") && !node.matches(":is(td, th) :is(div, span)") && !/ProseMirror-|cell-text/.test(node.getAttribute("class") ?? "") || node.matches("td, th, [data-unit]"))
     .map((node) => { const box = node.getBoundingClientRect(); return box.width ? `${node.tagName} ${Math.round(box.x)} ${Math.round(box.y - top)} ${Math.round(box.width)} ${Math.round(box.height)}` : null; }).filter(Boolean))].join("\n");
 });
 

@@ -58,6 +58,8 @@ export interface VaultHost {
   pickFolder?(title: string): Promise<string | null>;
   /** Picks an existing folder outside the app, returning a location `openFolder` accepts. */
   openExternalFolder?(): Promise<string | null>;
+  /** Whether the system already lets the app into such folders. Where it does not, the screen says first what the system will ask. */
+  folderAccess?(): Promise<boolean>;
   /** Where new vaults go when no folder was chosen; null when the host has no such setting. */
   defaultFolder?(): Promise<string | null>;
   /** Saves the chosen folder for future vaults; existing vaults stay put. */
@@ -81,7 +83,7 @@ export interface VaultHost {
    * Whether removing a vault deletes its notes (web: they live only in the
    * app's storage), so the screen asks first; otherwise the folder stays.
    */
-  forgetDeletes?: boolean;
+  forgetDeletes?(location: string): boolean;
   /** Moves a vault's folder to the trash of the computer and takes it off the list; missing where the system has none. */
   trashVault?(location: string): Promise<void>;
   canTrash?(): Promise<boolean>;
@@ -105,6 +107,20 @@ export async function knownFolder(host: VaultHost, location: string): Promise<{ 
   }
   // The list keeps the permission itself.
   return (await host.listVaults()).some((vault) => vault.location === location) ? {} : null;
+}
+
+/** Before a phone's own screen for it, which only says "all files". */
+function AccessNotice({ onContinue, onCancel }: { onContinue: () => void; onCancel: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return <dialog ref={dialog} className="vault-permission" aria-labelledby="files-notice" onCancel={(event) => { event.preventDefault(); onCancel(); }}>
+    <h3 id="files-notice">{t("welcome.filesTitle", "Android will ask about your files")}</h3>
+    <p>{t("welcome.filesWhy", "To open a folder where it is, such as an Obsidian vault, Frostflake needs access to the phone's files. It works only in the folder you choose. Turn the switch on, then come back here.")}</p>
+    <div className="vault-settings-actions">
+      <button type="button" className="ghost" onClick={onCancel}>{t("common.cancel", "Cancel")}</button>
+      <button type="button" className="primary" autoFocus onClick={onContinue}>{t("common.continue", "Continue")}</button>
+    </div>
+  </dialog>;
 }
 
 /**
@@ -267,11 +283,13 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
   const [all, setAll] = useState(false);
   /** A folder picked for the first time. */
   const [asked, setAsked] = useState<string | null>(null);
+  /** What the system will ask before a folder can be opened. */
+  const [explains, setExplains] = useState(false);
   const [deleting, setDeleting] = useState<KnownVault | null>(null);
   const [trashes, setTrashes] = useState(false);
   useEffect(() => {
     let live = true;
-    if (host.trashVault && !host.forgetDeletes) void host.canTrash?.().then((can) => { if (live) setTrashes(can); }, () => undefined);
+    if (host.trashVault) void host.canTrash?.().then((can) => { if (live) setTrashes(can); }, () => undefined);
     return () => { live = false; };
   }, [host]);
   const content = useRef<HTMLElement>(null);
@@ -361,8 +379,10 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
     }
   }
 
-  async function openOther() {
+  async function openOther(told = false) {
+    setExplains(false);
     try {
+      if (!told && host.folderAccess && !await host.folderAccess()) { setExplains(true); return; }
       const picked = host.openExternalFolder
         ? await host.openExternalFolder()
         : await host.pickFolder?.(t("welcome.pickExisting", "Open a folder of notes"));
@@ -426,19 +446,20 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
     const sample = sampleNotebook([vault]) !== undefined;
     const { view, mirrored } = sample ? { view: SNOWBOX_COVER, mirrored: false } : coverOf(vault.id);
     const confirming = deleting?.id === vault.id;
-    const forgetLabel = host.forgetDeletes ? t("welcome.deleteNamed", "Delete {vault}", { vault: vault.name }) : t("welcome.removeNamed", "Remove {vault} from this list", { vault: vault.name });
+    const deletes = host.forgetDeletes?.(vault.location) ?? false;
+    const forgetLabel = deletes ? t("welcome.deleteNamed", "Delete {vault}", { vault: vault.name }) : t("welcome.removeNamed", "Remove {vault} from this list", { vault: vault.name });
     const more = <button type="button" className="icobtn welcome-more" data-more={vault.id} aria-haspopup="menu" disabled={working}
       aria-label={t("welcome.moreNamed", "More for {vault}", { vault: vault.name })} onClick={showMenuFor}><Icon name="dots" /></button>;
     const badge = !vault.writable && <span className="welcome-badge">{t("vault.readOnly", "Read-only")}</span>;
-    const place = host.pickFolder && <small className="welcome-vault-place">{vault.location}</small>;
+    const place = (host.pickFolder || host.forgetDeletes && !deletes) && <small className="welcome-vault-place">{vault.location.replace(/^\/storage\/(emulated\/\d+|[^/]+)\//, "")}</small>;
     const when = vault.last_opened > 0 && <small className="welcome-when">{lastTime(vault.last_opened * 1000)}</small>;
     const press = { type: "button" as const, className: "welcome-vault", "aria-labelledby": `vault-${vault.id}`, "aria-describedby": `vault-${vault.id}-more`,
       disabled: working, title: host.pickFolder && vault.location, onClick: () => void open(vault.location) };
     return <li key={vault.id} className={index ? undefined : "welcome-last"} style={turn(index + 1)} data-confirming={confirming || undefined}
       ref={(row) => { if (row && !confirming) thingMenus.set(row, () => ({ title: vault.name, items: [
         { id: "open", icon: "book", label: t("common.open", "Open"), run: () => void open(vault.location) },
-        { id: "forget", icon: "trash", danger: host.forgetDeletes, label: host.forgetDeletes ? t("welcome.deleteEllipsis", "Delete…") : t("welcome.removeFromList", "Remove from this list"),
-          run: () => { if (host.forgetDeletes) setDeleting(vault); else void forget(vault); } },
+        { id: "forget", icon: "trash", danger: deletes, label: deletes ? t("welcome.deleteEllipsis", "Delete…") : t("welcome.removeFromList", "Remove from this list"),
+          run: () => { if (deletes) setDeleting(vault); else void forget(vault); } },
         ...(trashes ? [{ id: "trash", icon: "trash" as const, danger: true, label: t("welcome.trashEllipsis", "Move to trash…"), run: () => setDeleting(vault) }] : []),
       ] })); else if (row) thingMenus.delete(row); }}>
       {confirming ? <>
@@ -518,6 +539,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
         {!first && <WelcomeChoice icon="spark" label={WELCOME_COPY.snowbox} description={WELCOME_COPY.snowboxDescription} order={7}
           disabled={working || vaults === null} onClick={() => void openSample()} />}
       </div>}
+      {explains && <AccessNotice onContinue={() => void openOther(true)} onCancel={() => setExplains(false)} />}
       {asked !== null && <FolderQuestion folder={host.folderName?.(asked) ?? asked} busy={working} onAnswer={(edit) => void open(asked, { edit })} onCancel={() => setAsked(null)} />}
       <AppContextMenu />
     </main>

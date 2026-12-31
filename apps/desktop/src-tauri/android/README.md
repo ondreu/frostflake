@@ -19,6 +19,11 @@ cover, and answers for the page's Back (`apps/desktop/src/phone-shell.ts`). It
 also opens the system's dialog for the folder of the daily backups;
 `BackupFolder.kt` works in that folder for `src/backups.rs`.
 
+`SharedFiles.kt` lets the user open a folder of the phone as a notebook where it
+is, such as an Obsidian vault. The core needs real paths, so the app asks for
+"All files access" the first time; `src/shared_files.rs` opens nothing there
+without it. Google Play wants this permission declared in the console.
+
 `updates/` is not copied with the rest: `scripts/android_updates.sh` adds it to an
 APK that people download themselves, and never to a build for Google Play
 (docs/updates.md).

@@ -18,12 +18,13 @@ import { listModels } from "./ai-providers";
 import { LocalNote, Segments, useAiSetup } from "./ai-settings";
 import { startChat, useAgentSetup, useAssistants, useChat, useProposal } from "./ai-view";
 import { problem as words } from "./ai-change";
+import { startRules } from "./ai-rules";
 import { State, type PageProps } from "./ai-pages";
 import type { NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 
-export function Agents({ host, canWrite, startNew, onStarted, onSetup, onAddAgent }: PageProps) {
+export function Agents({ host, canWrite, startNew, onStarted, onSetup, onAddAgent, onOpen, onChanged }: PageProps) {
   const list = useAssistants(host);
   const [editing, setEditing] = useState<string | "new" | null>(startNew ? "new" : null);
   const [problem, setProblem] = useState("");
@@ -37,6 +38,10 @@ export function Agents({ host, canWrite, startNew, onStarted, onSetup, onAddAgen
       if (agent.id !== FROSTY) { await trashConnection(agent.id); await forgetAgentLink(agent.id); }
       setEditing(null);
     } catch (error) { setProblem(words(error)); }
+  }
+  async function openRules() {
+    setProblem("");
+    try { const path = await startRules(host); onChanged?.(path); onOpen(path); } catch (error) { setProblem(words(error)); }
   }
   const current = list.find((item) => item.id === editing);
   const failed = problem && <p className="ai-error" role="alert">{problem}</p>;
@@ -57,6 +62,9 @@ export function Agents({ host, canWrite, startNew, onStarted, onSetup, onAddAgen
     {failed}
     <div className="ai-card">{list.map((agent) => <AgentRow key={agent.id} agent={agent} can={can} onEdit={() => setEditing(agent.id)} onWrite={() => write(agent.id)} onRemove={() => void remove(agent)} />)}
     </div>
+    {host.aiFiles && <><h3>{t("rules.title", "Rules for every AI")}</h3>
+      <p>{t("rules.intro", "One note, AGENTS.md, says how you want things done in this vault. The chat, your own agents and other tools read it, and add a rule when you give them one that should last.")}</p>
+      <div className="ai-page-actions"><button type="button" className="secondary" onClick={() => void openRules()}><Icon name="file" />{t("rules.open", "Open the rules")}</button></div></>}
     {host.aiFiles && <><h3>{t("connected.title", "Your own agents")}</h3>
       <p>{t("connected.intro", "Programs such as Claude Code that work with this vault, on this computer or another one. Write to them here from every device.")}</p>
       <ConnectedAgents host={host} onConnect={can ? onAddAgent : undefined} /></>}

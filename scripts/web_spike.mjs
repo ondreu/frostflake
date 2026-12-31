@@ -2228,6 +2228,7 @@ async function scenario(kind, url, workspace) {
   await openNote(page, TABLE, "preview");
   assert.equal(await page.locator(".preview .table-tools, .preview .table-context-actions").count(), 0,
     "the in-note table has no toolbars of its own");
+  await page.locator('.preview [data-cell="2:1"]').hover(); // They come with the pointer on the table.
   await page.getByRole("button", { name: "Add row", exact: true }).waitFor({ state: "attached" });
   await page.getByRole("button", { name: "Add column", exact: true }).waitFor({ state: "attached" });
   await page.locator('.preview [data-cell="2:1"]').click();

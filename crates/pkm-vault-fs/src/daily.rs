@@ -3,6 +3,7 @@
 //! over; listing and carry-over read only, and an external vault opened
 //! read-only never creates.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
@@ -10,12 +11,15 @@ use cap_fs_ext::DirExt;
 
 use pkm_core::Note;
 use pkm_daily::{DailyError, DailySettings};
+use pkm_objects::dates::DAILY;
 use pkm_objects::notebook::{NotebookKind, object_daily};
+use pkm_objects::{ObjectTemplate, plan_object};
 use pkm_rules::{DailyRule, daily_day};
 use serde::Serialize;
 
 use crate::batch::{BatchItem, BatchOperation, BatchOutcome, BatchRequest};
 use crate::{Vault, VaultError};
+use pkm_objects::LocalTime;
 
 /// Daily notes per page at most.
 pub const MAX_DAILY_LIMIT: usize = 100;
@@ -167,6 +171,7 @@ impl Vault {
             .as_deref()
             .map(|template| self.daily_template(template))
             .transpose()?;
+        let objects = self.notebook_kind()? == NotebookKind::Objects;
         let earlier = if settings.carry_over {
             self.earlier_daily(rule, settings, date)?
         } else {
@@ -175,12 +180,17 @@ impl Vault {
         let now = crate::typed::resolve_now(now, None)?;
         let clock = crate::typed::local_time(&now)?;
         let time = format!("{:02}:{:02}", clock.hour, clock.minute);
+        let template = match template {
+            None if objects => self.typed_day(&path, date, clock),
+            template => template,
+        };
         let plan = pkm_daily::plan_daily_note(settings, date, &time, template.as_deref(), &earlier)
             .map_err(VaultError::Daily)?;
         let source = pkm_rules::stamp_daily(rule, plan.source, date).map_err(VaultError::Rule)?;
-        let source = match self.notebook_kind()? {
-            NotebookKind::Objects => object_daily(&source),
-            NotebookKind::Folders => source,
+        let source = if objects {
+            object_daily(&source)
+        } else {
+            source
         };
         let source = self.with_new_dates(source, &now)?;
         let created = self.create_daily_note(&path, &source)?;
@@ -339,6 +349,29 @@ impl Vault {
             }
         }
         Ok(earlier)
+    }
+
+    /// What the template of the type Daily makes of this day. `None` where
+    /// there is no such type or it cannot be used: that must not keep the
+    /// user from today's note.
+    fn typed_day(&self, path: &str, date: &str, clock: LocalTime) -> Option<String> {
+        let set = self.object_types().ok()?;
+        let kind = set.get(DAILY)?;
+        let template = self.read_template(kind).ok()?;
+        let mut numbers = date.split('-');
+        let day = LocalTime {
+            year: numbers.next()?.parse().ok()?,
+            month: numbers.next()?.parse().ok()?,
+            day: numbers.next()?.parse().ok()?,
+            ..clock
+        };
+        let name = path.rsplit('/').next()?.strip_suffix(".md")?;
+        let template = ObjectTemplate {
+            kind,
+            source: &template,
+        };
+        let made = plan_object(template, name, day, &BTreeMap::new()).ok()?;
+        Some(made.source)
     }
 
     /// The template note's source; a missing folder or file is a typed error,

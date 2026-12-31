@@ -99,6 +99,23 @@ async function run(name, settings, phone) {
     await shot("base-links");
     await link(".base-view", "Ada Berg").click();
     await ada.waitFor();
+    // Deleted, it gives its place back to the base it was opened from; from there Back leads on.
+    await page.locator('details.editor-options > summary').click();
+    await page.locator("[data-delete-note]").click();
+    await page.locator("dialog.new-object button.danger").click();
+    await page.locator(".base-view .bv-link", { hasText: "Ada Berg" }).first().waitFor();
+    // A view is a place to come back to as well, and a closed tab leaves the one that was open before it.
+    const shownTab = page.locator('.workspace-tab[data-active="true"]');
+    await page.getByRole("button", { name: "Tasks", exact: true }).first().click();
+    await until("Tasks has a tab", async () => /Tasks/.test(await shownTab.innerText()));
+    await page.locator('[data-base="Views/Books.base"]').click();
+    await until("the base took its place", async () => /Books/.test(await shownTab.innerText()));
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await until("Back leads to Tasks", async () => /Tasks/.test(await shownTab.innerText()));
+    await page.getByRole("button", { name: "Forward", exact: true }).click();
+    await until("Forward leads to the base", async () => /Books/.test(await shownTab.innerText()));
+    await shownTab.getByRole("button", { name: /^Close/ }).click();
+    await until("the base from before is open", async () => /Work/.test(await shownTab.innerText()));
     await page.getByRole("button", { name: "Files" }).or(page.getByRole("tab", { name: "Files" })).or(page.getByRole("radio", { name: "Files" })).first().click();
     await file("Start.md").click();
     await page.locator(".ProseMirror", { hasText: "Read here." }).waitFor();
@@ -163,10 +180,23 @@ async function run(name, settings, phone) {
     await file("Board.canvas").click();
     await page.locator(".canvas-view").waitFor();
     await page.locator('details:has([data-export-canvas]) > summary').click();
+    const away = page.locator("[data-delete-note]");
+    assert.equal(await away.innerText(), "Delete…");
+    assert.equal(await away.evaluate((button) => getComputedStyle(button).color), await page.evaluate(() => {
+      const probe = document.body.appendChild(document.createElement("i"));
+      probe.style.color = "var(--color-danger)";
+      const wanted = getComputedStyle(probe).color;
+      probe.remove();
+      return wanted;
+    }), "deleting is red");
     await shot("canvas-menu");
     const saved = page.waitForEvent("download");
     await page.locator('[data-export-canvas="svg"]').click();
     assert.match((await saved).suggestedFilename(), /\.svg$/);
+    await page.locator('details:has([data-export-canvas]) > summary').click();
+    await away.click();
+    await page.locator("dialog.new-object button.danger").click();
+    await file("Board.canvas").waitFor({ state: "detached" });
 
     await page.getByRole("button", { name: "Databases" }).or(page.getByRole("tab", { name: "Databases" })).or(page.getByRole("radio", { name: "Databases" })).first().click();
     await page.locator('[data-base="Views/Books.base"]').click({ button: "right" });

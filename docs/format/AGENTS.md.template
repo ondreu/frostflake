@@ -1,13 +1,9 @@
-# AGENTS.md — optional vault instructions
+# More lines for a vault's AGENTS.md
 
-This is a template for a vault, not a file Frostflake writes by itself. A user
-may copy it into their vault root (or add it from Settings → Vault when that
-action is available). Frostflake never creates or rewrites it on its own, and
-a vault opened read-only must refuse the write like any other note write.
-
-Keep it short: an agent that ignores these lines gains nothing from a longer
-file. Link to the format contract instead of copying it, so the two cannot
-drift apart.
+The app makes `AGENTS.md` itself, with the first rule or from the Agents page,
+and never changes what the user wrote in it. These lines are for a user who
+wants outside tools without the MCP server to know the file format too. Keep
+the file short, and link to the format contract instead of copying it.
 
 ```markdown
 # AGENTS.md
@@ -34,8 +30,3 @@ the source of truth.
   say so. Do not guess, migrate or convert a vault.
 - For release claims, read `docs/releases/known-limitations.md` first.
 ```
-
-Adding this file is a user action. In an external vault that Frostflake has
-not been allowed to edit, the existing folder-scope and read-only rules
-refuse the write (`crates/pkm-vault-fs/src/access.rs`,
-`crates/pkm-mcp/src/main.rs`).

@@ -53,7 +53,9 @@ assert exported == {".MainActivity", ".CaptureActivity"}, exported
 # Joining a device scans its code and reaches it on the local network. With the
 # camera declared, Android asks before the camera app may take a photo, too.
 wanted = [part.get(android + "name").rpartition(".")[2] for part in ET.parse(manifest).getroot().iter("uses-permission")]
-assert wanted == ["CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE", "RECORD_AUDIO", "POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED", "SCHEDULE_EXACT_ALARM"], wanted
+assert wanted == ["CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE", "RECORD_AUDIO", "POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED", "SCHEDULE_EXACT_ALARM",
+                  "MANAGE_EXTERNAL_STORAGE", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE"], wanted
+assert app.get(android + "requestLegacyExternalStorage") == "true"
 features = [(part.get(android + "name"), part.get(android + "required")) for part in ET.parse(manifest).getroot().iter("uses-feature")]
 assert features == [("android.hardware.camera", "false"), ("android.hardware.microphone", "false")], features
 # Without this Android 11 and later hide the speech service, and dictation says there is none.
@@ -66,7 +68,7 @@ for name in ("CaptureActivity", "PhotoActivity"):
 rules = (manifest.parents[2] / "frostflake-capture.pro").read_text()
 assert "-keep class dev.frostflake.Frostflake.BackupFolder { *; }" in rules and "object BackupFolder" in sources, rules
 shell = (code / "ShellBridge.kt").read_text()
-assert '"folder" -> chooseFolder(' in shell
+assert '"folder" -> chooseFolder(' in shell and '"vault" -> chooseVault(' in shell
 assert '"network" -> allowNetwork(' in shell and "android.permission.ACCESS_LOCAL_NETWORK" in shell
 main = (code / "MainActivity.kt").read_text()
 assert main.count("CaptureBridge.attach(") == 1 and main.count("override fun onWebViewCreate") == 1, main
@@ -106,7 +108,7 @@ assert measured == {key: f"{value}dp" for key, value in heights.items()}, (measu
 assert {part.tag for layout in layouts.values() for part in layout.iter()} <= {"LinearLayout", "TextView", "ImageView"}
 # Nothing may fill in or redirect what a tap on a widget does, and every native call has its Rust half.
 assert drawn.count("PendingIntent.get") == drawn.count("PendingIntent.FLAG_IMMUTABLE") == 2 and "FLAG_MUTABLE" not in sources
-rust = "".join(Path(f"apps/desktop/src-tauri/src/{name}.rs").read_text() for name in ("captures", "reminders", "task_widget"))
+rust = "".join(Path(f"apps/desktop/src-tauri/src/{name}.rs").read_text() for name in ("captures", "reminders", "shared_files", "task_widget"))
 for call in re.findall(r"external fun (\w+)", (code / "FrostflakeCore.kt").read_text()):
     assert f"FrostflakeCore_{call}(" in rust, call
 # The microphone is asked for by a tap on Dictate only.
