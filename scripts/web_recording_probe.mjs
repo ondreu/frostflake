@@ -186,6 +186,18 @@ await check("place-in-the-note", desktop, async (r) => {
   assert.ok(source.indexOf(sound) > source.indexOf("Before.") && source.indexOf(sound) < source.indexOf("After."), source);
 });
 
+await check("loaded-when-needed", desktop, async (r) => {
+  // A page that only reads must not depend on the recorder: when its files do not load, the editor goes with them.
+  const loaded = () => r.page.evaluate(() => performance.getEntriesByType("resource").filter((entry) => /\/recorder-bar-/.test(entry.name)).length);
+  await r.open("Start.md");
+  await r.page.waitForTimeout(1500);
+  assert.equal(await loaded(), 0, "nobody records yet");
+  await r.slash();
+  await r.page.keyboard.press("Enter");
+  await r.phase("recording");
+  assert.ok(await loaded() > 0);
+});
+
 await check("crash", desktop, async (r) => {
   await r.open("Start.md");
   await r.slash();

@@ -10,6 +10,7 @@ import type { Microphone, openMicrophone } from "./microphone.ts";
 import { appendCaptureBody } from "./inbox-model.ts";
 import { phoneNative } from "./phone-native.ts";
 import { TASKS_CHANGED_EVENT, taskNotice } from "./task-actions.ts";
+import { LEFT_EVENT, recordingSignal } from "./recording-signal.ts";
 
 export type RecordingPlace = {
   /** The note it is made in, which also says where the file goes. */
@@ -312,9 +313,8 @@ function stayAwake(away: () => void): () => void {
 }
 
 /** A recording was left on the device: whoever offers those looks again. */
-export const LEFT_EVENT = "frostflake:recording-left";
-
 export const recorder = new Recorder();
+recorder.subscribe(() => recordingSignal.tell(recorder.busy));
 holdsLeave(() => recorder.busy ? t("record.leave", "A recording is not saved yet. Stop it, then restart.") : null);
 
 /**

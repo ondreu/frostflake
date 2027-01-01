@@ -1,4 +1,5 @@
 import { focusLater } from "./focus-later";
+import { RecorderPlace } from "./recorder-place";
 import { useTidyVersions } from "./storage-settings";
 import { typeColor } from "./type-color.ts";
 import { FileIcon, KnownObjects, useKnownObjects } from "./file-icon";
@@ -191,7 +192,6 @@ export type EditorProps = {
 // The canvas editor is its own chunk, loaded when a canvas opens.
 const FileProperties = lazy(() => import("./file-properties"));
 const NoteHistory = lazy(() => import("./note-history"));
-const RecorderBar = lazy(() => import("./recorder-bar"));
 const InboxRules = lazy(() => import("./rules-settings").then((module) => ({ default: module.InboxRules })));
 const CanvasView = lazy(() => import("./canvas-view").then((module) => ({ default: module.CanvasView })));
 const ArtifactPage = lazy(() => import("./artifact-page"));
@@ -2549,7 +2549,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           }} />}
           <TaskDialog quick={(done) => <QuickAdd autoFocus roomy onAdded={done} />} />
           <TaskToast />
-          {canWrite && host.recordings && <Suspense fallback={null}><RecorderBar host={host} /></Suspense>}
+          {canWrite && host.recordings && <RecorderPlace host={host} />}
           {finding > 0 && note && <Suspense fallback={null}><FindBar again={finding} phone={mobile} onClose={closeFind} /></Suspense>}
           {exportingPdf && note && <Suspense fallback={null}><PdfExport key={note.path} host={host} note={note} vaultKey={vaultKey} phone={mobile} onClose={() => setExportingPdf(false)} /></Suspense>}
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />

@@ -6,7 +6,8 @@ import { clock } from "./embed-edit";
 import { errorMessage, type LeftRecording, type NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
-import { LEFT_EVENT, keepLeft, recorder, recordingName } from "./recording";
+import { keepLeft, recorder, recordingName } from "./recording";
+import { LEFT_EVENT } from "./recording-signal";
 import { taskNotice } from "./task-actions";
 import { localDate } from "./tasks-model";
 
