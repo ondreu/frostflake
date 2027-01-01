@@ -49,6 +49,21 @@
     <string name="frostflake_reminder_sample">This is a reminder</string>
     <string name="frostflake_reminder_sample_more">Frostflake will tell you about your tasks like this.</string>
 
+    <string name="frostflake_sync">Sync between your devices</string>
+    <string name="frostflake_sync_starting">Starting…</string>
+    <string name="frostflake_sync_app">Frostflake is open and syncs itself.</string>
+    <string name="frostflake_sync_paused">Paused.</string>
+    <string name="frostflake_sync_wifi">Waiting for Wi-Fi.</string>
+    <string name="frostflake_sync_charger">Waiting for the charger.</string>
+    <string name="frostflake_sync_offline">Waiting for a network.</string>
+    <string name="frostflake_sync_nothing">No notebook syncs between devices.</string>
+    <string name="frostflake_sync_working">Syncing…</string>
+    <string name="frostflake_sync_last">Last synced with another device: %1$s.</string>
+    <string name="frostflake_sync_alone">No other device was reached yet.</string>
+    <string name="frostflake_sync_failed">A notebook could not be synced. Open it in Frostflake.</string>
+    <string name="frostflake_sync_pause">Pause</string>
+    <string name="frostflake_sync_resume">Resume</string>
+
     <string name="frostflake_tasks_name">Tasks</string>
     <string name="frostflake_tasks_hint">What is due today and overdue. Tick it off here.</string>
     <string name="frostflake_tasks_title">Today &amp; overdue</string>

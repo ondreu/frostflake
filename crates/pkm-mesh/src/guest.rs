@@ -26,9 +26,10 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use pkm_core::paths::path_key;
 use pkm_pairing::AsyncConn;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{
-    Device,
+    Device, Hash,
     disk::{Applied, AsyncDisk, stays_here},
     membership::{MemberKey, OpId, Signer},
     session::{HELLO_GUEST, SessionError, exchange},
@@ -369,6 +370,11 @@ impl Guests {
             }
         }
         out
+    }
+
+    /// Changes with what [`share`] tells the other members.
+    pub fn mark(&self) -> Hash {
+        Hash(Sha256::digest(self.to_bytes()).into())
     }
 
     /// What was saved here. When it cannot be read, no grant from before

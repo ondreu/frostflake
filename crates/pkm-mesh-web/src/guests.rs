@@ -10,7 +10,7 @@ use std::{
 
 use n0_future::time::Instant;
 use pkm_mesh::{
-    Device, DeviceKey, MemberKey, Signer,
+    Device, DeviceKey, Hash, MemberKey, Signer,
     disk::Applied,
     guest::{
         self, Change, Desk, End, Grant, GuestView, Guests, Listing, NotDone, Pass, Reply, Standing,
@@ -51,6 +51,11 @@ impl Side {
             files: RefCell::default(),
             here: RefCell::default(),
         }
+    }
+
+    /// Changes with what the other members are told.
+    pub fn mark(&self) -> Hash {
+        self.known.borrow().mark()
     }
 }
 

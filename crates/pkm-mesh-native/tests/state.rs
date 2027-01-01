@@ -218,6 +218,7 @@ fn the_map_names_who_added_each_device_and_which_are_active() {
         status,
         added_by,
         contact,
+        quiet: 0,
     };
     let now = 10_000;
     let status = MeshStatus {

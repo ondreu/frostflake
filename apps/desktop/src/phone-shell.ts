@@ -28,7 +28,7 @@ let choosing: ((folder: string | null) => void) | null = null;
 let opening: ((answer: { path?: string; problem?: string }) => void) | null = null;
 const allowing: ((allowed: boolean) => void)[] = [];
 
-const ask = (what: "folder" | "vault" | "files" | "reminders" | "allow-reminders" | "exact" | "allow-exact" | "try-reminder" | "import-folder" | "import-zip" | "stop-import" | "import-over" | "watch" | "tick" | "leave" | "network" | "awake" | "asleep") => native?.postMessage(JSON.stringify({ do: what }));
+const ask = (what: "folder" | "vault" | "files" | "reminders" | "allow-reminders" | "exact" | "allow-exact" | "background-sync" | "try-reminder" | "import-folder" | "import-zip" | "stop-import" | "import-over" | "watch" | "tick" | "leave" | "network" | "awake" | "asleep") => native?.postMessage(JSON.stringify({ do: what }));
 
 /** Since Android 17 an app needs the user's word to reach devices on the local
  *  network. Settles once it is answered, either way; at once everywhere else. */
@@ -47,6 +47,8 @@ export function phoneExact(allow: boolean): Promise<boolean> {
   if (!native) return Promise.resolve(true);
   return new Promise((resolve) => { timing.push(resolve); ask(allow ? "allow-exact" : "exact"); });
 }
+/** Has the phone follow what was chosen for sync with the app closed. */
+export const phoneBackgroundSync = (): void => ask("background-sync");
 export const phoneReminderSample = (): void => ask("try-reminder");
 
 /** Notes copied into the app for an import; `unread` could not be read. */

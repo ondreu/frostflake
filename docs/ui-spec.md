@@ -1215,7 +1215,11 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   With device-to-device
   sync each other device has Remove, which asks first and offers the devices
   that one added. A removal that could not be saved stays in the status card
-  until it is. On the desktop, "Outside your home network" follows: Off,
+  until it is. On an Android phone the card "While the app is closed" follows:
+  Sync while the app is closed (off at first), and once on, Only on Wi-Fi and Only
+  while charging. Switching it on asks for notifications; when they are refused
+  the card says that sync goes on unseen. A pause made in the notification is
+  shown with Resume. On the desktop, "Outside your home network" follows: Off,
   Frostflake relay or Own relay. Nothing is marked until the user chooses, and a
   line says that adding a device then also tries the Frostflake relay; a pairing that
   needed it turns it on and says so. With Off or an own relay it is never used. Own relay opens three steps (what you need and your

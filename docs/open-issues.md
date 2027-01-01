@@ -16,6 +16,7 @@ What is known and not done, checked against the code on December 30, 2026. What 
 - **Windows manual checklist not run** on a real Windows machine. Source: `docs/windows.md`, known limitations, bug audit KL-WINDOWS.
 - **macOS/iOS builds and signing not verified locally** (no Mac or iPhone; signing needs an Apple Developer account). Source: known limitations, bug audit KL-MAC.
 - **A notebook in a phone's own folder needs "All files access".** Google Play wants that declared and may refuse it; a build for Play would then leave it out. On such storage only upper and lower case of a name cannot be changed, and a very large change takes longer. Pairing, camera, dictation, widgets and exports are little tried on a real phone. Source: [phone list](testing/android-phone-2026-12-25.md), `apps/desktop/src-tauri/android/README.md`.
+- **Sync with the phone's app closed is measured in an emulator only.** Battery use over a day, each maker's battery saver, real Doze and the way through the relay need a real phone; Google Play has not seen the declaration of its foreground service. Source: [background sync](background-sync.md).
 - **Direct sync and the private session are not tried between two real networks**, and no power cut on real storage. Source: [p2p](p2p.md).
 - **`SECURITY.md` has no contact yet**, and private vulnerability reports are not switched on at GitHub.
 - **The web app holds the whole file list and all tasks in the page**, and a vault of 1,000,000 files was measured on Linux only. Source: [large vault](perf/2026-12-26-large-vault.md).

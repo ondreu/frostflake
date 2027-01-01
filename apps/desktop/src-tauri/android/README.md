@@ -19,6 +19,11 @@ cover, and answers for the page's Back (`apps/desktop/src/phone-shell.ts`). It
 also opens the system's dialog for the folder of the daily backups;
 `BackupFolder.kt` works in that folder for `src/backups.rs`.
 
+`SyncService.kt` keeps the devices in sync while the app is closed, in a process
+of its own; `src/background_sync.rs` does the work and decides whose turn it is
+(docs/background-sync.md). `scripts/android_background_sync.sh` tries it in an
+emulator.
+
 `SharedFiles.kt` lets the user open a folder of the phone as a notebook where it
 is, such as an Obsidian vault. The core needs real paths, so the app asks for
 "All files access" the first time; `src/shared_files.rs` opens nothing there

@@ -52,6 +52,7 @@ fn wait_briefly(state: &Mutex<MeshState>) -> Option<MutexGuard<'_, MeshState>> {
 pub struct Met {
     pub peer: pkm_mesh::MemberKey,
     pub frontier: pkm_mesh::Frontier,
+    pub roster: std::collections::BTreeSet<pkm_mesh::membership::OpId>,
 }
 
 /// One session over an open connection, reconciling before and after;
@@ -149,10 +150,10 @@ pub fn session(
             }
             outcome
         };
-        Ok::<_, String>((outcome, snapshot.replica.frontier()))
+        Ok::<_, String>((outcome, snapshot.replica.frontier(), snapshot.roster.ids()))
     })();
     let met = match result {
-        Ok((outcome, frontier)) => {
+        Ok((outcome, frontier, roster)) => {
             log(&format!(
                 "synced with {}: {} received, {} sent",
                 outcome.peer.hex(),
@@ -162,6 +163,7 @@ pub fn session(
             Some(Met {
                 peer: outcome.peer,
                 frontier,
+                roster,
             })
         }
         Err(message) => {

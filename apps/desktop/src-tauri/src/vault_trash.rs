@@ -104,6 +104,7 @@ pub async fn trash_vault(
     // The lock is held until the folder is gone and the vault is off the list;
     // what older versions hold is asked for too.
     let files = SyncFiles::for_vault(&config.dir, &id);
+    crate::background_sync::take_turn()?;
     let _way = files.lock_way()?;
     if files.in_use() {
         return Err(failed(

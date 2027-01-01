@@ -776,6 +776,7 @@ async fn through_flatpak(
 /// not happen, go on.
 fn resume(app: &AppHandle) {
     if let Some(open) = app.state::<crate::Session>().get() {
+        open.reopen();
         crate::sync_setup::autostart(&open);
         crate::ai::start(&open);
     }

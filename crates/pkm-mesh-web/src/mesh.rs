@@ -21,6 +21,7 @@ use pkm_mesh::{
     handshake::PairError,
     map::{self, DeviceMap, DeviceStatus, DeviceView, NotRemoved, map_devices},
     membership::Op,
+    pace::{self, Mark, Paces},
     private::{self, Records},
     relay::RelayLink,
     session::{NoSave, Opened, Purpose, SessionError, run_async},
@@ -202,9 +203,12 @@ struct Private {
     /// Of one name, what a device sent last.
     received: BTreeMap<MemberKey, Records>,
     says: BTreeMap<MemberKey, bool>,
+    /// How often what they get from this device has changed.
+    changes: u64,
 }
 
 pub struct Inner {
+    paces: RefCell<Paces>,
     private: RefCell<Private>,
     mailbox: mailbox::Side,
     pub guests: guests::Side,
@@ -295,6 +299,10 @@ impl Inner {
         {
             let mut shown = self.shown.borrow_mut();
             shown.devices = map::views(&state.device, &state.contacts);
+            let paces = self.paces.borrow();
+            for device in &mut shown.devices {
+                device.quiet = paces.every(&device.key);
+            }
             shown.conflicts = state.device.replica.pending_conflicts().len();
             shown.removal_unsaved &= !state.is_saved();
         }
@@ -322,9 +330,10 @@ impl Inner {
 
     /// What the other device wants of this connection: a question is
     /// answered, a session runs, and the user's own devices then tell each
-    /// other what is theirs alone.
+    /// other what is theirs alone. Last, the other one says how often it
+    /// wants to be called.
     async fn serve(&self, conn: &mut WebConn, initiator: bool) -> Result<(), String> {
-        let peer = if initiator {
+        let (peer, had) = if initiator {
             self.exchange(conn, true).await?
         } else {
             let first = conn.recv().await.map_err(|error| error.to_string())?;
@@ -337,9 +346,29 @@ impl Inner {
             }
             self.exchange(&mut opened, false).await?
         };
+        let said = self.private.borrow().says.get(&peer).copied();
         self.share_private(conn, initiator, peer).await;
         self.share_guests(conn, initiator).await;
+        // An earlier version hangs up before this.
+        if let Ok(every) = pace::share(conn, initiator, 0).await {
+            self.paces.borrow_mut().told(peer, every, now(), had);
+            // Its app, which knows whose devices are whose, is closed.
+            if let (1.., Some(said)) = (every, said) {
+                self.private.borrow_mut().says.insert(peer, said);
+            }
+            let every = self.paces.borrow().every(&peer);
+            for device in &mut self.shown.borrow_mut().devices {
+                if device.key == peer {
+                    device.quiet = every;
+                }
+            }
+        }
         Ok(())
+    }
+
+    /// What the others would get from this device now.
+    fn mark(&self, device: &Device) -> Mark {
+        Mark::of(device, self.private.borrow().changes, self.guests.mark())
     }
 
     /// Whether `peer` still gets anything: a member, as this device knows it
@@ -416,7 +445,7 @@ impl Inner {
         &self,
         conn: &mut impl AsyncConn,
         initiator: bool,
-    ) -> Result<MemberKey, String> {
+    ) -> Result<(MemberKey, Mark), String> {
         let mut snapshot = {
             let mut state = timeout(BUSY, self.state.lock())
                 .await
@@ -472,13 +501,15 @@ impl Inner {
             // Only history; the session counts without it.
             let _ = self.host.keep_contacts(&state.contacts.to_text()).await;
         }
+        let had = self.mark(&snapshot);
         self.reconcile(&mut state).await?;
-        peer.map(|outcome| outcome.peer)
+        peer.map(|outcome| (outcome.peer, had))
     }
 
     /// Dials every member that is due, each on its own, so one that is off
-    /// holds up neither the others nor the round.
-    fn dial(self: &Rc<Self>) {
+    /// holds up neither the others nor the round. One that rests and lacks
+    /// nothing of `mark` is left alone.
+    fn dial(self: &Rc<Self>, mark: &Mark) {
         let Some(node) = self.node.borrow().clone() else {
             return;
         };
@@ -500,7 +531,8 @@ impl Inner {
                     dial.again = true;
                     continue;
                 }
-                if dial.not_before.is_some_and(|at| at > now) {
+                let rests = self.paces.borrow().rests(&key, self::now(), mark);
+                if rests || dial.not_before.is_some_and(|at| at > now) {
                     continue;
                 }
                 dial.busy = true;
@@ -606,7 +638,7 @@ impl Inner {
                 shown.next_round = Some(now() + INTERVAL);
                 drop(shown);
                 if done.is_ok() {
-                    self.dial();
+                    self.dial(&self.mark(&state.device));
                     self.visit_soon();
                 }
                 self.host.changed(Vec::new());
@@ -668,6 +700,7 @@ impl Mesh {
         Ok(Self(Rc::new(Inner {
             host,
             secret,
+            paces: RefCell::default(),
             private: RefCell::default(),
             mailbox: mailbox::Side::open(mailbox),
             guests: guests::Side::open(guests.as_deref()),
@@ -909,6 +942,7 @@ impl Mesh {
         let news = private.own != own || !changed.is_empty();
         private.received.retain(|from, _| own.contains(from));
         private.own = own;
+        private.changes += u64::from(news);
         let mut changed = changed.into_iter();
         while let (Some(name), Some(text)) = (changed.next(), changed.next()) {
             if private::fits(&name, text.as_bytes()) {

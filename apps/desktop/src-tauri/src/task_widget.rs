@@ -441,7 +441,9 @@ mod android {
         let data = PathBuf::from(text(&mut env, &data));
         let today = text(&mut env, &today);
         answer(&mut env, || {
-            super::tick(&data, &data, &today, id as u64, done != 0)
+            let list = super::tick(&data, &data, &today, id as u64, done != 0);
+            crate::background_sync::wrote_without_app(&data);
+            list
         })
     }
 

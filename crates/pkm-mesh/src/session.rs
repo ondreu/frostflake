@@ -84,6 +84,8 @@ const HISTORY: u8 = 5;
 pub(crate) const PRIVATE: u8 = 6;
 pub(crate) const QUESTION: u8 = 7;
 pub(crate) const ANSWER: u8 = 8;
+/// The last thing after a session ([`crate::pace`]).
+pub(crate) const PACE: u8 = 12;
 /// The hello of a connection for one question.
 const HELLO_ASK: u8 = 9;
 /// The hello of a guest ([`crate::guest`]).

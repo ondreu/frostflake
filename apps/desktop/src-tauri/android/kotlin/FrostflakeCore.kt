@@ -10,7 +10,7 @@ class TaskList(val today: String, val rows: List<Row>, val total: Int, val probl
     class Row(val id: Long, val title: String, val due: String, val time: String, val done: Boolean)
 }
 
-/** The app's Rust core, for screens that run without the app's own page (captures.rs, task_widget.rs, reminders.rs). */
+/** The app's Rust core, for screens that run without the app's own page (captures.rs, task_widget.rs, reminders.rs, background_sync.rs). */
 object FrostflakeCore {
     private val loaded: Boolean by lazy {
         try {
@@ -39,6 +39,17 @@ object FrostflakeCore {
     @JvmStatic private external fun taskTick(dataDir: String, today: String, id: Long, done: Boolean): String?
     @JvmStatic private external fun remind(dataDir: String, now: String, look: Boolean): String?
     @JvmStatic private external fun taskAsk(dataDir: String, kind: String, id: Long)
+
+    @JvmStatic private external fun syncWanted(dataDir: String): Boolean
+    @JvmStatic private external fun syncStart(context: Context, dataDir: String, network: Boolean, wifi: Boolean, charging: Boolean): Boolean
+    @JvmStatic private external fun syncPause(dataDir: String, pause: Boolean)
+    @JvmStatic private external fun syncNext(seen: Long): String?
+    /** What [SyncService] calls, in its own process. They do nothing before [syncStart]. */
+    @JvmStatic external fun syncPhone(network: Boolean, wifi: Boolean, charging: Boolean): Boolean
+    @JvmStatic external fun syncSettings()
+    @JvmStatic external fun syncVisit()
+    @JvmStatic external fun syncStop()
+    @JvmStatic private external fun syncInSight(sight: Boolean)
 
     /** A file the notebook did not take; the note of its capture is saved without it. */
     class Refused(val id: String, val file: String, val name: String, val problem: String)
@@ -105,6 +116,29 @@ object FrostflakeCore {
     /** Remembers what the page is to open: `task`, `add`, `list`, or the `reminder` tapped. */
     fun askForTask(context: Context, kind: String, id: Long) {
         if (ready) taskAsk(context.dataDir.path, kind, id)
+    }
+
+    /** Whether the user wants sync while the app is closed. */
+    fun syncWanted(context: Context): Boolean = ready && syncWanted(context.dataDir.path)
+
+    fun syncStart(context: Context, network: Boolean, wifi: Boolean, charging: Boolean): Boolean =
+        ready && syncStart(context.applicationContext, context.dataDir.path, network, wifi, charging)
+
+    fun syncPause(context: Context, pause: Boolean) = syncPause(context.dataDir.path, pause)
+
+    /** The state as soon as it is another than version [seen]. */
+    fun syncNews(seen: Long): SyncService.Shown? {
+        val news = JSONObject(syncNext(seen) ?: return null)
+        val shown = news.getJSONObject("shown")
+        return SyncService.Shown(
+            news.getLong("version"), shown.getString("state"),
+            if (shown.isNull("last")) null else shown.getLong("last"), shown.getInt("failed"),
+        )
+    }
+
+    /** The app came into sight, or went. */
+    fun inSight(sight: Boolean) {
+        if (ready) syncInSight(sight)
     }
 
     private fun tasks(json: String?): TaskList? {

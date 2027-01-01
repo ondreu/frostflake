@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { BackgroundSync } from "../../../packages/ui/src/background-sync";
 import { ConflictReview, conflictStore, reviewLabel, useConflicts } from "../../../packages/ui/src/conflict-review";
 import { PendingConflictReview, usePendingConflicts } from "../../../packages/ui/src/pending-conflicts";
 import { DeviceMapView, meshSummary, type DeviceMap } from "../../../packages/ui/src/device-map";
@@ -16,6 +17,7 @@ import {
 } from "../../../packages/ui/src/sync-setup";
 import { meshGlance, offGlance, serverGlance } from "../../../packages/ui/src/sync-view";
 import { SetCard, useSettings } from "../../../packages/ui/src/settings";
+import { phoneBackground } from "./background-sync";
 import { tauriHost } from "./tauri-host";
 import { endGuest, phoneSyncSetup, tauriMailbox, tauriRelay, tauriSyncSetup } from "./tauri-sync-setup";
 
@@ -246,6 +248,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, set
           onEndGuest={(fingerprint) => endGuest(fingerprint).finally(() => store.refresh())} />
         {!mesh.this_removed && <AddDevice host={setupHost} />}
       </SetCard>
+      {mobile && !mesh.this_removed && <BackgroundSync host={phoneBackground} />}
       {!mesh.this_removed && (
         <SetCard title={t("sync.outside", "Outside your home network")}>
           <OutsideNetwork host={tauriRelay} refresh={mesh} />
