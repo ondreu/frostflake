@@ -17,7 +17,7 @@ const own = (command) => shell(`run-as ${APP} ${command}`);
 const attempt = (work) => { try { return work(); } catch { return ""; } };
 const pid = () => attempt(() => shell(`pidof ${APP}`)).split(" ")[0];
 const passed = (what) => console.log(`PASS ${what}`);
-const shot = async (name) => { if (shots) { await mkdir(shots, { recursive: true }); await writeFile(join(shots, `${name}.png`), run(["exec-out", "screencap", "-p"])); } };
+const shot = async (name) => { if (shots) { await pause(1500); await mkdir(shots, { recursive: true }); await writeFile(join(shots, `${name}.png`), run(["exec-out", "screencap", "-p"])); } };
 async function until(check, what, seconds = 40) {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await pause(300)) { const value = await check(); if (value) return value; }
   throw new Error(`timed out after ${seconds} s waiting for ${what}`);
@@ -47,7 +47,7 @@ function lengthOf(file) {
 // --- the system's own screens ------------------------------------------------
 
 /** What is on screen. It answers only while nothing moves there. */
-const tree = () => attempt(() => { shell("uiautomator dump /sdcard/ff-window.xml"); return shell("cat /sdcard/ff-window.xml"); });
+const tree = () => attempt(() => { shell("rm -f /sdcard/ff-window.xml; uiautomator dump /sdcard/ff-window.xml"); return shell("cat /sdcard/ff-window.xml"); });
 const attribute = (node, name) => new RegExp(` ${name}="([^"]*)"`).exec(node)?.[1] ?? "";
 async function find(test, what) {
   let last = "";
@@ -253,6 +253,7 @@ try {
   failed = true;
   console.error(error);
   await shot("failed").catch(() => {});
+  console.error(attempt(() => shell(`dumpsys activity ${APP}/.CaptureActivity`)).slice(0, 12000));
   console.error(attempt(() => own(`find ${HOME} -name '*ecording*' -size +0`)));
   console.error(attempt(() => adb("logcat", "-d", "-t", "1500")).split("\n").filter((line) => /frostflake|RustStdout|AndroidRuntime|MediaRecorder|OggWriter|AudioRecord|chromium/i.test(line)).slice(-80).join("\n"));
 } finally {
