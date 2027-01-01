@@ -508,7 +508,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [noteActivation, setNoteActivation] = useState(0);
   /** A file shown instead of a note (an image, text, or a file the apps open elsewhere), or null. */
   const [attachment, setAttachment] = useState<{ path: string; kind: FileKind } | null>(null);
-  const [busy, setBusy] = useState(false);
+  /** Something is being made, moved or brought back: nothing else is opened or changed meanwhile. */
+  const [working, setWorking] = useState(false);
+  /** A file is on its way. Another one can be asked for then; the last one asked for is shown. */
+  const [opening, setOpening] = useState(false);
+  const busy = working || opening;
   /**
    * The note whose first H1 is its title (it matched the file name when the
    * note was shown): editing that heading renames the note when the user
@@ -885,7 +889,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (busy || !host.createObject) return;
     const type = objects.types.find((candidate) => candidate.name === typeName);
     if (!type) return;
-    setBusy(true);
+    setWorking(true);
     try {
       const receipt = await host.createObject({
         type: type.name, title: "Untitled",
@@ -895,7 +899,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     } catch (error) {
       setStatus(errorMessage(error));
     } finally {
-      setBusy(false);
+      setWorking(false);
     }
   }
 
@@ -955,8 +959,15 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     selectView(SEARCH);
   }
 
+  /** What was on its way to be opened does not come in front of what was asked for since. */
+  function stopOpening() {
+    request.current += 1;
+    setOpening(false);
+  }
+
   function selectView(tab: Tab) {
-    if (busy) return;
+    if (working) return;
+    stopOpening();
     settingsBridge.current.leave?.();
     if (activeTab.workbook) void saveWorkbook().then((saved) => { if (saved) selectTab(tab); });
     else selectTab(tab);
@@ -978,8 +989,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       });
       return;
     }
-    ++request.current;
-    setBusy(false);
+    stopOpening();
     setDailyDay(day);
     selectTab(DAILY);
   }
@@ -1070,7 +1080,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   /** Every note with a tag, as a base; where a tag is clicked does not matter. */
   function openTag(tag: string) {
-    if (busy) return;
+    if (working) return;
     const target = { base: null, view: chosenTagView(localStorage), tag: plainTag(tag) };
     if (mobile) setAsked({ path: `tag:${target.tag}` });
     setBase(target);
@@ -1131,7 +1141,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       const tab: Tab = target.files
         ? { id: `files:${target.files}`, label: fileKindLabel(target.files, t).label, icon: "table", baseView: target.view, files: target.files }
         : { id: `tag:${target.tag}`, label: `#${target.tag}`, icon: "table", baseView: target.view, tag: target.tag };
-      if (busy) return;
+      if (working) return;
+      stopOpening();
       settingsBridge.current.leave?.();
       if (activeTab.workbook) void saveWorkbook().then((saved) => { if (saved) openFileTab(tab); });
       else openFileTab(tab);
@@ -1206,7 +1217,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const target = moveTargetPath(path, initialNoteFolder(path), filename);
     if (!target) throw new Error(t("note.invalidTitle", "Enter a valid file name."));
     if (target === path) return;
-    setBusy(true);
+    setWorking(true);
     try {
       if (await isThere(host, target)) {
         throw new Error(t("note.titleTaken", "A file with that name already exists."));
@@ -1225,7 +1236,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         throw new Error(t("note.titleTaken", "A file with that name already exists."));
       }
       throw reason;
-    } finally { setBusy(false); }
+    } finally { setWorking(false); }
   }
 
   /** A capture's title is its property: the file keeps the name it was saved under until it is finished. */
@@ -1241,7 +1252,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   async function restoreMissingNote() {
     const target = missingNote;
     if (!target?.trashPath || !host.restoreFromTrash || busy) return;
-    setBusy(true);
+    setWorking(true);
     try {
       const restored = await host.restoreFromTrash(target.trashPath);
       setMissingNote(null);
@@ -1249,12 +1260,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setStatus(t("trash.restored", "Restored {path}.", { path: restored.path ?? target.path }));
       if (restored.path) await openPath(restored.path);
     } catch (error) { setStatus(errorMessage(error)); }
-    finally { setBusy(false); }
+    finally { setWorking(false); }
   }
 
   async function loadNote(notePath: string, options?: { request: number; anchor?: Anchor; index?: number; restoring?: Tab }) {
     const id = options?.request ?? ++request.current;
-    setBusy(true);
+    setOpening(true);
     try {
       const current = await readLatest(notePath);
       if (id !== request.current) return;
@@ -1340,7 +1351,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         } else failedOpen(text, (error as { detail?: unknown } | null)?.detail);
       }
     } finally {
-      if (id === request.current) setBusy(false);
+      if (id === request.current) setOpening(false);
     }
   }
 
@@ -1351,7 +1362,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const behind = behindSettings.current;
     behindSettings.current = false;
     if (!behind) settingsBridge.current.leave?.();
-    if (busy || (activeTab.workbook && !await saveWorkbook())) return;
+    if (working || (activeTab.workbook && !await saveWorkbook())) return;
     if (mobile && nextPath !== activeTab.path && isUnsaved(activeTab.path) && !await mayLeave([findFile(activeTab.path)!])) return;
     if (activeTab.workbook && !restoring && index === undefined) {
       restoring = workspace.tabs.find((tab) => tab.path === nextPath && !tab.workbook) ?? fileTab(nextPath, "file");
@@ -1373,14 +1384,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const basePath = /\.base$/i.test(nextPath);
     if (basePath) {
       openFileTab(fileTab(nextPath, "table", index === undefined ? 0 : activeTab.history?.entries[index]?.baseView ?? 0), index, restoring);
-      setBusy(false);
+      setOpening(false);
       return;
     }
     if (nextPath === note?.path && at && !attachment) {
       openFileTab(workspace.tabs.find((tab) => tab.path === nextPath && !tab.workbook) ?? fileTab(nextPath, "file"), index, restoring);
       setAnchor({ ...at, nonce: Date.now() });
       setView("preview");
-      setBusy(false);
+      setOpening(false);
       return;
     }
     if (NOTE_LIKE.test(nextPath)) {
@@ -1397,7 +1408,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         return;
       }
     }
-    setBusy(true);
+    setOpening(true);
     try {
       const kind = await kindOfFile(nextPath);
       if (id !== request.current) return;
@@ -1409,7 +1420,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     } catch (error) {
       if (id === request.current) failedOpen(errorMessage(error), (error as { detail?: unknown } | null)?.detail);
     } finally {
-      if (id === request.current) setBusy(false);
+      if (id === request.current) setOpening(false);
     }
   }
 
@@ -1449,10 +1460,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** Another file in the tab of `file`: the next picture of the note. */
   async function showInstead(file: OpenFile, asked: FileRequest) {
     const from = file.state.path;
-    if (busy || asked.path === from) return;
+    if (working || asked.path === from) return;
     if (file.state.unsaved && mobile && !await mayLeave([file])) return;
     if (!mobile && (file.state.unsaved || workspace.tabs.some((tab) => tab.path === asked.path && !tab.workbook))) { await showFile(asked); return; }
-    const id = ++request.current;
+    stopOpening();
+    const id = request.current;
     try {
       const kind = await kindOfFile(asked.path);
       if (id !== request.current) return;
@@ -1593,7 +1605,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const phoneTabs: PhoneTabs = {
     workspace,
     choose: (tab) => {
-      if (busy) return;
+      if (working) return;
       setAsked({ path: place(tab) ?? (tab.id === SEARCH.id ? "deep-search" : tab.id) });
       void restoreTab(tab);
     },
@@ -1613,7 +1625,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
 
   async function undoTrashDelete() {
     if (!trashUndo || !host.restoreFromTrash || busy) return;
-    setBusy(true);
+    setWorking(true);
     try {
       const restored = await host.restoreFromTrash(trashUndo.trashPath);
       setTrashUndo(null);
@@ -1625,7 +1637,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     } catch (error) {
       setStatus(errorMessage(error));
     } finally {
-      setBusy(false);
+      setWorking(false);
     }
   }
 
@@ -1848,7 +1860,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   };
   useEffect(() => onOpenAi((target) => openAiPage.current(target)), []);
   const context: PanelContext = {
-    capabilities, openPath, reread, busy, setBusy, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
+    capabilities, openPath, reread, busy, setBusy: setWorking, note: noteShown ? note : undefined, queue, setQueue, recoveryId, setRecoveryId, view,
     refreshFiles, openTrash: () => { settingsBridge.current.leave?.(); selectView(TRASH); },
   };
   const vaultTop = <VaultSwitcher name={subtitle ?? t("vault.local", "Local vault")}
@@ -1856,7 +1868,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} canOfferEditing={externalVault && !canWrite} />;
   const pinnedNotes = host.listPinned && (!!pins?.length || pinError) && <SideSection id="pinned" title={t("workspace.pinned", "Pinned")}>
       {pins?.map((pin, index) => <div className="pin-row" key={pin.path}>
-        <button type="button" className="row" title={shownPath(pin.path)} disabled={busy || pin.missing}
+        <button type="button" className="row" title={shownPath(pin.path)} disabled={working || pin.missing}
           aria-current={pin.path === note?.path} onClick={(event) => chooseFile(pin.path, event.ctrlKey)}>
           <FileIcon path={pin.path} name={isArtifactPath(pin.path) ? "artifact" : undefined} /><span>{noteName(pin.path)}</span>
           {pin.missing && <small>{t("pins.missing", "Missing")}</small>}
@@ -2246,7 +2258,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         panelId={panelId} settingsOpen={settings.shown}
         onActivate={(tab) => {
           if (tab.id === SETTINGS_TAB.id) { settings.back(); return; }
-          if (busy) return;
+          if (working) return;
           settings.leave();
           if (tab.id !== workspace.active) void restoreTab(tab);
         }}
@@ -2322,7 +2334,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       )}
       sidebar={(
         <>
-          <ExplorerPanel host={host} files={base?.files} tag={base?.tag} onFiles={openFiles} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
+          <ExplorerPanel host={host} files={base?.files} tag={base?.tag} onFiles={openFiles} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={working}
             canWrite={canMake} newDrawing={(folder) => void newDrawingIn(folder)} newRecording={host.recordings ? recordSound : undefined}
             objects={objects.available && !objects.error ? objects.types : null} notebook={notebook}
             onNewObject={canCreateObject ? (type) => { rememberObjectType(type); setCreating({ type, ask: true }); } : undefined}
@@ -2357,7 +2369,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             <SideSection id="recent" title={t("workspace.recent", "Recent")}>
               {recent.map((recentPath) => (
                 <button key={recentPath} type="button" className="row" title={shownPath(recentPath)} data-open-path={recentPath}
-                  aria-current={recentPath === (shownAttachment?.path ?? note?.path)} disabled={busy}
+                  aria-current={recentPath === (shownAttachment?.path ?? note?.path)} disabled={working}
                   onClick={(event) => chooseFile(recentPath, event.ctrlKey)}>
                   <FileIcon path={recentPath} name={isArtifactPath(recentPath) ? "artifact" : "file"} /><span>{noteName(recentPath)}</span>
                 </button>

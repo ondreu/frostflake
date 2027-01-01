@@ -165,8 +165,9 @@ async function lastSentenceSurvives(context, url) {
   await openNote(page, path);
   const expected = "Opening line.\n\nClosing line. The last typed sentence.\n";
   await waitForBytes(page, path, encode(expected), "last typed sentence restored after close");
-  const shown = await page.locator(".preview").textContent();
-  assert.ok(shown?.includes("The last typed sentence."), "the reopened editor shows the last sentence");
+  // The file has it a few milliseconds before the page draws it.
+  await page.locator(".preview", { hasText: "The last typed sentence." }).waitFor({ timeout: 5000 })
+    .catch(() => assert.fail("the reopened editor shows the last sentence"));
   // No double-apply: a second reload must not duplicate the restored text.
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);

@@ -38,7 +38,7 @@ function harness() {
   const context: Record<string, unknown> = {
     settingsBridge: { current: {} }, today, DAILY, request, activeTab: { id: state.active },
     setDailyDay: (day: string) => { state.day = day; },
-    setBusy: (busy: boolean) => { state.busy = busy; },
+    setOpening: (busy: boolean) => { state.busy = busy; },
     selectView: (tab: typeof DAILY) => { if (!state.busy) state.active = tab.id; },
     selectTab: (tab: typeof DAILY) => { state.active = tab.id; },
   };
@@ -46,6 +46,8 @@ function harness() {
   // stand-in. Before the fix the button calls `selectView` directly.
   const openDaily = /function openDaily\(day = today\) \{([\s\S]*?)\n  \}/.exec(source);
   if (openDaily) context.openDaily = vm.runInNewContext(`(function (day = today) {${openDaily[1]}})`, context);
+  const stopOpening = /function stopOpening\(\) \{([\s\S]*?)\n  \}/.exec(source);
+  context.stopOpening = vm.runInNewContext(`(function () {${stopOpening![1]}})`, context);
   const click = vm.runInNewContext(`(${onClickExpr})`, context) as () => void;
   const controls = [
     { id: "quick", name: quickName, title: quickTitle, click },

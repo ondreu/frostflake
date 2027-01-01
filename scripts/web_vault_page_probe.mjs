@@ -89,6 +89,13 @@ async function run(phone) {
   const frame = page.locator(".artefact-frame, .artifact-runner").first();
   const question = page.locator(".artifact-permission-dialog");
   const moon = (text) => frame.locator(`[aria-label="${text}"]`);
+  /** The page draws its sky anew when it hears of the last Undo; a press that falls into that is made again. */
+  const choose = async (text) => {
+    for (let tries = 0; ; tries += 1) {
+      await moon(text).click();
+      try { return await frame.getByRole("button", { name: "Complete" }).waitFor({ timeout: 1000 }); } catch (error) { if (tries === 5) throw error; }
+    }
+  };
   const undo = () => page.getByRole("button", { name: "Undo", exact: true }).last().click();
   const centre = async (locator) => { const box = await locator.boundingBox(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; };
   const touch = phone ? await context.newCDPSession(page) : null;
@@ -125,7 +132,7 @@ async function run(phone) {
     await vault();
   });
   await check("a press completes a task, and Undo takes it back", async () => {
-    await moon("Fix the door").click();
+    await choose("Fix the door");
     await frame.getByRole("button", { name: "Complete" }).click();
     for (let left = 40; !/- \[x\] Fix the door #task/.test(await read("Projects/House.md")); left -= 1) { assert.ok(left, await read("Projects/House.md")); await page.waitForTimeout(150); }
     const now = await read("Projects/House.md");
@@ -157,8 +164,9 @@ async function run(phone) {
     await settles();
   });
   await check("a change made elsewhere is seen, and what the page knew before is no licence to overwrite it", async () => {
+    // Chosen before the change: the page may hear of it at any moment, and then the old task is gone from the sky.
+    await choose("Return the novel");
     await page.evaluate(async () => window.pkmSpike.store.put("Projects/Books.md", new TextEncoder().encode("---\ntype: Project\n---\n- [ ] Another text #task\n")));
-    await moon("Return the novel").click();
     await frame.getByRole("button", { name: "Complete" }).click();
     await frame.getByText(/Return the novel”|changed since/).waitFor();
     assert.equal(await read("Projects/Books.md"), "---\ntype: Project\n---\n- [ ] Another text #task\n");

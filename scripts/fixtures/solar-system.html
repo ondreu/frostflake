@@ -47,6 +47,7 @@ async function load() {
   draw();
   if (!panel.children.length) panel.append(tidy);
 }
-vault.onchange = () => doing(load);
+// What the last press said stays: a change that is heard a moment later is no answer to it.
+vault.onchange = () => load().catch((error) => { said.textContent = error.message; });
 doing(load);
 </script>
