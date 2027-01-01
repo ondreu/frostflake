@@ -328,7 +328,7 @@ try {
     await write("Under the new name.md", "Here.\n");
     await until(() => has("Under the new name.md", "Here.", garden), "the note in the renamed notebook");
     assert.ok(attempt(() => shell(`ls -d ${FOLDER}`)) === "", "nothing under the old name");
-    page = await open(false);
+    page = await open();
     await page.invoke("rename_vault", { folder: garden, name: "Notes" });
     page.close();
     await away();
