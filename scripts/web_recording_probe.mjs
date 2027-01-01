@@ -290,6 +290,42 @@ for (const [kind, settings] of [["desktop", { ...desktop, colorScheme: "light" }
   await r.shot("item");
 });
 
+for (const [kind, settings] of [["desktop", { ...desktop, colorScheme: "dark" }], ["phone", { ...phone, colorScheme: "light" }]]) await check(`everywhere-${kind}`, settings, async (r) => {
+  const { page } = r;
+  const small = kind === "phone", button = (name) => page.getByRole("button", { name }).first();
+  const main = (name) => page.getByRole("navigation", { name: "Main" }).getByRole("button", { name }).click();
+  /** The bar is whole, on top, and goes on counting. */
+  const there = async (where) => {
+    await page.waitForTimeout(700);
+    await r.shot(where);
+    const covered = await page.evaluate(() => ["[data-recording-time]", "[data-recording-pause]", "[data-recording-stop]"].filter((one) => {
+      const node = document.querySelector(one), box = node?.getBoundingClientRect();
+      return !box || !node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }));
+    assert.deepEqual(covered, [], `${where}: not seen or covered`);
+  };
+  if (small) await button(/^Inbox/).click(); else await page.locator(".sidebar-shortcuts").getByRole("button", { name: /^Inbox/ }).click();
+  await page.locator("[data-inbox-record]").click();
+  await r.phase("recording");
+  await there("inbox");
+  for (const where of small ? ["Tasks", "Daily", "Explorer"] : ["Tasks", "Daily", "Trash"]) {
+    if (small) await main(where); else await page.locator(".sidebar-shortcuts").getByRole("button", { name: new RegExp(`^${where}`) }).click();
+    await there(where.toLowerCase());
+  }
+  for (const note of ["Start.md", "Other.md"]) {
+    // An open note has the phone's whole height; Back leads to the files.
+    if (small && note === "Other.md") await page.goBack();
+    await r.open(note); 
+    await there(note.replace(".md", "").toLowerCase());
+  }
+  const at = await r.seconds();
+  await page.locator("[data-recording-pause]").click();
+  await r.phase("paused");
+  await page.locator("[data-recording-stop]").click();
+  await r.until("the Inbox has it", async () => (await r.paths()).some((path) => path.startsWith("Inbox/")));
+  assert.ok(at >= 3, `${at} s: it went on all the way`);
+});
+
 for (const colorScheme of ["light", "dark"]) await check(`note-phone-${colorScheme}`, { ...phone, colorScheme }, async (r) => {
   const { page } = r;
   await r.open("Start.md");
