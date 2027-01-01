@@ -28,7 +28,7 @@ class Group {
   map(me: string): DeviceMap {
     const through = (one: string) => this.over[one] ?? [];
     const letIn = (one: string) => Object.keys(this.over).filter((by) => through(by).includes(one)).sort((a, b) => through(a).length - through(b).length)[0];
-    return { as_of: 1, state: "running", this_removed: !this.members.includes(me), removal_unsaved: false, guests: [], last_round_at: 1, next_round_at: 2, writes: 0,
+    return { as_of: 1, state: "running", this_removed: !this.members.includes(me), removal_unsaved: false, guests: [], links: [], last_round_at: 1, next_round_at: 2, writes: 0,
       devices: [...new Set([me, ...this.members])].map((fingerprint) => ({ name: this.name(fingerprint), fingerprint, status: fingerprint === me ? "this" : "member",
         added_by: letIn(fingerprint) ? this.name(letIn(fingerprint)) : null,
         added: fingerprint === me ? [] : through(fingerprint).filter((one) => one !== me && this.members.includes(one) && !through(me).includes(one)),

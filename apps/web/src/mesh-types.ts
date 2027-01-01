@@ -2,6 +2,7 @@ import type { DeviceMap } from "../../../packages/ui/src/devices.ts";
 import type { MailboxView } from "../../../packages/ui/src/mailbox-view.ts";
 import type { RelayStanding } from "../../../packages/ui/src/pairing-copy.ts";
 import type { GuestTerms, PairingStatus } from "../../../packages/ui/src/pairing.tsx";
+import type { ShareTerms } from "../../../packages/ui/src/share-copy.ts";
 import type { StoreKind } from "./vaults.ts";
 
 /** Which vault's device: its id in this browser's list, and its files. */
@@ -37,6 +38,12 @@ export type MeshCalls = {
   removeDevices(fingerprints: string[]): void;
   /** Ends a private session now. */
   endGuest(fingerprint: string): void;
+  /** A new link (docs/links.md): its fingerprint. */
+  makeLink(title: string, notes: string[] | null, terms: ShareTerms, password: string): string;
+  /** What goes behind the `#` of its address; null when it was not made here, or is over. */
+  linkAddress(fingerprint: string): string | null;
+  /** Lets somebody in who waits with a link, or not. */
+  answerKnock(fingerprint: string, yes: boolean): boolean;
   setRelay(link: string): void;
   setMailbox(address: string, code: string): void;
   leaveMailbox(): void;

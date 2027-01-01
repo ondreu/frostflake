@@ -6,8 +6,9 @@
 import { t } from "../../../packages/ui/src/i18n.ts";
 import type { PendingConflict } from "../../../packages/ui/src/host.ts";
 import type { GuestTerms, PairingStatus } from "../../../packages/ui/src/pairing.tsx";
-import { USE_PUBLIC_RELAY, type RelayView } from "../../../packages/ui/src/relay-setup.ts";
+import { PUBLIC_RELAY, USE_PUBLIC_RELAY, type RelayView } from "../../../packages/ui/src/relay-setup.ts";
 import { mailboxProblem, type MailboxView } from "../../../packages/ui/src/mailbox-view.ts";
+import { linkUrl, notMadeText, type ShareTerms } from "../../../packages/ui/src/share-copy.ts";
 import { codeProblem, relayProblem } from "./mesh-words.ts";
 import { MeshClient } from "./mesh-client.ts";
 import { meshLock } from "./mesh-state.ts";
@@ -244,6 +245,25 @@ export class WebMesh {
       throw new Error(removeProblem(error.message));
     });
   }
+
+  /** The whole address of a new link. It is a secret: it goes to nobody but the person who asked. */
+  async makeLink(title: string, notes: string[] | null, terms: ShareTerms, password: string): Promise<string> {
+    // The way in of a link's guest is the same as a private session's.
+    if (this.status?.relay?.host !== PUBLIC_RELAY) throw new Error(notMadeText("no_relay", t));
+    const made = await this.ask<string>(["makeLink", title, notes, terms, password]).catch((error: Error) => {
+      throw new Error(notMadeText(error.message, t));
+    });
+    const address = await this.linkAddress(made);
+    if (!address) throw new Error(t("share.over", "This link has ended already."));
+    return address;
+  }
+
+  async linkAddress(fingerprint: string): Promise<string | null> {
+    const address = await this.ask<string | null>(["linkAddress", fingerprint]);
+    return address && linkUrl(address, `${location.origin}${location.pathname}`);
+  }
+
+  answerKnock = (fingerprint: string, yes: boolean) => this.ask<boolean>(["answerKnock", fingerprint, yes]);
 
   async endGuest(fingerprint: string) {
     await this.ask(["endGuest", fingerprint]).catch((error: Error) => {

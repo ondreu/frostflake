@@ -8,10 +8,11 @@ import type { GuestEvent, GuestRequest, GuestStatus } from "./guest-types.ts";
 export type GuestView =
   | Exclude<GuestStatus, { state: "open" | "over" }>
   /** Let in; the list of files is on its way. */
-  | { state: "opening"; notebook: string; alone: boolean }
+  | { state: "opening"; notebook: string; alone: boolean; link: boolean }
   | {
     state: "ready"; notebook: string; /** When it ends, in milliseconds. */ until: number; readOnly: boolean;
     device: string | null; alone: boolean; offline: boolean; save: SaveState; pending: number; leftOut: number;
+    link: boolean; /** It changes only the text of some notes. */ notes: boolean;
   }
   /** `sent`: every device that was reached knows it. */
   | { state: "over"; why: "ended" | "expired" | "unknown" | "crashed"; here: boolean; pending: string[] };
@@ -28,11 +29,14 @@ export class GuestSession {
   private urls = new Map<string, string>();
   private until = 0;
   private readOnly = true;
+  private textOnly = true;
   private ending = false;
   private closed = false;
   private over: Extract<GuestView, { state: "over" }> | null = null;
 
-  constructor(core: Core, private readonly name: string, /** Has the open editors hand over what is typed. */ private readonly collect: () => Promise<unknown>, notesBytes?: number) {
+  constructor(core: Core, private readonly name: string, /** Has the open editors hand over what is typed. */ private readonly collect: () => Promise<unknown>, notesBytes?: number,
+    /** What stands behind the `#` of a link's address. It is a secret: in this tab's memory alone. */ private readonly address?: string) {
+    if (address !== undefined) { this.status = { state: "looking", alone: false, relay: "connecting" }; this.view = this.status; }
     this.worker = new Worker(new URL("./guest-worker.ts", import.meta.url), { type: "module" });
     this.worker.onmessage = ({ data }: MessageEvent<GuestEvent>) => this.hear(data);
     this.worker.onerror = () => this.hear({ crashed: true });
@@ -44,14 +48,23 @@ export class GuestSession {
     this.store = new GuestStore(link, {
       core, name, notesBytes,
       readOnly: () => this.readOnly,
+      textOnly: () => this.textOnly,
+      link: address !== undefined,
       onState: () => this.changed(),
       onNotice: (notice) => { for (const listener of this.noticeListeners) listener(notice); },
     });
   }
 
   start() {
-    void this.call(["show", this.name]).catch(() => this.hear({ crashed: true }));
+    const { address } = this;
+    void this.call(address === undefined ? ["show", this.name] : ["follow", this.name, address]).catch((error: Error) => {
+      if (error.message === "no_link") this.hear({ status: { state: "failed", problem: "broken" } });
+      else this.hear({ crashed: true });
+    });
   }
+
+  /** A try at the link's password. It goes to one of the devices and is not kept. */
+  password(text: string) { void this.call(["password", text]).catch(() => undefined); }
 
   current = () => this.view;
   subscribe = (listener: () => void) => {
@@ -62,6 +75,9 @@ export class GuestSession {
     this.noticeListeners.add(listener);
     return () => { this.noticeListeners.delete(listener); };
   }
+
+  /** For the checks. */
+  ask = (request: GuestRequest) => this.call<unknown>(request);
 
   private call<T = void>(request: GuestRequest): Promise<T> {
     const { worker } = this;
@@ -88,6 +104,7 @@ export class GuestSession {
       this.status = event.status;
       if (event.status.state === "open") {
         this.readOnly = event.status.read_only;
+        this.textOnly = event.status.notes;
         // Seconds are coarse: the end moves only when it really did.
         const until = Date.now() + event.status.left * 1000;
         if (Math.abs(until - this.until) > 2500) this.until = until;
@@ -110,11 +127,12 @@ export class GuestSession {
     // The editors stay on the screen until they have handed over their last words.
     if (status.state === "over") return this.view;
     if (status.state !== "open") return status;
-    if (!store.ready) return { state: "opening", notebook: status.notebook, alone: status.alone };
+    if (!store.ready) return { state: "opening", notebook: status.notebook, alone: status.alone, link: status.link };
     return {
       state: "ready", notebook: status.notebook, until: this.until, readOnly: status.read_only,
       device: status.device, alone: status.alone, offline: status.relay !== "connected",
       save: store.saveState(), pending: store.pending().length, leftOut: store.leftOut,
+      link: status.link, notes: status.notes,
     };
   }
 

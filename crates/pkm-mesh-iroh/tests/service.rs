@@ -13,7 +13,8 @@ use std::{
 use iroh_relay::server::Server;
 use pkm_mesh::{
     DeviceKey, MemberKey, RecoveryKit, Signer, connect,
-    guest::{self, Ask, Change, Pass, Reply, Terms, Why},
+    guest::{self, Ask, Change, NotDone, Pass, Reply, Terms, Why},
+    link::{self, Address, Knocked, LinkTerms, No, NotMade, Protection, Verifier},
     session::{Blocking, at_once},
 };
 use pkm_mesh_iroh::{Node, Relay, check_relay};
@@ -368,4 +369,130 @@ fn a_guest_works_with_any_member_until_it_is_ended_on_one() {
     again.service.stop();
     b.service.stop();
     assert!(stops.elapsed() < Duration::from_secs(10));
+}
+
+/// Links at real services: made on one device, used at the other, and ended
+/// there.
+#[test]
+fn a_link_to_a_note_opens_that_note_on_any_device_until_it_is_ended() {
+    let runtime = Runtime::new().unwrap();
+    let (_server, relay) = relay(&runtime);
+    let ([a, b], [desktop, laptop]) = pair_every(600);
+    for device in [&a, &b] {
+        let open = |key| node(key, relay.clone());
+        device.service.set_internet(Some(&open)).unwrap();
+    }
+    a.write("Trip.md", "see [[Diary]]");
+    a.write("Diary.md", "my own words");
+    let terms = LinkTerms {
+        lasts: 3600,
+        read_only: false,
+        protection: Protection::Password,
+    };
+    let paths = |paths: &[&str]| -> Vec<String> { paths.iter().map(|p| p.to_string()).collect() };
+    let make = |paths: &[String], password| {
+        a.service
+            .make_link("Trip", Some(paths), terms, Some(password))
+    };
+    assert_eq!(
+        make(&paths(&["No.md"]), "orchard gate"),
+        Err(NotMade::Missing)
+    );
+    assert_eq!(make(&paths(&["Trip.md"]), "short"), Err(NotMade::Password));
+    // Written a moment ago, which the device has not looked at yet.
+    let name = make(&paths(&["Trip.md"]), "orchard gate").unwrap();
+    let text = a.service.link_address(&name).unwrap();
+    let address = Address::parse(&text).unwrap();
+    assert_eq!(address.hosts, [desktop, laptop]);
+    assert!(eventually(
+        || b.service.links().len() == 1 && b.has("Trip.md", "see [[Diary]]")
+    ));
+    assert!(a.service.links()[0].mine && !b.service.links()[0].mine);
+    assert_eq!(
+        b.service.link_address(&name),
+        None,
+        "only where it was made"
+    );
+    for device in [&a, &b] {
+        let kept = fs::read(device._state.path().join("guests")).unwrap();
+        let holds = |what: &[u8]| kept.windows(what.len()).any(|window| window == what);
+        assert!(!holds(b"orchard gate") && !holds(text.as_bytes()));
+        assert!(!holds(&address.secret.key().secret()));
+    }
+
+    // At the device that did not make it.
+    let key = DeviceKey::generate();
+    let outside = node(key.secret(), relay).unwrap();
+    let id = address.secret.key().member_key();
+    let knock = |password: &str| {
+        let mut conn = outside.connect(laptop).unwrap();
+        let password = Verifier::of(password, &id);
+        at_once(link::knock(
+            &mut Blocking(&mut *conn),
+            &key,
+            &address.secret,
+            &laptop,
+            "Library",
+            Some(&password),
+            &mut || true,
+        ))
+        .unwrap()
+    };
+    assert!(matches!(knock("orchard gates"), Knocked::No(No::Wrong)));
+    let Knocked::In(entry) = knock("orchard gate") else {
+        panic!();
+    };
+    let pass = entry.pass;
+    let mut conn = visit(&*outside, &key, &pass, laptop).unwrap();
+    let names = |reply: Reply| match reply {
+        Reply::Files { files, .. } => files.into_iter().map(|file| file.path).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    let (Reply::Files { files, .. }, _) = ask(&mut *conn, &Ask::Watch, &[]) else {
+        panic!();
+    };
+    assert_eq!((files.len(), files[0].path.as_str()), (1, "Trip.md"));
+    let read = |path: &str| Ask::Read { path: path.into() };
+    assert_eq!(ask(&mut *conn, &read("Trip.md"), &[]).1, b"see [[Diary]]");
+    assert_eq!(ask(&mut *conn, &read("Diary.md"), &[]).0, Reply::Missing);
+    let write = |path: &str| {
+        Ask::Change(Change::Write {
+            path: path.into(),
+            expected: Some(files[0].revision.clone()),
+        })
+    };
+    let not = Reply::Refused {
+        why: NotDone::NotForGuests,
+    };
+    assert_eq!(ask(&mut *conn, &write("Diary.md"), b"x").0, not);
+    let done = ask(&mut *conn, &write("Trip.md"), b"by the guest").0;
+    assert!(matches!(done, Reply::Done { .. }), "{done:?}");
+    assert!(eventually(|| a.has("Trip.md", "by the guest")));
+
+    // Renamed: the guest gets it under its new name, and nothing of another
+    // note that is at the old one a moment later.
+    let at = |name: &str| b.vault.path().join(name);
+    fs::rename(at("Trip.md"), at("Lake.md")).unwrap();
+    b.service.round_soon();
+    // First what it wrote itself, then the new name.
+    while names(ask(&mut *conn, &Ask::Watch, &[]).0) != ["Lake.md"] {}
+    b.write("Trip.md", "a surprise");
+    assert_eq!(ask(&mut *conn, &read("Trip.md"), &[]).0, Reply::Missing);
+    assert_eq!(ask(&mut *conn, &write("Trip.md"), b"x").0, not);
+    assert_eq!(ask(&mut *conn, &read("Lake.md"), &[]).1, b"by the guest");
+
+    // Ended where it was not made: both let nobody in, and the guest is out.
+    b.service.end_guest(&name).unwrap();
+    let over = Reply::Over { why: Why::Ended };
+    assert_eq!(ask(&mut *conn, &read("Lake.md"), &[]).0, over);
+    assert!(matches!(knock("orchard gate"), Knocked::No(No::Ended)));
+    assert!(eventually(|| a.service.links().is_empty()));
+    assert_eq!(a.service.link_address(&name), None);
+    assert_eq!(
+        visit(&*outside, &key, &pass, desktop).err(),
+        Some(Why::Ended)
+    );
+    outside.close();
+    a.service.stop();
+    b.service.stop();
 }

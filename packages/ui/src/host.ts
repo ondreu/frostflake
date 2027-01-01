@@ -2,6 +2,7 @@
 // desktop and mobile, browser storage on the web.
 
 import type { OwnSyncHost } from "./own-sync.ts";
+import type { ShareHost } from "./share-host.ts";
 import { t } from "./i18n";
 import { workerFailedMessage } from "./worker-failed";
 
@@ -133,7 +134,11 @@ export type NoteDraft = {
   };
 };
 
-export type Capabilities = { write: boolean; batch: boolean; recover: boolean; search: boolean };
+export type Capabilities = {
+  write: boolean; batch: boolean; recover: boolean; search: boolean;
+  /** Writes only the text of files that are there: nothing is made, moved or deleted. */
+  textOnly?: boolean;
+};
 
 /** How much of the vault something has read, in files or notes. */
 export type Reading = { done: number; total: number };
@@ -1214,6 +1219,8 @@ export interface NoteHost {
   aiFiles?: AiFiles;
   /** The agents this computer runs; absent where the app cannot start programs. */
   localAgents?: LocalAgents;
+  /** Links that let somebody in for a time; absent where the app cannot give any, as in a guest's own tab. */
+  share?: ShareHost;
   /** Reads one public web page as HTML, without cookies or scripts; absent where the browser forbids it. */
   fetchPage?(url: string): Promise<{ url: string; html: string }>;
   /**
