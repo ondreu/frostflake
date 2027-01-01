@@ -30,6 +30,8 @@ use crate::{
 };
 
 const PLACE: &str = "FF_TEST_KEEPER";
+/// A visit panics right at the start.
+const PANIC: &str = "FF_TEST_KEEPER_PANIC";
 /// The alarm rings every second instead of every quarter of an hour.
 const ALARMS: &str = "FF_TEST_KEEPER_ALARMS";
 
@@ -46,6 +48,9 @@ fn service_process() {
         charging: false,
     };
     let keeper = Keeper::start(&place, &place, phone).unwrap();
+    if std::env::var_os(PANIC).is_some() {
+        keeper.panic_in_a_visit();
+    }
     if std::env::var_os(ALARMS).is_some() {
         let keeper = Arc::clone(&keeper);
         std::thread::spawn(move || {
@@ -287,6 +292,22 @@ fn the_app_and_the_service_take_turns() {
     eventually("a save is sent on", || {
         read(computer.notes.path(), "Three.md") == "three\n"
     });
+    computer.service.stop();
+}
+
+/// Otherwise the app could neither sync nor remove a notebook until the phone
+/// starts again.
+#[test]
+fn a_visit_that_panicked_does_not_keep_the_turn() {
+    let (mut phone, computer) = pair();
+    phone.start_service_with(|service| {
+        service.env(PANIC, "1");
+    });
+    fs::write(computer.notes.path().join("One.md"), "one\n").unwrap();
+    eventually("the notebook syncs", || {
+        read(&phone.notes, "One.md") == "one\n"
+    });
+    drop(turn::ask(phone.dir.path(), Duration::from_secs(10)).unwrap());
     computer.service.stop();
 }
 

@@ -686,6 +686,17 @@ pub mod keeper {
             }
         }
 
+        /// A visit that panics while it holds what it holds.
+        #[cfg(test)]
+        pub fn panic_in_a_visit(self: &Arc<Self>) {
+            let keeper = Arc::clone(self);
+            let visit = std::thread::spawn(move || {
+                let _may = lock(&keeper.visiting);
+                panic!("a visit that panics, as the test wants");
+            });
+            assert!(visit.join().is_err());
+        }
+
         /// Meets the other devices once, and returns when that is over. On
         /// battery the way over the internet is open only meanwhile: its
         /// server would otherwise wake the phone several times a minute.
