@@ -42,8 +42,9 @@ function SoundRow({ host, path, url, open, onFail }: Props & { url: string; onFa
       onTimeUpdate={(event) => setAt(event.currentTarget.currentTime)}
       onLoadedMetadata={(event) => {
         const player = event.currentTarget;
-        // WebKitGTK now and then takes an Ogg file for one of no length, and knows better when it is asked again.
-        if (player.duration === 0 && again.current++ < 3) { player.load(); return; }
+        // WebKitGTK now and then takes an Ogg file for one of no length, and knows better when it is asked again:
+        // at once on an idle computer, on a busy one only after several times. Each takes a few milliseconds.
+        if (player.duration === 0 && again.current++ < 20) { player.load(); return; }
         setLength(player.duration);
         player.playbackRate = speed;
       }}

@@ -186,6 +186,23 @@ await check("place-in-the-note", desktop, async (r) => {
   assert.ok(source.indexOf(sound) > source.indexOf("Before.") && source.indexOf(sound) < source.indexOf("After."), source);
 });
 
+await check("no-length-at-first", desktop, async (r) => {
+  // WebKitGTK on a busy computer: 0 again and again, then the length. Here it is 0 six times in a row.
+  await r.page.evaluate(() => {
+    const { get } = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "duration"), { load } = HTMLMediaElement.prototype, loads = new WeakMap();
+    HTMLMediaElement.prototype.load = function () { loads.set(this, (loads.get(this) ?? 0) + 1); load.call(this); };
+    Object.defineProperty(HTMLMediaElement.prototype, "duration", { configurable: true, get() { return (loads.get(this) ?? 0) < 6 ? 0 : get.call(this); } });
+  });
+  await r.open("Start.md");
+  await r.slash();
+  await r.page.keyboard.press("Enter");
+  await r.phase("recording");
+  await r.until("two seconds", async () => await r.seconds() >= 2);
+  await r.page.locator("[data-recording-stop]").click();
+  await r.page.locator(".sound-time").waitFor();
+  await r.until("the player knows the length", async () => /\/ 0:0[1-9]/.test(await r.page.locator(".sound-time").textContent()));
+});
+
 await check("loaded-when-needed", desktop, async (r) => {
   // A page that only reads must not depend on the recorder: when its files do not load, the editor goes with them.
   const loaded = () => r.page.evaluate(() => performance.getEntriesByType("resource").filter((entry) => /\/recorder-bar-/.test(entry.name)).length);
