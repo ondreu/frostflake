@@ -103,9 +103,11 @@ let agentItems: SlashItem[] = [];
 export const ADD_AGENT = "agent-add";
 
 /** The vault's agents, offered by name. Returns whether anything changed. Without any, the menu says nothing about them. */
-export function setAgentItems(agents: readonly { name: string; label: string; place: string }[]): boolean {
-  const next: SlashItem[] = agents.map(({ name, label, place }) => ({ id: `agent:${name}`, group: "Agents" as const, icon: "chat",
-    label: name, description: [label, place].filter(Boolean).join(", ") || "Agent", keywords: ["agent", label], insert: `/${name} ` }));
+export function setAgentItems(agents: readonly { name: string; label: string; place: string }[], own: readonly { handle: string; name: string }[] = []): boolean {
+  const next: SlashItem[] = own.map(({ handle, name }) => ({ id: `agent:${handle}`, group: "Agents" as const, icon: "spark",
+    label: handle, description: t("agents.inApp", "{name}, your AI in Frostflake", { name }), keywords: ["agent", "ai", name], insert: `/${handle} ` }));
+  next.push(...agents.map(({ name, label, place }) => ({ id: `agent:${name}`, group: "Agents" as const, icon: "chat",
+    label: name, description: [label, place].filter(Boolean).join(", ") || "Agent", keywords: ["agent", label], insert: `/${name} ` })));
   if (next.length) next.push({ id: ADD_AGENT, group: "Agents", icon: "plus", label: "Add an agent…",
     description: "A program that takes work from your notes", keywords: ["agent"], insert: "" });
   if (JSON.stringify(next) === JSON.stringify(agentItems)) return false;
@@ -138,7 +140,19 @@ export function filterItems(query: string, allowWrites = true, variables?: Sampl
 /** Languages containing the filter, in picker order. */
 export function filterLanguages(query: string): string[] {
   const q = query.trim().toLowerCase();
-  return CODE_LANGUAGES.filter((language) => language.includes(q));
+  const own = languageName(query);
+  const found = CODE_LANGUAGES.filter((language) => language.includes(q));
+  return own && !found.includes(own.toLowerCase()) ? [...found, own] : found;
+}
+
+/** A name somebody typed, as the first line of a code block can hold it: one word, without what would end it. */
+export function languageName(typed: string): string {
+  return typed.trim().replace(/[`{}~]/g, "").trim().replace(/\s+/g, "-").slice(0, 60);
+}
+
+/** A code block's Markdown with another language on its first line; what else stands there stays. */
+export function withLanguage(raw: string, language: string): string {
+  return raw.replace(/^( {0,3}(?:`{3,}|~{3,}))([ \t]*)([^\s{]*)/, (_all, fence: string, gap: string) => fence + (language ? gap : "") + language);
 }
 
 /** The day a date item means, as `YYYY-MM-DD`; a weekday is always the next one after `today`. */

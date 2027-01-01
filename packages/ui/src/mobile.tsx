@@ -313,7 +313,7 @@ export function MobileShell({ title, docPath, sidebar, children, topRight, home,
   go.current = chooseTab;
   useEffect(() => {
     const stops = [
-      onOpenAi((target) => { if (!target.skill) { setSheet(null); go.current("agent"); } }),
+      onOpenAi((target) => { if (!target.skill && !target.ask) { setSheet(null); go.current("agent"); } }),
       onOpenAiBeside(() => { if (navRef.current.view === "note") setSheet("ai"); else go.current("agent"); }),
       onHearthCard(() => { setSheet(null); go.current("home"); }),
     ];

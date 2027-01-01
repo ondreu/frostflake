@@ -1,5 +1,5 @@
 /* Version history: the versions by day, the chosen one beside them, the way back to it below. */
-.fullscreen-body:has(> .note-history) { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.fullscreen-body:has(> .note-history) { container: history / inline-size; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
 .fullscreen:has(> .fullscreen-body > .note-history) { background: var(--color-canvas); }
 .note-history { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--panel-gap); font-size: var(--type-ui); }
 .note-history > p, .history-none { margin: 0; padding: var(--space-3) var(--space-4); }
@@ -104,10 +104,10 @@
 .history-body .canvas-mini [data-mark="added"] rect { stroke: var(--color-success); fill: var(--color-success-soft); }
 .history-body .canvas-mini [data-mark="removed"] rect { stroke: var(--color-danger); stroke-dasharray: 12 8; fill: var(--color-danger-soft); }
 
-@media (max-width: 1000px) and (min-width: 821px) {
+@container history (max-width: 800px) and (min-width: 601px) {
   .history-layout { grid-template-columns: 240px minmax(0, 1fr); }
 }
-@media (max-width: 820px) {
+@container history (max-width: 600px) {
   .note-history { padding: var(--space-3) var(--space-3) calc(var(--space-3) + var(--safe-bottom)); }
   .history-layout { grid-template-columns: minmax(0, 1fr); }
   .history-layout:not([data-reading]) > .history-preview, .history-layout[data-reading] > .history-timeline { display: none; }

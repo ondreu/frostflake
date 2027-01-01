@@ -86,11 +86,28 @@ pointer, and only what works there is listed. Nothing is greyed out.
 A part with a menu of its own registers it in `menu-targets.ts` or answers the
 event itself (the canvas, tasks).
 
+Every menu looks the same: one block at the end of `workspace.css` styles the
+box, the rows, the dividers and what deletes (red words and icon, in the class
+`danger`) for all of them. A new menu adds its class there and no look of its
+own.
+
+### Renaming a vault
+
+"Rename…" in a vault's menu on the welcome screen and "Rename this vault…" in
+the vault switcher show one form (`vault-rename.tsx`). On a computer and in a
+folder of the phone the folder gets the name too (`vault_rename.rs`): the vault
+is closed, its folder renamed, the list saved, and what the app keeps by the
+folder's place goes with it (drafts, backup settings, agents, profile). It is
+refused when something of that name is beside it, when another program syncs the
+vault, or when the folder is in another vault or holds one; nothing has changed
+then. Programs that were connected with the folder's path are connected anew.
+In a browser only the name in the list changes.
+
 ### Sidebar
 
 | Control | Function |
 | --- | --- |
-| Vault switcher (mark, name, kind) | Switch or add vaults; the second line says local, synced, or read-only. |
+| Vault switcher (mark, name, kind) | Switch or add vaults, or rename the open one (below); the second line says local, synced, or read-only. |
 | Collapse | Sidebar becomes a rail of icons. |
 | **New object** | Create a note from a template. In a vault without object types it creates a plain note. The arrow beside it lists the object types (Settings → Objects). In an object notebook the one **New** button opens a list of types, each with a line about what it holds, then a table, a drawing, a canvas and **New type**. |
 | Home button (Hearth / Quick access) | Exactly one button beside Search, chosen in Settings → Workspace: Hearth by default, or Quick access when selected. It opens that home; the other is not offered as a second shortcut. Quick access itself holds recent notes and a searchable file and command list, and Ctrl/⌘ K still opens its command palette from any workspace. |
@@ -241,7 +258,8 @@ event itself (the canvas, tasks).
     mark, else to the page, `[[file.pdf#page=3]]`.
   - A file changed elsewhere since it was opened is not written over: a picture
     can be saved as another file, a PDF says what happened.
-- **Version history** (user request, December 10). A note's earlier versions
+- **Version history** (user request, December 10), in the middle panel under
+  the tabs, never over the whole window. A note's earlier versions
   on every device: a list with time and device, a compare view, and restore
   as a new version. It reads the versions sync already keeps (the server keeps
   every version; the mesh keeps append-only logs), not git.
@@ -268,7 +286,7 @@ event itself (the canvas, tasks).
   was typed; the rendered node follows the reparse.
 - **Slash menu** (user request, December 10). `/` opens a filterable menu at
   the caret: block formats (headings 1–4, quote, lists, task, checkbox, divider), a table, a
-  callout, a Mermaid diagram, a code block with a language picker, a task, and a new
+  callout, a Mermaid diagram, a code block whose language is picked or typed (any name), a task, and a new
   canvas created and embedded (`![[Name.canvas]]`). Excalidraw drawings
   (user decision, December 10): compatible with the Obsidian Excalidraw
   plugin's files (`.excalidraw.md`), created and embedded like a canvas; not

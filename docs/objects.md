@@ -337,6 +337,11 @@ property. Nothing is written until something is chosen.
 
 ## Properties of canvases, drawings and tables
 
+In an object notebook they have the same properties panel and the same settings
+as every type (`file-kind-type.ts` gives each kind the shape of a type): fields,
+options and the colour of each option. Plain folders of notes keep the short
+list.
+
 These files have no place for frontmatter, so their properties stand in a
 hidden Markdown note in the same folder: `Plans/Map.canvas` has
 `Plans/.Map.canvas.properties.md`. It is made when the first property is filled

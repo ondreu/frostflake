@@ -1048,9 +1048,6 @@ button.daily-write:hover:not(:disabled) { background: none; color: var(--color-t
   position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); display: grid; gap: var(--space-1); padding: var(--pad-menu);
   background: var(--panel); border-radius: var(--r-card); box-shadow: var(--shadow-lg); border: 1px solid var(--line);
 }
-.new-object-menu button { justify-content: flex-start; height: auto; min-height: var(--control-height); padding: var(--pad-item); background: none; color: var(--ink-2); font-weight: 500; border-radius: var(--r-ctrl); }
-.new-object-menu button:hover { background: var(--panel-2); filter: none; }
-.new-object-menu svg.icon { color: var(--muted); width: 15px; height: 15px; }
 
 dialog.new-object { width: 460px; max-width: calc(100vw - 24px); max-height: 86dvh; padding: 0; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); color: var(--ink); box-shadow: 0 30px 90px rgba(26, 25, 22, .30); }
 dialog.new-object::backdrop { background: rgba(26, 25, 22, .22); }

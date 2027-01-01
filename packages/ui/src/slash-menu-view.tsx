@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 import { shortDate, weekday } from "./date-format.ts";
 import { FileIcon, useApart } from "./file-icon";
@@ -6,7 +6,7 @@ import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { placeCard } from "./menu-anchor";
 import { keyboardHeight } from "./phone-insets.ts";
-import { SLASH_GROUPS, filterItems, filterLanguages, itemDay, mentionRows, type BaseChoice, type MentionRow, type SlashItem } from "./slash-menu";
+import { CODE_LANGUAGES, SLASH_GROUPS, filterItems, filterLanguages, itemDay, mentionRows, type BaseChoice, type MentionRow, type SlashItem } from "./slash-menu";
 import { shownName } from "./note-names.ts";
 import { PhoneSheet, SheetMenu, type SheetItem } from "./phone-sheet";
 import type { Sample } from "./template-variables.ts";
@@ -40,7 +40,7 @@ export type SlashMenuState = {
 type Props = {
   state: SlashMenuState;
   onHover: (index: number) => void;
-  onPick: (index: number) => void;
+  onPick: (index: number, typed?: string) => void;
   /** Closes the menu without a choice. */
   onClose: () => void;
   /** An open window the card has to lie above: it is drawn in there. */
@@ -89,12 +89,13 @@ const dayHint = (id: string) => {
 function BlockSheet({ state, onPick, onClose }: Omit<Props, "onHover" | "into">) {
   // The editor closes the menu, or goes on to the next list; the sheet does not.
   const picked = useRef(false);
+  const [typed, setTyped] = useState("");
   const row = (index: number, item: Omit<SheetItem, "onSelect">): SheetItem =>
-    ({ ...item, onSelect: () => { picked.current = true; onPick(index); } });
+    ({ ...item, onSelect: () => { picked.current = true; onPick(index, typed); } });
   const close = () => { if (picked.current) picked.current = false; else onClose(); };
   const items = filterItems("", !state.cardOnly, state.variables);
   const [title, rows, none] = state.kind === "languages"
-    ? [t("insert.language", "Code language"), filterLanguages("").map((language, index) => row(index, { id: language, label: language, icon: "code" })), ""] as const
+    ? [t("insert.language", "Code language"), filterLanguages(typed).map((language, index) => row(index, { id: language, label: language, icon: "code" })), ""] as const
     : state.kind === "templates"
       ? [t("insert.template", "Insert template"), (state.templates ?? []).map(({ path, name }, index) => row(index, { id: path, label: name, icon: "file" })), t("insert.noTemplates", "No templates yet.")] as const
       : state.kind === "bases"
@@ -102,7 +103,8 @@ function BlockSheet({ state, onPick, onClose }: Omit<Props, "onHover" | "into">)
         : [t("insert.allBlocks", "All blocks"), SLASH_GROUPS.flatMap((group) => items.filter((item) => item.group === group)
           .map((item) => row(items.indexOf(item), { id: item.id, label: item.label, icon: iconFor(item.icon), group, hint: item.example ?? dayHint(item.id) }))), ""] as const;
   if (!rows.length) return <PhoneSheet title={title} onClose={onClose}><p className="instruction">{none}</p></PhoneSheet>;
-  return <SheetMenu title={title} items={rows} onClose={close} />;
+  return <SheetMenu title={title} items={rows} onClose={close} head={state.kind === "languages" && <input type="text" className="sheet-field" value={typed} autoCapitalize="none" autoCorrect="off" spellCheck={false}
+    aria-label={t("insert.languageName", "Find or type a language")} placeholder={t("insert.languageName", "Find or type a language")} onChange={(event) => setTyped(event.currentTarget.value)} />} />;
 }
 
 /** The floating card: grouped items or the code language picker. */
@@ -192,7 +194,10 @@ function SlashCard({ state, onHover, onPick, into }: Omit<Props, "onClose">) {
         : templatePicker
         ? (state.templates ?? []).map((template, index) => row(index, "file", template.name, template.path, template.path))
         : picker
-        ? languages.map((language, index) => row(index, "file", language, "Code fence language", language))
+        ? <>
+          <div className="slash-group">{t("insert.language", "Code language")}</div>
+          {languages.map((language, index) => row(index, "code", language, CODE_LANGUAGES.includes(language) ? "" : t("insert.ownLanguage", "A name of your own"), language))}
+          {!state.query && <p className="slash-empty">{t("insert.languageHint", "Type to find one, or any name of your own.")}</p>}</>
         : mentionPicker
           ? <MentionRows rows={mentions} paths={state.paths} selected={state.selected} onHover={onHover} onPick={onPick} />
         : SLASH_GROUPS.flatMap((group) => {
@@ -203,7 +208,6 @@ function SlashCard({ state, onHover, onPick, into }: Omit<Props, "onClose">) {
             ...inGroup.map((item) => row(items.indexOf(item), item.icon, item.label, item.description, item.id, item.example ?? dayHint(item.id))),
           ];
         })}
-      {picker && languages.length === 0 && <p className="slash-empty">No matching language.</p>}
       {templatePicker && (state.templates ?? []).length === 0 && <p className="slash-empty">No templates yet.</p>}
       {mentionPicker && !mentions.some((each) => each.path !== null) && !state.query.startsWith("+") && <p className="slash-empty">No matching note.</p>}
       {!picker && !templatePicker && !mentionPicker && !basePicker && items.length === 0 && <p className="slash-empty">No matching block.</p>}

@@ -23,7 +23,10 @@ test("R12 finding 2: the menu sizes to its longest row, between 190 and 320 px",
 });
 
 test("R12 finding 2: long labels ellipsize and shortcuts stay right-aligned inside the menu", () => {
-  const button = rule(".app-context-menu button");
+  // The row of every menu, this one's among them.
+  const at = css.indexOf(":is(.app-context-menu button,");
+  assert.ok(at >= 0, "missing CSS rule for the row of a menu");
+  const button = css.slice(at, css.indexOf("\n}", at));
   assert.match(button, /min-width:\s*0/, "entry buttons must be allowed to shrink below their text");
   const label = rule(".app-context-menu .menu-entry-label");
   assert.match(label, /min-width:\s*0/, "the label row must be allowed to shrink");

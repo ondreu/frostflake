@@ -29,7 +29,7 @@
   background-image: radial-gradient(circle, var(--color-text-muted) 1px, transparent 1.2px); background-size: 4px 4px; }
 .type-add, .type-back, .type-remove { justify-self: start; height: 28px; padding: 0 var(--space-3) 0 var(--space-2); gap: var(--space-2); font-size: var(--type-meta); }
 .type-add { color: var(--color-accent-ink); }
-.type-remove, button.danger { color: var(--color-danger); }
+.type-remove { color: var(--color-danger); }
 button.danger { height: var(--control-height); padding: 0 var(--space-4); border: 1px solid var(--color-danger); border-radius: var(--radius-pill); background: var(--color-danger-soft); font-weight: 600; }
 .type-more { margin-top: var(--space-4); }
 .type-more summary { color: var(--color-text-muted); font-size: var(--type-meta); cursor: pointer; }

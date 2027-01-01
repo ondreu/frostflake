@@ -146,7 +146,7 @@ export type SheetItem = {
 };
 
 /** A menu in a bottom sheet: 48px rows, arrow keys, closed by choosing. */
-export function SheetMenu({ title, label = title, items, onClose }: { title?: string; label?: string; items: SheetItem[]; onClose: () => void }) {
+export function SheetMenu({ title, label = title, head, items, onClose }: { title?: string; label?: string; /** Over the rows, such as a field that narrows them. */ head?: ReactNode; items: SheetItem[]; onClose: () => void }) {
   const list = useRef<HTMLDivElement>(null);
   const keys = useCallback((event: KeyboardEvent) => {
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
@@ -159,6 +159,7 @@ export function SheetMenu({ title, label = title, items, onClose }: { title?: st
   }, []);
   return (
     <PhoneSheet title={title} label={label} onClose={onClose}>
+      {head}
       <div role="menu" aria-label={label} className="sheet-menu" ref={list} onKeyDown={keys}>
         {items.map((item, index) => <Fragment key={item.id}>
           {item.group && item.group !== items[index - 1]?.group && <div className="sheet-group" role="presentation">{item.group}</div>}

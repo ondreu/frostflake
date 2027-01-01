@@ -7,13 +7,15 @@ export type AiTarget = {
   page?: AiPage; chat?: string; addAgent?: boolean;
   /** Runs this saved instruction on the open note, or on `selection` from it, in the small chat beside the note. */
   skill?: string; selection?: PickedText;
+  /** Sends this text with the open note to one of the app's own agents, in the small chat beside the note. */
+  ask?: { assistant: string; text: string };
 };
 
 const EVENT = "pkm-open-ai", BESIDE = "pkm-open-ai-beside";
 let wanted: AiTarget | null = null;
 
 export function openAi(target: AiTarget) {
-  if (!target.skill) wanted = target;
+  if (!target.skill && !target.ask) wanted = target;
   window.dispatchEvent(new CustomEvent(EVENT, { detail: target }));
 }
 

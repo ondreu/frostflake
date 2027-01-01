@@ -130,6 +130,13 @@ async function run(browser, phone, dark) {
     const path = at ?? sketch;
     await open(page, phone, title, path);
     const dialog = dialogOf(page), rows = dialog.locator(".history-revision"), body = dialog.locator(".history-body");
+    if (!phone) {
+      // In the middle panel only: the tabs and both side panels stay in reach.
+      const [pane, middle] = [await dialog.boundingBox(), await page.locator("main.doc").boundingBox()];
+      assert.ok(pane.x >= middle.x && pane.x + pane.width <= middle.x + middle.width && pane.y > middle.y + 20, JSON.stringify([pane, middle]));
+      await page.locator(".side .deep-open").click({ trial: true });
+      await page.getByRole("button", { name: "New tab" }).click({ trial: true });
+    }
     if (values.before) {
       await rows.first().click();
       await dialog.locator(".history-preview > :nth-child(2)").waitFor();
