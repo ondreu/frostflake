@@ -73,6 +73,10 @@ process ends in any way, so a crash leaves nothing behind.
   goes through the same checked write as in the app, which refuses to replace a
   file that changed meanwhile, and wakes the service.
 
+Every write, delete and move in a notebook, by either process, also takes the
+notebook's own lock and compares the file with the version it expects. So a last
+save of the app and a delete that arrives in the same moment cannot cross.
+
 A file is written to a temporary one, flushed and renamed, and what a device has
 is kept in a log it only adds to. So ending the process anywhere leaves either
 the old or the new file, and the next session goes on from there.
@@ -108,6 +112,12 @@ what it waits for.
 - "Force stop" in Android's settings ends it until the app is opened again, and
   some makers' battery savers do the same to any app. No app can change that;
   dontkillmyapp.com lists the switches of each maker.
+- When Android itself ends the service, for example for memory, it starts it
+  again. Should Android refuse the start, the alarm tries every quarter of an
+  hour, which helps only when the user allows alarms to the minute; until then a
+  notification says that sync has stopped and a tap on it goes on.
+- Leaving the app in the middle of adding a device keeps the turn with the app
+  until the device is added or the app ends.
 - What only the user's own devices share (the AI's setup, its chats, settings)
   moves while the app is open.
 - A change far away on battery can take 15 minutes, and somewhat longer in Doze

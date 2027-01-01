@@ -82,7 +82,7 @@ fn an_object_is_edited_in_its_frontmatter_only() {
     let root = tempfile::tempdir().unwrap();
     let body = "\n# Notes\n- [ ] a step\n\ntail";
     let source = format!(
-        "---\ntype: Task\nstatus: Todo\ndue: 2026-12-25 # Christmas\nrepeat: every week\nown: {{a: 1}}\n---\n{body}"
+        "---\ntype: Task\nstatus: Todo\ndue: 2099-12-25 # Christmas\nrepeat: every week\nown: {{a: 1}}\n---\n{body}"
     );
     fs::write(root.path().join("Sand.md"), &source).unwrap();
     let vault = Vault::open(root.path()).unwrap();
@@ -91,7 +91,7 @@ fn an_object_is_edited_in_its_frontmatter_only() {
     let planned = vault
         .plan_complete_task("Sand.md", None, None, TaskAction::Done)
         .unwrap();
-    assert_eq!(planned.due.as_deref(), Some("2027-01-01"));
+    assert_eq!(planned.due.as_deref(), Some("2100-01-01"));
     assert_eq!(read(), source);
 
     vault
@@ -100,7 +100,7 @@ fn an_object_is_edited_in_its_frontmatter_only() {
     let after = read();
     assert!(after.ends_with(body), "{after}");
     assert!(after.contains("\nown: {a: 1}\n"), "{after}");
-    assert!(after.contains("due: 2027-01-01"), "{after}");
+    assert!(after.contains("due: 2100-01-01"), "{after}");
     assert!(after.contains("\nstatus: Todo\n"), "{after}");
     assert!(after.contains("\ncompletion: "), "{after}");
 

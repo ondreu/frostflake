@@ -73,6 +73,8 @@ assert "-keep class dev.frostflake.Frostflake.BackupFolder { *; }" in rules and 
 sync = next(part for part in app if part.get(android + "name") == ".SyncService")
 assert sync.get(android + "foregroundServiceType") == "connectedDevice", sync.attrib
 assert {part.get(android + "process") for part in app if part.get(android + "name") in (".SyncService", ".SyncReceiver")} == {":sync"}
+# Switched on with sync itself (SyncService.kt): until then Android starts nothing.
+assert next(part for part in app if part.get(android + "name") == ".SyncReceiver").get(android + "enabled") == "false"
 shell = (code / "ShellBridge.kt").read_text()
 assert '"folder" -> chooseFolder(' in shell and '"vault" -> chooseVault(' in shell
 assert '"network" -> allowNetwork(' in shell and "android.permission.ACCESS_LOCAL_NETWORK" in shell

@@ -48,6 +48,7 @@ object FrostflakeCore {
     @JvmStatic external fun syncPhone(network: Boolean, wifi: Boolean, charging: Boolean): Boolean
     @JvmStatic external fun syncSettings()
     @JvmStatic external fun syncVisit()
+    @JvmStatic external fun syncEnd()
     @JvmStatic external fun syncStop()
     @JvmStatic private external fun syncInSight(sight: Boolean)
 

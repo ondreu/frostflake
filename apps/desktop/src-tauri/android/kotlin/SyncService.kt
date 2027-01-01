@@ -8,9 +8,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
@@ -247,6 +249,7 @@ class SyncService : Service() {
             getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(way)
             unregisterReceiver(power)
             // The process is there for this alone.
+            FrostflakeCore.syncEnd()
             thread {
                 FrostflakeCore.syncStop()
                 // Unless it was switched on again meanwhile.
@@ -277,7 +280,16 @@ class SyncService : Service() {
         /** Starts the service, tells it what was chosen, or ends it. */
         fun update(context: Context) {
             val service = Intent(context, SyncService::class.java).setAction(SETTINGS)
-            if (FrostflakeCore.syncWanted(context)) start(context, service) else context.stopService(service)
+            val wanted = FrostflakeCore.syncWanted(context)
+            // While it is off, no alarm and no restart of the phone starts a process.
+            context.packageManager.setComponentEnabledSetting(
+                ComponentName(context, SyncReceiver::class.java),
+                if (wanted) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+                PackageManager.DONT_KILL_APP,
+            )
+            if (wanted) return start(context, service)
+            context.stopService(service)
+            context.getSystemService(NotificationManager::class.java).cancel(STOPPED)
         }
 
         internal fun start(context: Context, service: Intent = Intent(context, SyncService::class.java)) {
@@ -301,6 +313,7 @@ class SyncService : Service() {
                     .setContentText(text)
                     .setStyle(Notification.BigTextStyle().bigText(text))
                     .setOnlyAlertOnce(true)
+                    .setAutoCancel(true)
                     .setContentIntent(open(context))
                     .build(),
             )

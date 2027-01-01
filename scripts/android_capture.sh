@@ -155,6 +155,7 @@ parts = f'''
             android:process=":sync" />
         <receiver
             android:name=".SyncReceiver"
+            android:enabled="false"
             android:exported="false"
             android:process=":sync">
             <intent-filter>

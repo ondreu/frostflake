@@ -167,11 +167,9 @@ pub fn come_back() {
 /// A notebook is open now. Its sync started with it, or waits for its turn;
 /// and when the app went out of sight meanwhile, it is the service's.
 pub fn opened() {
-    if HIDDEN.load(Ordering::SeqCst) {
-        hidden();
-    } else {
-        come_back();
-    }
+    // Each looks again whether it is its case.
+    give_soon();
+    come_back();
 }
 
 /// The app came into sight.
@@ -186,7 +184,13 @@ pub fn shown() {
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn hidden() {
     HIDDEN.store(true, Ordering::SeqCst);
-    if let Some(front) = FRONT.get() {
+    give_soon();
+}
+
+fn give_soon() {
+    if let Some(front) = FRONT.get()
+        && HIDDEN.load(Ordering::SeqCst)
+    {
         std::thread::spawn(|| give(front));
     }
 }
@@ -373,7 +377,7 @@ pub mod keeper {
         os::unix::net::UnixListener,
         path::{Path, PathBuf},
         sync::{
-            Arc, Condvar, Mutex,
+            Arc, Condvar, Mutex, TryLockError,
             atomic::{AtomicBool, AtomicUsize, Ordering},
         },
         time::Duration,
@@ -666,7 +670,13 @@ pub mod keeper {
                     }
                 });
                 // A visit holds them too, and may just have started one more.
-                if let Ok(mut may) = self.visiting.try_lock()
+                let may = match self.visiting.try_lock() {
+                    Ok(may) => Some(may),
+                    // A visit that panicked has ended, too.
+                    Err(TryLockError::Poisoned(may)) => Some(may.into_inner()),
+                    Err(TryLockError::WouldBlock) => None,
+                };
+                if let Some(mut may) = may
                     && lock(&self.runs).is_empty()
                 {
                     *may = false;
@@ -729,14 +739,19 @@ pub mod keeper {
             self.change(|wish| (wish.settings, wish.paused) = (settings, paused));
         }
 
-        /// Whether [`Self::stop`] was called.
+        /// It is not to go on; [`Self::stop`] waits until it does not.
+        pub fn end_soon(&self) {
+            self.change(|wish| wish.ended = true);
+        }
+
+        /// Whether it is ending, or has ended.
         pub fn ended(&self) -> bool {
             lock(&self.wish).ended
         }
 
         /// Ends for good. The process may go when this returns.
         pub fn stop(&self) {
-            self.change(|wish| wish.ended = true);
+            self.end_soon();
             while self.mine.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -977,13 +992,27 @@ mod android {
         .map_or(std::ptr::null_mut(), |json| json.into_raw())
     }
 
-    /// [`Keeper::stop`]. The process ends after it.
+    /// [`Keeper::end_soon`]: from now on, a start makes another one.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_dev_frostflake_Frostflake_FrostflakeCore_syncEnd(
+        _env: JNIEnv<'_>,
+        _class: JClass<'_>,
+    ) {
+        with(|keeper| keeper.end_soon());
+    }
+
+    /// Waits for the end that `syncEnd` began. The process ends after it.
     #[unsafe(no_mangle)]
     extern "system" fn Java_dev_frostflake_Frostflake_FrostflakeCore_syncStop(
         _env: JNIEnv<'_>,
         _class: JClass<'_>,
     ) {
-        with(|keeper| keeper.stop());
+        with(|keeper| {
+            // Otherwise it is the next one already.
+            if keeper.ended() {
+                keeper.stop();
+            }
+        });
     }
 
     /// In the app's process: it came into sight, or went.

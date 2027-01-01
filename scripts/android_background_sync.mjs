@@ -93,12 +93,13 @@ async function reach(owner) {
 
 // --- the app and the other device -------------------------------------------
 
-async function open() {
+async function open(notebook = true) {
   shell(`am start -W -n ${APP}/.MainActivity`);
   await until(() => pid(APP) && attempt(() => shell("cat /proc/net/unix")).includes(`webview_devtools_remote_${pid(APP)}`), "the app's page");
   adb("forward", "tcp:9222", `localabstract:webview_devtools_remote_${pid(APP)}`);
   const page = await openPage(9222);
   await page.until("return !!window.__TAURI_INTERNALS__ && document.readyState === 'complete'");
+  if (notebook) await page.until("return !!(await window.__TAURI_INTERNALS__.invoke('current_vault')) && !!document.querySelector('.phone-shell[data-view]')");
   return page;
 }
 /** Swipes the app away, as in the list of recent apps. */
@@ -156,7 +157,7 @@ try {
   adb("emu", "redir", "add", `udp:${CALLS}:${HEARS}`);
   shell("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; svc power stayon false");
 
-  let page = await open();
+  let page = await open(false);
   const owner = uid();
   await page.invoke("create_vault", { name: "Notes", folder: "Notes", guide: false });
   page.close();
@@ -351,7 +352,7 @@ try {
   await shot("failed").catch(() => {});
   console.error(`notification: "${notice()}"; app ${pid(APP) || "-"}, service ${pid(SYNC) || "-"}`);
   console.error(heard.join("").split("\n").slice(-25).join("\n"));
-  console.error(attempt(() => adb("logcat", "-d", "-t", "3000")).split("\n").filter((line) => /frostflake|RustStdout|AndroidRuntime|ForegroundService/i.test(line)).slice(-80).join("\n"));
+  console.error(attempt(() => adb("logcat", "-d", "-t", "3000")).split("\n").filter((line) => / Frostflake: |RustStdoutStderr: (?!s_gl)|AndroidRuntime|ActivityManager.*frostflake/i.test(line)).slice(-80).map((line) => line.slice(0, 300)).join("\n"));
 } finally {
   peer?.kill();
   attempt(() => adb("uninstall", APP));
