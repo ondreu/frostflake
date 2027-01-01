@@ -133,8 +133,7 @@ pub async fn rename_vault(
     // Held until it is done: a program that syncs the vault would take the
     // missing folder for deleted files.
     let files = SyncFiles::for_vault(&config.dir, &id);
-    crate::background_sync::take_turn()?;
-    let _way = files.lock_way()?;
+    let _way = crate::background_sync::take_way(&files)?;
     if files.in_use() {
         return Err(failed(
             "vault_open",

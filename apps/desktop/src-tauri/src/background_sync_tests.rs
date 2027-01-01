@@ -335,6 +335,23 @@ fn a_notebook_that_was_not_there_is_tried_again() {
     computer.service.stop();
 }
 
+/// The app gave its turn back, and something in it still held the notebook: the
+/// service must not wait for the next visit, a quarter of an hour later.
+#[test]
+fn a_notebook_let_go_a_moment_late_syncs_at_once() {
+    let (mut phone, computer) = pair();
+    fs::write(computer.notes.path().join("One.md"), "one\n").unwrap();
+    let way = phone.files().lock_way().ok().unwrap();
+    phone.start_service();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!phone.notes.join("One.md").exists());
+    drop(way);
+    eventually("the notebook syncs", || {
+        read(&phone.notes, "One.md") == "one\n"
+    });
+    computer.service.stop();
+}
+
 /// As `rename_vault` does it: refused while the service has the notebook, done
 /// in the app's turn, and the service goes on in the folder of the new name.
 #[test]

@@ -161,7 +161,7 @@ async function complain(name, error) {
   const cut = (text, most) => text.split("\n").slice(0, most).map((line) => line.slice(0, 260)).join("\n");
   console.error(cut(attempt(() => shell("dumpsys notification --noredact")).split("NotificationRecord(").slice(1).filter((one) => one.split("\n")[0].includes(APP)).join("\n---\n"), 60));
   console.error(cut(attempt(() => shell(`dumpsys activity services ${APP}/.SyncService`)), 60));
-  console.error(attempt(() => adb("logcat", "-d", "-v", "time", "-s", "Frostflake:V", "AndroidRuntime:E", "ActivityManager:W", "DEBUG:V")).split("\n").filter((line) => /frostflake|AndroidRuntime|DEBUG/i.test(line)).slice(-50).map((line) => line.slice(0, 260)).join("\n"));
+  console.error(attempt(() => adb("logcat", "-d", "-v", "time", "-s", "Frostflake:V", "RustStdoutStderr:V", "AndroidRuntime:E", "ActivityManager:W", "DEBUG:V")).split("\n").filter((line) => /frostflake|AndroidRuntime|DEBUG|background sync|pkm-desktop|mesh/i.test(line)).slice(-50).map((line) => line.slice(0, 260)).join("\n"));
   // Every notification Android took, changed or removed, with its reason.
   console.error(attempt(() => adb("logcat", "-d", "-v", "time", "-b", "events,main,system")).split("\n").filter((line) => line.includes(APP) && /notification_|NotificationService|PermissionController|am_(foreground|kill|proc_start|proc_died)/.test(line)).slice(-60).map((line) => line.slice(0, 260)).join("\n"));
   console.error(attempt(() => shell(`dumpsys package ${APP}`)).split("\n").filter((line) => /POST_NOTIFICATIONS/.test(line)).join("\n"));
@@ -318,8 +318,8 @@ try {
   });
 
   await part("a new name", async () => {
-    // At once after it came to the front: the service is only just letting go.
-    page = await open(false);
+    // As soon as the notebook is open, as somebody can; the service only just let it go.
+    page = await open();
     const garden = FOLDER.replace(/Notes$/, "Garden");
     assert.match(await page.invoke("rename_vault", { folder: FOLDER, name: "Garden" }), /\/vaults\/Garden$/);
     page.close();

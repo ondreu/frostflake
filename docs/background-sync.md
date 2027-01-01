@@ -71,6 +71,8 @@ process ends in any way, so a crash leaves nothing behind.
   service goes on. Setting up sync or adding a device is finished first.
 - A notebook is renamed or moved to the trash only in the app's turn. The service
   then reads the list of notebooks again and goes on in the folder of the new name.
+- Who takes over tries for 3 seconds: what had the notebook may still be letting go
+  of it. Without that the service gave up until its next visit, 15 minutes later.
 - A widget, a reminder or a shared photo writes while the app is closed: it
   goes through the same checked write as in the app, which refuses to replace a
   file that changed meanwhile, and wakes the service.

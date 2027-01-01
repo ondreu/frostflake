@@ -195,7 +195,7 @@ object ShellBridge {
                     "network" -> allowNetwork(activity) { reply.postMessage(JSONObject().put("network", it).toString()) }
                     // The choices changed: the alarm follows them. Asked for when they are switched on.
                     "reminders" -> { Reminders.arm(activity); reply.postMessage(JSONObject().put("reminders", Reminders.allowed(activity)).toString()) }
-                    "allow-reminders" -> allowReminders(activity) { reply.postMessage(JSONObject().put("reminders", it).toString()) }
+                    "allow-reminders" -> allowReminders(activity) { reply.postMessage(JSONObject().put("remindersAsked", it).toString()) }
                     "exact" -> reply.postMessage(JSONObject().put("exact", Reminders.exact(activity)).toString())
                     "allow-exact" -> { allowExact(activity); reply.postMessage(JSONObject().put("exact", Reminders.exact(activity)).toString()) }
                     // What was chosen for sync with the app closed has changed.

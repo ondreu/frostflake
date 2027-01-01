@@ -417,7 +417,7 @@ impl Open {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let (None, Some(files)) = (&*held, &self.sync_files) {
-            *held = Some(files.lock_way()?);
+            *held = Some(background_sync::take_way(files)?);
         }
         Ok(())
     }

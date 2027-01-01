@@ -20,13 +20,16 @@ use std::{
         Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::{CommandError, Open, Session, failed, pairing, sync_setup};
+use crate::{
+    CommandError, Open, Session, failed, pairing,
+    sync_setup::{self, SyncFiles},
+};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -133,6 +136,29 @@ pub fn take_turn() -> Result<(), CommandError> {
         }
     }
     Ok(())
+}
+
+/// The notebook's lock for syncing it, in the app's turn.
+pub fn take_way(files: &SyncFiles) -> Result<std::fs::File, CommandError> {
+    take_turn()?;
+    patiently(|| files.lock_way(), || FRONT.get().is_some())
+}
+
+/// Tries for a few seconds: whoever had the notebook a moment ago may still be
+/// letting go of it, and a question about its sync keeps it until it is
+/// answered.
+fn patiently<T, E>(
+    mut attempt: impl FnMut() -> Result<T, E>,
+    goes_on: impl Fn() -> bool,
+) -> Result<T, E> {
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        let result = attempt();
+        if result.is_ok() || Instant::now() >= until || !goes_on() {
+            return result;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// Whether the notebook that is open has to wait for its turn to sync. It is
@@ -386,7 +412,7 @@ pub mod keeper {
     use pkm_vault_fs::file_lock;
     use serde::Serialize;
 
-    use super::{Settings, lock, paused, turn};
+    use super::{Settings, lock, patiently, paused, turn};
     use crate::{
         sync_setup::{self, MeshRun, SyncFiles, Way},
         vaults::{KnownVault, Registry},
@@ -624,7 +650,8 @@ pub mod keeper {
                 if lock(&self.runs).iter().any(|(id, _)| *id == known.id) {
                     continue;
                 }
-                match self.begin_one(&known) {
+                // The app gave it back a moment ago, and tries no second time.
+                match patiently(|| self.begin_one(&known), || lock(&self.wish).runs()) {
                     Ok(None) => {}
                     Ok(Some(run)) => {
                         let working = Arc::clone(self);
