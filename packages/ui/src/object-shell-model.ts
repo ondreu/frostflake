@@ -257,7 +257,7 @@ export function newFileEntries(extras: { drawing: boolean; files: boolean; recor
     ...(extras.drawing ? [{ kind: "drawing" as const, label: t("objects.drawing", "Drawing"), icon: "drawing" }] : []),
     ...(extras.files ? [{ kind: "canvas" as const, label: t("objects.canvas", "Canvas"), icon: "canvas" },
       { kind: "artifact" as const, label: t("objects.artifact", "Artifact"), icon: "artifact", hint: t("objects.artifactHint", "A small interactive page") }] : []),
-    ...(extras.recording ? [{ kind: "recording" as const, label: t("slash.record", "Record audio"), icon: "microphone" }] : []),
+    ...(extras.recording ? [{ kind: "recording" as const, label: t("slash.record", "Record audio"), icon: "microphone", hint: t("objects.recordHint", "What the microphone hears") }] : []),
   ];
   return entries.flatMap((entry) => [entry, ...(extras.templates?.[entry.kind] ?? []).map((template): NewEntry => ({ ...entry, template,
     label: objectFileTitle(template), hint: t("objects.fromTemplate", "{type}, from your template", { type: entry.label }) } as NewEntry))]);
