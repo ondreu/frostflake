@@ -1169,7 +1169,8 @@ exec '${desktopBinary}' '${emptyVault}' --allow-write
   const settled = await assertAllLines("after settling");
   await reloadDocument(emptyWindow);
   await emptyWindow.goTo(BURST_DESKTOP);
-  await emptyWindow.until("return document.querySelector('.preview .ProseMirror') !== null || document.querySelector('.note-header') !== null");
+  // Its text is read next, and the header is there before it.
+  await emptyWindow.until("return document.querySelector('.preview .ProseMirror') !== null");
   const restarted = await assertAllLines("after restart");
   // Visual Mermaid editor on desktop: the same shared core patch path as web.
   await emptyWindow.goTo(MERMAID_DESKTOP);
