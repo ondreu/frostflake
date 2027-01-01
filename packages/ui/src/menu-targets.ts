@@ -62,6 +62,8 @@ export type AppMenu = {
   showInFolder?: (path: string) => void;
   openLinkBeside?: (target: string, from?: string) => void;
   tab: (tab: TabRef) => { rename?: () => void; remove?: () => void };
+  /** Asks how a note is to be shared; left out where no link can be made. */
+  share?: (path: string) => void;
   say: (message: string) => void;
 };
 export const appMenu: { current: AppMenu | null } = { current: null };

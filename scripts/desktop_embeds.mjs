@@ -71,11 +71,20 @@ class Window {
   async click(element) {
     // WebKitWebDriver does not scroll nested scroll areas (the context panel)
     // before its interactability check, so bring the element into view first.
-    await this.call("POST", "/execute/sync", {
-      script: `${ARRIVE} arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });`,
-      args: [{ [ELEMENT]: element }],
-    });
-    await this.call("POST", `/element/${element}/click`, {});
+    // Right after the page loaded, the lists beside it still move: a person waits, too.
+    for (let tries = 0; ; tries += 1) {
+      await this.call("POST", "/execute/sync", {
+        script: `${ARRIVE} arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });`,
+        args: [{ [ELEMENT]: element }],
+      });
+      try { return await this.call("POST", `/element/${element}/click`, {}); } catch (error) {
+        if (!/intercepted/.test(error.message)) throw error;
+        if (tries === 20) throw new Error(`covered by ${await this.run(`
+          const box = arguments[0].getBoundingClientRect(), top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          return JSON.stringify(box) + " " + (top?.outerHTML.slice(0, 300) ?? "nothing")`, { [ELEMENT]: element })}`);
+      }
+      await new Promise((done) => setTimeout(done, 200));
+    }
   }
   run(script, ...args) {
     return this.call("POST", "/execute/sync", { script, args });

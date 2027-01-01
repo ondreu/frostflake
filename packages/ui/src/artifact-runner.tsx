@@ -308,7 +308,7 @@ export function ArtifactRunner({
   return <section ref={container} className="artifact-runner" aria-label={title}>
     {why && <p role={failure || tooLarge ? "alert" : "status"} className="artifact-problem">{why}</p>}
     {trouble && running && !failure && <p role="alert" className="artifact-problem">{trouble}</p>}
-    {!tooLarge && (!running || failure) && <button type="button" className="secondary" onClick={() => {
+    {!tooLarge && (!running || failure) && <button type="button" className={idle?.still ? "secondary beside-page" : "secondary"} onClick={() => {
       void Promise.resolve(onRun?.() ?? true).then((allowed) => {
         if (!allowed) return;
         if (failure) setAttempt((previous) => previous + 1);

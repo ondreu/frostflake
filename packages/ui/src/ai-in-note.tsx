@@ -4,6 +4,7 @@
 // against the note's revision.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Editor } from "@tiptap/core";
+import type { Node } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { changeOf, chatState, currentConversation, decideChange, stopChat, subscribeChat, undoChange } from "./ai-chat-store";
@@ -36,6 +37,11 @@ function stillMotion(): boolean {
   return document.documentElement.dataset.motion === "reduce" || matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+function stand(cursor: HTMLElement, { left, top, height }: { left: number; top: number; height: number }) {
+  cursor.style.transform = `translate(${left}px, ${top}px)`;
+  cursor.style.height = `${height}px`;
+}
+
 function added(text: string): () => HTMLElement {
   return () => {
     const node = document.createElement(text.trim().includes("\n") ? "div" : "span");
@@ -56,6 +62,12 @@ function removed(text: string, name: string): () => HTMLElement {
   };
 }
 
+/** The top block at `pos`, or the one that begins there. */
+function blockAt(doc: Node, pos: number): { index: number; offset: number } {
+  const at = doc.resolve(pos);
+  return { index: at.index(0), offset: at.depth ? at.before(1) : pos };
+}
+
 /** What only shows the change: the old text struck through, the new one marked. */
 export function suggestionParts(edit: NoteEdit): { strike: boolean; text: string } {
   return { strike: edit.endByte > edit.startByte, text: edit.added };
@@ -64,7 +76,9 @@ export function suggestionParts(edit: NoteEdit): { strike: boolean; text: string
 export default function AiInNote({ editor, root, base, revision, rangeOf, onChanged }: AiInNoteProps) {
   const chat = useSyncExternalStore(subscribeChat, chatState, chatState);
   const writing = useSyncExternalStore(subscribeWriting, writingNow, writingNow);
+  /** Where the cursor was put last. Its steps move the element itself: drawing this part anew in each frame is not needed for that. */
   const [caret, setCaret] = useState<{ left: number; top: number; height: number; travel: boolean } | null>(null);
+  const cursor = useRef<HTMLSpanElement>(null);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [compared, setCompared] = useState<string | null>(null);
   /** While one change is taken back the button waits: a second press would be about the same change, and lost. */
@@ -84,10 +98,14 @@ export default function AiInNote({ editor, root, base, revision, rangeOf, onChan
     return () => { if (!editor.isDestroyed) editor.unregisterPlugin(KEY); };
   }, [editor]);
 
-  const decorate = (list: Decoration[]) => {
+  // React does not see the steps in between, so a place it knows already is written again.
+  useLayoutEffect(() => { if (caret && cursor.current) stand(cursor.current, caret); }, [caret]);
+
+  const show = (set: DecorationSet) => {
     if (editor.isDestroyed || !KEY.getState(editor.state)) return;
-    editor.view.dispatch(editor.state.tr.setMeta(KEY, list.length ? DecorationSet.create(editor.state.doc, list) : DecorationSet.empty));
+    editor.view.dispatch(editor.state.tr.setMeta(KEY, set));
   };
+  const decorate = (list: Decoration[]) => show(list.length ? DecorationSet.create(editor.state.doc, list) : DecorationSet.empty);
 
   // The cursor: it starts the moment the saved note is drawn, before the
   // browser paints it, so the new text is never seen whole first. A change that
@@ -103,18 +121,37 @@ export default function AiInNote({ editor, root, base, revision, rangeOf, onChan
       const box = root.current?.getBoundingClientRect();
       if (!box) return;
       const coords = editor.view.coordsAtPos(Math.min(pos, editor.state.doc.content.size));
-      setCaret({ left: coords.left - box.left, top: coords.top - box.top, height: Math.max(1, coords.bottom - coords.top), travel });
+      const at = { left: coords.left - box.left, top: coords.top - box.top, height: Math.max(1, coords.bottom - coords.top), travel };
+      if (travel || !cursor.current || cursor.current.classList.contains("travel")) setCaret(at); else stand(cursor.current, at);
     };
     const hide = (extra: Decoration[] = []) => {
-      const list = [...extra];
-      for (const { shown, to } of jobs) {
-        if (shown < to) list.push(Decoration.inline(shown, to, { class: "ai-unseen" }));
-        // Whole blocks not reached yet: their bullets, frames and tables too.
-        editor.state.doc.forEach((node, offset) => {
-          if (offset > shown && offset < to) list.push(Decoration.node(offset, offset + node.nodeSize, { class: "ai-unseen-block" }));
-        });
+      decorate([...extra, ...jobs.flatMap(unseen)]);
+    };
+    /** What covers the text a job has not reached. */
+    const unseen = ({ shown, to }: Job): Decoration[] => {
+      const list: Decoration[] = [];
+      if (shown >= to) return list;
+      const { doc } = editor.state;
+      // Up to the end of the block the cursor is in on its own: with each letter only that piece changes.
+      const { index, offset } = blockAt(doc, shown);
+      const end = Math.min(to, offset + (doc.maybeChild(index)?.nodeSize ?? 0));
+      if (shown < end) list.push(Decoration.inline(shown, end, { class: "ai-unseen" }, { unseen: true }));
+      if (end < to) list.push(Decoration.inline(Math.max(shown, end), to, { class: "ai-unseen" }));
+      // Whole blocks not reached yet: their bullets, frames and tables too.
+      for (let at = index, start = offset; at < doc.childCount && start < to; start += doc.child(at).nodeSize, at += 1) {
+        if (start > shown) list.push(Decoration.node(start, start + doc.child(at).nodeSize, { class: "ai-unseen-block" }));
       }
-      decorate(list);
+      return list;
+    };
+    /** The cursor of `job` went on to `next`: the cover of its block gives way, all others stay. */
+    const advance = (job: Job, next: number) => {
+      const { doc } = editor.state, before = job.shown, set = KEY.getState(editor.state);
+      job.shown = next;
+      const { index, offset } = blockAt(doc, before);
+      const end = Math.min(job.to, offset + (doc.maybeChild(index)?.nodeSize ?? 0));
+      const old = set && next < end ? set.find(before, end, (spec) => spec.unseen === true).filter(({ from, to }) => from === before && to === end) : [];
+      if (!set || old.length !== 1) { hide(); return; }
+      show(set.remove(old).add(doc, [Decoration.inline(next, end, { class: "ai-unseen" }, { unseen: true })]));
     };
     const finish = () => {
       if (!jobs.length) return;
@@ -151,7 +188,7 @@ export default function AiInNote({ editor, root, base, revision, rangeOf, onChan
           if (jobs[0] !== job) return;
           // Never past the end, and always onward, one frame at a time.
           const next = Math.min(job.to, job.from + Math.ceil(((now - began) / time) * (job.to - job.from)));
-          if (next > job.shown) { job.shown = next; hide(); place(next); }
+          if (next > job.shown) { advance(job, next); place(next); }
           if (job.shown < job.to) { frame = requestAnimationFrame(step); return; }
           if (jobs.length === 1) { finish(); return; }
           jobs.shift();
@@ -257,8 +294,7 @@ export default function AiInNote({ editor, root, base, revision, rangeOf, onChan
         onClick={() => setDismissed(new Set([...dismissed, ...here.map(({ entry }) => entry.id)]))}><Icon name="x" /></button></>
     : null;
   return <>
-    {caret && <span className={`smooth-caret ai-caret${caret.travel ? " travel" : ""}`} aria-hidden="true"
-      style={{ transform: `translate(${caret.left}px, ${caret.top}px)`, height: caret.height }}><b>{t("ai.title", "AI")}</b></span>}
+    {caret && <span ref={cursor} className={`smooth-caret ai-caret${caret.travel ? " travel" : ""}`} aria-hidden="true"><b>{t("ai.title", "AI")}</b></span>}
     {bar && <div className="ai-note-bar" contentEditable={false}>{bar}</div>}
   </>;
 }

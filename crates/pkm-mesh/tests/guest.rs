@@ -2,291 +2,25 @@
 //! and is never a member, over channels standing in for a connection.
 
 use std::{
-    cell::RefCell,
     collections::BTreeMap,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering::SeqCst},
-        mpsc::{Receiver, Sender, channel},
-    },
+    sync::{Arc, atomic::Ordering::SeqCst},
     thread,
 };
 
 use pkm_mesh::{
-    Device, MemberKey, RecoveryKit,
-    disk::{Applied, Direct, Disk, reconcile},
+    Device, MemberKey,
     guest::{
-        self, Ask, Change, Desk, End, File, Grant, Guests, LONGEST, Listing, NotDone, Pass, Reply,
-        Standing, Terms, Why, apply, ending, enter, listing, serve,
+        self, Ask, Change, End, File, Grant, Guests, LONGEST, NotDone, Pass, Reply, Terms, Why,
+        ending, enter, serve,
     },
     handshake::{Answer, Gift, Host, Info, Joiner, PairError, Say},
-    membership::{DeviceKey, OpId, Signer},
-    session::{Blocking, Conn, NoSave, Purpose, SessionError, at_once, run},
+    membership::{DeviceKey, Signer},
+    session::{Blocking, NoSave, Purpose, SessionError, at_once, run},
 };
 use pkm_pairing::Code;
 
-struct Pipe {
-    tx: Sender<Vec<u8>>,
-    rx: Receiver<Vec<u8>>,
-    binding: [u8; 32],
-}
-
-impl Conn for Pipe {
-    fn send(&mut self, message: &[u8]) -> std::io::Result<()> {
-        self.tx
-            .send(message.to_vec())
-            .map_err(|_| std::io::ErrorKind::BrokenPipe.into())
-    }
-    fn recv(&mut self) -> std::io::Result<Vec<u8>> {
-        self.rx
-            .recv()
-            .map_err(|_| std::io::ErrorKind::ConnectionReset.into())
-    }
-    fn binding(&self) -> [u8; 32] {
-        self.binding
-    }
-}
-
-fn pipes() -> (Pipe, Pipe) {
-    let (a_tx, b_rx) = channel();
-    let (b_tx, a_rx) = channel();
-    let end = |tx, rx| Pipe {
-        tx,
-        rx,
-        binding: [7; 32],
-    };
-    (end(a_tx, a_rx), end(b_tx, b_rx))
-}
-
-#[derive(Default)]
-struct Folder {
-    files: RefCell<BTreeMap<String, Vec<u8>>>,
-    apart: Vec<&'static str>,
-}
-
-fn hash(bytes: &[u8]) -> String {
-    pkm_core::Revision::of(bytes).to_string()
-}
-
-impl Disk for Folder {
-    type Error = &'static str;
-    fn list(&self) -> Result<Vec<(String, String)>, Self::Error> {
-        let files = self.files.borrow();
-        let files = files.iter().filter(|(path, _)| !self.is_apart(path));
-        Ok(files.map(|(path, b)| (path.clone(), hash(b))).collect())
-    }
-    fn read(&self, path: &str) -> Result<Vec<u8>, Self::Error> {
-        self.files.borrow().get(path).cloned().ok_or("missing")
-    }
-    fn write(&self, path: &str, bytes: &[u8], expected: Option<&str>) -> Result<(), Self::Error> {
-        let current = self.files.borrow().get(path).map(|bytes| hash(bytes));
-        if current.as_deref() != expected {
-            return Err("changed");
-        }
-        self.files.borrow_mut().insert(path.into(), bytes.to_vec());
-        Ok(())
-    }
-    fn rename(&self, from: &str, to: &str, expected: &str) -> Result<(), Self::Error> {
-        let bytes = self.read(from)?;
-        self.write(to, &bytes, None)?;
-        self.delete(from, expected)
-    }
-    fn delete(&self, path: &str, expected: &str) -> Result<(), Self::Error> {
-        if hash(&self.read(path)?) != expected {
-            return Err("changed");
-        }
-        self.files.borrow_mut().remove(path);
-        Ok(())
-    }
-    fn revision(&self, bytes: &[u8]) -> String {
-        hash(bytes)
-    }
-    fn kept_apart<'a>(&self, paths: &[&'a str]) -> Vec<&'a str> {
-        let apart = paths.iter().filter(|path| self.is_apart(path));
-        apart.copied().collect()
-    }
-}
-
-impl Folder {
-    fn is_apart(&self, path: &str) -> bool {
-        self.apart.contains(&path)
-    }
-}
-
-/// A member device with a folder, as the app runs one.
-struct Member {
-    inner: Mutex<Inner>,
-    clock: AtomicU64,
-    key: Arc<DeviceKey>,
-    vault: OpId,
-}
-
-struct Inner {
-    device: Device,
-    applied: Applied,
-    folder: Folder,
-    guests: Guests,
-    files: Arc<Listing>,
-}
-
-const NOW: u64 = 1_800_000_000;
-
-impl Member {
-    fn new(files: &[(&str, &str)]) -> Self {
-        let folder = Folder {
-            apart: vec!["Kept here.md"],
-            ..Folder::default()
-        };
-        for (path, text) in files {
-            let mut held = folder.files.borrow_mut();
-            held.insert((*path).into(), text.as_bytes().to_vec());
-        }
-        let device = Device::first(&RecoveryKit::generate().root_key(""), "Phone");
-        let member = Self {
-            key: Arc::clone(&device.key),
-            vault: device.roster.create_op().id(),
-            clock: AtomicU64::new(NOW),
-            inner: Mutex::new(Inner {
-                device,
-                applied: Applied::default(),
-                folder,
-                guests: Guests::default(),
-                files: Arc::default(),
-            }),
-        };
-        member.pass();
-        member
-    }
-
-    fn now(&self) -> u64 {
-        self.clock.load(SeqCst)
-    }
-
-    /// One pass over the folder.
-    fn pass(&self) {
-        let mut inner = self.inner.lock().unwrap();
-        let inner = &mut *inner;
-        reconcile(
-            &mut inner.device,
-            &mut inner.applied,
-            &inner.folder,
-            &mut |_| Ok(()),
-        )
-        .unwrap();
-        let files = listing(&inner.device, &inner.applied);
-        if *inner.files != files {
-            inner.files = Arc::new(files);
-        }
-    }
-
-    fn text(&self, path: &str) -> Option<String> {
-        let inner = self.inner.lock().unwrap();
-        let bytes = inner.folder.read(path).ok()?;
-        Some(String::from_utf8(bytes).unwrap())
-    }
-
-    fn let_in(&self, guest: &DeviceKey, terms: Terms) -> Pass {
-        let mut inner = self.inner.lock().unwrap();
-        let key = guest.member_key();
-        let grant = Grant::new(&*self.key, &self.vault, key, "Library", terms, self.now());
-        assert!(inner.guests.grant(grant.clone(), self.now()));
-        Pass {
-            vault: self.vault,
-            grant,
-            members: vec![(self.key.member_key(), "Phone".into())],
-        }
-    }
-
-    fn end_now(&self, guest: &MemberKey) {
-        let end = End::new(&*self.key, &self.vault, guest);
-        let mut inner = self.inner.lock().unwrap();
-        assert!(
-            inner
-                .guests
-                .end(&self.vault, guest, &end, &|key| *key == end.by)
-        );
-    }
-}
-
-impl Desk for Member {
-    fn signer(&self) -> &dyn Signer {
-        &*self.key
-    }
-    fn vault(&self) -> OpId {
-        self.vault
-    }
-    async fn shown(&self, grant: &Grant) {
-        let mut inner = self.inner.lock().unwrap();
-        inner.guests.learn(&self.vault, grant, self.now());
-    }
-    fn standing(&self, guest: &MemberKey) -> Result<Standing, Why> {
-        let inner = self.inner.lock().unwrap();
-        let member = |key: &MemberKey| inner.device.roster.is_member(key);
-        inner.guests.standing(guest, self.now(), &member)
-    }
-    fn files(&self) -> Arc<Listing> {
-        Arc::clone(&self.inner.lock().unwrap().files)
-    }
-    async fn read(&self, path: &str) -> Option<Vec<u8>> {
-        self.inner.lock().unwrap().folder.read(path).ok()
-    }
-    async fn change(&self, change: &Change, bytes: Vec<u8>) -> Reply {
-        let reply = {
-            let inner = self.inner.lock().unwrap();
-            at_once(apply(&Direct(&inner.folder), &inner.files, change, &bytes))
-        };
-        self.pass();
-        reply
-    }
-    async fn end(&self, guest: &MemberKey, end: End) {
-        let mut inner = self.inner.lock().unwrap();
-        inner.guests.end(&self.vault, guest, &end, &|_| false);
-    }
-    fn stopping(&self) -> bool {
-        false
-    }
-}
-
-/// A guest at the member, on a connection of its own.
-struct Visit {
-    conn: Pipe,
-    entered: Result<(), Why>,
-}
-
-fn visit(member: &Arc<Member>, key: &DeviceKey, pass: &Pass) -> Visit {
-    let (mut conn, mut theirs) = pipes();
-    let desk = Arc::clone(member);
-    thread::spawn(move || at_once(serve(&mut Blocking(&mut theirs), &*desk)));
-    let host = member.key.member_key();
-    let entered = at_once(enter(&mut Blocking(&mut conn), key, pass, &host)).unwrap();
-    Visit { conn, entered }
-}
-
-impl Visit {
-    fn ask(&mut self, ask: &Ask, bytes: &[u8]) -> (Reply, Vec<u8>) {
-        at_once(guest::ask(&mut Blocking(&mut self.conn), ask, bytes)).unwrap()
-    }
-    fn read(&mut self, path: &str) -> (Reply, Vec<u8>) {
-        self.ask(&Ask::Read { path: path.into() }, &[])
-    }
-    fn write(&mut self, path: &str, expected: Option<&str>, text: &str) -> Reply {
-        let change = Change::Write {
-            path: path.into(),
-            expected: expected.map(|text| hash(text.as_bytes())),
-        };
-        self.ask(&Ask::Change(change), text.as_bytes()).0
-    }
-}
-
-fn done(text: &str) -> Reply {
-    Reply::Done {
-        revision: Some(hash(text.as_bytes())),
-    }
-}
-
-const NOT_FOR_GUESTS: Reply = Reply::Refused {
-    why: NotDone::NotForGuests,
-};
+mod member;
+use member::*;
 
 #[test]
 fn a_guest_lists_reads_and_changes_notes() {
@@ -317,6 +51,7 @@ fn a_guest_lists_reads_and_changes_notes() {
         path: path.into(),
         revision: hash(text.as_bytes()),
         size: Some(text.len() as u64),
+        first: false,
     };
     // Not the note that does not sync, nor another program's settings.
     assert_eq!(files, [file("A.md", "one"), file("Folder/B.md", "two")]);
@@ -623,24 +358,25 @@ fn a_guest_is_no_member() {
 fn members_tell_each_other_of_grants_and_ends() {
     let one = Member::new(&[]);
     let mut one = one.inner.into_inner().unwrap();
+    let mut own = Guests::default();
     let vault = one.device.roster.create_op().id();
     let second = DeviceKey::generate();
     one.device.approve(second.member_key(), "Laptop").unwrap();
     let guest = DeviceKey::generate().member_key();
     let terms = Terms::default();
     let grant = Grant::new(&*one.device.key, &vault, guest, "Library", terms, NOW);
-    one.guests.grant(grant.clone(), NOW);
+    own.grant(grant.clone(), NOW);
 
     let mut two = Guests::default();
-    let news = guest::take(&mut two, &one.device, &one.guests.to_bytes(), NOW);
+    let news = guest::take(&mut two, &one.device, &own.to_bytes(), NOW);
     assert!(news.unwrap());
     let member = |key: &MemberKey| one.device.roster.is_member(key);
     assert!(two.standing(&guest, NOW, &member).is_ok());
     // Ended on the other one.
     let end = End::new(&second, &vault, &guest);
     assert!(two.end(&vault, &guest, &end, &member));
-    assert!(guest::take(&mut one.guests, &one.device, &two.to_bytes(), NOW).unwrap());
-    assert_eq!(one.guests.standing(&guest, NOW, &member), Err(Why::Ended));
+    assert!(guest::take(&mut own, &one.device, &two.to_bytes(), NOW).unwrap());
+    assert_eq!(own.standing(&guest, NOW, &member), Err(Why::Ended));
     // Nothing brings it back, and nothing is news twice.
     let mut before = Guests::default();
     before.grant(grant.clone(), NOW);
@@ -655,12 +391,12 @@ fn members_tell_each_other_of_grants_and_ends() {
     // Nor does the grant of a device that was removed.
     let by_second = DeviceKey::generate().member_key();
     let grant = Grant::new(&second, &vault, by_second, "Library", terms, NOW);
-    one.guests.grant(grant, NOW);
+    own.grant(grant, NOW);
     let member = |key: &MemberKey| one.device.roster.is_member(key);
-    assert!(one.guests.standing(&by_second, NOW, &member).is_ok());
+    assert!(own.standing(&by_second, NOW, &member).is_ok());
     one.device.remove(second.member_key()).unwrap();
     let member = |key: &MemberKey| one.device.roster.is_member(key);
-    let standing = one.guests.standing(&by_second, NOW, &member);
+    let standing = own.standing(&by_second, NOW, &member);
     assert_eq!(standing, Err(Why::Unknown));
 }
 

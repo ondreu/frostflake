@@ -56,7 +56,13 @@ fn place(real: &Path, name: &str) -> Result<PathBuf, CommandError> {
 }
 
 /// The folder gets its name and the list says so, or both stay as they were.
-fn rename(registry: &Registry, id: &str, real: &Path, to: &Path, name: &str) -> io::Result<()> {
+pub(crate) fn rename(
+    registry: &Registry,
+    id: &str,
+    real: &Path,
+    to: &Path,
+    name: &str,
+) -> io::Result<()> {
     if real != to {
         // Windows refuses while the last readers let go of their files.
         let mut tries = 0;
@@ -127,7 +133,7 @@ pub async fn rename_vault(
     // Held until it is done: a program that syncs the vault would take the
     // missing folder for deleted files.
     let files = SyncFiles::for_vault(&config.dir, &id);
-    let _way = files.lock_way()?;
+    let _way = crate::background_sync::take_way(&files)?;
     if files.in_use() {
         return Err(failed(
             "vault_open",
@@ -149,6 +155,10 @@ pub async fn rename_vault(
         (
             "backup settings",
             backup_settings::follow(&config.dir, &before, &after),
+        ),
+        (
+            "recordings",
+            crate::recordings::follow(&config.data, &before, &after),
         ),
         ("agents", agents(&real, &to)),
     ];

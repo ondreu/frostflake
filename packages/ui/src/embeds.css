@@ -19,9 +19,9 @@
 :is(.note-table, .media-resize):is(:hover, :focus-within) > .embed-bar, .embed-bar:is([data-open], :focus-within) { opacity: 1; pointer-events: auto; }
 .embed-framed { position: relative; }
 .embed-framed:is(:hover, :focus-within) > .embed-bar { opacity: 1; pointer-events: auto; }
-.embed-framed:has(> :is(.embed-note, .base-embed)) > .embed-bar { inset: 0 0 auto auto; }
+.embed-framed > :is(.embed-note, .base-embed) ~ .embed-bar { inset: 0 0 auto auto; }
 /* An artifact has a button of its own: it stands before the bar, in one row with it. */
-.embed-framed:has(> .embed-bar) > .embed-window > .embed-full { inset: 12px 52px auto auto; }
+.embed-framed[data-barred] > .embed-window > .embed-full { inset: 12px 52px auto auto; }
 .media-resize[data-resizing] > .embed-bar { opacity: 0; }
 .media-resize[data-small] > .embed-bar { inset: 0 auto auto calc(100% + 18px); }
 .media-resize[data-small] > .embed-bar::after { content: ""; position: absolute; inset: 0 100% 0 auto; width: 18px; }
@@ -139,7 +139,7 @@ th:hover > .table-col-handle .table-handle-trigger, tr:hover > td > .table-row-h
 .note-table:hover .table-edge-add, .table-edge-add:focus-visible { opacity: 1; }
 /* As with the handles of blocks: a table nobody points at has none, and its cells need no place of their own. */
 @media (hover: hover) and (pointer: fine) {
-  :root:not([data-tabbing]) .note-table:not(:hover, :focus-within, :has(.table-handle-trigger:is([data-open], [data-pressed]))) {
+  :root:not([data-tabbing]) .note-table:not(:hover, :focus-within, .note-table[data-open], .note-table[data-pressed]) {
     & :is(.table-handle, .table-edge-add) { display: none; }
     & :is(td, th) { position: static; }
   }
@@ -180,7 +180,7 @@ th:hover > .table-col-handle .table-handle-trigger, tr:hover > td > .table-row-h
 @media (hover: none) {
   .embed-bar { opacity: .8; pointer-events: auto; }
   .embed-bar .icobtn { width: 40px; height: 40px; }
-  .embed-framed:has(> .embed-bar) > .embed-window > .embed-full { inset-inline-end: 64px; width: 40px; height: 40px; }
+  .embed-framed[data-barred] > .embed-window > .embed-full { inset-inline-end: 64px; width: 40px; height: 40px; }
   .media-resize[data-small] > .embed-bar { top: 50%; transform: translateY(-50%); padding: 0; background: none; box-shadow: none; }
   .media-resize > .embed-bar .icobtn:not(.embed-more), .media-handle, .table-handle, .table-edge-add { display: none; }
   .note-table > .embed-bar { position: static; display: flex; justify-content: flex-end; order: 9; box-shadow: none; background: none; padding: 0; }

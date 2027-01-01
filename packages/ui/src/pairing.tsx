@@ -4,7 +4,7 @@ import { Icon } from "./icons";
 import { t } from "./i18n";
 import { holdsLeave } from "./leave-safely";
 import {
-  NeedsRelay, PUBLIC_RELAY, guestNotFound, hostFailure, hostNotFound, joinFailure, joinSteps, preparingText, reachText, timeLeft, typedCode,
+  NeedsRelay, PUBLIC_RELAY, groupedFingerprint, guestNotFound, hostFailure, hostNotFound, joinFailure, joinSteps, preparingText, reachText, timeLeft, typedCode,
   type Failure, type HostProblem, type JoinProblem, type NotFound, type RelayStanding, type Way,
 } from "./pairing-copy";
 import { OwnChoice } from "./own-choice";
@@ -98,7 +98,7 @@ export interface JoinHost {
 }
 
 /** A fingerprint in groups of four, as the device map shows it. */
-export const groupedFingerprint = (fingerprint: string) => fingerprint.match(/.{1,4}/g)?.join(" ") ?? fingerprint;
+export { groupedFingerprint };
 
 /** Dark on light in both themes: cameras read it best that way. */
 export function QrCode({ qr }: { qr: Qr }) {

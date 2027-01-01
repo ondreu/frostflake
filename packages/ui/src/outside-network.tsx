@@ -164,11 +164,11 @@ export function OutsideNetwork({ host, refresh, browser = false, server = false 
         </label>}
         <label className="sync-setup-choice">
           <input type="radio" name="outside-network" checked={shared} disabled={testing} onChange={useShared} />
-          <span>{t("sync.outside.shared", "Frostflake relay")}<small>{browser ? t("sync.outside.browserSharedHint", "Nothing to set up. It sees your devices' internet addresses and when they sync.") : t("sync.outside.sharedHint", "Your devices also sync from anywhere, with nothing to set up. Turn it on on each device. It passes on data it cannot read and keeps no copy, but it sees your devices' internet addresses and when they sync. Both devices must be on with the app open.")}</small></span>
+          <span>{t("sync.outside.shared", "Frostflake relay")}<small>{browser ? t("sync.outside.browserSharedHint", "Nothing to set up. It sees your devices' internet addresses and when they sync.") : t("sync.outside.sharedHint", "Your devices also sync from anywhere, with nothing to set up. Turn it on on each device. It passes on data it cannot read and keeps no copy, but it sees your devices' internet addresses and when they sync. Both devices must be on and syncing at the same time.")}</small></span>
         </label>
         <label className="sync-setup-choice">
           <input type="radio" name="outside-network" checked={own} disabled={testing} onChange={() => setWizard(browser ? 2 : 0)} />
-          <span>{t("sync.outside.own", "Own relay")}<small>{browser ? t("sync.outside.browserOwnHint", "A small program on your own server. Paste its link here, the same as on your other devices.") : t("sync.outside.ownHint", "Your devices also sync from anywhere, through a small program on your own server. It passes on data it cannot read and keeps no copy. Both devices must be on with the app open.")}</small></span>
+          <span>{t("sync.outside.own", "Own relay")}<small>{browser ? t("sync.outside.browserOwnHint", "A small program on your own server. Paste its link here, the same as on your other devices.") : t("sync.outside.ownHint", "Your devices also sync from anywhere, through a small program on your own server. It passes on data it cannot read and keeps no copy. Both devices must be on and syncing at the same time.")}</small></span>
         </label>
       </div>
       {view === null && wizard === null && !testing && <p className="instruction">

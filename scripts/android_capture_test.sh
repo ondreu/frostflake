@@ -40,7 +40,7 @@ manifest, code, res = map(Path, sys.argv[1:])
 android = "{http://schemas.android.com/apk/res/android}"
 app = ET.parse(manifest).getroot().find("application")
 names = [part.get(android + "name") for part in app]
-for name in (".CaptureActivity", ".PhotoActivity", ".CaptureWidget", ".CaptureJob", ".CaptureFiles", ".TaskWidget", ".TaskOpenActivity", ".TaskWidgetJob", ".FrostflakeOpenProvider"):
+for name in (".CaptureActivity", ".PhotoActivity", ".CaptureWidget", ".CaptureJob", ".CaptureFiles", ".TaskWidget", ".TaskOpenActivity", ".TaskWidgetJob", ".SyncService", ".SyncReceiver", ".FrostflakeOpenProvider"):
     assert names.count(name) == 1, (name, names)
 sources = "\n".join(path.read_text() for path in code.glob("*.kt"))
 for name in names:
@@ -54,6 +54,7 @@ assert exported == {".MainActivity", ".CaptureActivity"}, exported
 # camera declared, Android asks before the camera app may take a photo, too.
 wanted = [part.get(android + "name").rpartition(".")[2] for part in ET.parse(manifest).getroot().iter("uses-permission")]
 assert wanted == ["CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS", "POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED", "SCHEDULE_EXACT_ALARM",
+                  "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_CONNECTED_DEVICE", "CHANGE_WIFI_MULTICAST_STATE", "WAKE_LOCK",
                   "MANAGE_EXTERNAL_STORAGE", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE"], wanted
 assert app.get(android + "requestLegacyExternalStorage") == "true"
 features = [(part.get(android + "name"), part.get(android + "required")) for part in ET.parse(manifest).getroot().iter("uses-feature")]
@@ -67,6 +68,13 @@ for name in ("CaptureActivity", "PhotoActivity"):
 # The Rust library calls it by name, so R8 must leave it alone.
 rules = (manifest.parents[2] / "frostflake-capture.pro").read_text()
 assert "-keep class dev.frostflake.Frostflake.BackupFolder { *; }" in rules and "object BackupFolder" in sources, rules
+# Sync with the app closed: a kind of service without a time limit, in the
+# process that its alarm wakes, too.
+sync = next(part for part in app if part.get(android + "name") == ".SyncService")
+assert sync.get(android + "foregroundServiceType") == "connectedDevice", sync.attrib
+assert {part.get(android + "process") for part in app if part.get(android + "name") in (".SyncService", ".SyncReceiver")} == {":sync"}
+# Switched on with sync itself (SyncService.kt): until then Android starts nothing.
+assert next(part for part in app if part.get(android + "name") == ".SyncReceiver").get(android + "enabled") == "false"
 shell = (code / "ShellBridge.kt").read_text()
 assert '"folder" -> chooseFolder(' in shell and '"vault" -> chooseVault(' in shell
 assert '"network" -> allowNetwork(' in shell and "android.permission.ACCESS_LOCAL_NETWORK" in shell
@@ -108,7 +116,7 @@ assert measured == {key: f"{value}dp" for key, value in heights.items()}, (measu
 assert {part.tag for layout in layouts.values() for part in layout.iter()} <= {"LinearLayout", "TextView", "ImageView"}
 # Nothing may fill in or redirect what a tap on a widget does, and every native call has its Rust half.
 assert drawn.count("PendingIntent.get") == drawn.count("PendingIntent.FLAG_IMMUTABLE") == 2 and "FLAG_MUTABLE" not in sources
-rust = "".join(Path(f"apps/desktop/src-tauri/src/{name}.rs").read_text() for name in ("captures", "reminders", "shared_files", "task_widget"))
+rust = "".join(Path(f"apps/desktop/src-tauri/src/{name}.rs").read_text() for name in ("background_sync", "captures", "reminders", "shared_files", "task_widget"))
 for call in re.findall(r"external fun (\w+)", (code / "FrostflakeCore.kt").read_text()):
     assert f"FrostflakeCore_{call}(" in rust, call
 # The microphone is asked for by a tap on Dictate or on Record audio only.

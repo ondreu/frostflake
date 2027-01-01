@@ -13,6 +13,7 @@ macro_rules! log_line {
 
 mod ai;
 mod attachments;
+mod background_sync;
 mod backup_settings;
 mod backups;
 mod busy;
@@ -105,6 +106,10 @@ struct Open {
     way_lock: std::sync::Mutex<Option<fs::File>>,
     /// Sync setup in progress.
     setup: std::sync::Mutex<sync_setup::Setup>,
+    /// Set when the vault is closed: nothing starts its sync again.
+    closed: std::sync::Mutex<bool>,
+    /// The device map from before the service took over (`background_sync.rs`).
+    resting: std::sync::Mutex<Option<DeviceMap>>,
     /// The user's agents on this computer, while the vault is open.
     agents: std::sync::Mutex<Option<pkm_agents::AgentService>>,
 }
@@ -275,6 +280,8 @@ impl Open {
             sync_files: None,
             way_lock: std::sync::Mutex::new(None),
             setup: std::sync::Mutex::new(sync_setup::Setup::default()),
+            closed: std::sync::Mutex::new(false),
+            resting: std::sync::Mutex::new(None),
             agents: std::sync::Mutex::new(None),
         }
     }
@@ -338,6 +345,10 @@ impl Open {
             .mesh
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(run);
+        *self
+            .resting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     /// Confirms (or revokes) editing this vault, in the session and in
@@ -373,6 +384,15 @@ impl Open {
         if let Some(run) = self.mesh() {
             run.service.round_soon();
         }
+        background_sync::wrote();
+    }
+
+    /// Takes back [`Open::stop_sync`], for a vault that is not closed after all.
+    fn reopen(&self) {
+        *self
+            .closed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
     }
 
     /// Stops server sync and the device group, if running, and waits until
@@ -380,6 +400,10 @@ impl Open {
     fn stop_sync(&self) {
         // First, so their last words still sync.
         self.stop_agents();
+        *self
+            .closed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
         self.stop_ways();
         let setup = self
             .setup
@@ -390,12 +414,13 @@ impl Open {
 
     /// Takes the vault's sync lock, unless this window has it already.
     fn hold_way(&self) -> Result<(), CommandError> {
+        background_sync::take_turn()?;
         let mut held = self
             .way_lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let (None, Some(files)) = (&*held, &self.sync_files) {
-            *held = Some(files.lock_way()?);
+            *held = Some(background_sync::take_way(files)?);
         }
         Ok(())
     }
@@ -410,13 +435,22 @@ impl Open {
         if let Some(sync) = sync {
             sync.stop();
         }
-        let mesh = self
-            .mesh
+        if let Some(mesh) = self.take_mesh() {
+            mesh.stop();
+        }
+    }
+
+    fn take_mesh(&self) -> Option<Arc<sync_setup::MeshRun>> {
+        self.mesh
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        if let Some(mesh) = mesh {
-            mesh.stop();
+            .take()
+    }
+
+    /// Ends the device group at once, for the service that goes on with it.
+    fn stop_mesh_now(&self) {
+        if let Some(mesh) = self.take_mesh() {
+            mesh.stop_now();
         }
     }
 }
@@ -2719,6 +2753,7 @@ async fn switch_to(
         .open
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(open);
+    background_sync::opened();
     Ok(info)
 }
 
@@ -2905,13 +2940,24 @@ fn forget(
 /// The device map (Settings → Sync), or `None` without `--mesh`.
 #[tauri::command]
 fn mesh_devices(session: tauri::State<'_, Session>) -> Option<DeviceMap> {
-    session.get()?.mesh().map(|run| {
-        device_map(
-            &run.service.status(),
-            pkm_mesh_native::contacts::now(),
-            run.interval,
-        )
-    })
+    let open = session.get()?;
+    match open.mesh() {
+        Some(run) => Some(shown_devices(&run)),
+        // Until the app has taken over from the service again.
+        None => open
+            .resting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone(),
+    }
+}
+
+fn shown_devices(run: &sync_setup::MeshRun) -> DeviceMap {
+    device_map(
+        &run.service.status(),
+        pkm_mesh_native::contacts::now(),
+        run.interval,
+    )
 }
 
 /// The longest [`mesh_writes`] waits; the page asks again then.
@@ -5593,6 +5639,8 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         close_vault,
         sync_setup::sync_setup_state,
         sync_setup::sync_use,
+        background_sync::background_sync,
+        background_sync::background_sync_set,
         sync_setup::mesh_new_kit,
         sync_setup::mesh_save_kit,
         sync_setup::mesh_discard_kit,
@@ -5612,6 +5660,9 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         pairing::mesh_join_cancel,
         sync_setup::mesh_remove_devices,
         sync_setup::mesh_end_guest,
+        sync_setup::mesh_make_link,
+        sync_setup::mesh_link_address,
+        sync_setup::mesh_answer_knock,
         sync_setup::mesh_set_private,
         sync_setup::mesh_take_private,
         sync_setup::mesh_device_versions,
@@ -6357,6 +6408,7 @@ pub fn run_mobile() {
                 data,
             });
             app.manage(Session::default());
+            background_sync::install(app.handle(), &config);
             updates::start(app.handle(), &config);
             backups::start(app.handle());
             Ok(())

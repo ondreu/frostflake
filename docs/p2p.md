@@ -47,8 +47,8 @@ What this means, plainly:
   understands, pairing by QR, and one app, with no separate tool to
   install and configure.
 - **Not every device is equal.** Desktops and a server host can be online all the
-  time. Android syncs while the app is open (or with a visible background
-  notification). The web app syncs only while its tab is open, by
+  time. Android syncs while the app is open, and around the clock when the user
+  switches that on ([background sync](background-sync.md)). The web app syncs only while its tab is open, by
   connecting out to one of the user's devices.
 
 ## Mesh design sketch (for review with Iris)
@@ -188,6 +188,16 @@ points, adopted unless noted:
   whose text the other side changed is refused.
 - `scripts/desktop_live_typing.mjs` drives all of this with two real desktop
   apps, `crates/pkm-mesh-native/tests/live.rs` with two services.
+
+### A device that wants to sleep (January 1, 2027)
+
+A phone that syncs with its app closed tells each peer at the end of a session
+how many seconds it wants to be left alone (an extra exchange with the tag 12;
+who does not know it ignores it). The peer then dials it only when it has
+something the phone has not: another frontier, list of devices, private record
+or guest since the two last met; or when the time is over, so a phone that was
+missed is still found. An app in front says 0. It is a wish and no right: a peer
+that calls anyway is answered (`crates/pkm-mesh/src/pace.rs`).
 
 Known: three devices that all add lines at the very end of one note at once can
 still get a conflict (12 of 400 random runs; nothing is lost).
@@ -918,6 +928,13 @@ members. Members look at the grant before every answer and tell each other of
 grants and ends after each session, on the same connection. Nothing has to be
 exchanged for new when one ends. Mailboxes carry no grants. What it can do, its
 limits and who can attack what: [private-session.md](private-session.md).
+
+A guest can also come through a **link** (January 1, 2027): a record beside the
+grants, signed by the device that made it and passed on and ended the same way.
+Whoever proves its key knocks at a member, which lets them in as the link says
+and signs an ordinary grant that names the link. A link for some notes holds the
+versions of those files; what a guest is told is the folder cut down to what
+descends from them. [links.md](links.md).
 
 ## Setting up from an app
 

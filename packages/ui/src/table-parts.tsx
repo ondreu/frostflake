@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cellEdge, followDrag, gapAt, landing, type Span } from "./drop-gap";
 import type { TableEdit } from "./host";
@@ -94,8 +94,15 @@ export function LineHandle({ kind, index, open, drag, onMenu }: {
   kind: Line; index: number; open: boolean; drag: ReturnType<typeof useLineDrag>; onMenu: (at: MenuPoint) => void;
 }) {
   const label = kind === "row" ? t("grid.rowHandle", "Row {number}", { number: index }) : t("grid.columnHandle", "Column {number}", { number: index + 1 });
+  const at = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const table = open ? at.current?.closest<HTMLElement>(".note-table") : null;
+    if (!table) return;
+    table.dataset.open = "";
+    return () => { delete table.dataset.open; };
+  }, [open]);
   // A cell's own menu (right click, Shift+F10) has the same entries, so Tab goes from cell to cell.
-  return <span className={`table-handle table-${kind === "row" ? "row" : "col"}-handle`} contentEditable={false}>
+  return <span ref={at} className={`table-handle table-${kind === "row" ? "row" : "col"}-handle`} contentEditable={false}>
     <button type="button" className="table-handle-trigger" draggable tabIndex={-1} aria-label={label} title={label} aria-haspopup="menu"
       data-open={open ? "" : undefined}
       onClick={(event) => { event.preventDefault(); event.stopPropagation(); onMenu(event.currentTarget.getBoundingClientRect()); }}

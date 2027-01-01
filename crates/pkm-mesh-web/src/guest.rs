@@ -1,7 +1,8 @@
 //! A private session in this tab: a guest of the vault's devices
 //! ([`pkm_mesh::guest`]). It shows a code, is let in on another device, and
 //! then asks whichever device is there. Its key, its grant and what it read
-//! are in this memory and nowhere else.
+//! are in this memory and nowhere else. Whoever has a link
+//! ([`pkm_mesh::link`]) knocks at the devices with it, in place of the code.
 
 use std::{
     cell::{Cell, RefCell},
@@ -16,12 +17,14 @@ use pkm_mesh::{
     guest::{self, Ask, Change, NotDone, Pass, Reply, WATCH, Why, enter},
     handshake::{self, GreetError, Notice, PairError, Say},
     invite::Invite,
+    link::{Address, Entry, Knocked, No, Verifier, knock},
     relay::{PUBLIC, RelayLink},
 };
 use pkm_pairing::{AsyncConn, Code, MAX_WRONG, qr::Qr};
 use tokio::sync::{Mutex, Notify, mpsc};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
+use zeroize::Zeroizing;
 
 use crate::{
     join::{LIFETIME, Shown},
@@ -36,6 +39,8 @@ const ANSWER: Duration = Duration::from_secs(20);
 const AGAIN: Duration = Duration::from_secs(3);
 /// A connection that has nothing to say says so this often.
 const STILL: Duration = Duration::from_secs(25);
+/// The pause after a device said that it has too much to do.
+const LATER: Duration = Duration::from_secs(15);
 /// How long the end may take to be told.
 const GOODBYE: Duration = Duration::from_secs(5);
 
@@ -79,6 +84,21 @@ enum Status {
     Failed {
         problem: Problem,
     },
+    /// Looks for a device of the link.
+    Looking {
+        /// None was there at the last attempt.
+        alone: bool,
+        relay: &'static str,
+    },
+    /// The link needs a password.
+    Password {
+        /// The one that was given is wrong.
+        wrong: bool,
+    },
+    /// The user of the devices is asked. The number is on both screens.
+    Asking {
+        fingerprint: String,
+    },
     Open {
         notebook: String,
         name: String,
@@ -93,6 +113,10 @@ enum Status {
         relay: &'static str,
         /// The names of the devices it may ask.
         devices: Vec<String>,
+        /// It came through a link.
+        link: bool,
+        /// It gets some notes, not the whole vault.
+        notes: bool,
     },
     Over {
         why: Why,
@@ -107,12 +131,17 @@ enum Problem {
     Declined,
     Cancelled,
     Left,
+    /// The link lets nobody new in, after too many wrong passwords.
+    Locked,
+    /// The user of the devices did not answer.
+    Unanswered,
 }
 
 /// A session that was let in.
 struct Open {
     pass: Pass,
     notebook: String,
+    notes: bool,
     node: Node,
     host: Cell<Option<MemberKey>>,
     alone: Cell<bool>,
@@ -124,12 +153,28 @@ struct Open {
     lanes: [Mutex<Option<(MemberKey, WebConn)>>; 2],
 }
 
+/// How it gets in.
+enum Way {
+    Code { invite: Invite, place: Rc<Place> },
+    Link(Link),
+}
+
+struct Link {
+    address: Address,
+    relay: RelayLink,
+    /// What was typed last, until it is tried.
+    password: RefCell<Option<Zeroizing<String>>>,
+    status: RefCell<Status>,
+}
+
+/// A device's answer to a knock; `None` when it was not reached.
+type Answer = (MemberKey, Option<Knocked>);
+
 struct Inner {
     page: GuestHost,
     key: DeviceKey,
     name: String,
-    invite: Invite,
-    place: Rc<Place>,
+    way: Way,
     deadline: Instant,
     /// Callers with another code, and proofs that strangers got.
     wrong: Cell<u8>,
@@ -146,6 +191,26 @@ struct Inner {
 #[wasm_bindgen]
 pub struct Guest(Rc<Inner>);
 
+impl Guest {
+    fn new(page: GuestHost, name: String, way: Way) -> Self {
+        Self(Rc::new(Inner {
+            page,
+            key: DeviceKey::generate(),
+            name,
+            way,
+            deadline: Instant::now() + LIFETIME,
+            wrong: Cell::new(0),
+            decided: Cell::new(false),
+            cancelled: Cell::new(false),
+            found: RefCell::new(None),
+            confirming: RefCell::new(None),
+            end: RefCell::new(None),
+            open: RefCell::new(None),
+            news: Notify::new(),
+        }))
+    }
+}
+
 #[wasm_bindgen]
 impl Guest {
     /// Shows a code for a device that has the notes. `name` is what that
@@ -158,28 +223,43 @@ impl Guest {
             relay: Some(link.clone()),
             expires_at: Some(now() + LIFETIME.as_secs()),
         };
-        Ok(Self(Rc::new(Inner {
-            page,
-            key: DeviceKey::generate(),
-            name,
-            place: Rc::new(Place::of(&invite.code, link)),
-            invite,
-            deadline: Instant::now() + LIFETIME,
-            wrong: Cell::new(0),
-            decided: Cell::new(false),
-            cancelled: Cell::new(false),
-            found: RefCell::new(None),
-            confirming: RefCell::new(None),
-            end: RefCell::new(None),
-            open: RefCell::new(None),
-            news: Notify::new(),
-        })))
+        let place = Rc::new(Place::of(&invite.code, link));
+        Ok(Self::new(page, name, Way::Code { invite, place }))
+    }
+
+    /// Goes in with a link: `address` is what its address has after the `#`.
+    /// Rejects with `no_link` when it is not whole.
+    pub fn follow(page: GuestHost, name: String, address: String) -> Result<Guest, JsError> {
+        let relay = RelayLink::parse(PUBLIC).ok_or_else(|| JsError::new("no_relay"))?;
+        let address = Address::parse(&address).ok_or_else(|| JsError::new("no_link"))?;
+        let link = Link {
+            address,
+            relay,
+            password: RefCell::new(None),
+            status: RefCell::new(Status::Looking {
+                alone: false,
+                relay: "connecting",
+            }),
+        };
+        Ok(Self::new(page, name, Way::Link(link)))
+    }
+
+    /// The password of a link, which is tried at once.
+    pub fn password(&self, password: String) {
+        if let Way::Link(link) = &self.0.way {
+            *link.password.borrow_mut() = Some(Zeroizing::new(password));
+            self.0.news.notify_waiters();
+        }
     }
 
     /// Runs the session to its end; [`Guest::status`] tells how it stands.
     pub async fn run(&self) {
         let inner = Rc::clone(&self.0);
-        match inner.pair().await {
+        let came = match &inner.way {
+            Way::Code { invite, place } => inner.pair(&invite.code, place).await,
+            Way::Link(link) => inner.go_in(link).await,
+        };
+        match came {
             Err(problem) => inner.finish(Status::Failed { problem }),
             Ok(()) => {
                 let stays = Rc::clone(&inner);
@@ -306,6 +386,8 @@ impl Inner {
             return Status::Open {
                 notebook: open.notebook.clone(),
                 name: self.name.clone(),
+                link: open.pass.grant.link.is_some(),
+                notes: open.notes,
                 left: open.left(),
                 read_only: open.pass.grant.read_only,
                 device: host.map(named),
@@ -322,14 +404,18 @@ impl Inner {
         if let Some(confirming) = &*self.confirming.borrow() {
             return confirming.clone();
         }
-        let relays = [self.place.standing()];
-        if !self.place.ready() {
+        let (invite, place) = match &self.way {
+            Way::Code { invite, place } => (invite, place),
+            Way::Link(link) => return link.status.borrow().clone(),
+        };
+        let relays = [place.standing()];
+        if !place.ready() {
             return Status::Preparing { relays };
         }
         Status::Waiting(Shown {
-            code: self.invite.code.shown(),
-            qr: Qr::of(&self.invite.text()),
-            expires_at: self.invite.expires_at.unwrap_or_default(),
+            code: invite.code.shown(),
+            qr: Qr::of(&invite.text()),
+            expires_at: invite.expires_at.unwrap_or_default(),
             wrong: self.wrong.get(),
             relays,
         })
@@ -348,7 +434,9 @@ impl Inner {
     }
 
     async fn close(&self) {
-        self.place.close().await;
+        if let Way::Code { place, .. } = &self.way {
+            place.close().await;
+        }
         let open = self.open.borrow().clone();
         if let Some(open) = open {
             open.node.close().await;
@@ -357,12 +445,14 @@ impl Inner {
 
     // --- getting in ---------------------------------------------------------
 
-    async fn pair(self: &Rc<Self>) -> Result<(), Problem> {
+    async fn pair(self: &Rc<Self>, code: &Code, place: &Rc<Place>) -> Result<(), Problem> {
         let (waiting, meets) = (Rc::clone(self), Rc::clone(self));
+        let (place_of_code, code) = (Rc::clone(place), code.clone());
         spawn_local(async move {
             let over = || waiting.no_longer_waits();
-            let meet = async move |conn| Rc::clone(&meets).meet(conn).await;
-            waiting.place.wait(&over, meet).await;
+            let at = Rc::clone(&place_of_code);
+            let meet = async move |conn| Rc::clone(&meets).meet(conn, &code, &at).await;
+            place_of_code.wait(&over, meet).await;
         });
         loop {
             if self.cancelled.get() {
@@ -370,7 +460,7 @@ impl Inner {
             }
             let found = self.found.borrow_mut().take();
             if let Some((conn, joiner)) = found {
-                return self.confirm(conn, joiner).await;
+                return self.confirm(conn, joiner, place).await;
             }
             if self.wrong.get() >= MAX_WRONG {
                 return Err(Problem::TooManyWrong);
@@ -389,7 +479,7 @@ impl Inner {
             || Instant::now() >= self.deadline
     }
 
-    async fn meet(self: Rc<Self>, mut conn: WebConn) {
+    async fn meet(self: Rc<Self>, mut conn: WebConn, code: &Code, place: &Place) {
         if self.no_longer_waits() || handshake::announced_async(&mut conn).await.is_err() {
             return;
         }
@@ -403,7 +493,7 @@ impl Inner {
         };
         let greeted = handshake::Joiner::greet_async(
             &mut conn,
-            &self.invite.code,
+            code,
             &self.key,
             &self.name,
             true,
@@ -414,7 +504,7 @@ impl Inner {
             Ok(joiner) => {
                 self.wrong.set(self.wrong.get().saturating_sub(1));
                 if !self.decided.replace(true) {
-                    self.place.keep();
+                    place.keep();
                     *self.found.borrow_mut() = Some((conn, joiner));
                     self.news.notify_waiters();
                 }
@@ -429,7 +519,12 @@ impl Inner {
 
     /// The person at this screen has said yes by showing the code; the one at
     /// the device decides.
-    async fn confirm(&self, mut conn: WebConn, joiner: handshake::Joiner) -> Result<(), Problem> {
+    async fn confirm(
+        &self,
+        mut conn: WebConn,
+        joiner: handshake::Joiner,
+        place: &Place,
+    ) -> Result<(), Problem> {
         *self.confirming.borrow_mut() = Some(Status::Confirm {
             device: joiner.info.device.clone(),
             notebook: joiner.info.notebook.clone(),
@@ -450,13 +545,19 @@ impl Inner {
             _ => Problem::Left,
         })?;
         conn.finish().await;
-        self.place.close().await;
-        let node = Node::bind(self.key.secret(), &self.place.link)
+        place.close().await;
+        let node = Node::bind(self.key.secret(), &place.link)
             .await
             .map_err(|_| Problem::Left)?;
+        self.is_in(node, pass, joiner.info.notebook.clone(), false);
+        Ok(())
+    }
+
+    fn is_in(&self, node: Node, pass: Pass, notebook: String, notes: bool) {
         let left = pass.grant.expires.saturating_sub(pass.grant.issued);
         *self.open.borrow_mut() = Some(Rc::new(Open {
-            notebook: joiner.info.notebook.clone(),
+            notebook,
+            notes,
             node,
             host: Cell::new(None),
             alone: Cell::new(false),
@@ -466,7 +567,181 @@ impl Inner {
             pass,
         }));
         self.page.changed();
-        Ok(())
+    }
+
+    // --- getting in with a link ----------------------------------------------
+
+    fn shows(&self, link: &Link, status: Status) {
+        *link.status.borrow_mut() = status;
+        self.page.changed();
+    }
+
+    /// Knocks until a device lets this guest in, or says that none will. When
+    /// none is there it goes on trying.
+    async fn go_in(self: &Rc<Self>, link: &Link) -> Result<(), Problem> {
+        let node = Node::bind(self.key.secret(), &link.relay)
+            .await
+            .map_err(|_| Problem::Left)?;
+        match self.knocks(link, &node).await {
+            Ok(Some(entry)) => {
+                let Entry { pass, title, notes } = *entry;
+                self.is_in(node, pass, title, notes);
+                Ok(())
+            }
+            Ok(None) => {
+                node.close().await;
+                Ok(())
+            }
+            Err(problem) => {
+                node.close().await;
+                Err(problem)
+            }
+        }
+    }
+
+    /// `Ok(None)`: the link is over, which the status says.
+    async fn knocks(
+        self: &Rc<Self>,
+        link: &Link,
+        node: &Node,
+    ) -> Result<Option<Box<Entry>>, Problem> {
+        let id = link.address.secret.key().member_key();
+        // The device that asked for the password: each guess goes to one.
+        let mut asks: Option<MemberKey> = None;
+        let mut password: Option<Verifier> = None;
+        let hosts = &link.address.hosts;
+        loop {
+            if self.cancelled.get() {
+                return Err(Problem::Cancelled);
+            }
+            let (host, came) = match (&asks, password.take()) {
+                (Some(host), Some(password)) => {
+                    let came = self
+                        .knock(node, *host, Some(&password), &Cell::new(false))
+                        .await;
+                    (*host, came)
+                }
+                _ => match self.knock_everywhere(node, hosts).await {
+                    Some(came) => came,
+                    None => {
+                        let relay = node.standing().word();
+                        self.shows(link, Status::Looking { alone: true, relay });
+                        let _ = timeout(AGAIN, self.news.notified()).await;
+                        continue;
+                    }
+                },
+            };
+            let wrong = match came {
+                Some(Knocked::In(entry)) => return Ok(Some(entry)),
+                Some(Knocked::Password) => false,
+                Some(Knocked::No(No::Wrong)) => true,
+                Some(Knocked::No(why)) => match why {
+                    No::Ended | No::Expired | No::Unknown => {
+                        self.finish(Status::Over {
+                            why: match why {
+                                No::Ended => Why::Ended,
+                                No::Expired => Why::Expired,
+                                _ => Why::Unknown,
+                            },
+                        });
+                        return Ok(None);
+                    }
+                    No::Declined if self.cancelled.get() => return Err(Problem::Cancelled),
+                    No::Declined => return Err(Problem::Declined),
+                    No::Unanswered => return Err(Problem::Unanswered),
+                    No::Locked => return Err(Problem::Locked),
+                    No::Busy | No::Wrong => {
+                        let _ = timeout(LATER, self.news.notified()).await;
+                        continue;
+                    }
+                },
+                // It went while the password was typed: any other will do.
+                None => {
+                    asks = None;
+                    continue;
+                }
+            };
+            asks = Some(host);
+            self.shows(link, Status::Password { wrong });
+            let typed = loop {
+                if self.cancelled.get() {
+                    return Err(Problem::Cancelled);
+                }
+                if let Some(typed) = link.password.borrow_mut().take() {
+                    break typed;
+                }
+                let _ = timeout(Duration::from_millis(100), self.news.notified()).await;
+            };
+            let relay = node.standing().word();
+            let alone = false;
+            self.shows(link, Status::Looking { alone, relay });
+            // Lets the page show that before this thread is busy.
+            n0_future::time::sleep(Duration::from_millis(50)).await;
+            password = Some(Verifier::of(&typed, &id));
+        }
+    }
+
+    /// The first answer that leads on; otherwise the best of the others, when
+    /// all devices gave one. `None`: one that may know better is not there.
+    async fn knock_everywhere(self: &Rc<Self>, node: &Node, hosts: &[MemberKey]) -> Option<Answer> {
+        let (found, mut finds) = mpsc::unbounded_channel::<Answer>();
+        let decided = Rc::new(Cell::new(false));
+        for host in hosts {
+            let (me, node, found) = (Rc::clone(self), node.clone(), found.clone());
+            let (host, decided) = (*host, Rc::clone(&decided));
+            spawn_local(async move {
+                let came = me.knock(&node, host, None, &decided).await;
+                let _ = found.send((host, came));
+            });
+        }
+        drop(found);
+        let (mut silent, mut locked, mut busy) = (false, None, None);
+        let mut unknown = None;
+        while let Some((host, came)) = finds.recv().await {
+            match came {
+                None => silent = true,
+                Some(Knocked::No(No::Unknown)) => unknown = Some(host),
+                Some(Knocked::No(No::Locked)) => locked = Some(host),
+                Some(Knocked::No(No::Busy)) => busy = Some(host),
+                came => {
+                    decided.set(true);
+                    return Some((host, came));
+                }
+            }
+        }
+        let no = |host, why| (host, Some(Knocked::No(why)));
+        match (busy, locked, unknown) {
+            (Some(host), ..) => Some(no(host, No::Busy)),
+            (_, Some(host), _) => Some(no(host, No::Locked)),
+            (.., Some(host)) if !silent => Some(no(host, No::Unknown)),
+            _ => None,
+        }
+    }
+
+    /// `decided`: another device gave the answer.
+    async fn knock(
+        &self,
+        node: &Node,
+        host: MemberKey,
+        password: Option<&Verifier>,
+        decided: &Cell<bool>,
+    ) -> Option<Knocked> {
+        let Way::Link(link) = &self.way else {
+            return None;
+        };
+        let mut conn = node.connect(host).await.ok()?;
+        let mut waits = || {
+            let on = !decided.get() && !self.cancelled.get();
+            if on {
+                let fingerprint = self.key.member_key().hex()[..16].to_owned();
+                self.shows(link, Status::Asking { fingerprint });
+            }
+            on
+        };
+        let (key, name, secret) = (&self.key, &self.name, &link.address.secret);
+        let came = knock(&mut conn, key, secret, &host, name, password, &mut waits).await;
+        conn.finish().await;
+        came.ok()
     }
 
     // --- being in -----------------------------------------------------------

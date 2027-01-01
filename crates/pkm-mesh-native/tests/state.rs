@@ -218,6 +218,7 @@ fn the_map_names_who_added_each_device_and_which_are_active() {
         status,
         added_by,
         contact,
+        quiet: 0,
     };
     let now = 10_000;
     let status = MeshStatus {
@@ -258,6 +259,7 @@ fn the_map_names_who_added_each_device_and_which_are_active() {
         writes: 0,
         removal_unsaved: false,
         guests: vec![],
+        links: vec![],
         pending_conflicts: Vec::new(),
     };
     let map = device_map(&status, now, 30);

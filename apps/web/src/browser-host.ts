@@ -30,6 +30,7 @@ import { afterMove } from "../../../packages/ui/src/drawing-model.ts";
 import { captureFileName, capturePath, captureTitle, finishedPath, hasCaptureName, inboxGroups, renderCapture, shownTitle, taskLineOf } from "../../../packages/ui/src/inbox-model.ts";
 import { restorePatch } from "../../../packages/ui/src/text-patch.ts";
 import { inboxCandidates, pairs, previewCandidates, ruledDaily } from "./vault-rules.ts";
+import { longNotes } from "./long-notes.ts";
 import type { NoteStore } from "./storage.ts";
 import { folderMethods } from "./folder-host.ts";
 import { aiFiles } from "./ai-files.ts";
@@ -967,6 +968,7 @@ export function browserHost(
   // What is written here must be found by the next search.
   const store = noticing(files, () => desk.stale());
   const desk = noteSearch(files, draftVaultId);
+  const texts = longNotes(core);
   const model = draftVaultId === null ? null : searchModel(desk, draftVaultId, {
     runtime: modelRuntime(),
     start: () => new Worker(new URL("./model-worker.ts", import.meta.url), { type: "module" }),
@@ -1795,7 +1797,7 @@ export function browserHost(
       onWrite();
     },
     async blocks(source) {
-      return core.blocks(source);
+      return texts.blocks(source);
     },
     async planTransaction(source, steps) {
       return core.planTransaction(source, steps);
@@ -2351,7 +2353,7 @@ export function browserHost(
       // it plans a patch; the shared UI calls this same host method on both apps.
       return core.planPropertyEdit(source, edit, JSON.stringify(await this.objectTypes!()));
     },
-    ...taskMethods(core.tasks),
+    ...taskMethods(texts.tasks),
     async listTasks(filter) {
       const tasks = (await vaultTasks(filter.globalFilter)).flatMap((note) => note.tasks);
       // The vault query's order: due date, path, position.
@@ -2448,7 +2450,7 @@ export function browserHost(
       return made;
     },
     async listComments(source) {
-      return core.comments(source);
+      return texts.comments(source);
     },
     async planCommentAdd(source, start, end, text) {
       return core.planCommentAdd(source, start, end, text);

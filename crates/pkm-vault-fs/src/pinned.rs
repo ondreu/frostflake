@@ -160,6 +160,11 @@ impl Vault {
         let _guard = crate::SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
+        let _journal = self
+            .batch_store
+            .as_ref()
+            .map(crate::batch::BatchStore::lock)
+            .transpose()?;
         let source = self.pinned_source()?;
         // A malformed pin file is refused with its own code before the
         // revision is compared: the file is never rewritten here.

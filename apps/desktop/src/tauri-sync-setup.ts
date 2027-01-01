@@ -3,7 +3,9 @@ import { t } from "../../../packages/ui/src/i18n";
 import type { ScanResult } from "../../../packages/ui/src/code-scanner";
 import type { JoinHost, JoinStatus, PairingStatus } from "../../../packages/ui/src/pairing";
 import { allowNetwork, keepAwake } from "./phone-shell";
-import { USE_PUBLIC_RELAY, type RelayHost, type RelayView } from "../../../packages/ui/src/relay-setup";
+import { linkUrl, notMadeText } from "../../../packages/ui/src/share-copy";
+import type { ShareHost } from "../../../packages/ui/src/share-host";
+import { PUBLIC_RELAY, USE_PUBLIC_RELAY, type RelayHost, type RelayView } from "../../../packages/ui/src/relay-setup";
 import { mailboxProblem, type MailboxHost, type MailboxView } from "../../../packages/ui/src/mailbox-view";
 import type {
   KitView, ServerDevice, ServerPairingStatus, SetupState, SyncSetupHost,
@@ -49,6 +51,25 @@ export const phoneJoin: JoinHost = {
 /** Sync setup on the desktop: settings and device state in app config, the system's save dialog. */
 /** Ends a private session now. */
 export const endGuest = (fingerprint: string) => invoke<void>("mesh_end_guest", { fingerprint });
+
+/** Links (docs/links.md). `map` and `subscribe` are the window's own (sync-panel.tsx). */
+export const tauriLinks: Pick<ShareHost, "make" | "address" | "answer"> = {
+  async make(title, notes, terms, password) {
+    // The way in of a link's guest is the same as a private session's.
+    if ((await tauriRelay.relay())?.host !== PUBLIC_RELAY) throw new Error(notMadeText("no_relay", t));
+    const made = await invoke<string>("mesh_make_link", { title, notes, terms, password }).catch((error: { code?: string }) => {
+      throw error?.code === "sync_off" ? error : new Error(notMadeText(error?.code ?? "", t));
+    });
+    const address = await tauriLinks.address(made);
+    if (!address) throw new Error(t("share.over", "This link has ended already."));
+    return address;
+  },
+  address: async (fingerprint) => {
+    const address = await invoke<string | null>("mesh_link_address", { fingerprint });
+    return address && linkUrl(address);
+  },
+  answer: (fingerprint, yes) => invoke<boolean>("mesh_answer_knock", { fingerprint, yes }),
+};
 
 export const tauriSyncSetup: SyncSetupHost = {
   state: () => invoke<SetupState>("sync_setup_state"),

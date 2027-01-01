@@ -73,6 +73,8 @@ Not found in the workspace Cargo.toml files: `subtle` (direct), `hkdf` (direct),
 | Server device bearer token | 32 random bytes as 64 hex (`store.rs:2031-2033`) | The server stores `SHA-256(token)` only (`store.rs:2035,2054`). The client stores it in the keyring or file. | API access for one device. | `revoked` flag, `expires_at` lease for web sessions, max 8 h (`store.rs:101,875`). Revocation takes effect at once. |
 | Server setup code | 32 random bytes as hex (`store.rs:379-406`) | SHA-256 in SQLite; plaintext in a 0600 `setup-code` file, deleted on first `/v1/setup` (`store.rs:419-455`) | Creation of the first vault | Single use. Rate limit: 10/min per client address (`api.rs:42-50,418`). |
 | Guest key (Ed25519) | 32 random bytes in the tab of a private session (`pkm-mesh-web/src/guest.rs`) | That tab's memory only | Proofs of the guest, its iroh identity, its own end | Gone with the tab. The grant for it lasts 24 hours at most and ends at once with a signed end (4.14) |
+| Link secret (16 bytes) | First half of `SHA-256("pkm-mesh link secret 1\0" \|\| device key \|\| salt)`, a new salt per link (`pkm-mesh/src/link.rs`) | Nowhere on a device: the one that made the link derives it. In the link itself, behind the `#`, and in the memory of the guest's tab | Being let in as the link says (4.15) | Ends with the link, 30 days at most |
+| Link password verifier | Argon2id over the password, salted with the link's public key | On the members' devices, beside the grants. Never sent to a guest or the relay | The PAKE password of a link | Ends with the link. 20 wrong tries on a device lock it there |
 | Mailbox key `K` | 32 random bytes per key list (4.13) | Nowhere on a device beyond memory; on the user's server only sealed for each member | Parcels, notes and membership in the mailbox | New at every removal; the box is emptied with it. |
 | Mailbox code | 16 Crockford base-32 characters, 80 bits (`mailbox-code`) | SHA-256 on the server | Opening a box on the server | One use, one hour. 10 tries a minute per address. |
 | Joiner secret (server pairing mailbox) | 32 random bytes, hex, returned at the first "new" post (`store.rs:762-770`) | SHA-256 in the slot row. The joiner sends it as the `X-Pairing-Secret` header. | Stops a third party posting into a slot | One slot |
@@ -707,6 +709,33 @@ member, with a key of its own.
 - Grants and ends travel between members after the history of a session. A member
   that does not know a grant takes it from the guest and checks the signature.
 
+### 4.15 Links (`pkm-mesh/src/link.rs`)
+A [link](links.md) lets somebody become a guest (4.14) without a code.
+- **Secret and address.** The secret gives an Ed25519 key:
+  `SHA-256("pkm-mesh link key 1\0" || secret)`. The link's record holds only its
+  public half, the **id**. The address is the secret, up to four device keys and a
+  checksum against lost letters, in base64url behind the `#`. Whoever has the
+  secret cannot get the device key from it, nor the secret of another link.
+- **Record**: Ed25519 by a member over `"pkm-mesh link 1\0" || create_op_id ||` id,
+  title, scope, times, read only, protection, commitment to the verifier, salt and
+  maker. It counts for 30 days at most and while its maker is a member. The scope
+  is a list of version ids. An end is that of 4.14 with the link's id in place of
+  a guest's.
+- **Knock**: on the connection of 4.14, guest and device prove their keys, and
+  the guest the link's key, over `"pkm-mesh link knock 1\0"`, the exported keying
+  material, the other side's challenge, the link's id and both keys. So a proof is
+  of no use on another connection or at another device. Until somebody is let
+  in, a device says only what the protection asks.
+- **Password**: SPAKE2 as in 4.5, with the verifier as its password and the
+  connection's keying material bound in. Each side learns of one try only whether
+  it was right. The device counts the try and saves the count before it sends its
+  half, so a try that is broken off counts as well. At 20 the link is locked for
+  new guests on that device. The right password takes back only its own count.
+- **Confirm**: the user sees 64 bits of the guest's key, as the guest does.
+- **Grant**: as 4.14, with the link's id in the signed text, for 24 hours or the
+  rest of the link, whichever is shorter. It counts only while the link does. The
+  device looks at both before each answer and each write.
+
 ## 5. Threat model by attacker
 
 - **Malicious or compromised sync server.**
@@ -735,6 +764,7 @@ member, with a key of its own.
   - Mailbox: a new key and a new list of devices with the first member that knows; until that one reaches the server the removed device can still log in (4.13).
   - If the removed device kept the 24 words it can still derive the mesh root key and the recovery key (`docs/sync.md:565-571`).
 - **Guest (private session), and who takes its tab or key.** Reads what syncs and changes it, unless only reading was allowed, until its end or time. It cannot add, approve or remove devices, change what syncs or an assistant's connections, or get any key of a member. A member that has not heard of its end answers until the grant is over ([private-session.md](private-session.md)).
+- **Who has a link, and who finds one.** With protection "anybody": everything the link gives until it ends. With a password: 20 online tries per device, nothing to guess offline, and the power to lock the link. With "I allow each": a question to the user. For a link to some notes the device answers as if only those files were there. Never a member's key, a membership, another link or more time ([links.md](links.md#threat-model)).
 - **Stolen locked device.** Not addressed beyond OS keyring or Keystore use and file modes. Vault files and the mesh log are plaintext. Full-disk encryption is outside the code.
 - **Stolen unlocked device or compromised host.** Everything is exposed: tokens, keys, plaintext. Documented as out of scope for the server host endpoint (`docs/sync.md:148-151`).
 - **Lost recovery words.**

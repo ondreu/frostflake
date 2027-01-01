@@ -8,7 +8,8 @@
 .artifact-runner [data-ui="list"] { display: flex; flex-direction: column; min-width: 0; }
 .artifact-runner [data-ui="list"]:empty, .artifact-runner [data-ui="actions"]:empty { display: none; }
 .artifact-runner [data-ui="row"] { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; padding: var(--space-2) 0; }
-.artifact-runner [data-ui="list"] > * + * { box-shadow: 0 -1px var(--ui-hair); }
+/* Not "* + *": with that rule anywhere, a block put into any list of elements has the browser work out the style of all after it again. */
+.artifact-runner [data-ui="list"] > :not(:first-child) { box-shadow: 0 -1px var(--ui-hair); }
 .artifact-runner [data-ui="stack"] { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; gap: var(--space-1); }
 .artifact-runner [data-ui="spacer"] { flex: 1 1 0; }
 .artifact-runner [data-ui="title"] { margin: 0; color: var(--color-text); font-size: var(--ui-text); font-weight: 550; line-height: 1.4; overflow-wrap: anywhere; }

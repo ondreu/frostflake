@@ -9,6 +9,7 @@ use crate::{
     Device, MemberKey, MembershipError,
     contacts::{Contact, Contacts},
     guest::GuestView,
+    link::LinkView,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +36,9 @@ pub struct DeviceView {
     pub added_by: Option<MemberKey>,
     /// This device's last completed session with it, if any.
     pub contact: Option<Contact>,
+    /// It wants to be called only every so many seconds ([`crate::pace`]);
+    /// 0 when it does not mind.
+    pub quiet: u64,
 }
 
 /// Every device the vault has named: this one, the members, and removed
@@ -62,6 +66,7 @@ pub fn views(device: &Device, contacts: &Contacts) -> Vec<DeviceView> {
                 },
                 added_by: member.and_then(|member| member.added_by),
                 contact: contacts.0.get(&key).cloned(),
+                quiet: 0,
             }
         })
         .collect()
@@ -88,7 +93,8 @@ pub struct MapDevice {
     /// How that session went: `lan`, `internet`, or `relay`.
     pub via: Option<&'static str>,
     /// A member whose last session with this device is recent: within two
-    /// rounds, and never less than [`ACTIVE_MIN_SECONDS`].
+    /// rounds, and never less than [`ACTIVE_MIN_SECONDS`]. Rounds of its own,
+    /// when it is a quiet one.
     pub active: bool,
 }
 
@@ -108,6 +114,8 @@ pub struct DeviceMap {
     pub devices: Vec<MapDevice>,
     /// Private sessions that are let in now. They are no devices.
     pub guests: Vec<GuestView>,
+    /// The links that let somebody in now.
+    pub links: Vec<LinkView>,
     pub last_round_at: Option<u64>,
     pub next_round_at: Option<u64>,
     /// Files the mesh has written here since it started: moves exactly when
@@ -147,7 +155,10 @@ fn added(devices: &[DeviceView], device: MemberKey) -> Vec<String> {
 /// The devices of the map at `now`, with rounds every `interval` seconds:
 /// this device first, then members, then removed devices, each by name.
 pub fn map_devices(views: &[DeviceView], now: u64, interval: u64) -> Vec<MapDevice> {
-    let window = interval.saturating_mul(2).max(ACTIVE_MIN_SECONDS);
+    let window = |device: &DeviceView| {
+        let interval = interval.max(device.quiet);
+        interval.saturating_mul(2).max(ACTIVE_MIN_SECONDS)
+    };
     let name_of = |key| {
         views.iter().find(|device| device.key == key).map_or_else(
             || format!("an unknown device ({})", &key.hex()[..16]),
@@ -177,7 +188,7 @@ pub fn map_devices(views: &[DeviceView], now: u64, interval: u64) -> Vec<MapDevi
                 sessions: contact.map_or(0, |contact| contact.sessions),
                 via: contact.map(|contact| contact.via.as_str()),
                 active: device.status == DeviceStatus::Member
-                    && last.is_some_and(|last| now.saturating_sub(last) <= window),
+                    && last.is_some_and(|last| now.saturating_sub(last) <= window(device)),
             }
         })
         .collect();

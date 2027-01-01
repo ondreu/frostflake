@@ -20,6 +20,7 @@ use std::{
     time::Duration,
 };
 
+use pkm_mesh::link::{LinkTerms, NotMade};
 use pkm_mesh_iroh::{Node, Relay, check_relay};
 use pkm_mesh_native::{
     config::MeshConfig,
@@ -64,6 +65,8 @@ pub struct MeshRun {
     relay: Mutex<Option<Option<String>>>,
     /// Held while the relay is tested and changed.
     changing_relay: Mutex<()>,
+    /// The notebook's lock ([`SyncFiles::lock_way`]), where no window has it.
+    _way: Option<std::fs::File>,
 }
 
 impl MeshRun {
@@ -74,6 +77,30 @@ impl MeshRun {
             pairing.cancel();
         }
         self.service.stop();
+    }
+
+    /// [`MeshRun::stop`] for somebody who waits: cuts what runs.
+    pub fn stop_now(&self) {
+        if let Some(pairing) = lock(&self.pairing).take() {
+            pairing.cancel();
+        }
+        self.service.stop_now();
+    }
+
+    /// Opens the saved relay unless it is open. False when there is none.
+    pub fn open_saved_relay_once(&self) -> bool {
+        let _changing = lock(&self.changing_relay);
+        if self.service.relay_state().is_none() {
+            self.open_saved_relay();
+        }
+        self.service.relay_state().is_some()
+    }
+
+    /// Closes the path beyond the local network until the next
+    /// [`MeshRun::open_saved_relay_once`].
+    pub fn close_relay(&self) {
+        let _changing = lock(&self.changing_relay);
+        let _ = self.service.set_internet(None);
     }
 
     /// Opens the path beyond the local network through the saved relay, if
@@ -214,6 +241,8 @@ impl<'a> Busy<'a> {
         open: &'a Open,
         check: impl FnOnce() -> Result<(), CommandError>,
     ) -> Result<Self, CommandError> {
+        // May take a while, and the page asks for `setup` meanwhile.
+        crate::background_sync::take_turn()?;
         let mut setup = lock(&open.setup);
         if setup.busy {
             return Err(failed(
@@ -235,6 +264,16 @@ pub fn release_idle_way(open: &Open, setup: &Setup) {
     if !setup.busy && open.sync().is_none() && open.mesh().is_none() {
         *lock(&open.way_lock) = None;
     }
+}
+
+/// Whether sync is being set up or changed for this notebook right now.
+pub fn busy(open: &Open) -> bool {
+    lock(&open.setup).busy
+}
+
+/// [`release_idle_way`] for somebody who does not hold the setup.
+pub fn let_go(open: &Open) {
+    release_idle_way(open, &lock(&open.setup));
 }
 
 impl Drop for Busy<'_> {
@@ -1163,6 +1202,20 @@ pub fn start_mesh(
     config: &MeshConfig,
     state: MeshState,
 ) -> Result<Arc<MeshRun>, String> {
+    let run = start_mesh_holding(vault, path, audit, config, state, None)?;
+    run.open_saved_relay();
+    Ok(run)
+}
+
+/// [`start_mesh`] on the local network alone, with the notebook's lock.
+fn start_mesh_holding(
+    vault: &Vault,
+    path: &Path,
+    audit: Option<&Arc<FileAuditLog>>,
+    config: &MeshConfig,
+    state: MeshState,
+    way: Option<std::fs::File>,
+) -> Result<Arc<MeshRun>, String> {
     let mut replica = vault.view().map_err(|error| error.to_string())?;
     replica
         .set_scopes(None, None)
@@ -1191,7 +1244,7 @@ pub fn start_mesh(
             .announce
             .unwrap_or_else(|| SocketAddr::from(([255, 255, 255, 255], port)))
     });
-    let run = Arc::new(MeshRun {
+    Ok(Arc::new(MeshRun {
         service,
         interval: config.interval,
         listen_host: listen_host(&config.listen),
@@ -1200,9 +1253,8 @@ pub fn start_mesh(
         state: config.state.clone(),
         relay: Mutex::new(None),
         changing_relay: Mutex::new(()),
-    });
-    run.open_saved_relay();
-    Ok(run)
+        _way: way,
+    }))
 }
 
 /// Starts the vault's mesh when it has one (called when a listed vault
@@ -1212,7 +1264,8 @@ pub fn autostart(open: &Open) {
     let (Some(files), true) = (&open.sync_files, open.allow_write()) else {
         return;
     };
-    if files.active().is_none() {
+    // `background_sync::come_back` starts it then.
+    if files.active().is_none() || crate::background_sync::waits() {
         return;
     }
     if let Err(error) = open.hold_way() {
@@ -1242,28 +1295,39 @@ fn start_way(open: &Open, files: &SyncFiles, way: Way) {
         }
         return;
     }
-    let started = (|| {
-        let config = match MeshConfig::load(&files.settings()) {
-            Ok(config) => config,
-            Err(_) => {
-                // The device exists but its settings do not (a crash
-                // between the two): write them again.
-                app_settings()
-                    .save(&files.settings())
-                    .map_err(|error| "The sync settings could not be saved. Check that the app's storage is writable, then try again.".to_string())?;
-                MeshConfig::load(&files.settings())?
-            }
-        };
-        let state = MeshState::open(&config.state).map_err(|error| error.to_string())?;
-        start_mesh(&open.vault, &open.path, open.audit.as_ref(), &config, state)
-    })();
-    match started {
+    let started = mesh_of(&open.vault, &open.path, open.audit.as_ref(), files, None);
+    match started.inspect(|run| run.open_saved_relay()) {
         Ok(run) => open.set_mesh(run),
         Err(message) => {
             log_line!("pkm-desktop: mesh did not start: {message}");
             lock(&open.setup).problem = Some(message);
         }
     }
+}
+
+/// Starts the device group that `files` keeps for the notebook at `path`, on
+/// the local network alone. `way` is the notebook's lock, when nobody else
+/// keeps it.
+pub fn mesh_of(
+    vault: &Vault,
+    path: &Path,
+    audit: Option<&Arc<FileAuditLog>>,
+    files: &SyncFiles,
+    way: Option<std::fs::File>,
+) -> Result<Arc<MeshRun>, String> {
+    let config = match MeshConfig::load(&files.settings()) {
+        Ok(config) => config,
+        Err(_) => {
+            // The device exists but its settings do not (a crash
+            // between the two): write them again.
+            app_settings()
+                .save(&files.settings())
+                .map_err(|error| "The sync settings could not be saved. Check that the app's storage is writable, then try again.".to_string())?;
+            MeshConfig::load(&files.settings())?
+        }
+    };
+    let state = MeshState::open(&config.state).map_err(|error| error.to_string())?;
+    start_mesh_holding(vault, path, audit, &config, state, way)
 }
 
 /// Has the open vault sync the other way, or not at all. What runs is ended
@@ -1792,6 +1856,61 @@ pub async fn mesh_end_guest(
             })
     })
     .await
+}
+
+/// A new link (`docs/links.md`): its fingerprint. Without `notes` it is for
+/// the whole notebook. The password comes as a value of this call alone; it
+/// is in no log and in no error.
+#[tauri::command]
+pub async fn mesh_make_link(
+    session: tauri::State<'_, Session>,
+    title: String,
+    notes: Option<Vec<String>>,
+    terms: LinkTerms,
+    password: String,
+) -> Result<String, CommandError> {
+    let open = session.current()?;
+    run_blocking(move || {
+        let made =
+            running(&open)?
+                .service
+                .make_link(&title, notes.as_deref(), terms, Some(&password));
+        made.map_err(|why| {
+            let code = match why {
+                NotMade::Missing => "missing",
+                NotMade::TooManyFiles => "too_many_files",
+                NotMade::TooManyLinks => "too_many_links",
+                NotMade::Password => "password",
+                NotMade::NotAMember => "not_a_member",
+                NotMade::NotSaved => "not_saved",
+            };
+            failed(code, "The link was not made.")
+        })
+    })
+    .await
+}
+
+/// What goes behind the `#` of a link's address: a secret, for the clipboard
+/// alone. `None` when another device made the link, or it is over.
+#[tauri::command]
+pub async fn mesh_link_address(
+    session: tauri::State<'_, Session>,
+    fingerprint: String,
+) -> Result<Option<String>, CommandError> {
+    let open = session.current()?;
+    run_blocking(move || Ok(running(&open)?.service.link_address(&fingerprint))).await
+}
+
+/// Lets somebody in who waits with a link, or not. False when nobody waits
+/// any more.
+#[tauri::command]
+pub async fn mesh_answer_knock(
+    session: tauri::State<'_, Session>,
+    fingerprint: String,
+    yes: bool,
+) -> Result<bool, CommandError> {
+    let open = session.current()?;
+    run_blocking(move || Ok(running(&open)?.service.answer_knock(&fingerprint, yes))).await
 }
 
 /// What the user's other devices sent, for the window (`own-sync.ts`).

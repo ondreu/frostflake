@@ -53,8 +53,8 @@ export const PAGE_SCOPE: Readonly<Record<string, Scope>> = {
   objects: SCOPE.vault,
 };
 
-/** A setting search can open: its row's title and other words people use for it. `wide` rows are not on a phone. */
-export type SettingEntry = { page: string; label: string; words?: string; wide?: boolean;
+/** A setting search can open: its row's title and other words people use for it. `wide` rows are not on a phone; `rare` ones only where the page says so (`with`). */
+export type SettingEntry = { page: string; label: string; words?: string; wide?: boolean; rare?: boolean;
   /** The choice on its page it is behind (settings-parts.tsx). */
   part?: string };
 
@@ -108,6 +108,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "vault", label: t("vaultExport.row", "One ZIP with every file"), words: "export my vault download save copy backup everything" },
   { page: "vault", label: t("atRest.title", "Encryption at rest"), words: "security disk lost" },
   { page: "vault", label: t("tags.renameHeading", "Rename tag"), words: "tags maintenance" },
+  { page: "sync", label: t("backgroundSync.on", "Sync while the app is closed"), words: "background battery wi-fi charging notification", rare: true },
   { page: "sync", label: t("sync.rules.trash", "Sync trash"), words: "deleted", part: "rules" },
   { page: "sync", label: t("sync.rules.exclude", "Extra exclude patterns"), words: "ignore skip files", part: "rules" },
   { page: "sync", label: t("sync.rules.include", "Extra include patterns"), words: "files", part: "rules" },
@@ -151,7 +152,7 @@ export type SearchHit = { page: string; pageName: string; label: string; row: bo
 export const fold = (text: string) => text.normalize("NFD").replace(/\p{Mn}/gu, "").toLowerCase();
 
 /** Pages and settings matching every typed word; names that match come before other words. */
-export function searchSettings(query: string, pages: readonly { id: string; name: string; without?: readonly string[] }[], phone = false): SearchHit[] {
+export function searchSettings(query: string, pages: readonly { id: string; name: string; without?: readonly string[]; with?: readonly string[] }[], phone = false): SearchHit[] {
   const words = fold(query).split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const found: { hit: SearchHit; rank: number }[] = [];
@@ -164,7 +165,7 @@ export function searchSettings(query: string, pages: readonly { id: string; name
   for (const page of pages) {
     consider({ page: page.id, pageName: page.name, label: page.name, row: false }, page.name, "");
     for (const entry of SETTING_ENTRIES) {
-      if (entry.page !== page.id || (phone && entry.wide) || page.without?.includes(entry.label)) continue;
+      if (entry.page !== page.id || (phone && entry.wide) || page.without?.includes(entry.label) || (entry.rare && !page.with?.includes(entry.label))) continue;
       consider({ page: page.id, pageName: page.name, label: entry.label, row: true, part: entry.part }, entry.label, `${entry.words ?? ""} ${page.name}`);
     }
   }

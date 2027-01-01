@@ -9,6 +9,12 @@ export const LARGE_VAULT = 1000;
 /** Each note is compared with the others, which takes far longer than links. */
 const LARGE_FOR_SIMILAR = 50;
 const IDLE = 20_000;
+/** So many characters take about as long to read as one short note does. */
+const SHORT = 40;
+
+/** How large a vault is to read: a few notes of thousands of lines are a large one, too. */
+export const vaultSize = (notes: readonly { text: string }[]): number =>
+  Math.max(notes.length, Math.ceil(notes.reduce((sum, { text }) => sum + text.length, 0) / SHORT));
 
 type WorkerLike = Pick<Worker, "postMessage" | "terminate"> & {
   onmessage: ((event: MessageEvent<VaultAnswer>) => void) | null;
@@ -51,7 +57,7 @@ export function vaultQuestions(
     return made;
   }
 
-  /** The core's status and answer. `size` is the number of notes in the request. */
+  /** The core's status and answer. `size` is the number of notes in the request, or what `vaultSize` makes of them. */
   return async (name: Name, request: unknown, size: number): Promise<[number, string]> => {
     if (size <= (name === "pkm_similar_pairs" ? LARGE_FOR_SIMILAR : LARGE_VAULT)) return here(name, request);
     try {

@@ -33,6 +33,7 @@ import { SyncStatusCard, SyncWays } from "${ui}/sync-page.tsx";
 import { SyncRules } from "${ui}/sync-rules.tsx";
 import { OutsideNetwork } from "${ui}/outside-network.tsx";
 import { OwnServer } from "${ui}/own-server.tsx";
+import { BackgroundSync } from "${ui}/background-sync.tsx";
 import { DeviceMapView } from "${ui}/device-map.tsx";
 import { offGlance, serverGlance, meshGlance } from "${ui}/sync-view.ts";
 import { readyToLeave } from "${ui}/leave-safely.ts";
@@ -90,6 +91,7 @@ const map = { as_of: now, state: "running", this_removed: false, removal_unsaved
   { name: "Laptop", fingerprint: key("b"), status: "member", added_by: "Desktop", added: [key("c")], last_session_at: now - 40, sessions: 4, via: "lan", active: true },
   { name: "Phone", fingerprint: key("c"), status: "member", added_by: "Laptop", added: [], last_session_at: null, sessions: 0, via: null, active: false },
   { name: "Old tablet", fingerprint: key("d"), status: "removed", added_by: null, added: [], last_session_at: now - 900000, sessions: 9, via: "lan", active: false }],
+  links: [],
   guests: query.has("guests") ? [
     { name: "Chrome on Windows", fingerprint: key("e"), issued: now - 60, expires: now + 7 * 3600, read_only: true, here: true },
     { name: "Firefox on a computer with a rather long name in the library", fingerprint: key("f"), issued: now - 60, expires: now + 59 * 60, read_only: false, here: false }] : [] };
@@ -105,6 +107,12 @@ const mailboxHost = { mailbox: async () => mailbox, leaveMailbox: async () => { 
   if (code === "bad") throw new Error("This code is not right, was used already, or is more than an hour old. Print a new one on the server.");
   mailbox = { address: "sync.example.com", state: "connecting", last: null, went_back: false, trouble: false, other_version: false };
 } };
+// The Android app's part (docs/background-sync.md): what it keeps, whether Android shows notifications, and a save that fails.
+let closed = { on: false, wifiOnly: false, chargingOnly: false, paused: false, ...JSON.parse(query.get("closed") ?? "{}") };
+window.whileClosed = () => closed;
+window.pauseInNotification = () => { closed = { ...closed, paused: true }; document.dispatchEvent(new Event("visibilitychange")); };
+const closedHost = { load: async () => closed, noticed: async (ask) => { if (ask) window.asked = true; return !query.has("unnoticed"); },
+  save: async (next) => { if (query.has("fail")) throw new Error("The choice could not be saved."); closed = next; } };
 const devices = h(SetCard, { title: "Devices" }, h(ServerDevices, { host, thisDevice: "Laptop" }), h(ServerAddDevice, { host }));
 const rules = h(SyncRules, { host: notes });
 // The page of one choice is open at first, as after a click on it; \`top\` stays on the choices.
@@ -137,6 +145,7 @@ const states = {
   mesh: () => meshed({}, h(SetCard, { title: "Devices" }, h(DeviceMapView, { map, onRemove: async (list) => { if (query.has("fail")) throw new Error("Try again."); window.removed = list; }, onEndGuest: async (guest) => { if (query.has("fail")) throw new Error("Try again."); window.ended = guest; } }), h(AddDevice, { host }))),
   outside: () => h(SetCard, { title: "Outside your home network" }, h(OutsideNetwork, { host: relayHost, refresh: 0 })),
   "own-server": () => h(SetCard, { title: "Your own server" }, h(OwnServer, { host: mailboxHost, refresh: 0 })),
+  closed: () => meshed({}, h(BackgroundSync, { host: closedHost })),
   "mesh-unsaved": () => meshed({ removal_unsaved: true }, h(SetCard, { title: "Devices" }, h(DeviceMapView, { map: { ...map, removal_unsaved: true }, onRemove: async () => {} }))),
   "mesh-removed": () => meshed({ this_removed: true }, h(SetCard, { title: "Devices" }, h(DeviceMapView, { map: { ...map, this_removed: true }, onRemove: async () => {} }))),
 };
@@ -207,6 +216,39 @@ try {
       await slow.locator(".set-ways").waitFor();
       assert.equal(await slow.locator(".sync-glance").count(), 1, "the card and the choices come together");
       await slow.close();
+    }
+
+    // Only the Android app has this card: off by default, and nothing is asked before it is switched on.
+    if (phone) {
+      const toggle = (name) => slept.getByRole("switch", { name });
+      let slept = await visit("closed");
+      await toggle("Sync while the app is closed").waitFor();
+      assert.equal(await slept.evaluate(() => window.asked), undefined, "nothing is asked before");
+      assert.equal(await toggle("Only on Wi-Fi").count(), 0, "no options while it is off");
+      await slept.getByText("While the app is closed", { exact: true }).scrollIntoViewIfNeeded();
+      await look(slept, "closed-off");
+      await toggle("Sync while the app is closed").click();
+      await toggle("Only on Wi-Fi").click();
+      await toggle("Only while charging").scrollIntoViewIfNeeded();
+      await slept.waitForFunction(() => window.asked && window.whileClosed().wifiOnly);
+      assert.deepEqual(await slept.evaluate(() => window.whileClosed()), { on: true, wifiOnly: true, chargingOnly: false, paused: false });
+      await slept.waitForTimeout(400); // The switch has come to rest.
+      await look(slept, "closed-on");
+      await slept.evaluate(() => window.pauseInNotification());
+      await slept.getByText("Paused in the notification").waitFor();
+      await look(slept, "closed-paused");
+      await choose(slept, "Resume");
+      await slept.waitForFunction(() => !window.whileClosed().paused);
+      await slept.close();
+      slept = await visit("closed", "&unnoticed&fail");
+      await toggle("Sync while the app is closed").click();
+      await slept.getByRole("alert").filter({ hasText: "The choice could not be saved." }).waitFor();
+      assert.equal(await toggle("Sync while the app is closed").getAttribute("aria-checked"), "false", "what was not saved is not shown as on");
+      await slept.close();
+      slept = await visit("closed", `&unnoticed&closed=${encodeURIComponent('{"on":true}')}`);
+      await slept.getByRole("status").filter({ hasText: "Android hides the notification" }).scrollIntoViewIfNeeded();
+      await look(slept, "closed-hidden");
+      await slept.close();
     }
 
     // Through the server now: the other way is one press away, and so is the way back.
@@ -414,8 +456,8 @@ try {
 
     // Private sessions: apart from the devices, and ended with one press.
     tab = await visit("mesh", "&guests");
-    await tab.locator(".device-guests").scrollIntoViewIfNeeded();
-    assert.deepEqual(await tab.locator(".device-guests .device-contact").allTextContents(),
+    await tab.locator(".device-guests:not(.share-links)").scrollIntoViewIfNeeded();
+    assert.deepEqual(await tab.locator(".device-guests:not(.share-links) .device-contact").allTextContents(),
       ["Open now · ends in 7 h · only reads", "Not connected to this device · ends in 59 min"]);
     assert.equal(await tab.locator(".sync-glance h3").textContent(), "Synced with 1 of 2 devices", "they are not counted as devices");
     await look(tab, "guests");
@@ -425,7 +467,7 @@ try {
     await tab.close();
     tab = await visit("mesh", "&guests&fail");
     await tab.getByRole("button", { name: /^End the session on Chrome/ }).click();
-    await tab.locator(".device-guests [role=alert]").filter({ hasText: "Try again." }).waitFor();
+    await tab.locator(".device-guests:not(.share-links) [role=alert]").filter({ hasText: "Try again." }).waitFor();
     await tab.close();
 
     // With sync on, the choice in use is marked and opens what belongs to it.

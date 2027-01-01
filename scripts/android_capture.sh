@@ -36,11 +36,13 @@ text = re.sub(rf"\s*{re.escape(start)}.*?{re.escape(end)}", "", text, flags=re.S
 # (asked for since Android 17), the network's state shows a VPN, and the
 # microphone is for dictation in quick capture and for recordings; the web view
 # records only with the audio settings as well. Reminders are shown, set again
-# after a restart, and come to the minute when the user allows it.
+# after a restart, and come to the minute when the user allows it. The last
+# four are for sync with the app closed (docs/background-sync.md).
 permissions = "".join(
     f'\n    <uses-permission android:name="android.permission.{name}" />'
     for name in ("CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS",
-                 "POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED", "SCHEDULE_EXACT_ALARM")
+                 "POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED", "SCHEDULE_EXACT_ALARM",
+                 "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_CONNECTED_DEVICE", "CHANGE_WIFI_MULTICAST_STATE", "WAKE_LOCK")
 )
 # A notebook in a folder other apps use too (SharedFiles.kt). Asked for only
 # when the user opens one. The two old names are what it was called before Android 11.
@@ -145,6 +147,21 @@ parts = f'''
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".SyncService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice"
+            android:process=":sync" />
+        <receiver
+            android:name=".SyncReceiver"
+            android:enabled="false"
+            android:exported="false"
+            android:process=":sync">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
         <service

@@ -276,6 +276,9 @@ async function answer(request: MeshRequest): Promise<unknown> {
     case "takePrivate": return JSON.parse(running().take_private());
     case "removeDevices": return running().remove_devices(request[1]);
     case "endGuest": return running().end_guest(request[1]);
+    case "makeLink": return await running().make_link(request[1], request[2] ?? undefined, JSON.stringify(request[3]), request[4]);
+    case "linkAddress": return await running().link_address(request[1]) ?? null;
+    case "answerKnock": return running().answer_knock(request[1], request[2]);
     case "setRelay": return setRelay(request[1]);
     case "setMailbox": return running().set_mailbox(request[1], request[2]);
     case "leaveMailbox": return running().leave_mailbox();

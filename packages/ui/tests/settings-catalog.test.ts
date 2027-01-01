@@ -43,6 +43,9 @@ test("a row this app does not have is not found", () => {
   const rebuild = (without: string[]) => searchSettings("rebuild", [{ ...page("search"), without }]).map((hit) => hit.label);
   assert.deepEqual(rebuild([]), ["Saved for search"]);
   assert.deepEqual(rebuild(["Saved for search"]), []);
+  const closed = (own: string[]) => searchSettings("background", [{ ...page("sync"), with: own }]).map((hit) => hit.label);
+  assert.deepEqual(closed([]), [], "only a phone's app syncs while it is closed");
+  assert.deepEqual(closed(["Sync while the app is closed"]), ["Sync while the app is closed"]);
 });
 
 test("every searchable setting names a row that exists", () => {

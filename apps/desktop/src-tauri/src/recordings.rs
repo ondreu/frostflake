@@ -235,6 +235,30 @@ impl Recordings {
     }
 }
 
+/// The vault's folder has another name: what was recorded for it and is not
+/// saved yet is offered there.
+pub fn follow(data: &Path, old_id: &str, new_id: &str) -> io::Result<()> {
+    let folder = data.join(FOLDER);
+    let files = match fs::read_dir(&folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        files => files?,
+    };
+    let mut followed = Ok(());
+    for file in files.flatten() {
+        let name = file.file_name();
+        if let Some(id) = name.to_str().and_then(|name| name.strip_suffix(".json"))
+            && let Ok((mut entry, _)) = read_entry(&folder, id)
+            && entry.vault == old_id
+        {
+            new_id.clone_into(&mut entry.vault);
+            let text = serde_json::to_vec(&entry)?;
+            let written = durable_file::write_file_durably(&file.path(), &text, Some(0o600));
+            followed = followed.and(written);
+        }
+    }
+    followed
+}
+
 /// The vault is deleted for good, and what was recorded for it with it.
 #[cfg(any(mobile, test))]
 pub fn forget(data: &Path, vault: &str) {
@@ -489,6 +513,23 @@ mod tests {
         assert_eq!(recordings.left(&folder, "here").unwrap().len(), 1);
         forget(root.path(), "here");
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn it_is_offered_in_a_vault_that_was_renamed_since() {
+        let root = tempfile::tempdir().unwrap();
+        follow(root.path(), "old", "new").unwrap();
+        let folder = root.path().join(FOLDER);
+        let recordings = Recordings::default();
+        let (id, _) = recordings.begin(&folder, &entry("old", 1.0)).unwrap();
+        recordings.add(&id, b"said").unwrap();
+        recordings.begin(&folder, &entry("other", 2.0)).unwrap();
+        follow(root.path(), "old", "new").unwrap();
+        let left = |vault| recordings.left(&folder, vault).unwrap();
+        assert_eq!(left("old"), []);
+        assert_eq!((left("new").len(), left("other").len()), (1, 1));
+        assert_eq!(left("new")[0].id, id);
+        assert_eq!(fs::read(folder.join(format!("{id}.ogg"))).unwrap(), b"said");
     }
 
     #[test]
