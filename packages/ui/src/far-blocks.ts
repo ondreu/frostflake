@@ -24,16 +24,40 @@ class FarBlocks {
   private readonly root: HTMLElement;
   private readonly size: ResizeObserver;
   private readonly look: MutationObserver;
+  private readonly words: MutationObserver;
+  private looked = "";
 
   constructor(view: EditorView) {
     this.root = view.dom;
     // Another width or another look gives every block another height: all are laid out once, as without marks.
     this.size = new ResizeObserver(() => { if (this.root.clientWidth !== this.width) this.anew(); });
     this.size.observe(this.root);
-    this.look = new MutationObserver(() => this.anew());
+    this.looked = this.letters();
+    // A press of the mouse or a key sets attributes there, too: only what changes the letters or the spaces counts.
+    this.look = new MutationObserver(() => { if (this.letters() !== this.looked) this.anew(); });
     this.look.observe(document.documentElement, { attributes: true });
+    // What is drawn late in a block out of sight (a callout, a table, a picture) changes its height.
+    this.words = new MutationObserver((changes) => { for (const { target } of changes) this.grew(target); });
+    this.words.observe(this.root, { childList: true, characterData: true, subtree: true });
+    this.root.addEventListener("load", this.loaded, true);
     document.addEventListener("scroll", this.soon, { capture: true, passive: true });
     document.fonts?.addEventListener?.("loadingdone", this.anew);
+    this.later();
+  }
+
+  /** What the height of a block depends on besides its width. */
+  private letters(): string {
+    const { font, letterSpacing } = getComputedStyle(this.root), look = getComputedStyle(document.documentElement);
+    return [font, letterSpacing, look.getPropertyValue("--block-gap"), look.getPropertyValue("--space-4"), document.documentElement.dataset.density].join();
+  }
+
+  private loaded = (event: Event): void => this.grew(event.target as Node);
+
+  /** The block is laid out again, and gets its mark back with the height it has then. */
+  private grew(inside: Node): void {
+    const block = (inside instanceof Element ? inside : inside.parentElement)?.closest<HTMLElement>(".far");
+    if (block?.parentElement !== this.root) return;
+    bring(block);
     this.later();
   }
 
@@ -52,6 +76,7 @@ class FarBlocks {
 
   private anew = (): void => {
     this.width = this.root.clientWidth;
+    this.looked = this.letters();
     this.near.clear();
     for (const block of this.root.querySelectorAll<HTMLElement>(":scope > .far")) bring(block);
     this.later();
@@ -80,6 +105,8 @@ class FarBlocks {
     window.clearTimeout(this.rest);
     this.size.disconnect();
     this.look.disconnect();
+    this.words.disconnect();
+    this.root.removeEventListener("load", this.loaded, true);
     document.removeEventListener("scroll", this.soon, { capture: true });
     document.fonts?.removeEventListener?.("loadingdone", this.anew);
   }
