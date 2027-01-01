@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { errorMessage, type NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
-import { shownLink } from "./note-names.ts";
-import { isPlainNote, LINK_TIMES, LINK_USUAL, MIN_PASSWORD, MOST_FILES, lastsText, type LinkProtection } from "./share-copy.ts";
+import { useMentions } from "./link-offers";
+import { shownLink, shownName } from "./note-names.ts";
+import { LINK_TIMES, LINK_USUAL, MIN_PASSWORD, MOST_FILES, lastsText, type LinkProtection } from "./share-copy.ts";
 import { sharedFiles, type ShareDepth, type SharedFiles } from "./share-files.ts";
 import type { ShareHost } from "./share-host.ts";
-import { NOTES, pathsOf } from "./vault-paths.ts";
+import SlashMenuView from "./slash-menu-view";
+import { NOTES } from "./vault-paths.ts";
 import "./share.css";
 
 // A link to the whole notebook or to one note: what it shares, for how long,
@@ -42,6 +44,39 @@ function Shared({ files }: { files: SharedFiles }) {
   );
 }
 
+/** The note to share, from the list that "@" shows in a note. */
+function Which({ host, disabled, onPick }: { host: NoteHost; disabled: boolean; onPick: (path: string | null) => void }) {
+  const field = useRef<HTMLInputElement>(null);
+  const [typed, setTyped] = useState("");
+  const [open, setOpen] = useState(false);
+  const [row, setRow] = useState(0);
+  const { paths, rows } = useMentions(host, open ? typed : null, { ask: NOTES, creates: false });
+  const at = Math.min(row, Math.max(0, rows.length - 1));
+  const box = open ? field.current?.getBoundingClientRect() : undefined;
+  const pick = (index: number) => {
+    const path = rows[index]?.path;
+    if (!path) return;
+    setTyped(shownName(path));
+    setOpen(false);
+    onPick(path);
+  };
+  const key = (event: KeyboardEvent) => {
+    if (!open || !rows.length) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") setRow((at + (event.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length);
+    else if (event.key === "Enter") pick(at);
+    else if (event.key === "Escape") setOpen(false);
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  return <label>{t("share.which", "Which note?")}
+    <input ref={field} autoFocus required autoComplete="off" value={typed} disabled={disabled} placeholder={t("share.whichHint", "Type its name")} onKeyDown={key} onBlur={() => setOpen(false)}
+      onChange={(event) => { setTyped(event.currentTarget.value); setRow(0); setOpen(!!event.currentTarget.value.trim()); onPick(null); }} />
+    {box && <SlashMenuView into={field.current?.closest("dialog")} onHover={setRow} onPick={pick} onClose={() => setOpen(false)}
+      state={{ kind: "mentions", query: typed, paths, selected: at, x: box.left, y: box.bottom + 6, lineTop: box.top }} />}
+  </label>;
+}
+
 export function ShareDialog({ host, share, what, notebook, onSync, onClose }: {
   host: NoteHost; share: ShareHost; what: ShareWhat;
   /** The notebook's name, for the guest and for the list of links. */
@@ -52,8 +87,7 @@ export function ShareDialog({ host, share, what, notebook, onSync, onClose }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const copyButton = useRef<HTMLButtonElement>(null);
-  const [typed, setTyped] = useState("");
-  const [offers, setOffers] = useState<string[]>([]);
+  const [picked, setPicked] = useState<string | null>(null);
   const [depth, setDepth] = useState<ShareDepth>(0);
   const [lasts, setLasts] = useState<number>(LINK_USUAL);
   const [readOnly, setReadOnly] = useState(true);
@@ -65,19 +99,13 @@ export function ShareDialog({ host, share, what, notebook, onSync, onClose }: {
   const [address, setAddress] = useState<string | null>(null);
   const [copied, setCopied] = useState<"" | "yes" | "no">("");
   const synced = !!share.map();
-  const chosen = what.kind === "vault" ? null : what.path ?? (isPlainNote(typed) && offers.includes(typed) ? typed : null);
+  const chosen = what.kind === "vault" ? null : what.path ?? picked;
   const choosing = what.kind === "note" && what.path === null;
   useEffect(() => {
     const trigger = document.activeElement;
     dialog.current?.showModal();
     return () => { if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus(); };
   }, []);
-  useEffect(() => {
-    if (!choosing) return;
-    let live = true;
-    void pathsOf(host, { ...NOTES, words: typed.replace(/\.md$/i, ""), limit: 50 }).then((found) => { if (live) setOffers(found); }, () => {});
-    return () => { live = false; };
-  }, [host, choosing, typed]);
   useEffect(() => {
     setFiles(null);
     if (!chosen || !synced) return;
@@ -131,10 +159,7 @@ export function ShareDialog({ host, share, what, notebook, onSync, onClose }: {
         </> : <>
           <div className="new-object-fields share-fields">
             {what.kind === "vault" ? <p className="instruction">{t("share.vault.hint", "The link opens every note of {notebook} in a browser, until it ends.", { notebook })}</p>
-              : choosing ? <label>{t("share.which", "Which note?")}
-                <input autoFocus required list="share-notes" value={typed} disabled={working} placeholder={t("share.whichHint", "Type its name")} onChange={(event) => setTyped(event.currentTarget.value)} />
-                <datalist id="share-notes">{offers.map((path) => <option key={path} value={path} />)}</datalist>
-              </label>
+              : choosing ? <Which host={host} disabled={working} onPick={setPicked} />
               : <p className="share-name"><Icon name="file" /><span>{chosen}</span></p>}
             {what.kind === "note" && chosen && <>
               <Choice name={t("share.depth", "What is shared?")} value={depth} disabled={working} onChange={setDepth}

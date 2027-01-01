@@ -837,7 +837,12 @@ const parts = {
     // From Settings → Sync, with a password.
     await laptop.page.getByRole("button", { name: "Share a note…" }).click();
     let dialog = laptop.page.getByRole("dialog", { name: "Share a note" });
-    await dialog.getByLabel("Which note?").fill("Plan.md");
+    await dialog.getByLabel("Which note?").fill("pla");
+    const offer = dialog.getByRole("option", { name: /^Plan/ });
+    await offer.waitFor();
+    assert.ok(await dialog.getByRole("button", { name: "Create link" }).isDisabled(), "a name half typed is no note");
+    await shot(laptop.page, "link-16-which");
+    await offer.click();
     await dialog.getByText("Only this note is shared.").waitFor();
     await dialog.getByRole("button", { name: "Password" }).click();
     await dialog.getByLabel(/^Password, at least/).fill("short");
