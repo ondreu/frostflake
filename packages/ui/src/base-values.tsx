@@ -2,7 +2,9 @@ import { useApart } from "./file-icon";
 import { filledPattern, hasVariables, type Sample } from "./template-variables.ts";
 import { VariableField, VariableRows, VariableText } from "./variable-field";
 import { LinkIcon, useMissing } from "./file-icon";
-import { useLinkOffers } from "./link-offers";
+import { NewLinked, useLinkOffers, useMentions } from "./link-offers";
+import { MentionRows } from "./slash-menu-view";
+import { firstMention } from "./slash-menu";
 import { usePaths } from "./use-paths.ts";
 import { noteLink } from "./vault-paths.ts";
 import { FollowLink, linksFrom } from "./follow-link.ts";
@@ -195,7 +197,7 @@ function TextEditor({ host, name, number, options, value, onSave, flush }: {
   };
   flush.current = save;
   const query = text === initial ? "" : text.trim().toLowerCase();
-  const offered = links.list || /\n/.test(initial) ? [] : options.filter((option) => option !== text && !/\n/.test(option) && plainLink(option).toLowerCase().includes(query)).slice(0, 8);
+  const offered = links.open || /\n/.test(initial) ? [] : options.filter((option) => option !== text && !/\n/.test(option) && plainLink(option).toLowerCase().includes(query)).slice(0, 8);
   return <div className="bv-form" onKeyDown={offered.length ? arrows : undefined}>
     {number || !/\n/.test(initial)
       ? <input ref={field} aria-label={name} autoFocus data-autofocus value={text} inputMode={number ? "decimal" : undefined} placeholder={name}
@@ -285,7 +287,7 @@ function ListEditor({ name, options, value, onSave, flush }: {
   </div>;
 }
 
-/** Finds a note, or makes the one that was typed. */
+/** Finds a note, or makes the one that was typed: the menu of "@", in a window of its own. */
 function NotePicker({ host, name, target, onPick, taken = [], first, onDone, onBack }: {
   host: NoteHost; name: string; target?: ObjectType; onPick: (link: string) => void;
   /** Names that are there already. */
@@ -298,61 +300,71 @@ function NotePicker({ host, name, target, onPick, taken = [], first, onDone, onB
   onBack?: () => void;
 }) {
   const [text, setText] = useState("");
+  const [row, setRow] = useState<number | null>(null);
+  const [making, setMaking] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   // A link to a type offers that type's objects; without a folder of its own, every note.
   const folder = target && target.folder && !target.folder.includes("{{") ? `${target.folder}/` : "";
-  const paths = usePaths(host, { endings: [".md"], ...(folder ? { folder, direct: true } : {}) }, text).paths ?? [];
+  const ask = useMemo(() => target ? { endings: [".md"], ...(folder ? { folder, direct: true } : {}) } : undefined, [!target, folder]);
+  const found = useMentions(host, text, { ask, creates: !target && !!host.createNote });
   const [problem, setProblem] = useState("");
-  const query = text.trim().toLowerCase();
-  const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+  const query = text.trim();
+  const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "").toLowerCase();
   const there = new Set(taken.map((item) => item.toLowerCase()));
-  const shown = paths.filter((path) => !there.has(leaf(path).toLowerCase()) && (leaf(path).toLowerCase().includes(query) || shownName(path).toLowerCase().includes(query)))
-    .sort((a, b) => Number(!leaf(a).toLowerCase().startsWith(query)) - Number(!leaf(b).toLowerCase().startsWith(query)) || leaf(a).localeCompare(leaf(b)))
-    .slice(0, 30);
-  const apart = useApart(paths);
-  const making = useRef(false);
+  const notes = found.rows.filter((each) => each.path === null || !there.has(leaf(each.path)));
+  const canCreate = !!target && !!query && found.ready && !!(host.createObject ?? host.createNote) && !found.paths.some((path) => leaf(path) === query.toLowerCase());
+  const rows = canCreate ? [{ path: null, name: query }, ...notes] : notes;
+  const at = Math.min(row ?? firstMention(rows, query), rows.length - 1);
+  useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [at, text]);
+  const busy = useRef(false);
   // What is typed on while a link is looked up is the next name, and stays.
   const asked = useRef(Promise.resolve());
   const latest = useRef({ onPick, onDone });
   latest.current = { onPick, onDone };
+  const type = (next: string) => { setText(next); setRow(null); };
   const picked = (link: string, typed: string) => { setText((now) => now === typed ? "" : now); setProblem(""); latest.current.onPick(link); };
-  const choose = (path: string) => {
-    setText("");
-    asked.current = asked.current.then(async () => picked(await noteLink(host, path), ""));
-  };
-  const canCreate = !!query && !!host.createNote && !paths.some((path) => leaf(path).toLowerCase() === query);
   const create = async () => {
-    if (making.current) return;
-    making.current = true;
+    if (busy.current) return;
+    busy.current = true;
     try {
-      const typed = text;
-      const made = target && host.createObject ? await host.createObject({ type: target.name, title: text.trim() })
-        : await host.createNote!({ title: text.trim(), folder: "" });
-      picked(await noteLink(host, made.path), typed);
+      const made = host.createObject ? await host.createObject({ type: target!.name, title: query }) : await host.createNote!({ title: query, folder: "" });
+      picked(await noteLink(host, made.path), text);
     } catch (error) {
       setProblem((error as { message?: string } | null)?.message ?? t("bases.noteFailed", "The note could not be created."));
-    } finally { making.current = false; }
+    } finally { busy.current = false; }
+  };
+  const choose = (index: number) => {
+    const chosen = rows[index];
+    if (!chosen) return;
+    if (chosen.path !== null) {
+      const { path } = chosen;
+      type("");
+      asked.current = asked.current.then(async () => picked(await noteLink(host, path), ""));
+    } else if (target) asked.current = asked.current.then(create);
+    else setMaking(chosen.name);
   };
   return <>
-    <input autoFocus data-autofocus aria-label={name} value={text} placeholder={target ? t("objects.findOrCreate", "Find or add…") : t("bases.findNote", "Find a note…")}
-      onChange={(event) => setText(event.currentTarget.value)}
+    <input ref={field} autoFocus data-autofocus aria-label={name} value={text} placeholder={target ? t("objects.findOrCreate", "Find or add…") : t("bases.findNote", "Find a note…")}
+      onChange={(event) => type(event.currentTarget.value)}
       onKeyDown={(event) => {
         if (event.key === "Backspace" && !text) onBack?.();
+        if ((event.key === "ArrowDown" || event.key === "ArrowUp") && rows.length) {
+          event.preventDefault();
+          event.stopPropagation();
+          setRow((at + (event.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length);
+        }
         if (event.key !== "Enter") return;
         event.preventDefault();
-        if (!query && onDone) void asked.current.then(() => latest.current.onDone?.());
-        else if (shown[0]) choose(shown[0]);
-        else if (canCreate) asked.current = asked.current.then(create);
+        if (!query && row === null && onDone) void asked.current.then(() => latest.current.onDone?.());
+        else choose(at);
       }} />
-    <div className="bv-list">
-      {!query && first}
-      {shown.map((path) => <button key={path} type="button" className="bv-item" title={shownPath(path)} onClick={() => choose(path)}>
-        <Icon name={target ? iconFor(target.icon) : "file"} color={target && typeColor(target)} /><span className="bv-item-label">{shownName(path)}</span>
-        {apart(path) ? <span className="bv-item-detail">{apart(path)}</span> : !folder && path.includes("/") && <span className="bv-item-detail">{path.slice(0, path.lastIndexOf("/"))}</span>}</button>)}
-      {canCreate && <button type="button" className="bv-item"
-        onClick={() => void create()}><Icon name="plus" />
-        <span className="bv-item-label">{target ? t("objects.createNamed", "New {type} “{name}”", { type: target.name.toLowerCase(), name: text.trim() })
-          : t("bases.createNoteNamed", "Create note “{name}”", { name: text.trim() })}</span></button>}
+    {!query && first}
+    <div className="mention-list" ref={list} role="listbox" aria-label={t("objects.linkOffers", "Notes to link to")} data-mention-list>
+      <MentionRows rows={rows} paths={found.paths} selected={at} type={target?.name} onHover={setRow} onPick={choose} />
+      {query && found.ready && !rows.some((each) => each.path !== null) && !canCreate && <p className="slash-empty">{t("mention.none", "No matching note.")}</p>}
     </div>
+    {making !== null && field.current && <NewLinked host={host} name={making} at={field.current.getBoundingClientRect()} onDone={(link) => { setMaking(null); if (link) picked(link, text); }} />}
     {problem && <p className="bv-problem" role="alert">{problem}</p>}
   </>;
 }

@@ -265,7 +265,7 @@ div.bv-day { display: flex; flex-direction: column; gap: var(--space-1); min-wid
 .bv-menu, .bv-form { display: grid; gap: var(--space-2); min-width: 0; }
 .bv-form { gap: var(--space-3); }
 .bv-form label { font-size: var(--type-meta); }
-.bv-list { display: grid; max-height: 280px; overflow: auto; }
+.bv-list { display: grid; grid-template-columns: minmax(0, 1fr); max-height: 280px; overflow: auto; }
 .bv-item { display: flex; justify-content: flex-start; gap: var(--space-3); width: 100%; height: auto; min-height: var(--control-height); padding: var(--pad-item); border-radius: var(--radius-control); background: none; color: var(--color-text); font-size: var(--type-ui); font-weight: 450; text-align: start; }
 .bv-item:hover:not(:disabled), .bv-item[aria-pressed="true"] { background: var(--color-surface-2); }
 .bv-item > .icon { flex: none; width: var(--icon-default); height: var(--icon-default); color: var(--color-text-muted); }

@@ -852,7 +852,7 @@ In an object notebook (user, December 22):
 
 - **The list** shows types by their plural with counts, and after them tables,
   drawings, canvases, views and files in the same list (user, December 24);
-  every type or kind without anything waits under "Empty · N". The Task type is
+  all of them always, also those without anything (user, January 1). The Task type is
   listed as "Task pages", because the Tasks button counts open tasks written in
   any note; its overview gives both numbers and leads to Tasks. The open
   type's row has a "+".

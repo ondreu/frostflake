@@ -25,7 +25,7 @@ import { useIsMobile } from "./mobile";
 import { Toast, type Said } from "./said";
 import {
   changedObjects, changeSentence, countOf, draftOf, draftShape, LOOK_ICONS, LOOKS, lookLabel, lookOf, lostValues, objectName, templatesOf, pluralWord, presetValue, withMany, withPreset, propertyChanges, propertyChoice, propertyDetail,
-  propertyKey, propertyLabel, typePlural, typeWord, type LostValue, type PropertyDraft, type PropertyLook,
+  propertyKey, propertyLabel, typePlural, typeWord, type LostValue, type PropertyDraft, type PropertyLook, isDayOf, withOwnDay,
 } from "./object-props.ts";
 import { DEFAULT_FILE_NAME, pluralOf } from "./objects-model";
 import { applyChanges, typeUsage, updateType, type Usage } from "./type-changes.ts";
@@ -148,14 +148,16 @@ export function PropertyForm({ host, types, type, property, usage, onSave, onRem
   }
 
   // A date the app keeps has no kind, options or first value to set.
-  if (property?.auto) return <div className="bv-form type-form" data-auto-property={property.key}>
-    <p>{property.key === "created" ? t("objects.autoCreated", "Frostflake writes this once, when you make a new {type}.", { type: typeWord(type) })
+  const day = !!property && isDayOf(type, property.key);
+  if (property?.auto || day) return <div className="bv-form type-form" data-auto-property={property!.key}>
+    <p>{day ? t("objects.autoDay", "Frostflake writes the day the note is about here, in every daily note.")
+      : property!.key === "created" ? t("objects.autoCreated", "Frostflake writes this once, when you make a new {type}.", { type: typeWord(type) })
       : t("objects.autoUpdated", "Frostflake writes this when you, or AI for you, edit a {type}: once per sitting, with the edit itself.", { type: typeWord(type) })}</p>
     <div className="type-foot">
       {onMove && <>
         <button type="button" className="icobtn type-up" disabled={index <= 0} aria-label={t("objects.moveUp", "Move up")} title={t("objects.moveUp", "Move up")} onClick={() => onMove(type.properties[index - 1].key)}><Icon name="chevron" /></button>
         <button type="button" className="icobtn type-down" disabled={index >= type.properties.length - 1} aria-label={t("objects.moveDown", "Move down")} title={t("objects.moveDown", "Move down")} onClick={() => onMove(type.properties[index + 2]?.key ?? null)}><Icon name="chevron" /></button></>}
-      {onRemove && <button type="button" className="ghost type-remove" data-autofocus data-property-remove onClick={onRemove}><Icon name="trash" />{t("objects.removeFrom", "Remove from {types}…", { types: pluralWord(type) })}</button>}</div></div>;
+      {onRemove && !day && <button type="button" className="ghost type-remove" data-autofocus data-property-remove onClick={onRemove}><Icon name="trash" />{t("objects.removeFrom", "Remove from {types}…", { types: pluralWord(type) })}</button>}</div></div>;
 
   return <form className="bv-form type-form" onSubmit={(event) => { event.preventDefault(); if (!busy) void save(); }}>
     <label>{t("objects.propertyName", "Name")}
@@ -270,14 +272,15 @@ export function PropertyWindow({ host, types, type, propertyKey: key, at, onClos
   const mobile = useIsMobile();
   const usage = useUsage(host, type, 0);
   const [removing, setRemoving] = useState(false);
-  const property = key === null ? null : type.properties.find((item) => item.key === key) ?? null;
+  const property = key === null ? null : withOwnDay(type).properties.find((item) => item.key === key) ?? null;
+  const named = !!property && type.properties.includes(property);
   const title = property ? propertyLabel(property.key) : t("objects.addProperty", "Add a property");
   if (key !== null && !property) return null;
   if (removing) return <RemoveProperty host={host} type={type} property={property!} onClose={onClose} onRemoved={onChanged} />;
   const run = (changes: SchemaChange[]) => changeProperty(host, type, changes, onChanged);
   return <Popover label={title} title={title} anchor={at} sheet={mobile} onClose={onClose}>
     <PropertyForm host={host} types={types} type={type} property={property} usage={usage} onSave={run} onRemove={() => setRemoving(true)}
-      onMove={(before) => void run([{ action: "move", key: property!.key, ...(before ? { before } : {}) }])} />
+      onMove={named ? (before) => void run([{ action: "move", key: property!.key, ...(before ? { before } : {}) }]) : undefined} />
   </Popover>;
 }
 
@@ -362,6 +365,8 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
 
   /** The Files row has the look, and its name and its place are the app's. */
   const builtIn = type.name === "File";
+  const shown = withOwnDay(type);
+  const added = shown.properties.length - type.properties.length;
   const templates = templatesOf(type);
   const sample = sampleNow(type.name, placeholderTitle(type));
   return <section className="type-panel" aria-label={t("objects.editType", "Edit type")} data-type-panel={type.name}>
@@ -387,16 +392,17 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
 
     <h3>{t("objects.properties", "Properties")}</h3>
     <ul className="type-rows" aria-label={t("objects.schemaList", "{type} properties", { type: type.name })}>
-      {type.properties.map((property, index) => {
+      {shown.properties.map((property, at) => {
+        const index = at - added;
         const target = property.target ? types.find((item) => item.name === property.target) : undefined;
-        return <li key={property.key} data-property={property.key} {...(usable && !mobile ? rows(index) : {})}>
-          {usable && !mobile && <Grip />}
+        return <li key={property.key} data-property={property.key} {...(usable && !mobile && index >= 0 ? rows(index) : {})}>
+          {usable && !mobile && index >= 0 && <Grip />}
           <button type="button" disabled={!usable || busy} title={mobile ? undefined : t("objects.reorderHint", "Drag, or press Alt and an arrow, to move it")}
             onClick={(event) => setEditing({ key: property.key, at: boxOf(event.currentTarget) })}>
-            <Icon name={target ? iconFor(target.icon) : LOOK_ICONS[lookOf(property)]} color={target && typeColor(target)} /><span>{propertyLabel(property.key)}</span><small>{propertyDetail(property)}</small><Icon name="chevron" /></button></li>;
+            <Icon name={target ? iconFor(target.icon) : LOOK_ICONS[lookOf(property)]} color={target && typeColor(target)} /><span>{propertyLabel(property.key)}</span><small>{propertyDetail(property, type)}</small><Icon name="chevron" /></button></li>;
       })}
     </ul>
-    {type.properties.length === 0 && <p className="bv-faint">{t("objects.noProperties", "No properties yet.")}</p>}
+    {shown.properties.length === 0 && <p className="bv-faint">{t("objects.noProperties", "No properties yet.")}</p>}
     {usable && <button type="button" className="ghost type-add" data-add-property disabled={busy} onClick={(event) => setEditing({ key: null, at: boxOf(event.currentTarget) })}><Icon name="plus" />{t("objects.addProperty", "Add a property")}</button>}
 
     {bulk && (["cover", "picture"] as const).map((role) => given[role] && <button key={role} type="button" className="ghost type-add" data-fill={role} disabled={busy} onClick={() => setAsking(role)}><Icon name="image" />{

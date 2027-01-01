@@ -42,9 +42,15 @@ export function propertyKey(label: string): string {
   return text.charAt(0).toLocaleLowerCase() + text.slice(1);
 }
 
+/** The day a daily note is about: the app writes it, as it does `created` and `updated`. */
+export const isDayOf = (type: Pick<ObjectType, "name">, key: string): boolean => type.name === "Daily" && key === "date";
+/** The properties of a type as its settings show them: the day is one of a daily note's own, also where the template does not name it. */
+export const withOwnDay = (type: ObjectType): ObjectType => type.name !== "Daily" || type.properties.some((property) => property.key === "date") ? type
+  : { ...type, properties: [{ key: "date", kind: "date" } as ObjectProperty, ...type.properties] };
+
 /** What a property is, in a few words: "Choice · 3", "Link to Person". */
-export function propertyDetail(property: ObjectProperty): string {
-  if (property.auto) return t("objects.autoDate", "Filled in for you");
+export function propertyDetail(property: ObjectProperty, type?: Pick<ObjectType, "name">): string {
+  if (property.auto || type && isDayOf(type, property.key)) return t("objects.autoDate", "Filled in for you");
   const look = lookOf(property);
   if (look === "choice") return t("objects.choiceCount", "Choice · {count}", { count: property.choices!.length });
   if (look === "link" && !property.target) return property.many ? t("objects.linksToAny", "Links to anything") : t("objects.linkToAny", "Link to anything");

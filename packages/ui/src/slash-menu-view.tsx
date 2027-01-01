@@ -6,7 +6,7 @@ import { t } from "./i18n";
 import { Icon, iconFor } from "./icons";
 import { placeCard } from "./menu-anchor";
 import { keyboardHeight } from "./phone-insets.ts";
-import { SLASH_GROUPS, filterItems, filterLanguages, itemDay, mentionRows, type BaseChoice, type SlashItem } from "./slash-menu";
+import { SLASH_GROUPS, filterItems, filterLanguages, itemDay, mentionRows, type BaseChoice, type MentionRow, type SlashItem } from "./slash-menu";
 import { shownName } from "./note-names.ts";
 import { PhoneSheet, SheetMenu, type SheetItem } from "./phone-sheet";
 import type { Sample } from "./template-variables.ts";
@@ -43,6 +43,8 @@ type Props = {
   onPick: (index: number) => void;
   /** Closes the menu without a choice. */
   onClose: () => void;
+  /** An open window the card has to lie above: it is drawn in there. */
+  into?: Element | null;
 };
 
 const WIDTH = 292;
@@ -84,7 +86,7 @@ const dayHint = (id: string) => {
 };
 
 /** "All blocks" of the phone's insert sheet, and what some of them ask next: the same rows, in a sheet of the same kind. */
-function BlockSheet({ state, onPick, onClose }: Omit<Props, "onHover">) {
+function BlockSheet({ state, onPick, onClose }: Omit<Props, "onHover" | "into">) {
   // The editor closes the menu, or goes on to the next list; the sheet does not.
   const picked = useRef(false);
   const row = (index: number, item: Omit<SheetItem, "onSelect">): SheetItem =>
@@ -104,33 +106,23 @@ function BlockSheet({ state, onPick, onClose }: Omit<Props, "onHover">) {
 }
 
 /** The floating card: grouped items or the code language picker. */
-export default function SlashMenuView({ state, onHover, onPick, onClose }: Props) {
+export default function SlashMenuView({ state, onHover, onPick, onClose, into }: Props) {
   if (state.sheet) return <BlockSheet key={state.kind} state={state} onPick={onPick} onClose={onClose} />;
-  return <SlashCard state={state} onHover={onHover} onPick={onPick} />;
+  return <SlashCard state={state} onHover={onHover} onPick={onPick} into={into} />;
 }
 
-function SlashCard({ state, onHover, onPick }: Omit<Props, "onClose">) {
-  const at = place(state.x, state.y, state.lineTop ?? state.y);
-  const items = state.kind === "items" ? filterItems(state.query, !state.cardOnly, state.variables) : [];
-  const languages = state.kind === "languages" ? filterLanguages(state.query) : [];
-  const mentions = state.kind === "mentions" ? mentionRows(state.paths ?? [], state.query, !!state.canCreate) : [];
-  const apart = useApart(state.paths);
-  const card = useRef<HTMLDivElement>(null);
+/** The rows of the menu, and how a pointer or a finger chooses one. */
+function useRows(selected: number, onHover: (index: number) => void, onPick: (index: number) => void) {
   const pointer = useRef<string | null>(null);
   const tap = useRef(new Tap());
-  // The arrow keys may choose a row outside the card's window: bring it in.
-  useLayoutEffect(() => {
-    if (state.selected === 0) card.current?.scrollTo({ top: 0 });
-    else card.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
-  }, [state.kind, state.query, state.selected]);
   // Not on the click, which mobile Chromium may never deliver after the
   // outside-click handler. The press still ends in a click on whatever lies
   // there by then (the task window, a language of the next picker), so that
   // one click goes nowhere.
   const pick = (index: number) => { swallowClick(); onPick(index); };
-  const row = (index: number, icon: string | ReactNode, label: string, description: string, id: string, hint?: string) => (
-    <button key={id} type="button" role="option" aria-selected={index === state.selected}
-      className={`slash-item${index === state.selected ? " selected" : ""}`} data-slash-id={id}
+  return (index: number, icon: string | ReactNode, label: string, description: string, id: string, hint?: string) => (
+    <button key={id} type="button" role="option" aria-selected={index === selected}
+      className={`slash-item${index === selected ? " selected" : ""}`} data-slash-id={id}
       title={description} aria-label={`${label} — ${description}`}
       onPointerMove={(event) => {
         if (event.pointerType !== "mouse") { tap.current.move(event); return; }
@@ -140,7 +132,7 @@ function SlashCard({ state, onHover, onPick }: Omit<Props, "onClose">) {
         pointer.current = at;
       }}
       onPointerDown={(event) => {
-        // The caret stays in the note, and with it the keyboard.
+        // The caret stays where it is, and with it the keyboard.
         event.preventDefault();
         // A finger may be about to scroll the list: it chooses when it goes up.
         if (event.pointerType !== "mouse") { tap.current.down(event); return; }
@@ -157,6 +149,36 @@ function SlashCard({ state, onHover, onPick }: Omit<Props, "onClose">) {
       {hint && <span className="slash-hint">{hint}</span>}
     </button>
   );
+}
+
+/** What can be linked, with each object's own icon and colour: the one list of "@", in a note, in a property and in a link's window. */
+export function MentionRows({ rows, paths, selected, type, onHover, onPick }: {
+  rows: readonly MentionRow[]; /** Names that look alike among these are told apart. */ paths?: readonly string[];
+  selected: number; /** Only objects of this type are asked for. */ type?: string;
+  onHover: (index: number) => void; onPick: (index: number) => void;
+}) {
+  const row = useRows(selected, onHover, onPick);
+  const apart = useApart(paths);
+  return <>{rows.map((each, index) => each.path === null
+    ? row(index, "plus", type ? t("objects.createNamed", "New {type} “{name}”", { type: type.toLowerCase(), name: each.name })
+      : each.name ? t("mention.newNamed", "New object “{name}”…", { name: each.name }) : t("mention.new", "New object…"),
+      type ? t("mention.newTyped", "Makes it and links to it") : t("mention.newHint", "Choose a type and a name; the link is inserted here"), "new-object")
+    : row(index, <FileIcon path={each.path} />, shownName(each.path),
+      apart(each.path) ?? (each.path.includes("/") ? each.path.slice(0, each.path.lastIndexOf("/")) : "Vault"), each.path, apart(each.path) ?? undefined))}</>;
+}
+
+function SlashCard({ state, onHover, onPick, into }: Omit<Props, "onClose">) {
+  const at = place(state.x, state.y, state.lineTop ?? state.y);
+  const items = state.kind === "items" ? filterItems(state.query, !state.cardOnly, state.variables) : [];
+  const languages = state.kind === "languages" ? filterLanguages(state.query) : [];
+  const mentions = state.kind === "mentions" ? mentionRows(state.paths ?? [], state.query, !!state.canCreate) : [];
+  const card = useRef<HTMLDivElement>(null);
+  // The arrow keys may choose a row outside the card's window: bring it in.
+  useLayoutEffect(() => {
+    if (state.selected === 0) card.current?.scrollTo({ top: 0 });
+    else card.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [state.kind, state.query, state.selected]);
+  const row = useRows(state.selected, onHover, onPick);
   const picker = state.kind === "languages";
   const templatePicker = state.kind === "templates";
   const mentionPicker = state.kind === "mentions";
@@ -172,11 +194,7 @@ function SlashCard({ state, onHover, onPick }: Omit<Props, "onClose">) {
         : picker
         ? languages.map((language, index) => row(index, "file", language, "Code fence language", language))
         : mentionPicker
-          ? mentions.map((each, index) => each.path === null
-            ? row(index, "plus", each.name ? t("mention.newNamed", "New object “{name}”…", { name: each.name }) : t("mention.new", "New object…"),
-              t("mention.newHint", "Choose a type and a name; the link is inserted here"), "new-object")
-            : row(index, <FileIcon path={each.path} />, shownName(each.path),
-              apart(each.path) ?? (each.path.includes("/") ? each.path.slice(0, each.path.lastIndexOf("/")) : "Vault"), each.path, apart(each.path) ?? undefined))
+          ? <MentionRows rows={mentions} paths={state.paths} selected={state.selected} onHover={onHover} onPick={onPick} />
         : SLASH_GROUPS.flatMap((group) => {
           const inGroup = items.filter((item: SlashItem) => item.group === group);
           if (inGroup.length === 0) return [];
@@ -194,5 +212,5 @@ function SlashCard({ state, onHover, onPick }: Omit<Props, "onClose">) {
   // A canvas card lives inside a scaled plane: a transformed ancestor becomes
   // the containing block for fixed children, so viewport coordinates would
   // land off screen. Draw the menu at the document root instead.
-  return createPortal(menu, document.body);
+  return createPortal(menu, into ?? document.body);
 }
