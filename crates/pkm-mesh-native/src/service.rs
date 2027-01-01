@@ -10,8 +10,8 @@ use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket},
     sync::{
-        Arc, Condvar, Mutex, MutexGuard, TryLockError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Condvar, Mutex, MutexGuard, TryLockError, Weak,
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -26,6 +26,7 @@ use pkm_mesh::{
     handshake::PairError,
     link::LinkView,
     map::NotRemoved,
+    pace::{self, Mark, Paces},
     private::{self, Records},
     session::{Blocking, Conn, Opened, Purpose, at_once},
 };
@@ -218,6 +219,8 @@ struct Private {
     received: BTreeMap<MemberKey, Records>,
     /// Which own devices say the same of this one, as they last said.
     says: BTreeMap<MemberKey, bool>,
+    /// How often what they get from this device has changed.
+    changes: u64,
 }
 
 /// What came from the user's other devices since it was last taken.
@@ -270,6 +273,48 @@ pub enum AskError {
     NotReached,
 }
 
+/// Addresses by when they were last answered, or started a round. Without the
+/// port, which anyone can change at will.
+#[derive(Default)]
+struct Callers {
+    answered: BTreeMap<IpAddr, Instant>,
+    woken: BTreeMap<IpAddr, Instant>,
+}
+
+/// Every service of this process that hears announcements. The system gives a
+/// datagram meant for this device alone to one of the sockets on a port, so a
+/// phone that keeps several notebooks in sync hands it to the one it is for.
+static HEARING: Mutex<Vec<Weak<MeshService>>> = Mutex::new(Vec::new());
+
+/// Told when the first of this service's sessions begins (`true`) and when the
+/// last one ends.
+type Busy = Box<dyn Fn(bool) + Send + Sync>;
+
+/// A session, while it runs.
+struct Active<'a>(&'a MeshService);
+
+impl<'a> Active<'a> {
+    fn begin(service: &'a MeshService) -> Self {
+        let mut active = lock(&service.active);
+        active.0 += 1;
+        if let (1, Some(told)) = (active.0, &active.1) {
+            told(true);
+        }
+        drop(active);
+        Self(service)
+    }
+}
+
+impl Drop for Active<'_> {
+    fn drop(&mut self) {
+        let mut active = lock(&self.0.active);
+        active.0 -= 1;
+        if let (0, Some(told)) = (active.0, &active.1) {
+            told(false);
+        }
+    }
+}
+
 pub struct MeshService {
     /// This device's key, for the internet path (it is dialed by it).
     pub(crate) key: Arc<DeviceKey>,
@@ -291,6 +336,14 @@ pub struct MeshService {
     /// Which device answered at an address of the local network.
     met_at: Mutex<BTreeMap<String, MemberKey>>,
     private: Mutex<Private>,
+    /// How often this device wants to be called; see [`MeshService::set_quiet`].
+    quiet: AtomicU32,
+    paces: Mutex<Paces>,
+    callers: Mutex<Callers>,
+    /// How many sessions run, and who wants to know whether any does.
+    active: Mutex<(usize, Option<Busy>)>,
+    /// The connections of the local network that are open now, by number.
+    lan: Mutex<(u64, BTreeMap<u64, TcpStream>)>,
     pub(crate) guests: GuestSide,
     mailbox: MailboxSide,
     snapshot: Mutex<MeshStatus>,
@@ -389,6 +442,11 @@ impl MeshService {
             heard: Mutex::new(BTreeSet::new()),
             met_at: Mutex::new(BTreeMap::new()),
             private: Mutex::default(),
+            quiet: AtomicU32::new(0),
+            paces: Mutex::default(),
+            callers: Mutex::default(),
+            active: Mutex::default(),
+            lan: Mutex::default(),
             guests,
             mailbox: MailboxSide::default(),
             snapshot: Mutex::new(snapshot),
@@ -421,10 +479,18 @@ impl MeshService {
         lock(&service.threads).push(accept);
         if let Some((socket, _)) = &service.announce {
             let socket = socket.try_clone().map_err(|error| error.to_string())?;
-            // Reads time out, so the thread sees a stop within a second.
+            // Here a stop ends the read ([`MeshService::stop`]), so a phone
+            // at rest is not woken by it. Elsewhere reads time out, and the
+            // thread sees a stop within a second.
+            #[cfg(not(any(target_os = "linux", target_os = "android")))]
             socket
                 .set_read_timeout(Some(Duration::from_secs(1)))
                 .map_err(|error| error.to_string())?;
+            {
+                let mut all = lock(&HEARING);
+                all.retain(|service| service.strong_count() > 0);
+                all.push(Arc::downgrade(&service));
+            }
             let hearing = Arc::clone(&service);
             let hear = std::thread::spawn(move || hearing.hear(socket));
             lock(&service.threads).push(hear);
@@ -441,6 +507,24 @@ impl MeshService {
     }
 
     fn session(&self, stream: TcpStream, initiator: bool) -> Option<MemberKey> {
+        let number = {
+            let handle = stream.try_clone().ok()?;
+            let mut lan = lock(&self.lan);
+            // Under the lock under which `stop_now` cuts them.
+            if self.stopped() {
+                return None;
+            }
+            lan.0 += 1;
+            let number = lan.0;
+            lan.1.insert(number, handle);
+            number
+        };
+        let met = self.session_on(stream, initiator);
+        lock(&self.lan).1.remove(&number);
+        met
+    }
+
+    fn session_on(&self, stream: TcpStream, initiator: bool) -> Option<MemberKey> {
         match NoiseConn::handshake(stream, initiator) {
             Ok(mut conn) => self.serve(&mut conn, initiator, Via::Lan),
             Err(error) => {
@@ -452,9 +536,11 @@ impl MeshService {
 
     /// What the other device wants of this connection: a question is
     /// answered, a session runs, and the user's own devices then tell each
-    /// other what is theirs alone. Returns the device a session was with.
+    /// other what is theirs alone. Last, both say how often they want to be
+    /// called. Returns the device a session was with.
     fn serve(&self, conn: &mut dyn Conn, initiator: bool, via: Via) -> Option<MemberKey> {
-        let peer = if initiator {
+        let _active = Active::begin(self);
+        let met = if initiator {
             self.sync_over(conn, true, via)?
         } else {
             let first = match conn.recv() {
@@ -483,9 +569,60 @@ impl MeshService {
             }
             self.sync_over(&mut opened, false, via)?
         };
+        let peer = met.peer;
+        let had = Mark {
+            frontier: met.frontier,
+            roster: met.roster,
+            private: lock(&self.private).changes,
+            guests: self.guests.mark(),
+        };
+        let said = lock(&self.private).says.get(&peer).copied();
         self.share_private(conn, initiator, peer);
         self.share_guests(conn, initiator);
+        self.share_pace(conn, initiator, peer, had, said);
         Some(peer)
+    }
+
+    /// Learns how often `peer` wants to be called, now that it has all that
+    /// `had` names. When the connection ended before this, nothing changes.
+    /// A quiet one runs without its app, which alone knows whose devices are
+    /// whose: what it `said` of this one before goes on to count.
+    fn share_pace(
+        &self,
+        conn: &mut dyn Conn,
+        initiator: bool,
+        peer: MemberKey,
+        had: Mark,
+        said: Option<bool>,
+    ) {
+        let mine = self.quiet.load(Ordering::SeqCst);
+        let Ok(every) = at_once(pace::share(&mut Blocking(conn), initiator, mine)) else {
+            return;
+        };
+        let mut paces = lock(&self.paces);
+        paces.told(peer, every, contacts::now(), had);
+        let every = paces.every(&peer);
+        drop(paces);
+        if every > 0
+            && let Some(said) = said
+        {
+            lock(&self.private).says.insert(peer, said);
+        }
+        let mut snapshot = lock(&self.snapshot);
+        for device in &mut snapshot.devices {
+            if device.key == peer {
+                device.quiet = every;
+            }
+        }
+    }
+
+    /// Asks the other devices to call this one only when they have something
+    /// new for it, and every `seconds` at most otherwise; 0 takes that back.
+    /// They hear of it in the next session with each. Rounds then come from
+    /// [`MeshService::round_soon`]: a phone at rest has no clock that runs on.
+    pub fn set_quiet(&self, seconds: u32) {
+        self.quiet.store(seconds, Ordering::SeqCst);
+        self.round_soon();
     }
 
     pub(crate) fn is_member(&self, key: &MemberKey) -> bool {
@@ -540,6 +677,7 @@ impl MeshService {
             let news = private.own != own || !changed.is_empty();
             private.received.retain(|from, _| own.contains(from));
             private.own = own;
+            private.changes += u64::from(news);
             let fits = changed
                 .into_iter()
                 .filter(|(name, b)| private::fits(name, b));
@@ -693,21 +831,22 @@ impl MeshService {
         at_once(ask::ask(&mut copy, &mut Blocking(conn), &to, question))
     }
 
-    /// One session over an open connection: with whom, when it completed.
+    /// One session over an open connection: with whom, and what both had at
+    /// its end, when it completed.
     fn sync_over(
         &self,
         conn: &mut dyn pkm_mesh::session::Conn,
         initiator: bool,
         via: Via,
-    ) -> Option<MemberKey> {
+    ) -> Option<running::Met> {
         let (reports, met) =
             running::session(&self.state, &self.vault, conn, initiator, via, &|message| {
                 self.log(message)
             });
         self.wrote(&reports);
         let peer = met.as_ref().map(|met| met.peer);
-        if let Some(met) = met {
-            let since = (contacts::now(), met.frontier);
+        if let Some(met) = &met {
+            let since = (contacts::now(), met.frontier.clone());
             lock(&self.mailbox.met).insert(met.peer, since);
         }
         // It is there again, whoever dialed: what is written here next must
@@ -723,7 +862,7 @@ impl MeshService {
         if let Ok(state) = self.state.try_lock() {
             self.refresh(&state);
         }
-        peer
+        met
     }
 
     /// Keeps a thread for [`MeshService::stop`] to join.
@@ -782,8 +921,9 @@ impl MeshService {
 
     /// Dials the members that are not in `met` over the internet, each on a
     /// thread of its own, so one that is off holds up neither the others
-    /// nor the round. One that did not answer is tried less and less often.
-    fn dial_internet(self: &Arc<Self>, met: &BTreeSet<MemberKey>) {
+    /// nor the round. One that did not answer is tried less and less often,
+    /// and one that rests is left alone.
+    fn dial_internet(self: &Arc<Self>, met: &BTreeSet<MemberKey>, mark: &Mark) {
         let Some(internet) = lock(&self.internet).clone() else {
             return;
         };
@@ -807,7 +947,7 @@ impl MeshService {
                     dial.again = true;
                     continue;
                 }
-                if dial.not_before.is_some_and(|at| at > now) {
+                if dial.not_before.is_some_and(|at| at > now) || self.rests(&device.key, mark) {
                     continue;
                 }
                 dial.busy = true;
@@ -1158,7 +1298,13 @@ impl MeshService {
     /// Takes a new snapshot of what the state shows (the caller holds it).
     pub(crate) fn refresh(&self, state: &MeshState) {
         self.list_for_guests(state);
-        let devices = state.devices();
+        let mut devices = state.devices();
+        {
+            let paces = lock(&self.paces);
+            for device in &mut devices {
+                device.quiet = paces.every(&device.key);
+            }
+        }
         let discovered = lock(&self.heard).iter().cloned().collect();
         let pending: Vec<String> = state
             .device
@@ -1295,11 +1441,10 @@ impl MeshService {
 
     fn hear(&self, socket: UdpSocket) {
         let mut buffer = [0u8; 64];
-        // By address without the port, which anyone can change at will.
-        let mut answered: BTreeMap<IpAddr, Instant> = BTreeMap::new();
-        let mut woken: BTreeMap<IpAddr, Instant> = BTreeMap::new();
         while !self.stopped() {
             let (length, from) = match socket.recv_from(&mut buffer) {
+                // What a stop makes of it, without an address on Linux.
+                _ if self.stopped() => break,
                 Ok(received) => received,
                 Err(error)
                     if matches!(
@@ -1311,44 +1456,66 @@ impl MeshService {
                 }
                 Err(_) => break,
             };
-            if let Some(answer) = lock(&self.calls)
-                .as_ref()
-                .and_then(|call| call.answer(&buffer[..length]))
-            {
-                let _ = socket.send_to(&answer, from);
+            let datagram = &buffer[..length];
+            if self.heard_one(&socket, datagram, from) {
                 continue;
             }
-            let hour = discovery::hour_now();
-            if let Some(port) =
-                discovery::decode(&buffer[..length], self.instance, &self.vault_id, hour)
-            {
-                let peer = SocketAddr::new(from.ip(), port).to_string();
-                // It may not hear this device: many phones get no broadcasts.
-                // Told directly it can send what it has at once, and need not
-                // wait to be dialed. The limit also ends the exchange, since
-                // the answer is an announcement too.
-                answered.retain(|_, at| at.elapsed() < ANSWER_EVERY);
-                if let Entry::Vacant(first) = answered.entry(from.ip()) {
-                    first.insert(Instant::now());
-                    let tag = discovery::tag(&self.vault_id, hour);
-                    let answer = discovery::encode(self.instance, &tag, self.listening.port());
-                    let _ = socket.send_to(&answer, from);
-                }
-                let new = {
-                    let mut heard = lock(&self.heard);
-                    heard.len() < MOST_HEARD && heard.insert(peer.clone())
-                };
-                if new {
-                    self.log(&format!("discovered {peer}"));
-                    // What was written while it was away goes out now.
-                    woken.retain(|_, at| at.elapsed() < WAKE_EVERY);
-                    if let Entry::Vacant(first) = woken.entry(from.ip()) {
-                        first.insert(Instant::now());
-                        self.round_soon();
-                    }
-                }
+            let others: Vec<Arc<Self>> = lock(&HEARING).iter().filter_map(Weak::upgrade).collect();
+            others
+                .iter()
+                .filter(|other| other.hears_as(self))
+                .any(|other| other.heard_one(&socket, datagram, from));
+        }
+    }
+
+    /// Whether this service runs beside `other` on the same port.
+    fn hears_as(&self, other: &Self) -> bool {
+        !std::ptr::eq(self, other)
+            && !self.stopped()
+            && self.settings.discover == other.settings.discover
+    }
+
+    /// Takes one datagram from `from`; false when it is not for this service.
+    fn heard_one(&self, socket: &UdpSocket, datagram: &[u8], from: SocketAddr) -> bool {
+        if let Some(answer) = lock(&self.calls)
+            .as_ref()
+            .and_then(|call| call.answer(datagram))
+        {
+            let _ = socket.send_to(&answer, from);
+            return true;
+        }
+        let hour = discovery::hour_now();
+        let Some(port) = discovery::decode(datagram, self.instance, &self.vault_id, hour) else {
+            return false;
+        };
+        let mut callers = lock(&self.callers);
+        let Callers { answered, woken } = &mut *callers;
+        let peer = SocketAddr::new(from.ip(), port).to_string();
+        // It may not hear this device: many phones get no broadcasts.
+        // Told directly it can send what it has at once, and need not
+        // wait to be dialed. The limit also ends the exchange, since
+        // the answer is an announcement too.
+        answered.retain(|_, at| at.elapsed() < ANSWER_EVERY);
+        if let Entry::Vacant(first) = answered.entry(from.ip()) {
+            first.insert(Instant::now());
+            let tag = discovery::tag(&self.vault_id, hour);
+            let answer = discovery::encode(self.instance, &tag, self.listening.port());
+            let _ = socket.send_to(&answer, from);
+        }
+        let new = {
+            let mut heard = lock(&self.heard);
+            heard.len() < MOST_HEARD && heard.insert(peer.clone())
+        };
+        if new {
+            self.log(&format!("discovered {peer}"));
+            // What was written while it was away goes out now.
+            woken.retain(|_, at| at.elapsed() < WAKE_EVERY);
+            if let Entry::Vacant(first) = woken.entry(from.ip()) {
+                first.insert(Instant::now());
+                self.round_soon();
             }
         }
+        true
     }
 
     /// One round: announce, reconcile, sync with every known peer on the
@@ -1374,7 +1541,7 @@ impl MeshService {
         peers.extend(lock(&self.heard).iter().cloned());
         peers.sort();
         peers.dedup();
-        {
+        let mark = {
             let mut state = lock(&self.state);
             let result = running::report(&mut state, &self.vault, "on schedule", &|m| self.log(m));
             let last = LastRound {
@@ -1396,11 +1563,21 @@ impl MeshService {
             }
             lock(&self.snapshot).last_round = Some(last);
             self.refresh(&state);
-        }
+            Mark::of(
+                &state.device,
+                lock(&self.private).changes,
+                self.guests.mark(),
+            )
+        };
         let mut met = BTreeSet::new();
         for peer in &peers {
             if self.stopped() {
                 break;
+            }
+            let there = lock(&self.met_at).get(peer).copied();
+            if let Some(there) = there.filter(|there| self.rests(there, &mark)) {
+                met.insert(there);
+                continue;
             }
             match connect_lan(peer) {
                 Ok(stream) => {
@@ -1429,7 +1606,7 @@ impl MeshService {
             }
         }
         if !self.stopped() {
-            self.dial_internet(&met);
+            self.dial_internet(&met, &mark);
             self.visit_soon();
         }
         // Auto-compaction trigger (mesh stress hunt, MESH-STRESS-03):
@@ -1446,6 +1623,11 @@ impl MeshService {
         }
     }
 
+    /// Whether `peer` asked to be left alone and lacks nothing of `mark`.
+    fn rests(&self, peer: &MemberKey, mark: &Mark) -> bool {
+        lock(&self.paces).rests(peer, contacts::now(), mark)
+    }
+
     /// Runs rounds on this thread, `rounds` of them or forever, until
     /// [`MeshService::stop`]. A given number of rounds also waits for the
     /// internet sessions they started.
@@ -1457,8 +1639,14 @@ impl MeshService {
             if rounds.is_some_and(|rounds| round >= rounds) || self.stopped() {
                 break;
             }
-            lock(&self.snapshot).next_round_at = Some(contacts::now() + self.settings.interval);
-            let pause = running::pause_length(self.settings.interval);
+            let quiet = u64::from(self.quiet.load(Ordering::SeqCst));
+            let (next, most) = match quiet {
+                0 => (self.settings.interval, self.settings.interval),
+                // Only in case nobody asks for a round.
+                quiet => (quiet, 2 * quiet),
+            };
+            lock(&self.snapshot).next_round_at = Some(contacts::now() + next);
+            let pause = running::pause_length(most);
             let (gate, wake) = &self.wake;
             let guard = lock(gate);
             // Woken early by a stop or a request for a round.
@@ -1475,6 +1663,32 @@ impl MeshService {
         {
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// One round now, then waits until nothing of it runs any more, and at
+    /// least for `least`: who was waiting for this device comes by itself.
+    /// Ends after `most` at the latest.
+    pub fn round_to_end(self: &Arc<Self>, least: Duration, most: Duration) {
+        let began = Instant::now();
+        self.round();
+        let busy = || {
+            lock(&self.active).0 > 0
+                || lock(&self.dials).values().any(|dial| dial.busy)
+                || lock(&self.mailbox.timing).busy
+        };
+        while !self.stopped() && began.elapsed() < most && (began.elapsed() < least || busy()) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Calls `told` when the first session begins and when the last one ends,
+    /// so that a phone can stay awake in between.
+    pub fn on_busy(&self, told: impl Fn(bool) + Send + Sync + 'static) {
+        let mut active = lock(&self.active);
+        if active.0 > 0 {
+            told(true);
+        }
+        active.1 = Some(Box::new(told));
     }
 
     /// Runs rounds forever on a thread of its own.
@@ -1500,6 +1714,12 @@ impl MeshService {
             internet.close();
         }
         // Unblocks the listener; it sees the stop and closes.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        if let Some((socket, _)) = &self.announce {
+            // Ends the read in `hear`. It answers that the socket is not
+            // connected, and does it all the same.
+            let _ = socket2::SockRef::from(socket).shutdown(std::net::Shutdown::Both);
+        }
         let _ = TcpStream::connect_timeout(
             &SocketAddr::new(
                 if self.listening.ip().is_unspecified() {
@@ -1526,6 +1746,17 @@ impl MeshService {
             }
         }
         drop(lock(&self.state));
+    }
+
+    /// [`MeshService::stop`] for a caller that somebody waits for: a session
+    /// in progress on the local network is cut too. What it delivered is
+    /// kept, and the next one goes on from there.
+    pub fn stop_now(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        for stream in lock(&self.lan).1.values() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        self.stop();
     }
 
     /// Ends the pause between rounds, so the next round (reconcile, then
@@ -1557,13 +1788,13 @@ impl MeshService {
 
     /// Whether a member of the group has not been met in the last rounds.
     fn misses_someone(&self) -> bool {
-        let since = contacts::now().saturating_sub(self.settings.interval * SWEEP_EVERY);
+        let now = contacts::now();
         lock(&self.snapshot).devices.iter().any(|device| {
             device.status == DeviceStatus::Member
-                && device
-                    .contact
-                    .as_ref()
-                    .is_none_or(|contact| contact.last < since)
+                && device.contact.as_ref().is_none_or(|contact| {
+                    let pause = (self.settings.interval * SWEEP_EVERY).max(2 * device.quiet);
+                    contact.last < now.saturating_sub(pause)
+                })
         })
     }
 
@@ -1766,6 +1997,166 @@ mod tests {
         assert_eq!(round(), 2);
         back.stop();
         service.stop();
+    }
+
+    /// A phone whose app is closed is woken when there is something new for
+    /// it, and not by every round of the others.
+    #[test]
+    fn a_quiet_device_is_called_only_when_there_is_news() {
+        let (service, phone, dirs) = running();
+        let folder = tempfile::tempdir().unwrap();
+        let quiet = MeshService::start(
+            MeshState::open(dirs[1].path()).unwrap(),
+            Vault::open(folder.path()).unwrap(),
+            settings(),
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        quiet.set_quiet(900);
+        lock(&service.heard).insert(quiet.listening().to_string());
+        let sessions = || {
+            let devices = service.status().devices;
+            let seen = devices.iter().find(|device| device.key == phone).unwrap();
+            (seen.contact.as_ref().unwrap().sessions, seen.quiet)
+        };
+        service.round();
+        assert_eq!(sessions(), (1, 900));
+        for _ in 0..3 {
+            service.round();
+        }
+        assert_eq!(sessions().0, 1, "nothing is new, so it rests");
+        fs::write(dirs[2].path().join("Plan.md"), "second\n").unwrap();
+        service.round();
+        assert_eq!(sessions().0, 2);
+        assert_eq!(
+            fs::read(folder.path().join("Plan.md")).unwrap(),
+            b"second\n"
+        );
+        service.round();
+        assert_eq!(sessions().0, 2);
+        // What only the user's own devices know is news, too.
+        let name = phone.hex()[..16].to_owned();
+        let records = Records::from([("ai".to_owned(), b"setup".to_vec().into())]);
+        service.set_private(&[name], records);
+        service.round();
+        assert_eq!(sessions().0, 3);
+        // Its app is open again.
+        quiet.set_quiet(0);
+        fs::write(dirs[2].path().join("Plan.md"), "third\n").unwrap();
+        service.round();
+        service.round();
+        assert_eq!(sessions(), (5, 0));
+        quiet.stop();
+        service.stop();
+    }
+
+    /// The phone's app alone knows whose devices are whose. While it is
+    /// closed, what it said before goes on to count.
+    #[test]
+    fn a_quiet_device_takes_nothing_back_about_whose_it_is() {
+        let (service, phone, dirs) = running();
+        let folder = tempfile::tempdir().unwrap();
+        let other = MeshService::start(
+            MeshState::open(dirs[1].path()).unwrap(),
+            Vault::open(folder.path()).unwrap(),
+            settings(),
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        lock(&service.heard).insert(other.listening().to_string());
+        let desktop = service.status().device.hex()[..16].to_owned();
+        other.set_private(std::slice::from_ref(&desktop), Records::new());
+        service.round();
+        assert!(service.take_private().says[&phone]);
+        other.set_private(&[], Records::new());
+        other.set_quiet(900);
+        service.round();
+        assert!(service.take_private().says[&phone]);
+        other.set_quiet(0);
+        fs::write(dirs[2].path().join("Plan.md"), "second\n").unwrap();
+        service.round();
+        assert!(!service.take_private().says[&phone]);
+        other.stop();
+        service.stop();
+    }
+
+    /// The thread that hears announcements sleeps until one comes. A stop
+    /// must end that, or the app would never let go of the vault.
+    #[test]
+    fn a_stop_does_not_wait_for_an_announcement() {
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let root = RecoveryKit::generate().root_key("pass");
+        let state = MeshState::create_first(dirs[0].path(), &root, "Phone").unwrap();
+        let free = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let hearing = LanSettings {
+            discover: Some(port),
+            announce: Some(([127, 0, 0, 1], 9).into()),
+            ..settings()
+        };
+        let vault = Vault::open(dirs[1].path()).unwrap();
+        let service = MeshService::start(state, vault, hearing, Box::new(|_| {})).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        let (done, stopped) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            service.stop();
+            let _ = done.send(());
+        });
+        assert!(stopped.recv_timeout(Duration::from_secs(5)).is_ok());
+    }
+
+    /// A phone with two notebooks: a datagram meant for it alone reaches one
+    /// socket, whichever the system picks, and must still find its notebook.
+    #[test]
+    fn a_datagram_finds_the_notebook_it_is_for() {
+        let free = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let dirs = [(); 4].map(|()| tempfile::tempdir().unwrap());
+        let started = |state: usize, vault: usize| {
+            let root = RecoveryKit::generate().root_key("pass");
+            let state = MeshState::create_first(dirs[state].path(), &root, "Phone").unwrap();
+            let hearing = LanSettings {
+                discover: Some(port),
+                announce: Some(([127, 0, 0, 1], 9).into()),
+                interval: 300,
+                ..settings()
+            };
+            let vault = Vault::open(dirs[vault].path()).unwrap();
+            MeshService::start(state, vault, hearing, Box::new(|_| {})).unwrap()
+        };
+        let services = [started(0, 1), started(2, 3)];
+        let caller = UdpSocket::bind("127.0.0.1:0").unwrap();
+        for (number, service) in (1..).zip(&services) {
+            let tag = discovery::tag(&service.vault_id, discovery::hour_now());
+            let call = discovery::encode(7, &tag, number);
+            caller.send_to(&call, ("127.0.0.1", port)).unwrap();
+        }
+        let until = Instant::now() + Duration::from_secs(5);
+        let all = || services.iter().all(|one| lock(&one.heard).len() == 1);
+        while !all() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(all());
+        for service in &services {
+            service.stop();
+        }
+    }
+
+    /// The app waits for this when it opens: a device that fell asleep in the
+    /// middle of a session must not keep it.
+    #[test]
+    fn a_stop_that_somebody_waits_for_cuts_a_session() {
+        let (service, _, _dirs) = running();
+        let silent = TcpStream::connect(service.listening()).unwrap();
+        while lock(&service.lan).1.is_empty() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let started = Instant::now();
+        service.stop_now();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        drop(silent);
     }
 
     fn view(state: &MeshState, path: &str) -> Option<Vec<u8>> {

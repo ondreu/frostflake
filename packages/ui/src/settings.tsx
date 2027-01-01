@@ -34,7 +34,7 @@ const BLOCK_SPACING: Record<string, string> = { tight: "var(--space-2)", loose: 
 const LINE_SPACING: Record<string, string> = { tight: "1.5", loose: "1.95" };
 
 /** A settings section an app adds, such as Sync. */
-export type SettingsSection = { id: string; name: string; icon: IconName; render: () => ReactNode; /** Titles of rows this app does not have. */ without?: readonly string[];
+export type SettingsSection = { id: string; name: string; icon: IconName; render: () => ReactNode; /** Titles of rows this app does not have. */ without?: readonly string[]; /** And of `rare` rows it has. */ with?: readonly string[];
   /** Whether the page has something to say: a small dot beside its name. */ notice?: () => Promise<boolean> };
 
 type SettingsContext = {
@@ -367,7 +367,7 @@ const HOME_CHOICES: { value: HomeStart; label: string }[] = [
 ];
 const homeTitle = t("hearth.settings.home", "Home page");
 
-type Page = { id: string; name: string; icon: IconName; without?: readonly string[] };
+type Page = { id: string; name: string; icon: IconName; without?: readonly string[]; with?: readonly string[] };
 
 /** Opens the found setting's row: scrolls to it, marks it for a moment and focuses its control. */
 function useFoundRow(body: RefObject<HTMLElement | null>, found: SearchHit | null) {

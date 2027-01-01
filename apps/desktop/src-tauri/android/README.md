@@ -1,7 +1,8 @@
 # Android sources
 
 Kotlin and resources for the parts of the Android app that run without the
-app's page: quick capture with dictation, the share target, the camera and the
+app's page: quick capture with dictation and recording
+(`Recording.kt`, which writes into the capture as it goes), the share target, the camera and the
 home screen widgets, and what adding a device needs from the system (the camera for the QR
 code, the local-network permission of Android 17, whether a VPN is on).
 `tauri android init` generates the project under `gen/android` (not
@@ -18,6 +19,11 @@ page how much of the window the status bar, the gesture bar and the keyboard
 cover, and answers for the page's Back (`apps/desktop/src/phone-shell.ts`). It
 also opens the system's dialog for the folder of the daily backups;
 `BackupFolder.kt` works in that folder for `src/backups.rs`.
+
+`SyncService.kt` keeps the devices in sync while the app is closed, in a process
+of its own; `src/background_sync.rs` does the work and decides whose turn it is
+(docs/background-sync.md). `scripts/android_background_sync.sh` tries it in an
+emulator.
 
 `SharedFiles.kt` lets the user open a folder of the phone as a notebook where it
 is, such as an Obsidian vault. The core needs real paths, so the app asks for

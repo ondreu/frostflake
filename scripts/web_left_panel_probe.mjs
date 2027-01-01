@@ -83,12 +83,23 @@ async function run({ name, width, height, dark = false }) {
     ok(await menu.evaluate((node) => { const { left, right, top } = node.getBoundingClientRect(); return [left + 3, right - 3].every((x) => node.contains(document.elementFromPoint(x, top + 12))); })
       && box.x >= 0 && box.x + box.width <= width, `${name}: the New menu is whole`);
     const starts = await menu.locator("svg.icon").evaluateAll((all) => all.map((node) => node.getBoundingClientRect().left));
-    ok(starts.length === 6 && Math.max(...starts) - Math.min(...starts) < 1.5, `${name}: its choices are in line`);
+    ok(starts.length === 7 && Math.max(...starts) - Math.min(...starts) < 1.5, `${name}: its choices are in line`);
     await shot("new");
     const chooser = page.waitForEvent("filechooser");
     await menu.getByRole("menuitem", { name: "Import a folder…" }).click();
     await chooser;
     ok(true, `${name}: Import a folder opens the picker`);
+    // With an open note there is a heading below, which stays on top of the list.
+    await row("Welcome.md").click();
+    await page.getByRole("button", { name: "Recent", exact: true }).waitFor();
+    await row("Projects").click();
+    await page.locator("[data-explorer-new]").click();
+    await menu.waitFor();
+    const covered = await menu.getByRole("menuitem").evaluateAll((all) => all.filter((node) => { const { left, top, width, height } = node.getBoundingClientRect(); return ![3, height / 2, height - 3].every((y) => node.contains(document.elementFromPoint(left + width / 2, top + y))); }).map((node) => node.textContent));
+    await shot("new-over-recent");
+    ok(covered.length === 0, `${name}: no heading covers the New menu (${covered})`);
+    await page.keyboard.press("Escape");
+    await row("Projects").click();
   }
 
   if (!phone) {

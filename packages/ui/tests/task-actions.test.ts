@@ -136,6 +136,27 @@ test("a conversion without an answer is asked about again by its id", async () =
   assert.equal(asked[0], asked[1]);
 });
 
+test("a task becomes an object although its note is saved in between", async () => {
+  const source = "- [ ] A #task\n";
+  const { host, actions, outside } = vault(source);
+  const [task] = listed(source, "Å.md", "r1");
+  const asked: [string, number][] = [];
+  let typed = source;
+  host.convertTask = async (found, id) => {
+    asked.push([id, found.start_byte]);
+    if (asked.length < 4) { typed = `Word\n${typed}`; outside(typed); throw { kind: "conflict" }; }
+    return { path: "Tasks/A.md", revision: "o1", note: "Å.md", note_revision: "r9", start_byte: 15, end_byte: 28 };
+  };
+  notices.length = 0;
+  assert.equal(await actions.convert(task), "Tasks/A.md");
+  assert.deepEqual(asked.map(([, start]) => start), [0, 5, 10, 15], "each time where the task is now");
+  assert.equal(new Set(asked.map(([id]) => id)).size, 4);
+  assert.equal(notices.length, 1, "and it does not say that it failed");
+  // Somebody writes without end: it gives up and says so.
+  host.convertTask = async () => { typed = `Word\n${typed}`; outside(typed); throw { kind: "conflict" }; };
+  assert.equal(await actions.convert(task), null);
+});
+
 test("Undo after another edit refuses instead of writing over it", async () => {
   const { actions, outside, now } = vault(NOTE);
   notices.length = 0;

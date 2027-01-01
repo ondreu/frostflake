@@ -149,7 +149,7 @@ function App({ vault, mobile, setup, nativeChrome }: {
       id: "vault", name: "Vault", icon: "folder",
       render: () => <VaultSettings vault={vault} />,
     }, {
-      id: "sync", name: "Sync", icon: "sync",
+      id: "sync", name: "Sync", icon: "sync", with: mobile ? [t("backgroundSync.on", "Sync while the app is closed")] : [],
       render: () => <SyncSettings notebook={vault.name} mobile={mobile} open={context.openPath} busy={context.busy} canWrite={context.capabilities.write}
         refreshFiles={context.refreshFiles} setup={setup} />,
     }, {

@@ -47,6 +47,7 @@ pub mod link;
 pub mod mailbox;
 pub mod map;
 pub mod membership;
+pub mod pace;
 pub mod passphrase;
 pub mod private;
 pub mod relay;

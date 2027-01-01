@@ -918,7 +918,11 @@ mod android {
         data: JString<'_>,
     ) -> jstring {
         let data = PathBuf::from(text(&mut env, &data));
-        answer(&mut env, || super::collect(&data, &data))
+        answer(&mut env, || {
+            let collected = super::collect(&data, &data);
+            crate::background_sync::wrote_without_app(&data);
+            collected
+        })
     }
 
     /// [`super::claim`].
@@ -944,7 +948,11 @@ mod android {
     ) -> jstring {
         let data = PathBuf::from(text(&mut env, &data));
         let (id, file) = (text(&mut env, &id), text(&mut env, &file));
-        answer(&mut env, || super::retry_refused(&data, &data, &id, &file))
+        answer(&mut env, || {
+            let collected = super::retry_refused(&data, &data, &id, &file);
+            crate::background_sync::wrote_without_app(&data);
+            collected
+        })
     }
 
     /// [`super::discard_refused`]; false when the file is still there.

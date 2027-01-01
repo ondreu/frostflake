@@ -77,6 +77,8 @@ export const SLASH_ITEMS: SlashItem[] = [
     description: "Embed a base, or create a new one", keywords: ["bases", "db", "view", "query", "embed"], insert: "" },
   { id: "upload", label: t("slash.upload", "Upload file"), group: "Blocks", icon: "upload",
     description: t("slash.uploadHint", "Choose files from this device"), keywords: ["file", "picture", "video", "audio", "pdf"], insert: "" },
+  { id: "record", label: t("slash.record", "Record audio"), group: "Blocks", icon: "microphone",
+    description: t("slash.recordHint", "Use the microphone; you can go on writing"), keywords: ["microphone", "voice", "memo", "sound", "speak"], insert: "" },
   { id: "today", label: "Today", group: "Dates", icon: "calendar",
     description: "A link to today's date", keywords: ["date", "now"], insert: "" },
   { id: "tomorrow", label: "Tomorrow", group: "Dates", icon: "calendar",
@@ -97,7 +99,7 @@ export const CODE_LANGUAGES: string[] = [
 ];
 
 /** Insert commands that create a file or open a file-creating dialog. */
-export const CARD_WRITE_ITEMS = new Set(["upload", "photo", "base", "template", "drawing", "canvas", "task"]);
+export const CARD_WRITE_ITEMS = new Set(["upload", "photo", "record", "base", "template", "drawing", "canvas", "task"]);
 
 let agentItems: SlashItem[] = [];
 export const ADD_AGENT = "agent-add";

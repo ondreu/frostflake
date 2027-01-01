@@ -98,6 +98,8 @@ export type TaskChange = { status?: string; text?: string; tags?: string[]; fiel
   /** All of the text under the task. */
   detail?: string };
 
+/** Something wrote a note that may be open, `path`: it is read again, and so are the lists. */
+export const TASKS_CHANGED_EVENT = "frostflake:tasks-changed";
 export const NOTICE_EVENT = "frostflake:task-notice";
 export type TaskNotice = { text: string; problem?: boolean; /** Until it is closed: there is something left to do. */ stays?: boolean; undo?: () => Promise<boolean> };
 
@@ -140,6 +142,9 @@ export function removeLine(source: string, start: number, end: number): Patch {
   }
   return { startByte: from, endByte: to, replacement: "" };
 }
+
+/** How often a task is turned into an object anew when its note is saved in between. */
+const CONVERT_TRIES = 8;
 
 export class TaskActions {
   readonly host: NoteHost;
@@ -269,23 +274,29 @@ export class TaskActions {
     const key = JSON.stringify([task.path, task.revision, task.start_byte]);
     await this.run(t("tasks.saidConverted", "The task has a page of its own now, in {folder}.", { folder: "Tasks" }), async () => {
       let attempt = this.unanswered.get(key);
-      if (!attempt) {
-        const found = await this.writer.settle(task);
-        if (!found) return { outcome: "conflict" };
-        const { source } = await this.host.readNote(found.path);
-        attempt = { id: newId(), task: found, line: lineOf(source, found, taskEnd(found)) };
-        this.unanswered.set(key, attempt);
+      let made: ConvertedTask;
+      for (let tries = 1; ; tries += 1) {
+        if (!attempt) {
+          const found = await this.writer.settle(task);
+          if (!found) return { outcome: "conflict" };
+          const { source } = await this.host.readNote(found.path);
+          attempt = { id: newId(), task: found, line: lineOf(source, found, taskEnd(found)) };
+          this.unanswered.set(key, attempt);
+        }
+        try {
+          made = await this.host.convertTask!(attempt.task, attempt.id);
+          break;
+        } catch (error) {
+          // Anything else may have been written, so a retry asks about the same attempt.
+          if (!isConflict(error)) throw error;
+          // Refused for certain: somebody types on in the note, which was saved
+          // meanwhile. The next try starts anew, from the task as it is now.
+          this.unanswered.delete(key);
+          if (tries === CONVERT_TRIES) return { outcome: "conflict" };
+          attempt = undefined;
+        }
       }
       const { line } = attempt;
-      let made: ConvertedTask;
-      try {
-        made = await this.host.convertTask!(attempt.task, attempt.id);
-      } catch (error) {
-        // Refused for certain: the next try starts anew. Anything else may
-        // have been written, so a retry asks about the same attempt.
-        if (isConflict(error)) { this.unanswered.delete(key); return { outcome: "conflict" }; }
-        throw error;
-      }
       this.unanswered.delete(key);
       path = made.path;
       this.writer.changed(made.note);

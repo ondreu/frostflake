@@ -822,6 +822,19 @@ know are kept.
 - **Sound and video** have one player in a note, a card and their own tab, for a
   file of any size. What this device cannot decode names the codec and offers
   another app.
+- **Record audio** (user, January 1, 2027) is in the slash menu, in the + menu of
+  a note on a phone, in New, and in quick capture and the Inbox's box. A bar where
+  notices stand shows the time and the level, with Pause, Stop and Delete; it
+  stays while other notes are read and written, and there is one recording at a
+  time. The microphone is asked for only then, and the bar says so when there is
+  none, when it is not allowed, or when it went away (what there is, is saved).
+  Saved, it is an ordinary file `Recording 20270131142530.ogg` in the attachments
+  folder and stands in the player where the caret was; when that place is gone, at
+  the end of its note, else in the Inbox. Delete asks from 3 seconds on. In quick
+  capture the recording is a row of the form and is saved with the capture.
+- A recording that was cut off is offered at the next start: Save it, or Delete.
+- **Transcribe** has its place in the menu of a recording's player
+  (`sound-menu.ts`) and is not shown until an app can do it (`NoteHost.transcribe`).
 - **While the view moves** only the plane moves; at rest it stands on whole
   pixels so that words and lines are sharp.
 
@@ -1244,7 +1257,11 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   With device-to-device
   sync each other device has Remove, which asks first and offers the devices
   that one added. A removal that could not be saved stays in the status card
-  until it is. On the desktop, "Outside your home network" follows: Off,
+  until it is. On an Android phone the card "While the app is closed" follows:
+  Sync while the app is closed (off at first), and once on, Only on Wi-Fi and Only
+  while charging. Switching it on asks for notifications; when they are refused
+  the card says that sync goes on unseen. A pause made in the notification is
+  shown with Resume. On the desktop, "Outside your home network" follows: Off,
   Frostflake relay or Own relay. Nothing is marked until the user chooses, and a
   line says that adding a device then also tries the Frostflake relay; a pairing that
   needed it turns it on and says so. With Off or an own relay it is never used. Own relay opens three steps (what you need and your

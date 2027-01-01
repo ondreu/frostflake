@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { errorMessage, type NoteHost } from "./host";
 import { t } from "./i18n";
 import { Icon } from "./icons";
+import { useCaptureRecording } from "./capture-recording";
 import { phoneNative } from "./phone-native.ts";
 import { PhoneSheet, SheetMenu, type SheetItem } from "./phone-sheet";
 
@@ -37,6 +38,7 @@ export function PhoneAdd({ host, vaultKey, source, inbox, items, onClose, onCapt
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
+  const recording = useCaptureRecording(host);
   useEffect(() => { if (!all) field.current?.focus(); }, [all]);
   useEffect(() => {
     const saved = readDraft(vaultKey);
@@ -49,12 +51,13 @@ export function PhoneAdd({ host, vaultKey, source, inbox, items, onClose, onCapt
   async function save() {
     if (saving || !host.captureNote) return;
     const title = draft.text.split(/\r\n|\n/).map((line) => line.trim()).find(Boolean) ?? "";
-    if (!title) return;
+    if (!title && !recording.there) return;
     setSaving(true);
     setError("");
     try {
       const tags = draft.tags.split(",").map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean);
-      const receipt = await host.captureNote({ title, body: draft.text, source, tags });
+      const receipt = await recording.save(title, draft.text, (title, body) => host.captureNote!({ title, body, source, tags }));
+      if (!receipt) { setSaving(false); return; }
       keepDraft(vaultKey, { text: "", tags: "" });
       onCaptured(receipt.path);
     } catch (problem) {
@@ -81,12 +84,14 @@ export function PhoneAdd({ host, vaultKey, source, inbox, items, onClose, onCapt
         {tagging && <input className="sheet-field" value={draft.tags} disabled={saving} autoCapitalize="off" autoFocus={!draft.tags}
           aria-label={t("inbox.tags", "Tags")} placeholder={t("inbox.tagsPlaceholder", "Tags, separated by commas")}
           onChange={(event) => change({ ...draft, tags: event.currentTarget.value })} />}
+        {recording.row}
         {error && <p role="alert" className="notice">{error}</p>}
         <div className="phone-capture-row">
           {!tagging && <button type="button" className="sheet-chip" onClick={() => setTagging(true)}># {t("inbox.tags", "Tags")}</button>}
           {phoneNative() && <button type="button" className="sheet-chip" disabled={saving} onClick={() => void photo()}><Icon name="camera" />{t("capture.photo", "Photo")}</button>}
+          {recording.button("sheet-chip")}
           <span className="grow" />
-          <button type="submit" className="primary" disabled={saving || !draft.text.trim()}>{saving ? t("inbox.capturing", "Capturing…") : t("inbox.saveCapture", "Save to Inbox")}</button>
+          <button type="submit" className="primary" disabled={saving || (!draft.text.trim() && !recording.there)}>{saving ? t("inbox.capturing", "Capturing…") : t("inbox.saveCapture", "Save to Inbox")}</button>
         </div>
       </form>
       {items.length > 0 && <div className="phone-capture-row phone-capture-other" role="group" aria-label={t("phone.createInstead", "Create something else")}>

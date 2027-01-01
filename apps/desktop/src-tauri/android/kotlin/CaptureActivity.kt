@@ -17,6 +17,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.text.Editable
+import android.text.format.DateUtils
 import android.text.TextWatcher
 import android.view.View
 import android.view.ViewGroup
@@ -26,12 +27,14 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
+import java.io.FileInputStream
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -76,6 +79,10 @@ class CaptureActivity : Activity() {
     /** The microphone is open for this capture. */
     private var dictating: Dictating? = null
     private var dictated = Dictated(0)
+    /** The sound being recorded for this capture. */
+    private var recording: Recording? = null
+    private var ticks = 0
+    private val tick = Runnable { showRecording() }
     /** The text is changing because words were heard, not because the user types. */
     private var placing = false
     /** The phone's own recognizer does not know the language, so Android's speech service is next. */
@@ -108,6 +115,10 @@ class CaptureActivity : Activity() {
         save.setOnClickListener { finish() }
         findViewById<ImageButton>(R.id.capture_photo).setOnClickListener { takePhoto() }
         findViewById<ImageButton>(R.id.capture_dictate).setOnClickListener { dictate() }
+        findViewById<ImageButton>(R.id.capture_record).setOnClickListener { record() }
+        findViewById<ImageButton>(R.id.recording_pause).setOnClickListener { pauseOrResume() }
+        findViewById<View>(R.id.recording_stop).setOnClickListener { stopRecording() }
+        findViewById<View>(R.id.recording_delete).setOnClickListener { askToDelete() }
         findViewById<ImageButton>(R.id.capture_discard).setOnClickListener { askToDiscard() }
 
         entry = before ?: CaptureEntry.create(this)
@@ -240,6 +251,12 @@ class CaptureActivity : Activity() {
         super.onPause()
         // The microphone is open only while the screen that says so is in front.
         stopDictating()
+        // Android gives an app that is not in front no sound: it would record silence.
+        if (!isFinishing) recording?.takeIf { !it.paused }?.let {
+            attempt { it.pause() }
+            showRecording()
+            say(R.string.frostflake_record_away)
+        }
         if (closed || !claimed) return
         if (isFinishing) {
             commit()
@@ -289,6 +306,12 @@ class CaptureActivity : Activity() {
         super.onStart()
         hiddenAt = 0
         current = WeakReference(this)
+    }
+
+    override fun onDestroy() {
+        // Replaced by Android: the next screen finds the file in the capture.
+        stopRecording()
+        super.onDestroy()
     }
 
     override fun onStop() {
@@ -371,7 +394,7 @@ class CaptureActivity : Activity() {
     /** The microphone button: starts dictation, asking only for what is still missing, or ends it. */
     private fun dictate() {
         dictating?.let { it.finish(); return }
-        if (closed || !claimed) return
+        if (closed || !claimed || recording != null) return
         val settings = getSharedPreferences(DICTATION, Context.MODE_PRIVATE)
         val way = dictationWay(Dictating.onPhone(this), phoneCannot, Dictating.service(this), settings.getBoolean(MAY_LEAVE, false))
         when (way) {
@@ -449,6 +472,106 @@ class CaptureActivity : Activity() {
         showState()
     }
 
+    /** The microphone is asked for here, and only now. */
+    private fun record() {
+        if (closed || !claimed || opening || recording != null) return
+        if (!Recording.microphone(this)) { say(R.string.frostflake_record_none); return }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_RECORDING)
+            return
+        }
+        stopDictating()
+        opening = true
+        val (entry, text) = entry to latest
+        CaptureEntry.words.execute {
+            // The entry first: without it a recording that is cut off would belong to nothing.
+            val file = attempt {
+                entry.write(text, ready = false, durable = true)
+                entry.newRecording()
+            }
+            main.post {
+                opening = false
+                when {
+                    this.entry !== entry || closed || isDestroyed || hiddenAt != 0L -> file?.delete()
+                    file == null -> written(entry, false, aloud = true)
+                    else -> {
+                        val started = attempt { Recording(this, file, ::recordingEnded).also { it.start() } }
+                        if (started == null) {
+                            file.delete()
+                            say(R.string.frostflake_record_failed)
+                        } else {
+                            recording = started
+                            // A dark screen would put this one behind, and the recording with it.
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            showRecording()
+                            showState()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun recordingEnded() {
+        stopRecording()
+        say(R.string.frostflake_record_ended)
+    }
+
+    private fun pauseOrResume() {
+        val open = recording ?: return
+        if (attempt { if (open.paused) open.resume() else open.pause() } == null) recordingEnded() else showRecording()
+    }
+
+    /** Ends the recording; what there is of it stays with the capture. */
+    private fun stopRecording() {
+        val open = recording ?: return
+        recording = null
+        open.stop()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        showRecording()
+        showFiles()
+    }
+
+    private fun askToDelete() {
+        val open = recording ?: return
+        AlertDialog.Builder(this)
+            .setMessage(R.string.frostflake_record_delete_question)
+            .setNegativeButton(R.string.frostflake_record_keep, null)
+            .setPositiveButton(R.string.frostflake_capture_discard) { _, _ ->
+                // It may have ended, and been saved, under the question.
+                if (recording === open) {
+                    stopRecording()
+                    entry.removeFile(open.file)
+                    showFiles()
+                }
+            }
+            .show()
+    }
+
+    private fun showRecording() {
+        main.removeCallbacks(tick)
+        val open = recording
+        findViewById<View>(R.id.capture_recording).visibility = if (open == null) View.GONE else View.VISIBLE
+        for (id in listOf(R.id.capture_dictate, R.id.capture_record)) findViewById<View>(id).apply {
+            isEnabled = open == null
+            alpha = if (open == null) 1f else 0.5f
+        }
+        if (open == null) return
+        // Ten times a second, but a screen reader hears of it only when it changed.
+        val time = DateUtils.formatElapsedTime(open.seconds)
+        findViewById<TextView>(R.id.recording_time).apply { if (!text.contentEquals(time)) text = time }
+        findViewById<ProgressBar>(R.id.recording_level).progress = open.level()
+        val button = findViewById<ImageButton>(R.id.recording_pause)
+        button.setImageResource(if (open.paused) R.drawable.frostflake_ic_record else R.drawable.frostflake_ic_pause)
+        button.contentDescription = getString(if (open.paused) R.string.frostflake_record_resume else R.string.frostflake_record_pause)
+        if (open.paused) return
+        // To the disk every two seconds, for a phone that loses its power.
+        ticks += 1
+        if (ticks % 20 == 0) CaptureEntry.words.execute { attempt { FileInputStream(open.file).use { it.fd.sync() } } }
+        if (!open.writes()) { recordingEnded(); return }
+        main.postDelayed(tick, 100)
+    }
+
     private fun takePhoto() {
         if (closed || !claimed || opening) return
         opening = true
@@ -493,6 +616,11 @@ class CaptureActivity : Activity() {
             // Android drops a question that was interrupted: no answer is not a no.
             if (results.isEmpty()) return
             if (results[0] == PackageManager.PERMISSION_GRANTED) dictate() else say(R.string.frostflake_dictate_locked)
+            return
+        }
+        if (request == REQUEST_RECORDING) {
+            if (results.isEmpty()) return
+            if (results[0] == PackageManager.PERMISSION_GRANTED) record() else say(R.string.frostflake_record_locked)
             return
         }
         if (request != REQUEST_CAMERA) return
@@ -546,7 +674,7 @@ class CaptureActivity : Activity() {
         if (failed && aloud) say(R.string.frostflake_capture_not_saved)
     }
 
-    private fun isEmpty() = latest.isBlank() && receiving == 0 && !entry.holdsFiles
+    private fun isEmpty() = latest.isBlank() && receiving == 0 && recording == null && !entry.holdsFiles
 
     /**
      * Hands the capture over, once its words are durably on disk. If they
@@ -554,6 +682,7 @@ class CaptureActivity : Activity() {
      */
     private fun commit() {
         stopDictating()
+        stopRecording()
         if (closed) return
         val (entry, text, app) = Triple(entry, latest, applicationContext)
         val copying = receiving > 0
@@ -635,6 +764,7 @@ class CaptureActivity : Activity() {
             .setMessage(R.string.frostflake_capture_discard_question)
             .setNegativeButton(R.string.frostflake_capture_keep, null)
             .setPositiveButton(R.string.frostflake_capture_discard) { _, _ ->
+                stopRecording()
                 closed = true
                 discard()
                 finish()
@@ -690,7 +820,7 @@ class CaptureActivity : Activity() {
     private fun showFiles() {
         showState()
         strip.removeAllViews()
-        val files = entry.files()
+        val files = entry.files().filter { it != recording?.file }
         (strip.parent as View).visibility = if (files.isEmpty()) View.GONE else View.VISIBLE
         for (file in files) strip.addView(tile(file))
     }
@@ -803,6 +933,7 @@ class CaptureActivity : Activity() {
         private const val REQUEST_PHOTO = 1
         private const val REQUEST_CAMERA = 2
         private const val REQUEST_MICROPHONE = 3
+        private const val REQUEST_RECORDING = 4
         private const val DICTATION = "dictation"
         /** The user was told that Android's speech service may send speech away, and agreed. */
         private const val MAY_LEAVE = "may_leave"

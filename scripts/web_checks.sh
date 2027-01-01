@@ -138,6 +138,7 @@ rest2() {
   probe node scripts/web_attachments.mjs "$@"
   # A video over 2 GB in the browser plays without being read whole.
   probe node scripts/web_media_probe.mjs
+  strict node scripts/web_recording_probe.mjs
   # Files over 64 MB go into the vault whole, without being read whole.
   strict node scripts/web_long_file_probe.mjs
   probe node scripts/web_html_page_probe.mjs

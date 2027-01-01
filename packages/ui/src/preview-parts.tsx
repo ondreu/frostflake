@@ -23,7 +23,7 @@ import { shownLink, shownName, shownPath } from "./note-names.ts";
 import { useNames } from "./use-note-names.ts";
 import { t } from "./i18n";
 import { TagLink } from "./open-tag";
-import { AttachmentImage, useAttachmentUrl } from "./attachments";
+import { AttachmentImage, imageRoom, useAttachmentUrl } from "./attachments";
 import { pictureData, pictureEntries, picturesAround, useFileOpening } from "./file-opening";
 import { type BarButton, EmbedActionsContext, EmbedPlaceContext, type EmbedPlace, EmbedBar, FileRow, FramedEmbed, MediaFrame, shapeItems, MissingFile, useFileItems, useNear, waitingStyle } from "./embed-frame";
 import { MediaEmbed } from "./sound-embed";
@@ -236,7 +236,7 @@ export function MarkdownImage({ host, from, src, alt, open, loadRemote }: {
   }
   if (hasScheme(src)) return <span className="link-local">{size.alt}</span>;
   if (!path) return <MissingFile target={size.alt || src} />;
-  if (image === null) return <span className="att-pending">{size.alt}</span>;
+  if (image === null) return <span className="att-pending" style={imageRoom(path, size.width, size.height)}>{size.alt}</span>;
   if (image === "missing") return <MissingFile target={path} />;
   return <NoteImage host={host} path={path} mime={image.mime} link={{ from, target: src, wiki: false }} alt={size.alt}
     width={size.width} height={size.height} className="att-markdown" open={open} />;
@@ -628,7 +628,7 @@ export function EmbedSpan({ host, from, target, label, width, height, follow, op
     return <FramedEmbed host={host} path={found.path} open={open}
       buttons={[{ label: t("drawing.edit", "Edit"), text: t("drawing.edit", "Edit"), icon: "drawing", run: () => open(found.path) }]}><DrawingEmbed host={host} path={found.path} label={label} onOpen={() => open(found.path)} /></FramedEmbed>;
   }
-  if (found === null) return <span className="att-pending" style={waitingStyle(target)}>{label}</span>;
+  if (found === null) return <span className="att-pending" style={waitingStyle(target) ?? imageRoom(target.split(/[#|]/)[0], width, height)}>{label}</span>;
   if (found === "missing") return <MissingFile target={target} />;
   if ("kind" in found && found.kind === "file") {
     return <FileRow host={host} path={found.path} open={open} inApp={found.inApp} />;

@@ -81,6 +81,61 @@
             android:textColor="@color/frostflake_text_muted"
             android:textSize="13sp"
             android:visibility="gone" />
+        <LinearLayout
+            android:id="@+id/capture_recording"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:visibility="gone">
+            <TextView
+                android:id="@+id/recording_time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFeatureSettings="tnum"
+                android:minWidth="48dp"
+                android:textColor="@color/frostflake_text"
+                android:textSize="15sp" />
+            <ProgressBar
+                android:id="@+id/recording_level"
+                style="@android:style/Widget.Material.ProgressBar.Horizontal"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:importantForAccessibility="no"
+                android:max="100"
+                android:progressTint="@color/frostflake_accent_ink" />
+            <ImageButton
+                android:id="@+id/recording_pause"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/frostflake_record_pause"
+                android:src="@drawable/frostflake_ic_pause" />
+            <TextView
+                android:id="@+id/recording_stop"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:background="?android:attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:text="@string/frostflake_record_stop"
+                android:textColor="@color/frostflake_accent_ink"
+                android:textSize="15sp" />
+            <ImageButton
+                android:id="@+id/recording_delete"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/frostflake_record_delete"
+                android:src="@drawable/frostflake_ic_close" />
+        </LinearLayout>
         <HorizontalScrollView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -112,6 +167,13 @@
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/frostflake_dictate"
                 android:src="@drawable/frostflake_ic_dictate" />
+            <ImageButton
+                android:id="@+id/capture_record"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/frostflake_record"
+                android:src="@drawable/frostflake_ic_record" />
             <Space
                 android:layout_width="0dp"
                 android:layout_height="1dp"

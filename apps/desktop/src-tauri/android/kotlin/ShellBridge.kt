@@ -183,6 +183,7 @@ object ShellBridge {
         FrostflakeCore.tellFiles()
         // Android forgets the alarm when the app is stopped by force.
         Reminders.arm(activity)
+        SyncService.watch(activity)
         if (talks) {
             val origins = setOf("http://tauri.localhost", "https://tauri.localhost")
             WebViewCompat.addWebMessageListener(webView, "FrostflakeShell", origins) { _, message, _, mainFrame, reply ->
@@ -194,9 +195,11 @@ object ShellBridge {
                     "network" -> allowNetwork(activity) { reply.postMessage(JSONObject().put("network", it).toString()) }
                     // The choices changed: the alarm follows them. Asked for when they are switched on.
                     "reminders" -> { Reminders.arm(activity); reply.postMessage(JSONObject().put("reminders", Reminders.allowed(activity)).toString()) }
-                    "allow-reminders" -> allowReminders(activity) { reply.postMessage(JSONObject().put("reminders", it).toString()) }
+                    "allow-reminders" -> allowReminders(activity) { reply.postMessage(JSONObject().put("remindersAsked", it).toString()) }
                     "exact" -> reply.postMessage(JSONObject().put("exact", Reminders.exact(activity)).toString())
                     "allow-exact" -> { allowExact(activity); reply.postMessage(JSONObject().put("exact", Reminders.exact(activity)).toString()) }
+                    // What was chosen for sync with the app closed has changed.
+                    "background-sync" -> SyncService.update(activity)
                     "try-reminder" -> Reminders.sample(activity)
                     "folder" -> chooseFolder(activity) { reply.postMessage(JSONObject().put("folder", it).toString()) }
                     "vault" -> chooseVault(activity) { reply.postMessage(it.toString()) }

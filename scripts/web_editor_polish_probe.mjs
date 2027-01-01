@@ -454,6 +454,8 @@ async function run(browser, config) {
     await openNote(page, "Long.md", phone);
     await page.locator(".preview .ProseMirror > .unit[data-unit=paragraph]").first().click();
     const scroll = await page.evaluate(async () => {
+      // The click itself puts the caret there with the next picture.
+      for (let wait = 0; wait < 3; wait += 1) await new Promise(requestAnimationFrame);
       let element = document.querySelector(".preview");
       while (element && !(element.scrollHeight > element.clientHeight + 10 && /(auto|scroll)/.test(getComputedStyle(element).overflowY))) element = element.parentElement;
       const scroller = element ?? document.scrollingElement;

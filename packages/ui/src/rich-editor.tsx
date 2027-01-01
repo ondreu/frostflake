@@ -13,7 +13,7 @@ import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { focusLater } from "./focus-later";
 import { t } from "./i18n";
 import { typeWord } from "./object-props.ts";
-import { errorMessage, type NoteDraft, type NoteHost, type PathAsk, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type Json, type VaultTask, type MermaidOperation, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
+import { errorMessage, type ImportedAttachment, type NoteDraft, type NoteHost, type PathAsk, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type Json, type VaultTask, type MermaidOperation, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
 
 /** One-time table calculations stay with their table, not in Comments. */
 const isTableFormula = (text: string): boolean => /^\s*=[A-Za-z]+\([^)]*\)\s*$/.test(text);
@@ -47,6 +47,7 @@ import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
 import { PhoneFormatBar } from "./phone-format-bar";
 import { bytesOf, copying, pickFiles } from "./file-upload";
+import { putRecording, recorder } from "./recording";
 import { phoneNative, photoIntoNote } from "./phone-native.ts";
 import { VARIABLE_PATTERN, exampleOf, sampleNow, variableLabel, type Sample } from "./template-variables.ts";
 import { VariableMenu, VariablePicker } from "./variable-field";
@@ -78,7 +79,7 @@ import {
 } from "./edit-map";
 import { UNWRITTEN, emptyLinesAgree, emptyLinesBetween, isUnwritten, joinMaps, mapPosition, planDocument, sliceMap, type BlockType, type DocumentPlan, type LiveBlock, type Placed } from "./block-writer";
 import {
-  PARAGRAPH, attrsFor, blockRule, enterRule, inlineRule, leadFor, linesRule, matchUnits, nextItem, pairRuns, pastedBlocks,
+  PARAGRAPH, attrsFor, blockRule, enterRule, inlineRule, leadFor, linesRule, matchUnits, placeTakers, nextItem, pairRuns, pastedBlocks,
   type BlockAttrs, type EnterRule, type PastedBlock, type TextTarget,
 } from "./block-model";
 import { BlockSelection, blockIndexAt } from "./block-selection";
@@ -178,8 +179,6 @@ type Env = {
   onNote: (note: Snapshot) => void;
   onStatus: (text: string) => void;
   onRecovery: (id: string) => void;
-  /** New tasks become objects: takes those whose lines were just written and left. */
-  tasksWritten?: (tasks: VaultTask[]) => void;
   /** Adds text to the "Your text was not saved" banner. */
   lost: (text: string) => void;
   /**
@@ -1914,19 +1913,7 @@ class NoteController {
     if (!host.importAttachment) return;
     const embeds: string[] = [];
     // A long file takes a while to copy. What is written meanwhile moves the place, or takes it away.
-    let gone = false, wrote = false, over = false, replaced = view.state.doc.textBetween(from, to, "\n", "\ufffc");
-    const follow = ({ transaction }: { transaction: Transaction }) => {
-      if (!transaction.docChanged) return;
-      wrote = true;
-      // Only what stood there is replaced: words written at either end stay outside.
-      const [start, end] = [transaction.mapping.mapResult(from, from === to && !over ? -1 : 1), transaction.mapping.mapResult(to, over ? 1 : -1)];
-      gone ||= end.deletedAcross;
-      const same = end.pos >= start.pos && transaction.doc.textBetween(start.pos, end.pos, "\n", "\ufffc") === replaced;
-      // Written over or into it: that is what the user wants now, and the link goes after it.
-      if (same) [from, to] = [start.pos, end.pos];
-      else { from = to = transaction.mapping.map(to, 1); replaced = ""; over = true; }
-    };
-    this.editor.on("transaction", follow);
+    const place = this.followPlace(from, to);
     for (const file of files) {
       try {
         if (copying(file)) this.env.onStatus(copying(file));
@@ -1943,17 +1930,43 @@ class NoteController {
         break;
       }
     }
-    this.editor.off("transaction", follow);
+    place.end();
     if (!embeds.length) return;
     this.env.onFilesImported?.();
-    if (view.isDestroyed || this.base?.path !== notePath || !this.env.canWrite || gone) {
+    if (view.isDestroyed || this.base?.path !== notePath || !this.env.canWrite || place.gone) {
       this.env.onStatus(t("files.dropNoteChanged", "The files were imported. The note changed before their links could be inserted."));
       return;
     }
-    const [before, after] = [view.state.doc.resolve(from).nodeBefore?.text ?? "", view.state.doc.resolve(to).nodeAfter?.text ?? ""];
-    const space = (beside: boolean) => wrote && beside ? " " : "";
-    view.dispatch(view.state.tr.insertText(space(/\S$/.test(before)) + embeds.join(" ") + space(/^\S/.test(after)), from, to));
+    place.insert(embeds.join(" "));
     view.focus();
+  }
+
+  /** Keeps a place of the text while the text changes around it, until `end`. */
+  private followPlace(from: number, to: number) {
+    const { editor } = this;
+    const { view } = editor;
+    let gone = false, wrote = false, over = false, replaced = view.state.doc.textBetween(from, to, "\n", "\ufffc");
+    const follow = ({ transaction }: { transaction: Transaction }) => {
+      if (!transaction.docChanged) return;
+      wrote = true;
+      // Only what stood there is replaced: words written at either end stay outside.
+      const [start, end] = [transaction.mapping.mapResult(from, from === to && !over ? -1 : 1), transaction.mapping.mapResult(to, over ? 1 : -1)];
+      gone ||= end.deletedAcross;
+      const same = end.pos >= start.pos && transaction.doc.textBetween(start.pos, end.pos, "\n", "\ufffc") === replaced;
+      // Written over or into it: that is what the user wants now, and the link goes after it.
+      if (same) [from, to] = [start.pos, end.pos];
+      else { from = to = transaction.mapping.map(to, 1); replaced = ""; over = true; }
+    };
+    editor.on("transaction", follow);
+    return {
+      get gone() { return gone; },
+      end: () => { editor.off("transaction", follow); },
+      insert(text: string) {
+        const [before, after] = [view.state.doc.resolve(from).nodeBefore?.text ?? "", view.state.doc.resolve(to).nodeAfter?.text ?? ""];
+        const space = (beside: boolean) => wrote && beside ? " " : "";
+        view.dispatch(view.state.tr.insertText(space(/\S$/.test(before)) + text + space(/^\S/.test(after)), from, to));
+      },
+    };
   }
 
   private inOneBlock(sel: Selection): boolean {
@@ -2328,6 +2341,35 @@ class NoteController {
     const { state, view } = this.editor;
     const { selection } = state;
     if (this.inOneBlock(selection)) void this.importFiles(view, files, selection.from, selection.to);
+  }
+
+  /**
+   * Records sound for the place of the caret. The note can be written in or
+   * left meanwhile; when the place is gone by the end, the recording goes to
+   * the end of the note, else to the Inbox.
+   */
+  recordSound(): void {
+    const { host } = this.env;
+    const note = this.base?.path;
+    if (!host.recordings || !note || !this.env.canWrite) return;
+    const { selection } = this.editor.state;
+    const place = this.inOneBlock(selection) ? this.followPlace(selection.to, selection.to) : null;
+    const put = async (file: ImportedAttachment) => {
+      place?.end();
+      this.env.onFilesImported?.();
+      const here = !this.editor.isDestroyed && this.base?.path === note && this.env.canWrite;
+      if (place && here && !place.gone) {
+        place.insert(file.embed);
+        await this.flush();
+        return "";
+      }
+      return putRecording(host, note, file);
+    };
+    void recorder.start(host, { note, put }).then((started) => {
+      if (started) return;
+      place?.end();
+      this.env.onStatus(t("record.one", "Another recording is not done yet."));
+    });
   }
 
   /** Opens the phone's camera; the photo goes to the caret, or to the Inbox when the note cannot take it. */
@@ -2810,6 +2852,7 @@ class NoteController {
     const shown = units.filter(isShown);
     const was = old ? old.units.filter(isShown) : [];
     const matched = matchUnits(was, shown);
+    let takers: Map<Unit, Unit> | undefined;
     let hunks: Hunk[] | undefined;
     const moved = (index: number, offset: number): number | undefined => {
       const map = this.entries[index]?.map;
@@ -2851,6 +2894,8 @@ class NoteController {
       const moves = new Set(from.map((unit) => { const next = matched.get(unit); return next ? next.start - unit.start : NaN; }));
       if ((entry.unit && !to) || moves.has(NaN)) {
         if (!clean && text.trim()) lost.push(text);
+        // Another block stands there now, such as the link to what was a task: what was typed below stays below.
+        if (entry.unit) above = (takers ??= placeTakers(was, shown, matched)).get(entry.unit) ?? above;
         return;
       }
       if (entry.map) {
@@ -3021,6 +3066,9 @@ class NoteController {
     });
   }
 
+  /** New tasks become objects: takes those whose lines were just written and left. Not in `env`, which each drawing makes anew: a line left right then would stay a line. */
+  tasksWritten?: (tasks: VaultTask[]) => void;
+
   private settling = false;
 
   /** Draws the panel of a task whose line was typed, once the caret has left it. */
@@ -3030,7 +3078,7 @@ class NoteController {
       return this.editor.view.hasFocus() && !(selection instanceof BlockSelection)
         && index >= selection.$from.index(0) && index <= selection.$to.index(0);
     };
-    const written = this.env.tasksWritten;
+    const written = this.tasksWritten;
     // A line with no words yet stays one to write in until it can be an object.
     const ready = (entry: Entry, index: number) => entry.kind === "text" && !!entry.unit?.vaultTask && !typed(index)
       && (!written || !!entry.unit.vaultTask.text.trim());
@@ -5553,6 +5601,12 @@ class NoteController {
       this.closeMenu();
       return true;
     }
+    if (item.id === "record") {
+      this.closeMenu();
+      this.editor.view.dispatch(state.tr.delete(menu.from, menu.to));
+      this.recordSound();
+      return true;
+    }
     if (item.id === "upload" || item.id === "photo") {
       this.closeMenu();
       if (!this.env.canWrite || !this.env.host.importAttachment) return true;
@@ -6168,10 +6222,8 @@ export default function RichEditor(props: PreviewProps) {
   const taskActions = useMemo(() => (taskTag === undefined ? null : new TaskActions(host, controller.taskWriter, taskTag)), [host, controller, taskTag]);
   // Where new tasks are objects, a line becomes one once it was written.
   const makesObjects = settings.newTasks === "object" && canWrite && !host.cardOnly && !!host.convertTask && !!taskActions;
-  useEffect(() => {
-    if (!makesObjects) return;
-    const { env } = controller;
-    const written = (tasks: VaultTask[]) => void (async () => {
+  useLayoutEffect(() => {
+    controller.tasksWritten = !makesObjects ? undefined : (tasks) => void (async () => {
       let past = 0;
       for (const task of tasks) {
         // What is under a task goes with it.
@@ -6179,9 +6231,8 @@ export default function RichEditor(props: PreviewProps) {
         if (await taskActions!.convert(task)) past = taskEnd(task);
       }
     })();
-    env.tasksWritten = written;
-    return () => { if (controller.env.tasksWritten === written) controller.env.tasksWritten = undefined; };
   });
+  useEffect(() => () => { controller.tasksWritten = undefined; }, [controller]);
   // The types can arrive after the text: draw the template's words then.
   useEffect(() => {
     if (isTemplate && !controller.editor.isDestroyed) controller.editor.view.dispatch(controller.editor.state.tr.setMeta("frostflake", "local").setMeta("addToHistory", false));
@@ -6827,6 +6878,7 @@ export default function RichEditor(props: PreviewProps) {
     openBlockMenu: () => controller.openBlockMenu(phone),
     attach: host.importAttachment ? (files: File[]) => controller.attach(files) : undefined,
     photo: phoneNative() && host.importAttachment ? () => void controller.takePhoto() : undefined,
+    record: host.recordings ? () => controller.recordSound() : undefined,
     comment: canComment ? () => {
       const selection = controller.commentSelection();
       if (!selection) {

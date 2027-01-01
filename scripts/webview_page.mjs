@@ -53,7 +53,7 @@ class Page {
     const [state, text] = await Promise.all([this.state().catch(String), this.run("return document.body.innerText.slice(0, 400)").catch(String)]);
     throw new Error(`timed out waiting for ${body} ${JSON.stringify(args)}; updates: ${JSON.stringify(state)}; page: ${text}`);
   }
-  invoke(command, args = {}) { return this.run("return window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1])", command, args); }
+  invoke(command, args = {}) { return this.run("return window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1]).catch((error) => { throw new Error(`${arguments[0]}: ${JSON.stringify(error)}`); })", command, args); }
   state() { return this.invoke("update_state"); }
   async settled() {
     await this.until("return !!window.__TAURI_INTERNALS__ && document.readyState === 'complete'");

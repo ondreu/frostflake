@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { keepAwake } from "./phone-shell";
 import { attachmentFolder } from "../../../packages/ui/src/settings-store.ts";
 import { setPhoneNative, stillOnPhone, type Collected, type TakenPhoto } from "../../../packages/ui/src/phone-native";
 
@@ -34,6 +35,7 @@ export function startPhoneNative() {
     });
   setPhoneNative({
     capture: async (text, photo) => { await ask("capture", { text, photo }); },
+    awake: keepAwake,
     addWidget: async (kind) => (await ask("widget", { kind })).asked,
     async takePhoto(notePath): Promise<TakenPhoto | null> {
       const { id } = await ask("photo", {});

@@ -20,6 +20,8 @@ export type PhoneNative = {
   capture: (text: string, photo: boolean) => Promise<void>;
   /** Opens the camera; null when no photo was taken. */
   takePhoto: (notePath: string) => Promise<TakenPhoto | null>;
+  /** Keeps the screen on, or no longer. */
+  awake?: (on: boolean) => void;
   /** Asks Android to put a widget on the home screen: quick capture, or the tasks due. False when this launcher cannot be asked. */
   addWidget: (kind: "capture" | "tasks") => Promise<boolean>;
 };

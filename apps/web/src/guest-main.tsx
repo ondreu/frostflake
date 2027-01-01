@@ -85,7 +85,7 @@ const copy = () => navigator.clipboard.writeText(session!.store.changesText()).t
 
 /** What makes, moves and deletes files, and what the app keeps beside the notes: not there for the guest of a shared note. */
 const MAKES = ["moveNote", "deleteNote", "moveFolder", "deleteFolder", "deleteForever", "restoreFromTrash", "createNote", "createObject", "createObjectType",
-  "createTypeTemplate", "createBaseFile", "createDrawing", "createCompanion", "importAttachment", "importPaths", "importFolder", "pin", "unpin", "movePinned",
+  "createTypeTemplate", "createBaseFile", "createDrawing", "createCompanion", "importAttachment", "recordings", "importPaths", "importFolder", "pin", "unpin", "movePinned",
   "captureNote", "addTask", "hearthWrite", "hearthCardWrite", "hearthArtifactWrite", "previewTypeChange", "previewBulkChange"] as const satisfies readonly (keyof NoteHost)[];
 
 function sessionHost(readOnly: boolean, textOnly: boolean): NoteHost {

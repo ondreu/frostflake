@@ -8,13 +8,13 @@ import { Floating } from "./floating";
 import { errorMessage, type FileKind, type NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { soundMenu } from "./sound-menu";
 import { unstick } from "./unstick";
 import { LASTING_LAYER } from "./use-canvas-glide";
 
 // Sound and video in a note. Sound plays in its own row; a video keeps the
 // platform's controls. What the platform cannot play stays a file.
 
-const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 type Props = { host: NoteHost; path: string; mime: string; open: (path: string) => void };
 
 function SoundRow({ host, path, url, open, onFail }: Props & { url: string; onFail: () => void }) {
@@ -25,7 +25,8 @@ function SoundRow({ host, path, url, open, onFail }: Props & { url: string; onFa
   const [at, setAt] = useState(0);
   const [length, setLength] = useState(NaN);
   const [speed, setSpeed] = useState(1);
-  const { items, problem } = useFileItems(host, path, open);
+  const again = useRef(0);
+  const { items, problem, run } = useFileItems(host, path, open);
   const [refused, setRefused] = useState<string | null>(null);
   useEffect(() => { if (audio.current) audio.current.playbackRate = speed; }, [speed]);
   const toggle = () => {
@@ -39,7 +40,14 @@ function SoundRow({ host, path, url, open, onFail }: Props & { url: string; onFa
     <audio ref={audio} className="att-media" preload="metadata" src={url} onError={onFail}
       onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
       onTimeUpdate={(event) => setAt(event.currentTarget.currentTime)}
-      onLoadedMetadata={(event) => { setLength(event.currentTarget.duration); event.currentTarget.playbackRate = speed; }}
+      onLoadedMetadata={(event) => {
+        const player = event.currentTarget;
+        // WebKitGTK now and then takes an Ogg file for one of no length, and knows better when it is asked again:
+        // at once on an idle computer, on a busy one only after several times. Each takes a few milliseconds.
+        if (player.duration === 0 && again.current++ < 20) { player.load(); return; }
+        setLength(player.duration);
+        player.playbackRate = speed;
+      }}
       onDurationChange={(event) => setLength(event.currentTarget.duration)} />
     <button type="button" className="sound-play" aria-label={playing ? t("sound.pause", "Pause {name}", { name }) : t("sound.play", "Play {name}", { name })}
       onClick={toggle}><Icon name={playing ? "pause" : "play"} /></button>
@@ -51,10 +59,7 @@ function SoundRow({ host, path, url, open, onFail }: Props & { url: string; onFa
           onChange={(event) => { const next = Number(event.currentTarget.value); setAt(next); if (audio.current) audio.current.currentTime = next; }} />}
     </span>
     <small className="sound-time">{clock(at)} / {clock(length)}{speed !== 1 && ` · ${speed}×`}</small>
-    <EmbedBar name={name} className="inline" items={[
-      { id: "speed", icon: "clock", label: t("sound.speed", "Speed"), items: SPEEDS.map((value) => ({
-        label: `${value}×`, icon: value === speed ? "check" as const : undefined, run: () => setSpeed(value) })) },
-      "-", ...items]} />
+    <EmbedBar name={name} className="inline" items={soundMenu({ host, path, speed, setSpeed, file: items, run })} />
   </span>;
 }
 

@@ -1,6 +1,6 @@
 import type { ArtifactSnapshot } from "../../../packages/ui/src/artifact-types";
 import { otherMembers, type DeviceMap } from "../../../packages/ui/src/devices";
-import type { DeletedEntry, LocalVersion, RestoreResult, FolderAction, FolderPlan, FolderReceipt } from "../../../packages/ui/src/host";
+import type { DeletedEntry, DeviceRecording, LeftRecording, LocalVersion, RestoreResult, FolderAction, FolderPlan, FolderReceipt } from "../../../packages/ui/src/host";
 import { attachmentFolder } from "../../../packages/ui/src/settings-store.ts";
 import type { BackupReportRow, BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import type { StorageUse } from "../../../packages/ui/src/storage-use.ts";
@@ -399,6 +399,27 @@ export const tauriHost: NoteHost = {
       },
       deviceSetting: attachmentFolder(),
     });
+  },
+  recordings: {
+    lasting: true,
+    // WebKitGTK has no recorder that can be relied on (`microphone.rs`).
+    ...(/Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) ? { async record(request: { started: number; note: string | null }): Promise<DeviceRecording> {
+      const id = await invoke<string>("recording_record", request);
+      return {
+        id,
+        level: () => invoke<number>("recording_level", { id }),
+        pause: () => invoke<void>("recording_pause", { id, paused: true }),
+        resume: () => invoke<void>("recording_pause", { id, paused: false }),
+        stop: () => invoke<void>("recording_stop", { id }),
+      };
+    } } : {}),
+    begin: (request) => invoke<string>("recording_begin", request),
+    add: (id, piece) => invoke<void>("recording_add", { id, bytesBase64: base64(piece) }),
+    keep: (id, { name, notePath }) => invoke<ImportedAttachment>("recording_keep", {
+      id, name, notePath: notePath ?? null, deviceSetting: attachmentFolder(),
+    }),
+    drop: (id) => invoke<void>("recording_drop", { id }),
+    left: () => invoke<LeftRecording[]>("recordings_left"),
   },
   async readAttachment(path) {
     const bytes = new Uint8Array(await invoke<ArrayBuffer>("read_attachment", { path }));

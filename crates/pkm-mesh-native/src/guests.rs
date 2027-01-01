@@ -14,7 +14,7 @@ use std::{
 };
 
 use pkm_mesh::{
-    MemberKey,
+    Hash, MemberKey,
     disk::Direct,
     guest::{
         self, Change, Desk, End, Grant, GuestView, Guests, Listing, NotDone, Pass, Reply, Shelf,
@@ -57,6 +57,11 @@ struct Here {
 }
 
 impl GuestSide {
+    /// Changes with what the other members are told.
+    pub(crate) fn mark(&self) -> Hash {
+        lock(&self.known).mark()
+    }
+
     pub(crate) fn load(dir: &Path) -> Self {
         let now = contacts::now();
         let known = match fs::read(dir.join(FILE)) {

@@ -91,6 +91,17 @@ class CaptureEntry private constructor(
 
     fun photo(name: String) = File(camera, name)
 
+    /**
+     * An empty file for a recording. It stands among the finished files from the
+     * start: cut off by a crash it still plays, and goes to the Inbox as it is.
+     */
+    fun newRecording(): File {
+        mark()
+        files.mkdirs()
+        val stamp = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).format(Date())
+        return File(files, numbered("Recording $stamp.${Recording.extension}")).apply { createNewFile() }
+    }
+
     /** The camera is done: true when it left a photo, which now belongs to the capture. */
     fun keepPhoto(photo: File): Boolean {
         if (photo.length() == 0L) {

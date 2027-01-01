@@ -109,6 +109,7 @@ export function webVaultHost(
       });
       dropKeptDrawings(vault.id);
       await forgetVectors(vault.id).catch(() => undefined);
+      await import("./recordings.ts").then(({ forgetRecordings }) => forgetRecordings(vault.id)).catch(() => undefined);
     },
     forgetDeletes: () => true,
     async renameVault(location, name) {

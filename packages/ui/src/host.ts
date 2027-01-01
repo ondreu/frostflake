@@ -3,10 +3,10 @@
 
 import type { OwnSyncHost } from "./own-sync.ts";
 import type { ShareHost } from "./share-host.ts";
-import { t } from "./i18n";
-import { workerFailedMessage } from "./worker-failed";
+import { t } from "./i18n.ts";
+import { workerFailedMessage } from "./worker-failed.ts";
 
-import type { FileKind, FolderPage } from "./tree";
+import type { FileKind, FolderPage } from "./tree.ts";
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "./artifact-types";
 import type { HearthLayout, HearthSnapshot } from "./hearth-types";
 import type { ExportReport, ExportRequest } from "./vault-export-model";
@@ -20,8 +20,8 @@ import type { TagRenamePreview, TagRenameReceipt } from "./tag-actions";
 export type { TagRenamePreview, TagRenameReceipt } from "./tag-actions";
 export type { ConflictExit } from "./conflict-exits";
 
-export type { FileKind, FolderEntry, FolderPage } from "./tree";
-export { folderPage, kindFromName } from "./tree";
+export type { FileKind, FolderEntry, FolderPage } from "./tree.ts";
+export { folderPage, kindFromName } from "./tree.ts";
 
 export type { Patch, Step, Unit, UnitKind } from "./units";
 
@@ -495,6 +495,39 @@ export type ReplaceAttachmentRequest = {
 
 /** An imported attachment: its vault path and the text a note inserts for it. */
 export type ImportedAttachment = { path: string; embed: string };
+
+/** A recording that is on this device and not in the vault yet: its app or tab ended before it was saved. */
+export type LeftRecording = { id: string; /** When it began, in milliseconds. */ started: number; /** The note it was made in. */ note: string | null };
+
+/** The app's own microphone, where the web view has none that works (Linux). It writes to the disk itself. */
+export type DeviceRecording = {
+  id: string;
+  /** How loud it is now, 0 to 1. Rejects with a `CommandError` once the microphone or the disk is gone. */
+  level(): Promise<number>;
+  pause(): Promise<void>;
+  resume(): Promise<void>;
+  /** Ends it; the file on the disk is whole then. */
+  stop(): Promise<void>;
+};
+
+/**
+ * Where a recording is written while it goes on: a private place of the app,
+ * outside the vault. What `add` has resolved for survives the app's end.
+ */
+export interface RecordingStore {
+  /** False where nothing may stay on the device: a recording is in memory until it is saved. */
+  lasting: boolean;
+  /** `microphone_missing`, `microphone_refused`, or `microphone_failed` when it cannot start. */
+  record?(request: { started: number; note: string | null }): Promise<DeviceRecording>;
+  begin(request: { started: number; note: string | null; extension: "ogg" | "m4a" }): Promise<string>;
+  /** `recording_long` for the piece with which the vault would not take the file any more: what came before can be saved. */
+  add(id: string, piece: Uint8Array): Promise<void>;
+  /** Brings it into the vault, where attachments go, and only then lets go of it here. `name` has no extension. */
+  keep(id: string, request: { name: string; notePath?: string }): Promise<ImportedAttachment>;
+  drop(id: string): Promise<void>;
+  /** What an earlier run of the app left for this vault, oldest first. Ends whatever this window still records. */
+  left(): Promise<LeftRecording[]>;
+}
 
 /** Daily-notes settings: the folder, a moment-style path format (YYYY, MM, DD,
  * ddd, dddd, MMM, MMMM), a template note path, and carry-over of unfinished
@@ -1605,6 +1638,13 @@ export interface NoteHost {
    * too_large, read_only.
    */
   importAttachment?(request: ImportAttachmentRequest): Promise<ImportedAttachment>;
+  /** Recording sound into the vault. Absent where the vault cannot take files. */
+  recordings?: RecordingStore;
+  /**
+   * Turns a recording into text. No host has it yet: its entry in the menu of
+   * a sound (`sound-menu.ts`) is there as soon as one does.
+   */
+  transcribe?(path: string): Promise<void>;
   /** The exact bytes of a picture or PDF and their revision. Throws `{kind: "failed", code}`: not_found, too_large. */
   readAttachment?(path: string, options?: { localOnly?: boolean }): Promise<AttachmentBytes>;
   /**

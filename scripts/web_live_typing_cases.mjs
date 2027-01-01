@@ -121,6 +121,22 @@ export const cases = [
     },
   })),
   {
+    // As when a task becomes a link to its object while one types on.
+    name: "live: what is written below a block stays below the one that takes its place",
+    notes: { "P.md": "# Plan\n\nFirst.\n\nThe middle goes.\n" },
+    async run(r) {
+      await r.note("P.md");
+      await select(r, "The middle goes.", 16);
+      await r.page.keyboard.press("Enter");
+      await type(r, "Mine, not saved yet", 5);
+      await replace(r, "The middle goes.", "[[Another one]]");
+      await r.page.evaluate(() => window.pkmSpike.reread());
+      await type(r, ", and going on.", 40);
+      await r.saved("# Plan\n\nFirst.\n\n[[Another one]]\n\nMine, not saved yet, and going on.\n");
+      assert.deepEqual(await banners(r), []);
+    },
+  },
+  {
     name: "live: what is typed without a pause is saved as it is written",
     notes: { "P.md": NOTE },
     async run(r) {

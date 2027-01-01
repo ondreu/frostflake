@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SLASH_ITEMS } from "../src/slash-menu.ts";
-import { PARAGRAPH, attrsFor, blockRule, enterRule, inlineRule, leadFor, linesRule, matchUnits, nextItem, pairRuns, pastedBlocks } from "../src/block-model.ts";
+import { PARAGRAPH, attrsFor, blockRule, enterRule, inlineRule, leadFor, linesRule, matchUnits, nextItem, pairRuns, pastedBlocks, placeTakers } from "../src/block-model.ts";
 
 const item = (fields = {}) => ({ ...attrsFor("bulletList"), ...fields });
 
@@ -59,14 +59,28 @@ test("what was written pairs with what the core read, whole runs where one becam
   assert.deepEqual(runs.map((run) => [run.wrote.length, run.read.length]), [[1, 1], [1, 2]]);
 });
 
+const unit = (start: number, hash: string) => ({ start, end: start + 1, hash, kind: "paragraph" }) as never;
+
 test("a block follows its own bytes when the note changes around it", () => {
-  const unit = (start: number, hash: string) => ({ start, end: start + 1, hash, kind: "paragraph" }) as never;
   const [a, b, c, x] = [unit(0, "a"), unit(2, "b"), unit(4, "c"), unit(0, "x")];
   const [a2, b2, c2] = [unit(2, "a"), unit(4, "b2"), unit(6, "c")];
   const matched = matchUnits([a, b, c], [x, a2, b2, c2]);
   assert.equal(matched.get(a), a2);
   assert.equal(matched.get(c), c2);
   assert.equal(matched.get(b), undefined, "a changed block is not taken for the one that was there");
+});
+
+test("what stands in the place of a block that is gone", () => {
+  const takers = (before: string[], after: string[]) => {
+    const [was, now] = [before, after].map((each) => each.map((hash, i) => unit(i * 2, hash)));
+    return Object.fromEntries([...placeTakers(was, now, matchUnits(was, now))].map(([old, next]) => [(old as { hash: string }).hash, (next as { hash: string }).hash]));
+  };
+  assert.deepEqual(takers(["a", "task", "c"], ["a", "link", "c"]), { task: "link" });
+  assert.deepEqual(takers(["task", "c"], ["link", "c"]), { task: "link" });
+  assert.deepEqual(takers(["a", "task"], ["a", "link", "more"]), { task: "more" }, "below all of it");
+  assert.deepEqual(takers(["a", "one", "two", "c"], ["a", "1", "2", "c"]), { one: "1", two: "2" });
+  assert.deepEqual(takers(["a", "one", "two", "c"], ["a", "1", "c"]), { one: "1", two: "1" });
+  assert.deepEqual(takers(["a", "gone", "c"], ["a", "c"]), {});
 });
 
 test("everything the slash menu inserts as Markdown is a block, an empty quote too", () => {

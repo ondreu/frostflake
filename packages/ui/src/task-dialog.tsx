@@ -11,7 +11,7 @@ import type { Box } from "./menu-anchor";
 import { useIsMobile } from "./mobile";
 import { PhoneSheet, usePhoneLayer } from "./phone-sheet";
 import { useSettings } from "./settings.tsx";
-import { addedAs, addedTo, messageOf, taskNotice, type TaskActions } from "./task-actions.ts";
+import { TASKS_CHANGED_EVENT, addedAs, addedTo, messageOf, taskNotice, type TaskActions } from "./task-actions.ts";
 import { EMPTY_DRAFT, draftChange, draftDetails, draftOf, draftWith, type TaskDraft } from "./task-dialog-model.ts";
 import { FieldPopover, StatusMark, fieldInfo, useTaskStore, type TaskField } from "./task-parts";
 import { PRIORITIES, dateLabel, localDate, noteName, plainTitle, statusChoices, statusInfo, taskKey } from "./tasks-model.ts";
@@ -21,7 +21,7 @@ import { PRIORITIES, dateLabel, localDate, noteName, plainTitle, statusChoices, 
 // note) sends the same event, so there is one component and one save path.
 
 export const NEW_TASK_EVENT = "frostflake:new-task";
-export const TASKS_CHANGED_EVENT = "frostflake:tasks-changed";
+export { TASKS_CHANGED_EVENT };
 
 export type TaskDialogRequest = {
   /** The task to edit; without one the window makes a new task. */

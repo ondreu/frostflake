@@ -72,6 +72,8 @@ fn take_away(config: &AppConfig, folder: &Path) -> Result<(), CommandError> {
         )
     };
     #[cfg(mobile)]
+    let vault = pkm_vault_fs::vault_id(folder);
+    #[cfg(mobile)]
     let (done, message) = (
         pkm_vault_fs::remove_vault(&config.data, folder).map_err(|error| error.to_string()),
         "The vault could not be deleted. If it holds a link to another folder, nothing was deleted.",
@@ -79,7 +81,10 @@ fn take_away(config: &AppConfig, folder: &Path) -> Result<(), CommandError> {
     done.map_err(|error| {
         log_line!("pkm-desktop: a vault could not be taken away: {error}");
         failed("delete_failed", message)
-    })
+    })?;
+    #[cfg(mobile)]
+    crate::recordings::forget(&config.data, &vault);
+    Ok(())
 }
 
 /// Whether the welcome screen offers the trash of the computer.
@@ -126,7 +131,7 @@ pub async fn trash_vault(
     // The lock is held until the folder is gone and the vault is off the list;
     // what older versions hold is asked for too.
     let files = SyncFiles::for_vault(&config.dir, &id);
-    let _way = files.lock_way()?;
+    let _way = crate::background_sync::take_way(&files)?;
     if files.in_use() {
         return Err(failed(
             "vault_open",

@@ -266,3 +266,23 @@ export function matchUnits<T extends Ranged & { hash: string }>(before: readonly
   }
   return out;
 }
+
+/**
+ * For each old unit that `matched` has no new one for, the unit that stands in
+ * its place now, if any: text that was written below the old one goes on there.
+ */
+export function placeTakers<T>(before: readonly T[], after: readonly T[], matched: ReadonlyMap<T, T>): Map<T, T> {
+  const out = new Map<T, T>();
+  const taken = new Set(matched.values());
+  for (let i = 0; i < before.length; i += 1) {
+    if (matched.has(before[i])) continue;
+    const from = i;
+    while (i + 1 < before.length && !matched.has(before[i + 1])) i += 1;
+    const above = from ? matched.get(before[from - 1])! : null;
+    const fresh: T[] = [];
+    for (let j = above ? after.indexOf(above) + 1 : 0; j < after.length && !taken.has(after[j]); j += 1) fresh.push(after[j]);
+    // In their order; the last one has all that is left.
+    if (fresh.length) for (let k = from; k <= i; k += 1) out.set(before[k], fresh[k === i ? fresh.length - 1 : Math.min(k - from, fresh.length - 1)]);
+  }
+  return out;
+}

@@ -2,13 +2,14 @@
 # The native desktop window checks: builds the desktop app with its bundled
 # frontend, starts Xvfb (unless DISPLAY is set) and tauri-driver, and runs
 # scripts/desktop_window.mjs, desktop_tags_search.mjs, desktop_daily_open.mjs,
-# desktop_attachments.mjs, desktop_media.mjs, desktop_embeds.mjs, desktop_canvas_live.mjs, desktop_sync.mjs, desktop_welcome.mjs,
+# desktop_attachments.mjs, desktop_media.mjs, desktop_recording.mjs, desktop_embeds.mjs, desktop_canvas_live.mjs, desktop_sync.mjs, desktop_welcome.mjs,
 # desktop_mesh.mjs, desktop_mesh_setup.mjs, desktop_mesh_two_apps.mjs,
 # desktop_live_typing.mjs, and desktop_server_setup.mjs on synthetic vaults.
 #
 # Needs WebKitGTK 4.1 (libwebkit2gtk-4.1-dev), WebKitWebDriver
 # (webkit2gtk-driver), Xvfb, Node 22, and tauri-driver (cargo install
-# tauri-driver --locked). CI runs it in the `desktop` job.
+# tauri-driver --locked); for the recording check also pulseaudio and
+# GStreamer's base, good and PulseAudio plug-ins. CI runs it in the `desktop` job.
 #
 # CI splits the stages over parallel jobs with
 # --ci-part=build|window|rest1|rest2|rest3 (rest is all three rest parts in
@@ -94,6 +95,10 @@ rest1_scripts() {
   probe node scripts/desktop_attachments.mjs "$desktop"
   step "desktop sound and video over 2 GB"
   probe node scripts/desktop_media.mjs "$desktop"
+  step "desktop sound recording"
+  # Its microphone is a sound server of its own; a computer without that program leaves this one to CI.
+  if [[ -n "${CI:-}" ]] || command -v pulseaudio >/dev/null; then strict node scripts/desktop_recording.mjs "$desktop"
+  else echo "skipped: no pulseaudio here"; fi
   step "desktop embeds"
   probe node scripts/desktop_embeds.mjs "$desktop"
   step "desktop canvas with web pages and videos: sharp, in place, no lag"

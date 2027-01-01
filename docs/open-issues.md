@@ -19,6 +19,7 @@ What is known and not done, checked against the code on December 30, 2026. What 
 - **Windows manual checklist not run** on a real Windows machine. Source: `docs/windows.md`, known limitations, bug audit KL-WINDOWS.
 - **macOS/iOS builds and signing not verified locally** (no Mac or iPhone; signing needs an Apple Developer account). Source: known limitations, bug audit KL-MAC.
 - **A notebook in a phone's own folder needs "All files access".** Google Play wants that declared and may refuse it; a build for Play would then leave it out. On such storage only upper and lower case of a name cannot be changed, and a very large change takes longer. Pairing, camera, dictation, widgets and exports are little tried on a real phone. Source: [phone list](testing/android-phone-2026-12-25.md), `apps/desktop/src-tauri/android/README.md`.
+- **Sync with the phone's app closed is measured in an emulator only.** Battery use over a day, each maker's battery saver, real Doze and the way through the relay need a real phone; Google Play has not seen the declaration of its foreground service. Source: [background sync](background-sync.md).
 - **Direct sync, the private session and links are not tried between two real networks**, and no power cut on real storage. Source: [p2p](p2p.md).
 - **Links need the Frostflake relay**, one guest of a link cannot be ended alone, and each device counts wrong passwords by itself. Source: [links](links.md#known-limits).
 - **`SECURITY.md` has no contact yet**, and private vulnerability reports are not switched on at GitHub.
@@ -28,6 +29,9 @@ What is known and not done, checked against the code on December 30, 2026. What 
 - **OKF-style provenance fields** have no convention and no badges. Source: known limitations, bug audit KL-PROV.
 - **Mesh rename+edit concurrency keeps a second note.** A file moved and changed at once plus an edit elsewhere is not paired, so the edit stays in a second note at the old place. Source: plan open note December 22, 2026; no later fix found.
 - **The device map is the first, simple one.** The continuous fading of links and the node panel of the approved design are not built. Source: [sync graph](design/sync-mesh-graph.md).
+- **A drawing did not open after a click, once** (`desktop_window.mjs`, the "A drawing opens in Excalidraw's editor" part, January 1, 2027, in CI). The row had the focus, but nothing opened for 30 seconds; a tab had just closed and a folder just been deleted. Three runs on the same code opened it. The cause is not known: it may be the app and not the check.
+- **The Daily timeline can shift by about 20 px on a very busy computer.** Scrolling back up through a thousand days, the text shifted in 2 of 16 runs with four of them at once on four cores (January 1, 2027); a day's text then arrives when the day is already in sight. A picture seen for the first time also pushes what stands below it, since nobody knows its size before.
+- **Recording sound was not tried on a real phone, on Windows, or in Safari and Firefox**, and not in a built AppImage or Flatpak. Proved in Chromium, in the real Linux window and on the Android emulator, each with a made-up microphone. In the background of an Android phone it pauses; to go on there it would need a microphone service with a lasting notification (a product decision). On macOS the app has no text for the microphone question yet. Source: [attachments](attachments.md), January 1, 2027.
 
 ## Accepted by design (not open work)
 

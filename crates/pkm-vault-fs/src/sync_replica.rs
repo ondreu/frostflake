@@ -484,6 +484,12 @@ impl Vault {
         let _guard = SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
+        // A save in another process that keeps this vault's journal waits, too.
+        let _journal = self
+            .batch_store
+            .as_ref()
+            .map(batch::BatchStore::lock)
+            .transpose()?;
         self.audited(
             audit::PlannedWrite {
                 kind: "edit",
@@ -533,6 +539,7 @@ impl Vault {
         let _guard = SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
+        // A save in another process that keeps this vault's journal waits, too.
         let _journal = self
             .batch_store
             .as_ref()
@@ -579,6 +586,12 @@ impl Vault {
         let _guard = SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
+        // A save in another process that keeps this vault's journal waits, too.
+        let _journal = self
+            .batch_store
+            .as_ref()
+            .map(batch::BatchStore::lock)
+            .transpose()?;
         self.audited(
             audit::PlannedWrite {
                 kind: "move",
@@ -618,6 +631,12 @@ impl Vault {
         let _guard = SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
+        // A save in another process that keeps this vault's journal waits, too.
+        let _journal = self
+            .batch_store
+            .as_ref()
+            .map(batch::BatchStore::lock)
+            .transpose()?;
         self.audited(
             audit::PlannedWrite {
                 kind: "delete",

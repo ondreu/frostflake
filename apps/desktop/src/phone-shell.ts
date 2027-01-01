@@ -3,6 +3,7 @@ import { setLiftFeedback } from "../../../packages/ui/src/block-lift";
 import { phoneBack } from "../../../packages/ui/src/phone-back";
 import { revealCaret } from "../../../packages/ui/src/caret-view";
 import { t } from "../../../packages/ui/src/i18n";
+import { phoneNotices, type NoticeAnswer } from "../../../packages/ui/src/phone-notices";
 import { onKeyboard, setPhoneInsets, type PhoneInsets } from "../../../packages/ui/src/phone-insets";
 
 // The Android window as the page sees it (src-tauri/android/kotlin/ShellBridge.kt):
@@ -15,9 +16,6 @@ let native: Bridge | undefined;
 /** Waiting for the answer to the system's question about the local network. */
 const asked: (() => void)[] = [];
 
-/** Waiting to hear whether notifications are allowed. */
-const telling: ((allowed: boolean) => void)[] = [];
-
 /** Waiting to hear whether alarms may be exact. */
 const timing: ((exact: boolean) => void)[] = [];
 
@@ -28,7 +26,8 @@ let choosing: ((folder: string | null) => void) | null = null;
 let opening: ((answer: { path?: string; problem?: string }) => void) | null = null;
 const allowing: ((allowed: boolean) => void)[] = [];
 
-const ask = (what: "folder" | "vault" | "files" | "reminders" | "allow-reminders" | "exact" | "allow-exact" | "try-reminder" | "import-folder" | "import-zip" | "stop-import" | "import-over" | "watch" | "tick" | "leave" | "network" | "awake" | "asleep") => native?.postMessage(JSON.stringify({ do: what }));
+const ask = (what: "folder" | "vault" | "files" | "reminders" | "allow-reminders" | "exact" | "allow-exact" | "background-sync" | "try-reminder" | "import-folder" | "import-zip" | "stop-import" | "import-over" | "watch" | "tick" | "leave" | "network" | "awake" | "asleep") => native?.postMessage(JSON.stringify({ do: what }));
+const notices = phoneNotices(ask);
 
 /** Since Android 17 an app needs the user's word to reach devices on the local
  *  network. Settles once it is answered, either way; at once everywhere else. */
@@ -40,13 +39,15 @@ export function allowNetwork(): Promise<void> {
 /** Sets the phone's alarm by the choices as they are now, and says whether notifications are allowed; `allow` asks for them first. */
 export function phoneReminders(allow: boolean): Promise<boolean> {
   if (!native) return Promise.resolve(false);
-  return new Promise((resolve) => { telling.push(resolve); ask(allow ? "allow-reminders" : "reminders"); });
+  return notices.allowed(allow);
 }
 /** Whether the phone lets the app wake it to the minute; `allow` opens the system's settings for that. */
 export function phoneExact(allow: boolean): Promise<boolean> {
   if (!native) return Promise.resolve(true);
   return new Promise((resolve) => { timing.push(resolve); ask(allow ? "allow-exact" : "exact"); });
 }
+/** Has the phone follow what was chosen for sync with the app closed. */
+export const phoneBackgroundSync = (): void => ask("background-sync");
 export const phoneReminderSample = (): void => ask("try-reminder");
 
 /** Notes copied into the app for an import; `unread` could not be read. */
@@ -106,9 +107,9 @@ export function startPhoneShell(): void {
   // An old WebView: the window itself then keeps clear of the system's bars and the keyboard.
   if (!native) return;
   native.onmessage = (event) => {
-    const message = JSON.parse(event.data) as PhoneInsets | { network: boolean } | { folder: string } | { vault: { path?: string; problem?: string } } | { files: boolean } | { reminders: boolean } | { exact: boolean } | { importing: number } | { imported: Partial<PhoneImport> };
+    const message = JSON.parse(event.data) as PhoneInsets | { network: boolean } | { folder: string } | { vault: { path?: string; problem?: string } } | { files: boolean } | NoticeAnswer | { exact: boolean } | { importing: number } | { imported: Partial<PhoneImport> };
     if ("network" in message) asked.splice(0).forEach((done) => done());
-    else if ("reminders" in message) telling.splice(0).forEach((done) => done(message.reminders));
+    else if ("reminders" in message || "remindersAsked" in message) notices.heard(message);
     else if ("exact" in message) timing.splice(0).forEach((done) => done(message.exact));
     else if ("importing" in message) importing?.files(message.importing);
     else if ("imported" in message) { const waits = importing; importing = null; waits?.done(message.imported); }
