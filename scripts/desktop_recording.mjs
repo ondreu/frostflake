@@ -73,7 +73,10 @@ const row = (path) => `nav[aria-label="Files"] button[title="${path}"]`;
 const press = async (selector) => {
   for (let tries = 0; ; tries += 1) {
     try { return await app.click(selector); }
-    catch (error) { if (tries === 20 || !/intercepted/.test(error.message)) throw error; }
+    catch (error) { 
+      if (!/intercepted/.test(error.message)) throw error;
+      if (tries === 20) throw new Error(`${selector} is covered by ${await app.run(`const box = document.querySelector(arguments[0]).getBoundingClientRect(); const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2); return JSON.stringify(box) + " " + innerWidth + "x" + innerHeight + " " + (top?.closest("[class]")?.outerHTML.slice(0, 300) ?? "nothing")`, selector)}`);
+    }
     await pause(200);
   }
 };

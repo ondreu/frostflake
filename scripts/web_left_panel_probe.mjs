@@ -89,6 +89,17 @@ async function run({ name, width, height, dark = false }) {
     await menu.getByRole("menuitem", { name: "Import a folder…" }).click();
     await chooser;
     ok(true, `${name}: Import a folder opens the picker`);
+    // With an open note there is a heading below, which stays on top of the list.
+    await row("Welcome.md").click();
+    await page.getByRole("button", { name: "Recent", exact: true }).waitFor();
+    await row("Projects").click();
+    await page.locator("[data-explorer-new]").click();
+    await menu.waitFor();
+    const covered = await menu.getByRole("menuitem").evaluateAll((all) => all.filter((node) => { const { left, top, width, height } = node.getBoundingClientRect(); return ![3, height / 2, height - 3].every((y) => node.contains(document.elementFromPoint(left + width / 2, top + y))); }).map((node) => node.textContent));
+    await shot("new-over-recent");
+    ok(covered.length === 0, `${name}: no heading covers the New menu (${covered})`);
+    await page.keyboard.press("Escape");
+    await row("Projects").click();
   }
 
   if (!phone) {

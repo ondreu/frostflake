@@ -1643,6 +1643,8 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 /* The parts share one box, the list itself, so that each heading can stop at its edge. */
 .side-scroll :is(.explorer.object-shell, .objects-panel, .side-section):not([hidden]) { display: contents; }
 .side-scroll .side-section > .cap { position: sticky; z-index: 2; top: calc(var(--over, 0) * var(--row-height)); bottom: calc(var(--under, 0) * var(--row-height)); background: var(--color-surface); }
+/* Its open menu lies over the headings further down. */
+.side-scroll :is(.explorer-head, .side-section > .cap):has([aria-haspopup="menu"][aria-expanded="true"]) { z-index: 3; }
 .side-scroll .side-section[data-later] > .side-start { height: var(--space-5); }
 .side-scroll:has(.objects-panel.dropping) { outline: 2px dashed var(--color-accent-ink); outline-offset: -4px; border-radius: var(--radius-card); }
 .side-section-head { border-radius: var(--radius-control); }

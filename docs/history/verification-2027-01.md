@@ -22,6 +22,11 @@ container, without `scripts/run_heavy.sh` (no systemd there). Synthetic vaults o
 - Rust tests of `recordings.rs` and `microphone.rs`: a full disk, two windows, a cut
   file, another vault, a deleted vault. Unit tests of the Ogg writer with a real
   recording of Chromium; `ffprobe` and `ffmpeg` read whole and cut-off files.
-- `android_capture_test.sh`; the Kotlin of quick capture compiles against Android
-  37 with stand-ins for AndroidX. It did not run on a phone or an emulator.
-- Not run: Windows, Safari, Firefox, a built AppImage or Flatpak.
+- `android_recording.mjs` (the emulator in CI, whose microphone is made up too): the
+  question for the microphone only when a recording starts; refused, paused, in the
+  background, in a note and in quick capture; killed after 7 seconds in a note, 6.8
+  to 7.0 seconds were saved. `android_capture_test.sh` passes too.
+- `web_left_panel_probe.mjs`: the New menu stays over the headings below it. Found by
+  `desktop_recording.mjs`: since the headings stop at the edge of the list, "Recent"
+  covered a part of the menu. It fails without the fix.
+- Not run: a real phone, Windows, Safari, Firefox, a built AppImage or Flatpak.

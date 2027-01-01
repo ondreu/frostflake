@@ -203,7 +203,7 @@ try {
   const tap = async (id) => { const at = await until(() => place(id), id); shell(`input tap ${at.x} ${at.y}`); };
   const focused = () => attempt(() => shell("dumpsys window")).match(/mCurrentFocus.*/)?.[0].includes("CaptureActivity");
   const capture = async () => { shell(`am start -n ${APP}/.CaptureActivity`); await until(focused, "the capture screen", 60); await until(() => place("capture_record"), "the button", 30); await pause(2000); };
-  const taken = () => list(`${HOME}/files/captures`, "Recording*.ogg");
+  const taken = () => list(`${HOME}/files/captures`, "*Recording*.ogg");
   const time = async () => { const [minutes, rest] = attribute(await find((node) => attribute(node, "resource-id").endsWith("/recording_time"), "the time"), "text").split(":").map(Number); return minutes * 60 + rest; };
   const inbox = () => list(`${VAULT}/Inbox`, "*.md");
 
