@@ -41,7 +41,8 @@ try {
     await page.evaluate((text) => window.pkmSpike.store.put("Long.md", new TextEncoder().encode(text)), text);
     await page.reload();
     await page.waitForFunction(() => window.pkmSpike?.store);
-    await page.locator('[data-open-path="Long.md"]:visible').first().click();
+    if (phone) await page.getByRole("button", { name: "Explorer", exact: true }).locator("visible=true").first().click();
+    await page.locator(phone ? '[data-explorer-note="Long.md"]' : '[data-open-path="Long.md"]:visible').first().click();
     await page.waitForFunction(() => [...document.querySelectorAll(".ProseMirror p")].some((each) => each.textContent.startsWith("The last line")));
     const marked = () => page.waitForFunction(() => document.querySelectorAll(".ProseMirror > .far").length > 200);
     await marked();
@@ -82,7 +83,14 @@ try {
     // Typing, with a block split and joined, and every other byte as it was.
     const middle = page.locator(".ProseMirror > .unit.k-paragraph p").nth(await page.evaluate(() => [...document.querySelectorAll(".ProseMirror > .unit.k-paragraph p")].findIndex((each) => each.getBoundingClientRect().top > 250)));
     const words = await middle.textContent();
-    if (phone) await middle.tap(); else await middle.click();
+    // At the last letter: End alone goes to the end of a line on the screen, and this paragraph has more than one.
+    const last = await middle.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const line = [...range.getClientRects()].at(-1);
+      return { x: line.right - 2, y: line.top + line.height / 2 };
+    });
+    if (phone) await page.touchscreen.tap(last.x, last.y); else await page.mouse.click(last.x, last.y);
     await page.keyboard.press("End");
     await page.keyboard.type(" typed");
     await page.keyboard.press("Enter");
@@ -117,9 +125,12 @@ try {
       const caret = () => page.evaluate(() => document.querySelector(".ProseMirror").editor.state.selection.from);
       let last = await caret();
       assert.ok(last > 500, "PageDown takes the caret along");
-      for (let at = 0; at < 90; at += 1) { await page.keyboard.press("ArrowDown"); const next = await caret(); assert.ok(next > last && next - last < 600, `each press goes down one line: from ${last} to ${next}`); last = next; }
+      for (let at = 0; at < 90; at += 1) { await page.keyboard.press("ArrowDown");
+        // The browser moves the caret itself and tells the editor a moment later.
+        for (let wait = 0; wait < 50 && await caret() === last; wait += 1) await page.waitForTimeout(10);
+        const next = await caret(); assert.ok(next > last && next - last < 600, `each press goes down one line: from ${last} to ${next}`); last = next; }
       await inSight("ArrowDown");
-      await settled(typed.replace("note.\n", "note.!\n"), "the last line has the sign typed after Ctrl+End");
+      await settled(`${typed}\n!\n`, "the sign typed after Ctrl+End is in the empty line at the end");
       // Another width and other letters.
       await page.setViewportSize({ width: 820, height: 800 });
       await page.waitForTimeout(300);

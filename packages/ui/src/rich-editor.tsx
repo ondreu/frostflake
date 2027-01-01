@@ -1,5 +1,5 @@
 import { OfferNote } from "./follow-link.ts";
-import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, lazy, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createContext, memo, startTransition, useCallback, useContext, useDeferredValue, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, lazy, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { BASES } from "./object-shell-model.ts";
 import { findPaths, PathFinder, pathsOf, linkTargetOf } from "./vault-paths.ts";
 import { createPortal, flushSync } from "react-dom";
@@ -34,7 +34,7 @@ import { addedBySave, undoPatches } from "./history";
 import { TaskActions, nextKeptText, sameTask, taskEnd, type TaskPlan, type TaskWriter, type Written } from "./task-actions";
 import { PopMenu, type MenuPoint } from "./pop-menu";
 import { TaskObjectBar, checkboxChoices, holdPress, TaskPanel, useTaskStore, type TaskStore } from "./task-parts";
-import { changedBlocks, readBlocks, readSpaces, rereadBlocks, rereadSpaces, STANDS_AS_TEXT } from "./block-decorations";
+import { changedBlocks, onBlocks, readBlocks, readSpaces, rereadBlocks, rereadSpaces, STANDS_AS_TEXT } from "./block-decorations";
 import { farBlocks } from "./far-blocks";
 import { batchNodeViews, hideFromReactSelection } from "./node-view-batch";
 import { attachTasks, continuation, foldCompletion, isStatusMark, localDate, soleLink, statusInfo, statusOf, taskDescription, withTaskDescription } from "./tasks-model";
@@ -204,6 +204,8 @@ type Env = {
   onDrawingInserted?: (path: string) => void;
   /** The document or the entries changed: redraw. */
   changed: () => void;
+  /** The caret moved: what is beside the text follows right after the picture with the letter or the caret in it. */
+  moved: () => void;
   /** Opens what a link to a file of the vault leads to. */
   /** `offers`: what is not there can be made (left out: yes). */
   follow: (target: string, offers?: boolean) => void;
@@ -840,21 +842,32 @@ class BlockList {
   shown: readonly ShownBlock[] = [];
   /** Paragraphs that start with a slash. */
   slashes: readonly ShownBlock[] = [];
+  /** What the blocks were read from; null when one of them had no element yet. */
+  private from: unknown[] | null = null;
+  /** The elements React drew inside a block's own: it can put others in their place. */
+  private inside: HTMLElement[] = [];
 
   take(controller: NoteController, base: Base | null, tasks: boolean): void {
-    const { doc } = controller.editor.state;
-    const drawn = controller.blockDoms(), { entries } = controller;
+    const { doc } = controller.editor.state, { entries } = controller;
+    // A letter has the page drawn a few times, and only the first of them has something new here.
+    const from = [controller, doc, controller.drawn, entries, entries.length, base, controller.base, tasks];
+    if (this.from?.every((each, at) => each === from[at]) && this.inside.every((element) => element.isConnected)) return;
+    const drawn = controller.blockDoms();
     const first = controller.bodyStart();
+    const inside: HTMLElement[] = [];
+    let whole = true;
     const shown: ShownBlock[] = [], slashes: ShownBlock[] = [];
     let same = true;
     for (let index = first; base && index < entries.length; index += 1) {
       const entry = entries[index], { unit } = entry, outer = drawn[index], node = doc.maybeChild(index);
-      if (!unit || !outer || !node) continue;
+      if (!unit) continue;
+      if (!outer || !node) { whole = false; continue; }
       const before = this.read.get(entry);
       // A block drawn by React has its own element inside, which comes later.
       const element = before?.outer === outer && before.shown.element === outer ? before.shown.element
         : outer.matches(".unit") ? outer : outer.querySelector<HTMLElement>(".unit");
-      if (!element) continue;
+      if (!element) { whole = false; continue; }
+      if (element !== outer) inside.push(element);
       const canBeTask = tasks && !unit.vaultTask && !!unit.task;
       const up = shown.length > 0;
       let read = before;
@@ -875,6 +888,8 @@ class BlockList {
     this.shown = shown;
     this.slashes = slashes;
     if (!same || this.edges.length !== shown.length) this.edges = shown;
+    this.inside = inside;
+    this.from = whole ? from : null;
   }
 
   private look(entry: Entry, unit: Unit, element: HTMLElement, pm: PMNode, bytes: Uint8Array, canBeTask: boolean, up: boolean, id: number): ShownBlock {
@@ -1089,7 +1104,7 @@ class NoteController {
         }
         this.updateMenu();
       },
-      onSelectionUpdate: () => { this.updateMenu(); this.env.changed(); this.settleTasks(); },
+      onSelectionUpdate: () => { this.updateMenu(); this.env.moved(); this.settleTasks(); },
       onBlur: ({ event }) => {
         // A touch tap may focus a menu button; that must not dismiss the card
         // before its click handler picks the item.
@@ -1352,6 +1367,7 @@ class NoteController {
         key: spacesKey,
         state: { init: (_config, state) => readSpaces(state.doc), apply: (tr, set) => rereadSpaces(set, tr) },
         props: { decorations: (state) => spacesKey.getState(state) },
+        view: () => ({ update: () => { this.drawn += 1; } }),
       }), farBlocks()],
     });
     return [doc, text, textUnit, codeUnit, atomUnit, inlineAtom, ...schemaMarks, keys, guard, highlight, comments, variables, addresses, spaces];
@@ -1375,7 +1391,7 @@ class NoteController {
           doc.forEach((node, offset, index) => {
             if (index >= selection.first && index <= selection.last) chosen.push(Decoration.node(offset, offset + node.nodeSize, { class: index < selection.last ? "block-selected joined" : "block-selected" }));
           });
-          return DecorationSet.create(doc, chosen);
+          return onBlocks(DecorationSet.create(doc, chosen));
         },
         handleDOMEvents: {
           // Before the editor's own keys: a held key must reach none of them.
@@ -1974,6 +1990,9 @@ class NoteController {
     if (drawn.length === doc.childCount) return Array.from(drawn) as HTMLElement[];
     return Array.from({ length: doc.childCount }, (_, index) => this.domAt(index));
   }
+
+  /** Another number whenever the editor may have drawn a block anew. */
+  drawn = 0;
 
   /** The unit of the node at a document position (a node view's `getPos`). */
   unitAt(pos: number | undefined): Unit | null {
@@ -6122,6 +6141,7 @@ export default function RichEditor(props: PreviewProps) {
     conflict: (mine, theirs) => { templateRefused.current = true; setConflict({ mine, theirs }); },
     clearConflict: () => setConflict(null),
     changed: () => setVersion((value) => value + 1),
+    moved: () => startTransition(() => setVersion((value) => value + 1)),
   };
   const [controller] = useState(() => new NoteController(env));
   controller.env = env;

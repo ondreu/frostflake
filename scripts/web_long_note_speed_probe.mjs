@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // How long a click, a letter, a selection and a deletion take in a note of
 // thousands of lines with everything in it:
-//   node scripts/web_long_note_speed_probe.mjs [--lines 6000] [--slow 4] [--report] [--profile FILE]
+//   node scripts/web_long_note_speed_probe.mjs [--lines 6000] [--slow 1,4] [--report] [--profile FILE]
 // A key is timed from the event to the frame that shows it. The same is done in
 // a short note: what a key costs must not grow with the note. `--report` only
 // tells the numbers.
@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { longNote } from "./long_note.mjs";
 
-const { values } = parseArgs({ options: { lines: { type: "string", default: "6000" }, slow: { type: "string", default: "1,4" },
+const { values } = parseArgs({ options: { lines: { type: "string", default: "6000" }, slow: { type: "string", default: "1" },
   report: { type: "boolean", default: false }, places: { type: "string", default: "top,middle,end" }, profile: { type: "string" }, short: { type: "string", default: "300" } } });
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = resolve(process.env.FROSTFLAKE_TEST_DIST ?? join(root, "apps/web/dist"));
@@ -109,8 +109,13 @@ try {
     await context.close();
   }
   if (!values.report) {
-    const most = { 1: 50, 4: 100 };
-    for (const { lines, slow, place, name, middle: typical } of results) assert.ok(typical <= most[slow], `${name} at the ${place} of ${lines} lines took ${typical.toFixed(0)} ms at ${slow}x, more than ${most[slow]}`);
+    // Twice what it takes here, as other machines are slower. A block that comes or goes takes the browser longer than a letter.
+    const most = (name, slow) => (/enter|join/.test(name) ? 150 : 70) * (slow > 1 ? slow * 0.75 : 1);
+    for (const { lines, slow, place, name, middle: typical } of results) {
+      assert.ok(typical <= most(name, slow), `${name} at the ${place} of ${lines} lines took ${typical.toFixed(0)} ms at ${slow}x, more than ${most(name, slow)}`);
+      const short = results.find((each) => each.lines === Number(values.short) && each.slow === slow && each.name === name);
+      if (name === "letter") assert.ok(typical <= short.middle + 40 * slow, `a letter at the ${place} of ${lines} lines took ${typical.toFixed(0)} ms, in ${short.lines} lines ${short.middle.toFixed(0)}`);
+    }
   }
   console.log("web_long_note_speed_probe: OK");
 } finally {

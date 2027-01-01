@@ -48,7 +48,16 @@ const AGAIN = "\u0000again";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-const size = (text: string): number => encoder.encode(text).length;
+const size = (text: string): number => text === "\n" ? 1 : encoder.encode(text).length;
+/** Whether the bytes are this text. Between two blocks that is a line break or two, thousands of times: those need no decoder. */
+function says(bytes: Uint8Array, from: number, to: number, text: string): boolean {
+  if (text.length === to - from && text.length < 8) {
+    let at = 0;
+    while (at < text.length && bytes[from + at]! < 0x80 && bytes[from + at] === text.charCodeAt(at)) at += 1;
+    if (at === text.length) return true;
+  }
+  return decoder.decode(bytes.subarray(from, to)) === text;
+}
 
 /** Copies base bytes in order and collects the differences as patches. */
 class Writer {
@@ -69,7 +78,7 @@ class Writer {
 
   private close(until: number): void {
     if (until > this.from || this.text) {
-      if (decoder.decode(this.base.subarray(this.from, until)) !== this.text) {
+      if (!says(this.base, this.from, until, this.text)) {
         this.patches.push({ startByte: this.from, endByte: until, replacement: this.text });
       }
     }

@@ -71,7 +71,18 @@ function spacesIn(doc: PMNode, from: number, to: number, pos: number): Decoratio
   return found;
 }
 
-export const readSpaces = (doc: PMNode): DecorationSet => DecorationSet.create(doc, spacesIn(doc, 0, doc.childCount, 0));
+/**
+ * A set of decorations that are each on a whole block, and none on anything in
+ * one. The editor asks it for every block what it has inside, and goes through
+ * all of its decorations each time: for thousands of both that took longer than
+ * everything else a letter does. The answer is always the same.
+ */
+export function onBlocks(set: DecorationSet): DecorationSet {
+  if (set !== DecorationSet.empty) (set as unknown as { forChild: () => DecorationSet }).forChild = () => DecorationSet.empty;
+  return set;
+}
+
+export const readSpaces = (doc: PMNode): DecorationSet => onBlocks(DecorationSet.create(doc, spacesIn(doc, 0, doc.childCount, 0)));
 
 /** The spaces after `tr`: those of the changed blocks and of the one under them are read again. */
 export function rereadSpaces(set: DecorationSet, tr: Transaction): DecorationSet {
@@ -85,5 +96,5 @@ export function rereadSpaces(set: DecorationSet, tr: Transaction): DecorationSet
   // A block that ends where the first of these begins is not one of them.
   const had = moved.find(pos, end).filter((each) => each.from >= pos && each.from < end);
   const same = had.length === found.length && had.every((each, at) => each.from === found[at]!.from && each.to === found[at]!.to && each.spec.space === found[at]!.spec.space);
-  return same ? moved : moved.remove(had).add(tr.doc, found);
+  return onBlocks(same ? moved : moved.remove(had).add(tr.doc, found));
 }

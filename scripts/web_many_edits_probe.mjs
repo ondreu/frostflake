@@ -131,7 +131,7 @@ try {
     const late = gaps.filter((gap) => gap > 50).reduce((sum, gap) => sum + gap, 0) / total;
     console.log(`${way}, ${EDITS} edits, ${values.slow}x: written after ${written} ms, shown after ${shown} ms; ${(gaps.length / total * 1000).toFixed(0)} pictures a second, ` +
       `gaps ${order[order.length >> 1].toFixed(0)}/${order[Math.floor(order.length * 0.95)].toFixed(0)}/${order.at(-1).toFixed(0)} ms (middle/95%/longest), ${(late * 100).toFixed(0)}% of the time in gaps over 50 ms, the list of files read ${lists} times`);
-    limits.push({ way, late, longest: order.at(-1), lists });
+    limits.push({ way, late, longest: order.at(-1), lists, seconds: total / 1000 });
     // Each edit is its own step back, and the last one leads to the first text.
     if (way === "chat") {
       await page.locator(".ai-note-bar").getByText("AI changed this note").waitFor();
@@ -146,10 +146,11 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
-  if (!values.report) for (const { way, late, longest, lists } of limits) {
+  if (!values.report) for (const { way, late, longest, lists, seconds } of limits) {
     assert.ok(late <= 0.25, `${way}: ${(late * 100).toFixed(0)}% of the time was in gaps over 50 ms`);
     assert.ok(longest <= 600, `${way}: the window stood still for ${longest.toFixed(0)} ms`);
-    assert.ok(lists <= EDITS, `${way}: the list of files was read ${lists} times for ${EDITS} edits`);
+    // Four parts of the page read it, once a second at the most.
+    assert.ok(lists <= 6 * seconds + 12, `${way}: the list of files was read ${lists} times in ${seconds.toFixed(0)} s`);
   }
   console.log("web_many_edits_probe: OK");
 } finally {

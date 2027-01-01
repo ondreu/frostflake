@@ -349,12 +349,14 @@ function DocumentTitle({ name, onRename }: {
 }
 
 /**
- * Says on the page and what it stands in that it is a note's text. The style
- * sheets then need not look for a canvas, a table or a drawing in it (`:has`),
- * which the browser did over the whole note with every block that was added.
+ * Says on what a note's text stands in that it is one. The style sheets then
+ * need not look for a canvas, a table or a drawing in it (`:has`), which the
+ * browser did over the whole note with every block that was added. The page
+ * itself is drawn with the mark: once a browser has looked in it, which it does
+ * when a part of the note measures itself, it goes on doing so.
  */
 function markText(section: HTMLElement | null, text: boolean) {
-  const around = [section, section?.parentElement, section?.parentElement?.parentElement].filter((element) => !!element);
+  const around = [section?.parentElement, section?.parentElement?.parentElement].filter((element) => !!element);
   for (const element of around) element.toggleAttribute("data-text", text);
   return () => { for (const element of around) element.removeAttribute("data-text"); };
 }
@@ -2785,7 +2787,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           openPath={(next, at) => void openPath(next, at)} />
       </Suspense>}
       {note && noteShown && !activeTab.workbook && (
-        <section ref={notePage}
+        <section ref={notePage} data-text={isText ? "" : undefined}
           className={view === "preview" && isSheet(note.path) ? "sheet-page" : undefined} onBlur={(event) => {
           if (titledRef.current === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename(note.path);
         }}>
