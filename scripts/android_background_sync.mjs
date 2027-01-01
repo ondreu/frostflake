@@ -199,6 +199,7 @@ try {
   await click("const b = document.querySelector('.phone-tab [aria-label=\"More\"]'); b?.click(); return !!b");
   await click("const b = [...document.querySelectorAll('button, [role=menuitem]')].find((b) => b.textContent.trim() === 'Settings'); b?.click(); return !!b");
   await click("const b = [...document.querySelectorAll('.set-nav button')].find((b) => b.textContent.trim() === 'Sync'); b?.click(); return !!b");
+  await click("const b = document.querySelector('.set-ways [data-way=mesh] button'); b?.click(); return !!b");
   await click(`${row} row?.scrollIntoView({ block: "center" }); return !!row`, SWITCH);
   await shot("settings-off");
   await click(`${row} const b = row?.querySelector('[role=switch], button, input'); b?.click(); return !!b`, SWITCH);
