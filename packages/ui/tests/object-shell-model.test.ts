@@ -75,6 +75,7 @@ test("the New menu offers only typed creation: last used type first, Note by def
   const entries = newMenuEntries([person, note, task, file], null, { drawing: true, files: true });
   assert.deepEqual(entries.map((entry) => entry.label), ["Note", "Person", "Task", "Table", "Drawing", "Canvas", "Artifact"]);
   assert.ok(!entries.some((entry) => /folder/i.test(entry.label)));
+  assert.deepEqual(newMenuEntries([note], null, { drawing: false, files: true, recording: true }).at(-1), { kind: "recording", label: "Record audio", icon: "microphone" });
   assert.deepEqual(newMenuEntries([person, note, task], "Task", { drawing: false, files: false }).map((entry) => entry.label),
     ["Task", "Person", "Note"]);
   assert.deepEqual(newMenuEntries([person, note], "Gone", { drawing: false, files: false }).map((entry) => entry.label),

@@ -4,6 +4,7 @@ import type { NoteHost } from "./host";
 import { Icon } from "./icons";
 import { useNoteWords } from "./task-parts";
 import { t } from "./i18n";
+import { putRecording, recorder } from "./recording";
 import { byDay, capturedWhen, type DayGroup } from "./inbox-model";
 
 // What both Inboxes look like: one box to write into, the captures by day,
@@ -19,6 +20,7 @@ export function InboxCapture({ host, busy, onSave }: {
 }) {
   const draft = captureDraft(host);
   const { text, saving } = useSyncExternalStore(draft.subscribe, draft.read);
+  const recording = useSyncExternalStore(recorder.subscribe, () => recorder.busy);
   const box = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     if (!box.current) return;
@@ -39,6 +41,8 @@ export function InboxCapture({ host, busy, onSave }: {
         event.preventDefault();
         void save();
       }} />
+    {host.recordings && <button type="button" className="icobtn" data-inbox-record aria-label={t("slash.record", "Record audio")} title={t("slash.record", "Record audio")}
+      disabled={recording} onClick={() => void recorder.start(host, { note: null, put: (file) => putRecording(host, null, file) })}><Icon name="microphone" /></button>}
     <button type="submit" className="primary" disabled={!text.trim() || saving || busy}>
       {saving ? t("inbox.saving", "Saving…") : t("inbox.saveCapture", "Save to Inbox")}</button>
   </form>;

@@ -117,6 +117,36 @@ own tab. A file of any size is played piece by piece and never held in memory:
   a jump, with any server. The player notices and starts it again (`unstick.ts`),
   twice at most until it has played for a while.
 - GStreamer reads only the first 2 GiB of a WAV file (3 h 6 min of 48 kHz stereo).
+- WebKitGTK now and then takes an Ogg file for one of no length. The player then
+  loads it again, which gives the right one.
+
+**Recording sound.** The file is Ogg Opus, mono, 48 kbit/s (about 21 MB an hour);
+each of its pages stands alone, so a file that was cut off plays up to there. AAC
+in `.m4a` only where a browser records no Opus or cannot play it from Ogg, and
+`.aac` from quick capture on Android 9 and older.
+
+- *Until it is saved* it lies outside the vault on this device and never syncs:
+  `recordings/` in the app's private data folder (`recordings.rs`, only for the
+  user, each with a lock), or the browser's own database `frostflake-recordings`
+  (`recordings.ts`, a Web Lock). Sound goes there every second and is on the disk
+  before the next piece, so a crash or a power cut takes the last one or two
+  seconds. It is removed only once the vault has the file (through the same import
+  as every attachment), when the user deletes it, or with its vault. A temporary
+  session keeps it in memory and says so.
+- *Web, Windows, Android*: the browser's `MediaRecorder` (`microphone.ts`). Its
+  WebM is repacked into Ogg as it comes in (`ogg-opus.ts`), without encoding again.
+- *Linux*: WebKitGTK's own recorder gave no Opus and empty MP4 files, so the app
+  records with GStreamer, which the web view needs anyway (`microphone.rs`, opened
+  at run time). It needs the base and good plug-ins and the one for PulseAudio or
+  PipeWire; the AppImage and the Flatpak bring them. What the computer plays is
+  listed as a source too and is never taken for a microphone.
+- *Quick capture on Android* records with Android's own recorder (`Recording.kt`)
+  into the capture, so a cut-off recording goes to the Inbox with it.
+- *In the background of a phone* the recording pauses and says so: Android gives
+  the microphone to an app behind others only with a microphone service and its
+  lasting notification. The screen stays on while it records.
+- A full disk or browser ends the recording and keeps what there is. A browser that
+  keeps the vault in IndexedDB takes attachments up to 64 MiB, about 3 hours.
 
 **Images the webview cannot decode.** `AttachmentImage` first gives the
 webview the original bytes. On the `<img>` error event it asks the host once

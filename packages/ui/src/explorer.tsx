@@ -60,7 +60,7 @@ function ancestors(path: string): string[] {
 const rowInset = (depth: number, more = 0) => `calc(var(--row-pad) + ${depth * 14 + more}px)`;
 const TWIST = 21;
 
-export function Explorer({ host, current, open, openBeside, refresh = 0, disabled, canWrite = true, newDrawing, slot,
+export function Explorer({ host, current, open, openBeside, refresh = 0, disabled, canWrite = true, newDrawing, newRecording, slot,
   onImported, onInlineProblem, onDeleted, onMoved, onUndoChange, undoLabel }: {
   /** Where the New control goes; null until that place exists, undefined for its own row. */
   slot?: HTMLElement | null;
@@ -75,6 +75,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   canWrite?: boolean;
   /** Creates a drawing in a folder ("" is the root); shown only when the app can write drawings. */
   newDrawing?: (folder: string) => void;
+  newRecording?: () => void;
   /** Files were imported by a drop: the shell refreshes the tree and says so. */
   onImported?: (path: string) => void;
   /** An inline row owns its own error; the shell clears its status line. */
@@ -795,6 +796,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
       case "newFolderHere": newFolderIn(path); break;
       case "newBase": if (host.createBaseFile && editable) setNewBaseIn(target); break;
       case "importFolder": folderInput.current?.click(); break;
+      case "newRecording": newRecording?.(); break;
       case "newDrawing": newDrawing?.(command.startsWith("new") && !path ? target : path); break;
     }
   };
@@ -1000,7 +1002,7 @@ export function Explorer({ host, current, open, openBeside, refresh = 0, disable
   };
   const canImport = !!host.importFolder && editable;
   const newMenu = <NewMenu disabled={disabled} canWrite={editable} hasDrawing={!!newDrawing} hasBase={!!host.createBaseFile}
-    hasImport={canImport} onCommand={(command) => handleCommand.current(command, "")} />;
+    hasImport={canImport} hasRecording={!!newRecording} onCommand={(command) => handleCommand.current(command, "")} />;
   return (
     <>
       {slot ? createPortal(newMenu, slot) : slot === undefined && <div className="explorer-actions">{newMenu}</div>}
@@ -1132,7 +1134,7 @@ export function TagExplorer({ host, refresh, current, onTree }: {
 }
 
 /** Explorer modes are kept on this device. */
-export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canWrite = true, objects, notebook, newDrawing, openBeside, tools, files, tag, onFiles, onNewObject, onNewFile, onNewType, onImported, onInlineProblem, onDeleted, onMoved }: {
+export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canWrite = true, objects, notebook, newDrawing, newRecording, openBeside, tools, files, tag, onFiles, onNewObject, onNewFile, onNewType, onImported, onInlineProblem, onDeleted, onMoved }: {
   host: NoteHost;
   /** The notebook's kind: an object notebook shows Objects only; null while the host answers. */
   notebook?: NotebookKind | null;
@@ -1148,6 +1150,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   tools?: ReactNode;
   /** Creates a drawing in a folder; absent when the host cannot create drawings. */
   newDrawing?: (folder: string) => void;
+  newRecording?: () => void;
   /** Files were imported by a drop: the shell refreshes the tree and says so. */
   /** Object notebooks: the list of files that is open, and opens one. */
   files?: FileKind;
@@ -1330,7 +1333,7 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
           disabled={disabled} onClick={() => void performUndo()}>{undo.kind === "delete" ? explorerDeleteNotice(t) : undoLabel}</button>
       </p>}
       {mode === "files"
-        ? <Explorer slot={tools ? undefined : slot} host={host} current={current} refresh={refresh} disabled={disabled} canWrite={canWrite} open={open} openBeside={openBeside} newDrawing={newDrawing} onMoved={onMoved} onImported={onImported} onInlineProblem={onInlineProblem}
+        ? <Explorer slot={tools ? undefined : slot} host={host} current={current} refresh={refresh} disabled={disabled} canWrite={canWrite} open={open} openBeside={openBeside} newDrawing={newDrawing} newRecording={newRecording} onMoved={onMoved} onImported={onImported} onInlineProblem={onInlineProblem}
           onUndoChange={setUndo} undoLabel={undoLabel} onDeleted={(path, trashPath) => {
             onDeleted?.(path, trashPath);
             if (trashPath && host.restoreFromTrash) setUndo({ kind: "delete", path, trashPath });

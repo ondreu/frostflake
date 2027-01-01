@@ -30,7 +30,7 @@ const today = () => {
 };
 
 /** The phone's formatting toolbar for the note itself: shown on the keyboard while the note has focus. */
-export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText, applyLink, linkHere, openLink, linkNote, attach, photo, comment, footnote, clearMarks, undo, redo,
+export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText, applyLink, linkHere, openLink, linkNote, attach, photo, record, comment, footnote, clearMarks, undo, redo,
   canUndo, canRedo, openBlockMenu, current, active = [], suggest, indent, blockAction, canMove, selected, select }: {
   root: RefObject<HTMLElement | null>;
   mark: (name: FormatMark) => void;
@@ -44,6 +44,7 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
   attach?: (files: File[]) => void;
   /** Opens the camera; its photo goes to the caret. */
   photo?: () => void;
+  record?: () => void;
   comment?: () => void;
   footnote?: () => void;
   clearMarks: () => void;
@@ -121,6 +122,7 @@ export function PhoneFormatBar({ root, mark, transform, insertBlock, insertText,
   const inserts: SheetItem[] = [
     ...(photo ? [{ id: "photo", label: t("format.photo", "Take a photo"), icon: "camera" as const, onSelect: photo }] : []),
     ...(attach ? [{ id: "image", label: t("format.imageOrFile", "Image or file"), icon: "image" as const, onSelect: () => file.current?.click() }] : []),
+    ...(record ? [{ id: "record", label: t("slash.record", "Record audio"), icon: "microphone" as const, onSelect: record }] : []),
     { id: "embed", label: t("format.embed", "Insert embed"), icon: "panel", onSelect: () => window.setTimeout(() => setSheet("embed"), 0) },
     ...INSERTS.flatMap((id): SheetItem[] => {
       const item = SLASH_ITEMS.find((each) => each.id === id);

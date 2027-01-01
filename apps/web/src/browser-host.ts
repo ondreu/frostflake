@@ -13,7 +13,7 @@ import { baseDesk } from "./base-desk.ts";
 import { textStart, titleHeading } from "../../../packages/ui/src/note-parts.ts";
 import { isTemplatePath } from "../../../packages/ui/src/objects-model.ts";
 import { sliceBytes } from "../../../packages/ui/src/units.ts";
-import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type ConflictExit, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type Json, type PropertyEdit, type RulePreview, type VaultRules } from "../../../packages/ui/src/host.ts";
+import { folderPage, kindFromName, type AttachmentUrl, type BrokenLink, type Comment, type CommandError, type Conventions, type CsvBlockData, type CsvBlockEdit, type DailySettings, type DeleteNoteRequest, type FileKind, type MermaidOperation, type NoteDraft, type NoteHost, type NoteVersion, type ObjectBase, type ObjectTypes, type PinnedEntry, type RenameNoteRequest, type SheetFormulas, type SheetGrid, type Snapshot, type VaultTask, type CreateNoteRequest, type PendingConflict, type ConflictExit, type CaptureNoteRequest, type InboxGroup as HostInboxGroup, type Json, type PropertyEdit, type RulePreview, type RecordingStore, type ImportAttachmentRequest, type VaultRules } from "../../../packages/ui/src/host.ts";
 import { loadSheets, loadTables, localNow, modelRuntime, type Core, type DetectionRequest, type PlannedObject } from "./core.ts";
 import type { WebSnapshotStore } from "./snapshots.ts";
 import { convertLine, recoverConversion } from "./convert-task.ts";
@@ -1318,6 +1318,12 @@ export function browserHost(
     }
   };
   const folders = folderMethods(core, store, onWrite, (from, to) => { sessions.moved(from, to); return repinFolder(from, to); });
+  // Nothing may stay in the browser without a vault of its own.
+  let recorded: Promise<RecordingStore> | undefined;
+  const recordings = () => recorded ??= import("./recordings.ts").then(({ diskRecordings, memoryRecordings }) => {
+    const save = (request: ImportAttachmentRequest) => host.importAttachment!(request);
+    return draftVaultId === null ? memoryRecordings(save) : diskRecordings(draftVaultId, save);
+  });
   const host: NoteHost = {
     ...(readOnly ? {} : { ...folders, ...objectNotebookMethods(core, store, onWrite, () => sessions.clear()) }),
     notebookKind: () => notebookKind(core, store),
@@ -1462,6 +1468,14 @@ export function browserHost(
       const updated = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(result.bytes);
       return { ...core.artifactSnapshot(updated, { kind: "file" }), fileRevision: result.revision };
     },
+    ...(readOnly ? {} : { recordings: {
+      lasting: draftVaultId !== null,
+      begin: async (request) => (await recordings()).begin(request),
+      add: async (id, piece) => (await recordings()).add(id, piece),
+      keep: async (id, request) => (await recordings()).keep(id, request),
+      drop: async (id) => (await recordings()).drop(id),
+      left: async () => draftVaultId === null ? [] : (await recordings()).left(),
+    } satisfies RecordingStore }),
     aiFiles: aiFiles({ store, revision: (bytes) => core.revision(bytes), hash: sha256, writable: () => !readOnly, onWrite }),
     ...(store.kind === "memory" ? {} : {
       async noteTimes() {

@@ -24,6 +24,7 @@ What is known and not done, checked against the code on December 30, 2026. What 
 - **OKF-style provenance fields** have no convention and no badges. Source: known limitations, bug audit KL-PROV.
 - **Mesh rename+edit concurrency keeps a second note.** A file moved and changed at once plus an edit elsewhere is not paired, so the edit stays in a second note at the old place. Source: plan open note December 22, 2026; no later fix found.
 - **The device map is the first, simple one.** The continuous fading of links and the node panel of the approved design are not built. Source: [sync graph](design/sync-mesh-graph.md).
+- **Recording sound was not tried on a real phone, on Windows, or in Safari and Firefox**, and not in a built AppImage or Flatpak. Proved in Chromium and in the real Linux window with a made-up microphone. In the background of an Android phone it pauses; to go on there it would need a microphone service with a lasting notification (a product decision). On macOS the app has no text for the microphone question yet. Source: [attachments](attachments.md), January 1, 2027.
 
 ## Accepted by design (not open work)
 

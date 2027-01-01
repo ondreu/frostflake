@@ -121,6 +121,7 @@ import { movedCopy, movedToTrashUndo, missingNoteCopy } from "./display-copy";
 import { showBodyStatus } from "./editor-status.ts";
 import { badgeText, openCount } from "./tasks-model";
 import { importFiles, pickFiles } from "./file-upload.ts";
+import { recorder } from "./recording.ts";
 import { useDailySettings } from "./ai-daily.ts";
 import { fileStem, hasCaptureName, shownName, shownPath, titleOf } from "./note-names.ts";
 import { onNoteMoved, useNames, useNoteTitles } from "./use-note-names.ts";
@@ -190,6 +191,7 @@ export type EditorProps = {
 // The canvas editor is its own chunk, loaded when a canvas opens.
 const FileProperties = lazy(() => import("./file-properties"));
 const NoteHistory = lazy(() => import("./note-history"));
+const RecorderBar = lazy(() => import("./recorder-bar"));
 const InboxRules = lazy(() => import("./rules-settings").then((module) => ({ default: module.InboxRules })));
 const CanvasView = lazy(() => import("./canvas-view").then((module) => ({ default: module.CanvasView })));
 const ArtifactPage = lazy(() => import("./artifact-page"));
@@ -834,7 +836,17 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (entry.kind === "type") { rememberObjectType(entry.type); setCreating({ type: entry.type, template: entry.template }); return; }
     if (entry.kind === "newType") { setAddingType(true); return; }
     if (entry.kind === "drawing") { void newDrawingIn(objectShell ? "Drawings" : drawingFolder(), entry.template); return; }
+    if (entry.kind === "recording") { recordSound(); return; }
     void newFileObject(entry.kind, entry.template);
+  }
+
+  /** A recording that belongs to no note: it opens like any new file once it is saved. */
+  function recordSound() {
+    void recorder.start(host, { note: null, put: async (file) => {
+      const object = await host.findFileWrapper?.(file.path).catch(() => null);
+      await objectCreated(object ?? file.path, "");
+      return t("record.saved", "Recording saved.");
+    } }).then((started) => { if (!started) setStatus(t("record.one", "Another recording is not done yet.")); });
   }
 
   /** Creates an object with a placeholder title; the person fills it in later. */
@@ -1455,12 +1467,14 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   // The browser's own question, only while there is something to lose.
   useEffect(() => {
     const ask = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
-    const look = () => { if (unsavedFiles().length) window.addEventListener("beforeunload", ask); else window.removeEventListener("beforeunload", ask); };
+    const look = () => { if (unsavedFiles().length || recorder.live) window.addEventListener("beforeunload", ask); else window.removeEventListener("beforeunload", ask); };
     look();
-    const stop = watchFiles(look);
-    return () => { stop(); window.removeEventListener("beforeunload", ask); };
+    const stops = [watchFiles(look), recorder.subscribe(look)];
+    return () => { stops.forEach((stop) => stop()); window.removeEventListener("beforeunload", ask); };
   }, []);
   useEffect(() => () => forgetFiles(), [host, vaultKey]);
+  // A recording is for this vault: what there is of it stays on the device and is offered when the vault opens again.
+  useEffect(() => () => { void recorder.leave(); }, [host, vaultKey]);
   useEffect(() => {
     keepFiles(new Set([attachment?.path, ...workspace.tabs.flatMap((tab) => [tab.path, ...(tab.history?.entries.map(({ path }) => path) ?? [])])].filter((path) => path !== undefined)));
   }, [workspace, attachment]);
@@ -1992,10 +2006,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const creationAvailable = canCreateNote || canCreateObject;
   // An object notebook: New <type> only (last used first, Note by default), then a table, a drawing and a canvas.
   const objectEntries = () => newMenuEntries(canCreateObject ? typesInOrder(objects.types, arranging.arrangement.order) : [], lastObjectType(),
-    { drawing: !!host.createDrawing, files: !!host.importAttachment, types: !!host.createObjectType,
+    { drawing: !!host.createDrawing, files: !!host.importAttachment, recording: !!host.recordings, types: !!host.createObjectType,
       templates: { table: templatesFor("tables").slice(1), canvas: templatesFor("canvases").slice(1), drawing: templatesFor("drawings").slice(1), artifact: templatesFor("artifacts").slice(1) } }, t);
   /** What a folder notebook can make beside notes. */
-  const fileEntries = () => newFileEntries({ drawing: !!host.createDrawing, files: !!host.importAttachment }, t);
+  const fileEntries = () => newFileEntries({ drawing: !!host.createDrawing, files: !!host.importAttachment, recording: !!host.recordings }, t);
   async function sourcePhoto(insert: (text: string) => Promise<boolean>) {
     const native = phoneNative();
     if (!native || !note) return;
@@ -2134,7 +2148,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     explorerMenu: canWrite && !objectShell ? ([
       ["newNote", t("explorer.newNote", "New note"), "file", true], ["newNoteFromTemplate", t("explorer.newNoteFromTemplate", "New note from template"), "file", true],
       ["newBase", t("bases.newBase", "New base"), "table", !!host.createBaseFile], ["newFolder", t("files.newFolder", "New folder"), "folder", true],
-      ["newDrawing", t("explorer.newDrawing", "New drawing"), "drawing", !!host.createDrawing], ["importFolder", t("files.importFolder", "Import a folder"), "inbox", !!host.importFolder],
+      ["newDrawing", t("explorer.newDrawing", "New drawing"), "drawing", !!host.createDrawing], ["newRecording", t("slash.record", "Record audio"), "microphone", !!host.recordings], ["importFolder", t("files.importFolder", "Import a folder"), "inbox", !!host.importFolder],
     ] as const).filter((entry) => entry[3]).map(([command, label, icon]) => ({ id: command, label, icon, disabled: busy,
       onSelect: () => window.dispatchEvent(new CustomEvent("pkm-explorer-command", { detail: { command, path: "" } })) })) : [],
     create: listType && (listType.name === "File" ? newFileOf("files") : undefined) || listType && { label: t("bases.newOfType", "New {type}", { type: typeWord(listType) }), run: () => setCreating({ type: listType.name, ask: true }) }
@@ -2266,7 +2280,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       sidebar={(
         <>
           <ExplorerPanel host={host} files={base?.files} tag={base?.tag} onFiles={openFiles} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
-            canWrite={canWrite} newDrawing={(folder) => void newDrawingIn(folder)}
+            canWrite={canWrite} newDrawing={(folder) => void newDrawingIn(folder)} newRecording={host.recordings ? recordSound : undefined}
             objects={objects.available && !objects.error ? objects.types : null} notebook={notebook}
             onNewObject={canCreateObject ? (type) => { rememberObjectType(type); setCreating({ type, ask: true }); } : undefined}
             onNewFile={objectShell ? newFileOf : undefined}
@@ -2530,6 +2544,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           }} />}
           <TaskDialog quick={(done) => <QuickAdd autoFocus roomy onAdded={done} />} />
           <TaskToast />
+          {canWrite && host.recordings && <Suspense fallback={null}><RecorderBar host={host} /></Suspense>}
           {finding > 0 && note && <Suspense fallback={null}><FindBar again={finding} phone={mobile} onClose={closeFind} /></Suspense>}
           {exportingPdf && note && <Suspense fallback={null}><PdfExport key={note.path} host={host} note={note} vaultKey={vaultKey} phone={mobile} onClose={() => setExportingPdf(false)} /></Suspense>}
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />

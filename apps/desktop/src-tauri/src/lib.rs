@@ -28,10 +28,13 @@ mod imports;
 mod media_server;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod memory;
+#[cfg(target_os = "linux")]
+mod microphone;
 mod movement_pictures;
 mod outside;
 mod pairing;
 pub mod panic_log;
+mod recordings;
 mod reminders;
 mod sandbox;
 mod search_model;
@@ -437,7 +440,7 @@ impl Snapshot {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum CommandError {
     Conflict {
@@ -5529,6 +5532,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         .manage(imports::Imports::default())
         .manage(Questions::default())
         .manage(uploads::Uploads::default())
+        .manage(recordings::Recordings::default())
         .manage(pairing::Joining::default());
     builder.invoke_handler(tauri::generate_handler![
         open_url,
@@ -5741,6 +5745,19 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         upload_start,
         upload_piece,
         upload_finish,
+        recordings::recording_begin,
+        recordings::recording_add,
+        recordings::recording_keep,
+        recordings::recording_drop,
+        recordings::recordings_left,
+        #[cfg(target_os = "linux")]
+        recordings::recording_record,
+        #[cfg(target_os = "linux")]
+        recordings::recording_level,
+        #[cfg(target_os = "linux")]
+        recordings::recording_pause,
+        #[cfg(target_os = "linux")]
+        recordings::recording_stop,
         note_blocks,
         note_comments,
         plan_comment_add,

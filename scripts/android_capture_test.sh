@@ -53,7 +53,7 @@ assert exported == {".MainActivity", ".CaptureActivity"}, exported
 # Joining a device scans its code and reaches it on the local network. With the
 # camera declared, Android asks before the camera app may take a photo, too.
 wanted = [part.get(android + "name").rpartition(".")[2] for part in ET.parse(manifest).getroot().iter("uses-permission")]
-assert wanted == ["CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE", "RECORD_AUDIO", "POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED", "SCHEDULE_EXACT_ALARM",
+assert wanted == ["CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS", "POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED", "SCHEDULE_EXACT_ALARM",
                   "MANAGE_EXTERNAL_STORAGE", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE"], wanted
 assert app.get(android + "requestLegacyExternalStorage") == "true"
 features = [(part.get(android + "name"), part.get(android + "required")) for part in ET.parse(manifest).getroot().iter("uses-feature")]
@@ -111,9 +111,9 @@ assert drawn.count("PendingIntent.get") == drawn.count("PendingIntent.FLAG_IMMUT
 rust = "".join(Path(f"apps/desktop/src-tauri/src/{name}.rs").read_text() for name in ("captures", "reminders", "shared_files", "task_widget"))
 for call in re.findall(r"external fun (\w+)", (code / "FrostflakeCore.kt").read_text()):
     assert f"FrostflakeCore_{call}(" in rust, call
-# The microphone is asked for by a tap on Dictate only.
+# The microphone is asked for by a tap on Dictate or on Record audio only.
 capture_source = (code / "CaptureActivity.kt").read_text()
-assert sources.count("arrayOf(Manifest.permission.RECORD_AUDIO)") == 1 and capture_source.count("REQUEST_MICROPHONE)") == 2, "who asks for the microphone"
+assert sources.count("arrayOf(Manifest.permission.RECORD_AUDIO)") == 2 and capture_source.count("REQUEST_MICROPHONE)") == 2 and capture_source.count("REQUEST_RECORDING)") == 2, "who asks for the microphone"
 night = set(re.findall(r'<color name="(\w+)"', (res / "values-night/frostflake_capture.xml").read_text()))
 assert night == set(re.findall(r'<color name="(\w+)"', values)), "a colour lacks its dark or light value"
 PY

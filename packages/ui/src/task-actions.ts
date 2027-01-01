@@ -98,6 +98,8 @@ export type TaskChange = { status?: string; text?: string; tags?: string[]; fiel
   /** All of the text under the task. */
   detail?: string };
 
+/** Something wrote a note that may be open, `path`: it is read again, and so are the lists. */
+export const TASKS_CHANGED_EVENT = "frostflake:tasks-changed";
 export const NOTICE_EVENT = "frostflake:task-notice";
 export type TaskNotice = { text: string; problem?: boolean; /** Until it is closed: there is something left to do. */ stays?: boolean; undo?: () => Promise<boolean> };
 

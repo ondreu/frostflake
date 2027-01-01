@@ -1,0 +1,13 @@
+/* The bar has the place and the look of a notice (.task-toast). */
+.recorder-bar { width: max-content; padding: var(--space-2) var(--space-3); max-width: min(560px, calc(100vw - 24px)); }
+.recorder-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; }
+.recorder-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--color-text-muted); }
+.recorder-dot[data-on] { background: var(--color-danger); }
+.recorder-time { min-width: 4ch; font-variant-numeric: tabular-nums; font-weight: 600; }
+.recorder-level { flex: 1 1 auto; width: 120px; min-width: 64px; max-width: 200px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--color-border); }
+.recorder-level > i { display: block; height: 100%; background: var(--color-accent); transform: scaleX(0); transform-origin: left; }
+.recorder-words { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.recorder-note { flex: 1 0 100%; color: var(--color-text-muted); font-size: var(--type-meta); }
+.recorder-row .danger { color: var(--color-danger); }
+.recorder-form { padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-control); }
+.recorder-row button:not(.icobtn) { flex: none; padding-inline: var(--space-4); }

@@ -34,11 +34,12 @@ text = re.sub(rf"\s*{re.escape(start)}.*?{re.escape(end)}", "", text, flags=re.S
 
 # The camera scans another device's code, the local network carries the sync
 # (asked for since Android 17), the network's state shows a VPN, and the
-# microphone is for dictation in quick capture. Reminders are shown, set
-# again after a restart, and come to the minute when the user allows it.
+# microphone is for dictation in quick capture and for recordings; the web view
+# records only with the audio settings as well. Reminders are shown, set again
+# after a restart, and come to the minute when the user allows it.
 permissions = "".join(
     f'\n    <uses-permission android:name="android.permission.{name}" />'
-    for name in ("CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE", "RECORD_AUDIO",
+    for name in ("CAMERA", "ACCESS_LOCAL_NETWORK", "ACCESS_NETWORK_STATE", "RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS",
                  "POST_NOTIFICATIONS", "RECEIVE_BOOT_COMPLETED", "SCHEDULE_EXACT_ALARM")
 )
 # A notebook in a folder other apps use too (SharedFiles.kt). Asked for only

@@ -5,6 +5,7 @@ import { Popover, MenuItem, boxOf } from "./base-popover";
 import { Icon } from "./icons";
 import { InboxCapture, InboxDays, InboxEmpty, InboxRow } from "./inbox-parts";
 import { withDrawingSaved } from "./drawing-model";
+import { useCaptureRecording } from "./capture-recording";
 import { gatherInbox } from "./inbox-gather.ts";
 import { inboxActions, type InboxActions, type InboxSaid } from "./inbox-actions.ts";
 import { captureRest, captureTags, convertCapture, finishCapture, inboxDone } from "./inbox-finish.ts";
@@ -372,6 +373,7 @@ export function CaptureDialog({ host, source, onClose, onCaptured }: {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const recording = useCaptureRecording(host);
 
   useEffect(() => {
     const trigger = document.activeElement;
@@ -388,12 +390,13 @@ export function CaptureDialog({ host, source, onClose, onCaptured }: {
         if (saving || !host.captureNote) return;
         const firstLine = body.split(/\r\n|\n/).map((line) => line.trim()).find(Boolean) ?? "";
         const finalTitle = title.trim() || firstLine;
-        if (!finalTitle) { setError(t("inbox.captureEmpty", "Write a title or a first line.")); return; }
+        if (!finalTitle && !recording.there) { setError(t("inbox.captureEmpty", "Write a title or a first line.")); return; }
         setSaving(true);
         setError("");
         try {
           const tags = tagsText.split(",").map((tag) => tag.trim()).filter(Boolean);
-          const receipt = await host.captureNote({ title: finalTitle, body, source, tags });
+          const receipt = await recording.save(finalTitle, body, (title, body) => host.captureNote!({ title, body, source, tags }));
+          if (!receipt) return;
           setSaved(true);
           onCaptured?.(receipt.path);
         } catch (problem) {
@@ -413,10 +416,12 @@ export function CaptureDialog({ host, source, onClose, onCaptured }: {
         <label>{t("inbox.tags", "Tags")} <span className="hint">{t("inbox.tagsHint", "(comma-separated, optional)")}</span>
           <input value={tagsText} disabled={saving} onChange={(event) => setTagsText(event.currentTarget.value)} />
         </label>
+        {recording.row}
         {error && <p role="alert" className="notice">{error}</p>}
         {saved && <p role="status">{t("inbox.capturedTo", "Saved to your Inbox. Open Inbox to process it.")}</p>}
         <div className="actions">
           <button type="submit" disabled={saving}>{saving ? t("inbox.capturing", "Capturing…") : t("inbox.capture", "Capture")}</button>
+          {recording.button("secondary")}
           <button type="button" className="secondary" disabled={saving} onClick={() => dialog.current?.close()}>
             {t("common.close", "Close")}
           </button>

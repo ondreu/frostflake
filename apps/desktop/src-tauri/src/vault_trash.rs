@@ -50,6 +50,8 @@ fn take_away(config: &AppConfig, folder: &Path) -> Result<(), CommandError> {
         )
     };
     #[cfg(mobile)]
+    let vault = pkm_vault_fs::vault_id(folder);
+    #[cfg(mobile)]
     let (done, message) = (
         pkm_vault_fs::remove_vault(&config.data, folder).map_err(|error| error.to_string()),
         "The vault could not be deleted. If it holds a link to another folder, nothing was deleted.",
@@ -57,7 +59,10 @@ fn take_away(config: &AppConfig, folder: &Path) -> Result<(), CommandError> {
     done.map_err(|error| {
         log_line!("pkm-desktop: a vault could not be taken away: {error}");
         failed("delete_failed", message)
-    })
+    })?;
+    #[cfg(mobile)]
+    crate::recordings::forget(&config.data, &vault);
+    Ok(())
 }
 
 /// Whether the welcome screen offers the trash of the computer.

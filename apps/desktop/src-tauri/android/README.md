@@ -1,7 +1,8 @@
 # Android sources
 
 Kotlin and resources for the parts of the Android app that run without the
-app's page: quick capture with dictation, the share target, the camera and the
+app's page: quick capture with dictation and recording
+(`Recording.kt`, which writes into the capture as it goes), the share target, the camera and the
 home screen widgets, and what adding a device needs from the system (the camera for the QR
 code, the local-network permission of Android 17, whether a VPN is on).
 `tauri android init` generates the project under `gen/android` (not

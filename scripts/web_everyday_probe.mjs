@@ -71,7 +71,7 @@ await Promise.all([
   check("New offers a canvas, a table and a drawing in a folder vault", async (page) => {
     await page.locator(".create-row .new-obj-arrow").click();
     const menu = page.locator(".new-object-menu");
-    assert.deepEqual(await menu.locator('[role="menuitem"]').allInnerTexts(), ["New note", "Table", "Drawing", "Canvas", "Artifact"]);
+    assert.deepEqual(await menu.locator('[role="menuitem"]').allInnerTexts(), ["New note", "Table", "Drawing", "Canvas", "Artifact", "Record audio"]);
     assert.deepEqual(await allPictured(menu), []);
     await shot(page, "new-menu");
     await menu.locator('[data-new-entry="canvas"]').click();

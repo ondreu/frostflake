@@ -13,7 +13,7 @@ import type { NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { focusLater } from "./focus-later";
 import { t } from "./i18n";
 import { typeWord } from "./object-props.ts";
-import { errorMessage, type NoteDraft, type NoteHost, type PathAsk, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type Json, type VaultTask, type MermaidOperation, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
+import { errorMessage, type ImportedAttachment, type NoteDraft, type NoteHost, type PathAsk, type BlockId, type BlockKindTarget, type BlockPlan, type Comment, type Json, type VaultTask, type MermaidOperation, type Properties, type PropertyEdit, type Snapshot, type TableEdit } from "./host";
 
 /** One-time table calculations stay with their table, not in Comments. */
 const isTableFormula = (text: string): boolean => /^\s*=[A-Za-z]+\([^)]*\)\s*$/.test(text);
@@ -45,6 +45,7 @@ import { writeProperty } from "./bases";
 import { FormatBar, type FormatMark } from "./format-bar";
 import { PhoneFormatBar } from "./phone-format-bar";
 import { bytesOf, copying, pickFiles } from "./file-upload";
+import { putRecording, recorder } from "./recording";
 import { phoneNative, photoIntoNote } from "./phone-native.ts";
 import { VARIABLE_PATTERN, exampleOf, sampleNow, variableLabel, type Sample } from "./template-variables.ts";
 import { VariableMenu, VariablePicker } from "./variable-field";
@@ -1755,19 +1756,7 @@ class NoteController {
     if (!host.importAttachment) return;
     const embeds: string[] = [];
     // A long file takes a while to copy. What is written meanwhile moves the place, or takes it away.
-    let gone = false, wrote = false, over = false, replaced = view.state.doc.textBetween(from, to, "\n", "\ufffc");
-    const follow = ({ transaction }: { transaction: Transaction }) => {
-      if (!transaction.docChanged) return;
-      wrote = true;
-      // Only what stood there is replaced: words written at either end stay outside.
-      const [start, end] = [transaction.mapping.mapResult(from, from === to && !over ? -1 : 1), transaction.mapping.mapResult(to, over ? 1 : -1)];
-      gone ||= end.deletedAcross;
-      const same = end.pos >= start.pos && transaction.doc.textBetween(start.pos, end.pos, "\n", "\ufffc") === replaced;
-      // Written over or into it: that is what the user wants now, and the link goes after it.
-      if (same) [from, to] = [start.pos, end.pos];
-      else { from = to = transaction.mapping.map(to, 1); replaced = ""; over = true; }
-    };
-    this.editor.on("transaction", follow);
+    const place = this.followPlace(from, to);
     for (const file of files) {
       try {
         if (copying(file)) this.env.onStatus(copying(file));
@@ -1784,17 +1773,43 @@ class NoteController {
         break;
       }
     }
-    this.editor.off("transaction", follow);
+    place.end();
     if (!embeds.length) return;
     this.env.onFilesImported?.();
-    if (view.isDestroyed || this.base?.path !== notePath || !this.env.canWrite || gone) {
+    if (view.isDestroyed || this.base?.path !== notePath || !this.env.canWrite || place.gone) {
       this.env.onStatus(t("files.dropNoteChanged", "The files were imported. The note changed before their links could be inserted."));
       return;
     }
-    const [before, after] = [view.state.doc.resolve(from).nodeBefore?.text ?? "", view.state.doc.resolve(to).nodeAfter?.text ?? ""];
-    const space = (beside: boolean) => wrote && beside ? " " : "";
-    view.dispatch(view.state.tr.insertText(space(/\S$/.test(before)) + embeds.join(" ") + space(/^\S/.test(after)), from, to));
+    place.insert(embeds.join(" "));
     view.focus();
+  }
+
+  /** Keeps a place of the text while the text changes around it, until `end`. */
+  private followPlace(from: number, to: number) {
+    const { editor } = this;
+    const { view } = editor;
+    let gone = false, wrote = false, over = false, replaced = view.state.doc.textBetween(from, to, "\n", "\ufffc");
+    const follow = ({ transaction }: { transaction: Transaction }) => {
+      if (!transaction.docChanged) return;
+      wrote = true;
+      // Only what stood there is replaced: words written at either end stay outside.
+      const [start, end] = [transaction.mapping.mapResult(from, from === to && !over ? -1 : 1), transaction.mapping.mapResult(to, over ? 1 : -1)];
+      gone ||= end.deletedAcross;
+      const same = end.pos >= start.pos && transaction.doc.textBetween(start.pos, end.pos, "\n", "\ufffc") === replaced;
+      // Written over or into it: that is what the user wants now, and the link goes after it.
+      if (same) [from, to] = [start.pos, end.pos];
+      else { from = to = transaction.mapping.map(to, 1); replaced = ""; over = true; }
+    };
+    editor.on("transaction", follow);
+    return {
+      get gone() { return gone; },
+      end: () => { editor.off("transaction", follow); },
+      insert(text: string) {
+        const [before, after] = [view.state.doc.resolve(from).nodeBefore?.text ?? "", view.state.doc.resolve(to).nodeAfter?.text ?? ""];
+        const space = (beside: boolean) => wrote && beside ? " " : "";
+        view.dispatch(view.state.tr.insertText(space(/\S$/.test(before)) + text + space(/^\S/.test(after)), from, to));
+      },
+    };
   }
 
   private inOneBlock(sel: Selection): boolean {
@@ -2166,6 +2181,35 @@ class NoteController {
     const { state, view } = this.editor;
     const { selection } = state;
     if (this.inOneBlock(selection)) void this.importFiles(view, files, selection.from, selection.to);
+  }
+
+  /**
+   * Records sound for the place of the caret. The note can be written in or
+   * left meanwhile; when the place is gone by the end, the recording goes to
+   * the end of the note, else to the Inbox.
+   */
+  recordSound(): void {
+    const { host } = this.env;
+    const note = this.base?.path;
+    if (!host.recordings || !note || !this.env.canWrite) return;
+    const { selection } = this.editor.state;
+    const place = this.inOneBlock(selection) ? this.followPlace(selection.to, selection.to) : null;
+    const put = async (file: ImportedAttachment) => {
+      place?.end();
+      this.env.onFilesImported?.();
+      const here = !this.editor.isDestroyed && this.base?.path === note && this.env.canWrite;
+      if (place && here && !place.gone) {
+        place.insert(file.embed);
+        await this.flush();
+        return "";
+      }
+      return putRecording(host, note, file);
+    };
+    void recorder.start(host, { note, put }).then((started) => {
+      if (started) return;
+      place?.end();
+      this.env.onStatus(t("record.one", "Another recording is not done yet."));
+    });
   }
 
   /** Opens the phone's camera; the photo goes to the caret, or to the Inbox when the note cannot take it. */
@@ -5347,6 +5391,12 @@ class NoteController {
       this.closeMenu();
       return true;
     }
+    if (item.id === "record") {
+      this.closeMenu();
+      this.editor.view.dispatch(state.tr.delete(menu.from, menu.to));
+      this.recordSound();
+      return true;
+    }
     if (item.id === "upload" || item.id === "photo") {
       this.closeMenu();
       if (!this.env.canWrite || !this.env.host.importAttachment) return true;
@@ -6633,6 +6683,7 @@ export default function RichEditor(props: PreviewProps) {
     openBlockMenu: () => controller.openBlockMenu(phone),
     attach: host.importAttachment ? (files: File[]) => controller.attach(files) : undefined,
     photo: phoneNative() && host.importAttachment ? () => void controller.takePhoto() : undefined,
+    record: host.recordings ? () => controller.recordSound() : undefined,
     comment: canComment ? () => {
       const selection = controller.commentSelection();
       if (!selection) {

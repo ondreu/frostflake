@@ -804,6 +804,19 @@ know are kept.
 - **Sound and video** have one player in a note, a card and their own tab, for a
   file of any size. What this device cannot decode names the codec and offers
   another app.
+- **Record audio** (user, January 1, 2027) is in the slash menu, in the + menu of
+  a note on a phone, in New, and in quick capture and the Inbox's box. A bar where
+  notices stand shows the time and the level, with Pause, Stop and Delete; it
+  stays while other notes are read and written, and there is one recording at a
+  time. The microphone is asked for only then, and the bar says so when there is
+  none, when it is not allowed, or when it went away (what there is, is saved).
+  Saved, it is an ordinary file `Recording 20270131142530.ogg` in the attachments
+  folder and stands in the player where the caret was; when that place is gone, at
+  the end of its note, else in the Inbox. Delete asks from 3 seconds on. In quick
+  capture the recording is a row of the form and is saved with the capture.
+- A recording that was cut off is offered at the next start: Save it, or Delete.
+- **Transcribe** has its place in the menu of a recording's player
+  (`sound-menu.ts`) and is not shown until an app can do it (`NoteHost.transcribe`).
 - **While the view moves** only the plane moves; at rest it stands on whole
   pixels so that words and lines are sharp.
 
