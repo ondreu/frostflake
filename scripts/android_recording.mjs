@@ -207,7 +207,10 @@ try {
   const time = async () => { const [minutes, rest] = attribute(await find((node) => attribute(node, "resource-id").endsWith("/recording_time"), "the time"), "text").split(":").map(Number); return minutes * 60 + rest; };
   const inbox = () => list(`${VAULT}/Inbox`, "*.md");
 
+  // Android ends the app for it, a moment later, and would end the new screen with it.
   shell(`pm revoke ${APP} android.permission.RECORD_AUDIO`);
+  await until(() => !pid(), "the app to end");
+  await pause(3000);
   shell("input keyevent KEYCODE_HOME");
   await capture();
   assert.ok(!allowed() && taken().length === 0);
