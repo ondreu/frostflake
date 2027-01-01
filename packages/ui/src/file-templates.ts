@@ -22,6 +22,9 @@ export const isTemplated = (kind: string): kind is TemplatedKind => kind in FILE
 export const FILE_TEMPLATES: PathAsk = { folder: "Templates", direct: true, limit: 500,
   endings: [".csv", ".tsv", ".canvas", ".excalidraw", ".excalidraw.md", ".artifact.html"] };
 
+/** What one file of the kind is called. */
+export const templateName = (kind: TemplatedKind): string => FILES[kind].name;
+
 /** Where the template of a kind is when nobody made another the default. */
 export const ownTemplate = (kind: TemplatedKind): string => `Templates/${FILES[kind].name}${FILES[kind].ending}`;
 

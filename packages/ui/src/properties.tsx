@@ -123,6 +123,7 @@ function TextField({ label, value, type = "text", onCommit, host }: {
     });
   };
   const commit = () => {
+    if (links.asking()) return;
     typing.current = false;
     links.close();
     send(draft);

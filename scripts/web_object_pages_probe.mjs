@@ -89,7 +89,6 @@ async function run(browser, phone) {
   const row = async (id) => {
     await objects();
     const target = nav.locator(`[data-object-row="${id}"]`);
-    if (!await target.isVisible()) await nav.locator('details[data-fold="empty"] > summary').click();
     await target.click();
   };
   const open = async (path) => {
@@ -156,11 +155,9 @@ async function run(browser, phone) {
   });
   await step(`an empty type stays where it is when it is opened`, async () => {
     await objects();
-    const place = () => nav.locator("[data-object-row]").evaluateAll((rows) => rows.map((each) => `${each.closest("[data-fold]") ? "fold " : ""}${each.dataset.objectRow}`));
-    const fold = nav.locator('details[data-fold="empty"]');
-    if (!await fold.evaluate((element) => element.open)) await fold.locator("summary").click();
+    const place = () => nav.locator("[data-object-row]").evaluateAll((rows) => rows.map((each) => each.dataset.objectRow));
     const before = await place();
-    const empty = (await fold.locator('[data-object-row^="type:"]').first().getAttribute("data-object-row"));
+    const empty = await nav.locator('[data-object-row^="type:"]').evaluateAll((rows) => rows.find((each) => each.querySelector(".count")?.textContent === "0").dataset.objectRow);
     await nav.locator(`[data-object-row="${empty}"]`).click();
     await page.locator(".base-view").waitFor();
     if (phone) await objects(); else await nav.locator(`[data-object-row="${empty}"][aria-current="true"]`).waitFor();

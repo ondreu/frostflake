@@ -41,6 +41,26 @@ fn vault_drafts_dir(data: &std::path::Path, vault_path: &std::path::Path) -> Pat
     data.join("drafts").join(pkm_vault_fs::vault_id(vault_path))
 }
 
+/// The vault's folder was renamed: what was typed and not saved goes with it.
+pub fn follow(data: &std::path::Path, old_id: &str, new_id: &str) -> std::io::Result<()> {
+    let (from, to) = (
+        data.join("drafts").join(old_id),
+        data.join("drafts").join(new_id),
+    );
+    if old_id == new_id || !from.is_dir() {
+        return Ok(());
+    }
+    if to.exists() {
+        // Of a vault that was there before; its drafts are not this one's.
+        let aside = (1..)
+            .map(|count| to.with_extension(format!("old{count}")))
+            .find(|aside| !aside.exists())
+            .expect("numbers do not run out");
+        std::fs::rename(&to, aside)?;
+    }
+    std::fs::rename(from, to)
+}
+
 /// The draft file for one note path: the vault-relative path's core
 /// revision (a hash), so no note name ever becomes a filesystem path.
 fn draft_file(dir: &std::path::Path, note_path: &str) -> PathBuf {

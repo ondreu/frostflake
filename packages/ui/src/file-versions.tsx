@@ -107,7 +107,7 @@ export default function FileVersions({ file, tools, canWrite, onClose, onRestore
       : same ? t("history.sameNow", "This is how it is now. There is nothing to restore.")
         : selected ? t("versions.goesBack", "The file goes back to this version from {when}. How it is now stays in this list, and you can undo it.", { when: versionFrom(selected.time) }) : "";
   const picture = shown && <img src={shown.url} alt={name} />;
-  return <FullScreen title={t("versions.title", "Version history of {name}", { name })} onClose={() => { if (!busy) onClose(); }}>
+  return <FullScreen title={t("versions.title", "Version history of {name}", { name })} pane onClose={() => { if (!busy) onClose(); }}>
     <div className="note-history file-versions">
       {error && <p role="alert" className="history-problem">{error}</p>}
       {!rows && !error && <p role="status">{t("history.loading", "Loading versions…")}</p>}

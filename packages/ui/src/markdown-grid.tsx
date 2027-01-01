@@ -660,6 +660,13 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
     table.current?.querySelector<HTMLElement>(`[data-grid-cell="${gridAddress(next.active)}"]`)?.focus({ preventScroll: true });
     movingFocus.current = false;
   }
+  /** The columns that get their width together with this one: all that are selected with it. */
+  function sizedWith(column: number): number[] {
+    if (selection.kind === "all") return Array.from({ length: used.columns }, (_, index) => index).concat(column < used.columns ? [] : column);
+    const whole = selection.kind === "columns" ? ranges : [];
+    return whole.some((range) => column >= range.left && column <= range.right)
+      ? [...new Set(whole.flatMap((range) => Array.from({ length: range.right - range.left + 1 }, (_, index) => range.left + index)))] : [column];
+  }
   /** Where a key leads, by the rows as they are shown. */
   function travel(from: GridPosition, key: string, shift: boolean, ctrl = false): GridPosition | null {
     const shown = viewActive ? shownRows.map((index) => rows[index] ?? []) : rows;
@@ -1619,7 +1626,8 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
               onPointerMove={(event) => {
                 const drag = resizing.current;
                 if (!drag || drag.pointer !== event.pointerId || drag.column !== index) return;
-                setColumnWidths((old) => ({ ...old, [index]: Math.max(72, Math.min(640, drag.width + event.clientX - drag.x)) }));
+                const width = Math.max(72, Math.min(640, drag.width + event.clientX - drag.x));
+                setColumnWidths((old) => ({ ...old, ...Object.fromEntries(sizedWith(index).map((column) => [column, width])) }));
               }}
               onDoubleClick={(event) => {
                 event.preventDefault();
@@ -1627,10 +1635,18 @@ export function MarkdownGrid({ rows, markdown, canWrite, csv = false, values, ha
                 const cell = table.current?.querySelector<HTMLElement>('td[data-grid-cell]');
                 if (!context || !cell) return;
                 const font = getComputedStyle(cell);
-                context.font = `${font.fontWeight} ${font.fontSize} ${font.fontFamily}`;
-                const contentWidth = rows.reduce((largest, line) =>
-                  Math.max(largest, context.measureText(fromStored(line[index] ?? "")).width), 0);
-                setColumnWidths((old) => ({ ...old, [index]: Math.max(72, Math.min(640, contentWidth + 32)) }));
+                // The names of the first row are bold and have a button beside them.
+                const head = table.current?.querySelector<HTMLElement>('[data-grid-cell][data-row="0"]');
+                const wideOf = (line: string[], row: number, column: number) => {
+                  const own = row || !head ? font : getComputedStyle(head);
+                  context.font = `${own.fontWeight} ${own.fontSize} ${own.fontFamily}`;
+                  return context.measureText(fromStored(line[column] ?? "")).width + (row || !line[column] || !menuButton ? 0 : 28);
+                };
+                const fitted = sizedWith(index).flatMap((column) => {
+                  const wide = rows.reduce((largest, line, row) => Math.max(largest, wideOf(line, row, column)), 0);
+                  return wide || column === index ? [[column, Math.max(72, Math.min(640, wide + 32))]] : [];
+                });
+                setColumnWidths((old) => ({ ...old, ...Object.fromEntries(fitted) }));
               }}
               onPointerUp={() => { resizing.current = null; }} onPointerCancel={() => { resizing.current = null; }}
               onKeyDown={(event) => {

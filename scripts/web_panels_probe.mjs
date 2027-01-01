@@ -49,6 +49,7 @@ try {
   await page.reload();
   await ready();
 
+  const until = async (test, what) => { for (let left = 60; !(await test()); left -= 1) { assert.ok(left, what); await page.waitForTimeout(50); } };
   // Parts of the sidebar.
   const part = (id) => page.locator(`[data-side-section="${id}"]`);
   const head = (id) => part(id).locator(".side-section-head");
@@ -57,7 +58,7 @@ try {
   await shot("sidebar");
   for (const id of ["objects", "tags"]) await head(id).click();
   assert.equal(await part("objects").locator("[data-object-row]").count(), 0);
-  assert.ok((await part("objects").boundingBox()).height < 52, "a folded part is one row");
+  assert.ok((await head("tags").boundingBox()).y - (await head("objects").boundingBox()).y < 64, "a folded part is one row");
   await page.reload();
   await ready();
   await head("tags").waitFor();
@@ -65,6 +66,23 @@ try {
   assert.equal(await head("tags").getAttribute("aria-expanded"), "false");
   await shot("sidebar-folded");
   for (const id of ["objects", "tags"]) await head(id).click();
+  // In a low window each heading stays in sight, over or under the list, and leads to its part.
+  await page.setViewportSize({ width: 1440, height: 560 });
+  const list = page.locator(".side-scroll");
+  const at = async () => {
+    const box = await list.boundingBox(), places = [await head("objects").boundingBox(), await head("tags").boundingBox()];
+    return { top: Math.round(places[0].y - box.y), second: Math.round(places[1].y - box.y), end: Math.round(box.y + box.height - places[1].y - places[1].height) };
+  };
+  await until(async () => { const now = await at(); return now.top <= 4 && now.end === 0; }, "the heading of a part further down waits at the bottom");
+  await head("tags").click();
+  await until(async () => { const now = await at(); return now.top === 0 && now.end > 0 && await part("tags").locator('[data-tag="garden"]').isVisible(); }, "a press goes to the part, under the heading before it");
+  assert.equal(await head("tags").getAttribute("aria-expanded"), "true", "and does not fold it");
+  await list.evaluate((box) => { box.scrollTop = 120; });
+  await head("objects").click();
+  await until(async () => await list.evaluate((box) => box.scrollTop) < 8, "and back to the first");
+  assert.equal(await head("objects").getAttribute("aria-expanded"), "true");
+  await shot("sidebar-headings");
+  await page.setViewportSize({ width: 1440, height: 900 });
   await part("tags").locator('[data-tag="garden"] > details > summary .icon').click();
   // A tag lists its notes in the page.
   const alphaByTag = async () => {

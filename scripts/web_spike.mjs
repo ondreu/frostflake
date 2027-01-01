@@ -665,6 +665,13 @@ async function slashMenu(page) {
   assert.equal(task, "- [ ] Call Ada #task\n", "a slash Task carries the vault filter tag so the Tasks view lists it");
   const code = await slashInsert(page, "/code", "```rust\n```\n", "rust");
   assert.equal(code, "```rust\n```\n", "the chosen language is written after the backticks");
+  const own = await slashInsert(page, "/code", "```My-lang\n```\n", "My-lang");
+  assert.equal(own, "```My-lang\n```\n", "a name of one's own is a language too");
+  // On the block itself it can be written over.
+  const field = page.locator(".code-language");
+  await field.fill("other");
+  await field.press("Enter");
+  await waitForBytes(page, STRUCTURE, encode("```other\n```\n"));
   await slashStart(page);
   await page.keyboard.type("/draft");
   await page.locator('[data-slash-kind="items"]').waitFor();

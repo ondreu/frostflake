@@ -12,7 +12,7 @@ import { KnownObjects } from "./file-icon";
 import { inOrder, kindLook, movedRow, PLAIN } from "./object-look.ts";
 import { useReorder } from "./reorder.ts";
 import { savedFileBase } from "./file-bases.ts";
-import { BASES, databaseRows, foldedRows, isCounted, objectAsks, objectRowsOf, type DatabaseRow, type FileKind, type ObjectRow } from "./object-shell-model.ts";
+import { BASES, databaseRows, isCounted, objectAsks, objectRowsOf, type DatabaseRow, type FileKind, type ObjectRow } from "./object-shell-model.ts";
 import { importFiles } from "./file-upload.ts";
 import { shownPath } from "./note-names.ts";
 import { thingMenus } from "./menu-targets";
@@ -21,7 +21,6 @@ import { thingMenus } from "./menu-targets";
 // file kinds) and of a folder notebook's Databases mode. Loaded on demand:
 // a folder notebook's Files mode never pulls it in.
 
-const isOpen = (id: string) => { try { return localStorage.getItem(`pkm-objects-${id}`) === "open"; } catch { return false; } };
 
 /** Objects of an object notebook. A type row opens its view; so does a file kind. */
 export function ObjectsPanel({ host, types, current, open, files: shown, onFiles, refresh, canWrite, onImported, onNew, onNewFile, onNewType }: {
@@ -53,7 +52,6 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
   const saved = (row: ObjectRow) => row.type?.base ?? (row.kind === "files" ? savedFileBase(row.id, found(BASES).paths, types.map((type) => type.base)) : undefined);
   const here = (row: ObjectRow) => (row.kind === "files" && row.id === shown) || (current !== undefined && saved(row) === current);
   const counted = (row: ObjectRow) => isCounted(row, knows);
-  const { filled, empty } = foldedRows(rows, counted);
 
   /** The row that was just moved with a key: it keeps the focus in its new place. */
   const moved = useRef<string | null>(null);
@@ -61,14 +59,14 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
   const [told, setTold] = useState("");
   const canArrange = canWrite && !!arrange;
   function move(from: number, to: number) {
-    const [row, at] = [filled[from], filled[to]];
+    const [row, at] = [rows[from], rows[to]];
     if (!row || !at || !arrange) return;
     moved.current = row.id;
     const order = movedRow(rows, row.id, at.id);
     arrange((now) => ({ ...now, order }));
-    setTold(t("objects.movedRow", "{name} is now {place} of {count}.", { name: row.label, place: to + 1, count: filled.length }));
+    setTold(t("objects.movedRow", "{name} is now {place} of {count}.", { name: row.label, place: to + 1, count: rows.length }));
   }
-  const drags = useReorder(filled.length, move);
+  const drags = useReorder(rows.length, move);
   useEffect(() => {
     const row = moved.current && panel.current?.querySelector<HTMLElement>(`[data-object-row="${CSS.escape(moved.current)}"]`);
     moved.current = null;
@@ -77,15 +75,15 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
   // The right-click menu moves a row too: there is no dragging with a finger.
   const makes = (row: ObjectRow) => !canWrite ? undefined : row.kind === "type"
     ? onNew && { label: t("objects.newType", "New {type}", { type: row.type.name }), run: () => onNew(row.type.name) } : onNewFile?.(row.id);
-  const live = useRef({ move, makes, filled, rows });
-  live.current = { move, makes, filled, rows };
+  const live = useRef({ move, makes, rows });
+  live.current = { move, makes, rows };
   useEffect(() => {
     const run = (event: Event) => {
       const { id, by, create } = (event as CustomEvent<{ id: string; by?: number; create?: boolean }>).detail;
-      const { move, makes, filled, rows } = live.current;
+      const { move, makes, rows } = live.current;
       const row = rows.find((each) => each.id === id);
       if (row && create) makes(row)?.run();
-      const at = filled.findIndex((each) => each.id === id);
+      const at = rows.findIndex((each) => each.id === id);
       if (at >= 0 && by) move(at, at + by);
     };
     window.addEventListener("pkm-object-row", run);
@@ -99,16 +97,15 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
     all[all.indexOf(event.target as HTMLElement) + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
   }
 
-  const list = (items: ObjectRow[]) => <ul className="tree">{items.map((row) => {
+  const list = <ul className="tree">{rows.map((row, at) => {
     const target = saved(row);
     const on = here(row);
     const look = row.kind === "files" ? kindLook(row.id, arrangement.looks) : { icon: row.icon, color: typeColor(row.type) };
     const make = makes(row);
-    const at = items === filled ? filled.indexOf(row) : -1;
-    return <li key={row.id} className="object-item" data-kind={row.kind} {...(at >= 0 && canArrange ? drags(at) : {})}>
+    return <li key={row.id} className="object-item" data-kind={row.kind} {...(canArrange ? drags(at) : {})}>
       <button type="button" className="row tree-row object-row" data-object-row={row.id} data-row-kind={row.kind} data-object-type={row.kind === "type" ? row.type.name : undefined}
         data-object-name={row.kind === "type" ? row.type.name : row.label} data-object-create={make?.label}
-        data-object-place={at >= 0 && canArrange ? `${at}/${filled.length}` : undefined} aria-keyshortcuts={at >= 0 && canArrange ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
+        data-object-place={canArrange ? `${at}/${rows.length}` : undefined} aria-keyshortcuts={canArrange ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
         data-base={target} data-open-path={target} data-open-list={target || row.kind !== "files" ? undefined : `files:${row.id}`} aria-current={on} onClick={() => choose(row)}>
         <Icon name={iconFor(look.icon)} color={look.color} /><span>{row.label}</span>
         {counted(row) && <em className="count" aria-label={t("objects.count", "{count} items", { count: row.count })}>{row.count}</em>}
@@ -117,9 +114,6 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
         aria-label={make.label} title={make.label} onClick={make.run}><Icon name="plus" /></button>}
     </li>;
   })}</ul>;
-  const fold = (id: string, label: string, items: ObjectRow[]) => items.length > 0 && <details className="objects-fold" data-fold={id} open={isOpen(id)}
-    onToggle={(event) => { try { localStorage.setItem(`pkm-objects-${id}`, event.currentTarget.open ? "open" : ""); } catch { /* not kept */ } }}>
-    <summary><Icon name="chevron" /><span>{label}</span></summary>{list(items)}</details>;
 
   useEffect(() => { setMissing(null); setProblem(""); }, [refresh]);
 
@@ -184,10 +178,9 @@ export function ObjectsPanel({ host, types, current, open, files: shown, onFiles
       onDragLeave={() => setDropping(false)}
       onDrop={(event) => void drop(event)}>
       <SideSection id="objects" title={t("objects.title", "Objects")}>
-        {list(filled)}
+        {list}
         <p className="visually-hidden" role="status">{told}</p>
         {onNewType && canWrite && <button type="button" className="row object-new-type" data-new-type onClick={onNewType}><Icon name="plus" /><span>{t("objects.newTypeTitle", "New type")}</span></button>}
-        {fold("empty", t("objects.empty", "Empty · {count}", { count: empty.length }), empty)}
       {missing && <p className="tree-note" role="status">
         {t("objects.noBaseYet", "{name} has no list yet.", { name: missing.name })}
         {host.ensureObjectBase && canWrite && <> <button type="button" className="secondary" disabled={creating}

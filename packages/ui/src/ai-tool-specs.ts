@@ -40,7 +40,7 @@ const date = { type: "string", description: "YYYY-MM-DD; today without one" };
 export const MORE_TOOLS: MoreTool[] = [
   // History, Trash
   read("history", versions, "list_versions", "The saved earlier versions of one note, newest first, each with its id, time and size.", { path: note }, ["path"]),
-  read("history", versions, "read_version", "The text of one saved version of a note.", { path: note, version: { type: "string", description: "Its id from list_versions" } }, ["path", "version"]),
+  read("history", versions, "read_version", "The text of one saved version of a note; a long one in parts, as read_note gives them.", { path: note, version: { type: "string", description: "Its id from list_versions" }, from_line: { type: "integer" }, find: text }, ["path", "version"]),
   write("history", versions, "restore_version", `Put a saved version of a note back as its newest version; the present one stays in the history. ${CARD}`,
     { path: note, version: { type: "string", description: "Its id from list_versions" } }, ["path", "version"]),
   write("history", (host) => host.deleteNote, "trash_file", `Move a note or another file of the vault to the Trash. ${ASKS}`, { path: text }, ["path"]),

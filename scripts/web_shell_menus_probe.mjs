@@ -661,7 +661,7 @@ if (!only || "object vault".includes(only)) {
     await settings.getByRole("button", { name: "Close settings" }).click().catch(() => {});
     const nav = page.locator('nav[aria-label="Objects"]');
     await nav.locator('[data-object-row^="type:"]').first().waitFor();
-    assert.deepEqual(await nav.locator("details").evaluateAll((all) => all.map((one) => one.dataset.fold)), ["empty"]);
+    assert.equal(await nav.locator("details").count(), 0, "no section apart, a type without objects stands in the same list");
     await shot(page, "objects-list");
     const row = nav.locator('[data-object-row="type:Person"]');
     await row.click({ button: "right" });
@@ -674,7 +674,7 @@ if (!only || "object vault".includes(only)) {
   await check("object vault: a tab's Rename opens the dialog, there is no Explorer to do it", async () => {
     await page.keyboard.press("Escape");
     await settings.getByRole("button", { name: "Close settings" }).click().catch(() => {});
-    await page.locator('nav[aria-label="Objects"] [data-object-row^="type:"]').first().click();
+    await page.locator('nav[aria-label="Objects"] [data-object-row="type:Person"]').click();
     await page.locator("button.base-open").first().click();
     const tab = page.locator('[data-workspace-tab][data-active="true"]');
     await until(async () => /\.md$/.test(await tab.getAttribute("data-tab-path") ?? ""), "an object is open");

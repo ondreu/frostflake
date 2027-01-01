@@ -135,17 +135,6 @@ export function objectRowsOf(types: readonly ObjectType[], found: (ask: PathAsk)
 }
 /** Whether a row's number is known: a type may come after the first answer, and one that is not counted yet is not empty. */
 export const isCounted = (row: ObjectRow, knows: (ask: PathAsk) => boolean): boolean => knows(row.type ? objectAsk(row.type) : LOOSE);
-/**
- * The rows with something in them, and the empty ones that wait in a fold.
- * Which row is open has no say: a click must not move what was clicked. A
- * notebook with nothing in it yet has no fold: all of it is empty.
- */
-export function foldedRows(rows: readonly ObjectRow[], counted: (row: ObjectRow) => boolean): { filled: ObjectRow[]; empty: ObjectRow[] } {
-  const waiting = (row: ObjectRow) => counted(row) && row.count === 0;
-  const bare = rows.every((row) => row.kind === "files" || waiting(row));
-  const filled = rows.filter((row) => !waiting(row) || bare);
-  return { filled, empty: rows.filter((row) => !filled.includes(row)) };
-}
 export const objectRows = (types: readonly ObjectType[], paths: readonly string[], t: Translate = plain): ObjectRow[] =>
   objectRowsOf(types, (ask) => findIn(paths.filter((path) => !HIDDEN.test(path)), ask), t);
 
@@ -342,6 +331,7 @@ export function operationProblem(error: unknown, t: Translate = plain): string {
   if (code === "invalid_type" || code === "invalid_name") return t("objects.opName", "This name cannot be used. Leave out signs such as / or [. Nothing was changed.");
   if (code === "invalid_choices") return t("objects.opChoices", "Two options have the same name, or one is too long. Nothing was changed.");
   if (code === "unsupported_frontmatter_layout" || code === "invalid_frontmatter") return t("objects.opLayout", "The properties of one note are written in a way that cannot be changed safely, so nothing was changed.");
+  if (code === "undone_in_part") return t("objects.opUndonePart", "Some files were changed since and stay as they are. Everything else is as it was.");
   if (code === "unknown_property") return t("objects.opUnknownProperty", "This type has no such property. Nothing was changed.");
   return t("objects.opFailed", "This could not be done, so nothing was changed.");
 }
