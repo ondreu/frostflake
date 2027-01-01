@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // More than three open notes: a bin stands before the tabs. A press lifts its
 // lid, the tabs fall in, and only the home page stays; they can be reopened.
+// And what is pressed while a note is still on its way is what opens.
 //   NODE_PATH=<playwright> node scripts/web_tab_bin_probe.mjs   (needs apps/web/dist)
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
@@ -57,7 +58,32 @@ async function run(mode, still) {
   assert.deepEqual(r.errors, []);
   await r.close();
 }
-const jobs = { light: () => run("light"), dark: () => run("dark"), still: () => run("light", true) };
+/** A slow disk: a press on another file, or on a view, is not lost while the first one is read, and the first does not come back over it. */
+async function slow() {
+  const r = await Rig.open(browser, server.url, NOTES), { page } = r;
+  await page.evaluate(() => {
+    const { host } = window.pkmSpike, read = host.readNote.bind(host);
+    window.asked = 0;
+    host.readNote = async (path) => { if (path === "Two.md") { window.asked += 1; await new Promise((done) => setTimeout(done, 1200)); } return read(path); };
+  });
+  const file = (name) => page.locator(".side").locator(`[data-open-path="${name}.md"]`).first(), shown = (name) => page.locator(`.note-header[data-path="${name}.md"]`);
+  const begin = async (count) => { await file("Two").click(); await page.waitForFunction((count) => window.asked === count, count); };
+  await begin(1);
+  await file("Three").click({ timeout: 800 });
+  await shown("Three").waitFor({ state: "attached", timeout: 800 });
+  await page.waitForTimeout(1500);
+  assert.equal(await shown("Three").count(), 1, "the last one asked for stays");
+  await begin(2);
+  await page.getByRole("button", { name: /^Flake/ }).first().click({ timeout: 800 });
+  await page.locator('[role="tab"][aria-selected="true"]', { hasText: "Flake" }).waitFor({ timeout: 800 });
+  await page.waitForTimeout(1500);
+  assert.equal(await page.locator('[role="tab"][aria-selected="true"]', { hasText: "Flake" }).count(), 1, "a view stays too");
+  await file("One").click();
+  await shown("One").waitFor({ state: "attached" });
+  assert.deepEqual(r.errors, []);
+  await r.close();
+}
+const jobs = { slow, light: () => run("light"), dark: () => run("dark"), still: () => run("light", true) };
 try {
   const done = await Promise.allSettled(Object.values(jobs).map((job) => job()));
   Object.keys(jobs).forEach((name, at) => console.log(done[at].status === "fulfilled" ? `PASS ${name}` : `FAIL ${name}: ${done[at].reason?.stack}`));

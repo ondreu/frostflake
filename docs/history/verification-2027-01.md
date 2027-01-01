@@ -134,3 +134,14 @@ Afterwards: 480 notes with two tasks each, typed without a pause: all objects, e
 letter kept. `web_daily_probe.mjs` counted a picture in sight that got its height late
 as a jump; it now allows what grew in sight, and still fails when the page does not
 hold what is read.
+
+## January 1, 2027: a press while a file is still being opened
+
+`desktop_recording.mjs` failed once on `main`: a press on a note did nothing, because
+the file before it was still being opened, and the whole list was switched off
+meanwhile. Very likely this was also the drawing that did not open after a click
+(`desktop_window.mjs`, the same day). Now another file or view can be asked for at any
+time, and the last one asked for is shown; while something is moved, made or brought
+back, the list is still switched off. `web_tab_bin_probe.mjs`, part `slow`, fails
+without the fix. `web_vault_page_probe.mjs` pressed on a page that was just drawing
+itself anew; it now presses again, and its page keeps what it said (32 runs).
