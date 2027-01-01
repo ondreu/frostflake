@@ -17,7 +17,8 @@
 //!   counted there, and saved, before it is answered ([`MOST_WRONG`]).
 //! - What a link for some notes shares is settled when it is made: those
 //!   files, by the versions they had. A file is followed through edits and new
-//!   names, and is lost with its deletion. No text a guest writes adds one.
+//!   names, and is lost with its deletion, which the way through the Trash is
+//!   too. No text a guest writes adds one.
 
 use std::{collections::BTreeSet, time::Duration};
 
@@ -35,6 +36,7 @@ use crate::{
         self, End, Grant, GuestView, Guests, LONGEST, Listing, PROVE, Pass, Terms, Why, may_read,
         signed,
     },
+    in_trash,
     membership::{Argon2Params, DeviceKey, MemberKey, OpId, Signer},
     session::{HELLO_LINK, SessionError, random_challenge},
     store::{Reader, put_bytes},
@@ -238,7 +240,8 @@ impl Scope {
             let known = shows
                 .iter()
                 .all(|id| device.replica.version_content(id).is_some());
-            if asked.contains(path) && may_read(path) && !shows.is_empty() && known {
+            let may = may_read(path) && !in_trash(path);
+            if asked.contains(path) && may && !shows.is_empty() && known {
                 let about = paths.first().is_some_and(|first| first == path);
                 let into = if about { &mut first } else { &mut rest };
                 into.extend(shows);

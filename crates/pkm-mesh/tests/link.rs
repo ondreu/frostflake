@@ -389,6 +389,37 @@ fn a_shared_note_is_followed_to_its_new_name_and_lost_with_its_deletion() {
 }
 
 #[test]
+fn a_shared_note_in_the_trash_is_gone_and_stays_so_when_it_comes_back() {
+    let member = Arc::new(Member::new(VAULT));
+    let (key, pass) = comes_in(&member, &member.link(&["Trip.md", "Packing.md"], OPEN));
+    let mut visit = visit(&member, &key, &pass);
+    watch(&mut visit);
+    let text = VAULT[0].1;
+
+    // The Trash syncs: deleting moves the note there.
+    member.moved("Trip.md", ".trash/Trip.md");
+    let (files, gone) = watch(&mut visit);
+    assert_eq!((names(&files), gone), (vec![], vec!["Trip.md".into()]));
+    assert_eq!(visit.read(".trash/Trip.md"), (Reply::Missing, vec![]));
+    assert_eq!(
+        visit.write(".trash/Trip.md", Some(text), "x"),
+        NOT_FOR_GUESTS
+    );
+    assert_eq!(member.text(".trash/Trip.md").unwrap(), text);
+
+    // Out of it again, at its old place or at another, as it was or edited.
+    member.moved(".trash/Trip.md", "Trip.md");
+    assert_eq!(visit.read("Trip.md"), (Reply::Missing, vec![]));
+    assert_eq!(visit.write("Trip.md", Some(text), "x"), NOT_FOR_GUESTS);
+    member.put("Trip.md", Some("edited since"));
+    member.pass();
+    assert_eq!(visit.read("Trip.md"), (Reply::Missing, vec![]));
+    member.moved("Packing.md", ".Trash/Packing.md");
+    member.moved(".Trash/Packing.md", "Lists/Packing.md");
+    assert_eq!(visit.read("Lists/Packing.md"), (Reply::Missing, vec![]));
+}
+
+#[test]
 fn nothing_of_a_file_that_took_the_name_is_told_before_the_device_has_looked() {
     let member = Arc::new(Member::new(VAULT));
     let (key, pass) = comes_in(&member, &member.link(&["Trip.md"], OPEN));

@@ -1457,9 +1457,24 @@ impl Replica {
     }
 
     /// Whether the text of `shown` goes on from one of `roots`, under whatever
-    /// name. Not when it was deleted between: that is another note.
+    /// name. Not when it was deleted between: that is another note. The Trash
+    /// syncs as a folder, so a deletion may also be a move into it.
     pub(crate) fn goes_on_from(&self, shown: &VersionId, roots: &BTreeSet<VersionId>) -> bool {
-        self.versions.contains_key(shown) && !self.texts_in(*shown).is_disjoint(roots)
+        let (mut seen, mut stack) = (BTreeSet::new(), vec![*shown]);
+        while let Some(next) = stack.pop() {
+            let Some(version) = self.versions.get(&next) else {
+                continue;
+            };
+            let text = next == *shown || version.has_content();
+            if !text || in_trash(&version.path) || !seen.insert(next) {
+                continue;
+            }
+            if roots.contains(&next) {
+                return true;
+            }
+            stack.extend(&version.parents);
+        }
+        false
     }
 
     /// The names (as [`path_key`]) under which the file that was `root` may
@@ -2246,6 +2261,11 @@ impl Replica {
         }
         self.append(Version::new(path.to_owned(), parents, content));
     }
+}
+
+/// Whether the file at `path` lies in the vault's Trash.
+pub(crate) fn in_trash(path: &str) -> bool {
+    path_key(path).starts_with(".trash/")
 }
 
 /// The version a listing describes `id` by: itself, or for a deletion the

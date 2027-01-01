@@ -56,7 +56,7 @@ follows a file and not whatever has its name.
 | A shared note loses a link or a picture | Still what the link gave. To take it away, end the link and make another |
 | A shared file is changed | The new text |
 | It is renamed or moved | The same file under its new name |
-| It is deleted | It is gone for the guest, also when you bring it back from the Trash |
+| It is deleted | It is gone for the guest, in the Trash too, and also when you bring it back from there |
 | A new file takes an old name | It is not shared |
 
 What counts as a link: `[[wikilinks]]`, also in properties, and Markdown links to
