@@ -201,7 +201,16 @@ try {
     return null;
   };
   const tap = async (id) => { const at = await until(() => place(id), id); shell(`input tap ${at.x} ${at.y}`); };
-  const focused = () => attempt(() => shell("dumpsys window")).match(/mCurrentFocus.*/)?.[0].includes("CaptureActivity");
+  const focus = () => attempt(() => shell("dumpsys window")).match(/mCurrentFocus.*/)?.[0] ?? "";
+  const focused = () => focus().includes("CaptureActivity");
+  /** Once the app has ended. A screen started while Android still goes home stays behind the home screen, and Android freezes it. */
+  const home = async () => {
+    await until(() => !pid(), "the app to end");
+    await pause(3000);
+    shell("input keyevent KEYCODE_HOME");
+    await until(() => /launcher/i.test(focus()), "the home screen");
+    await pause(2000);
+  };
   const capture = async () => { shell(`am start -n ${APP}/.CaptureActivity`); await until(focused, "the capture screen", 60); await until(() => place("capture_record"), "the button", 30); await pause(2000); };
   const taken = () => list(`${HOME}/files/captures`, "*Recording*.ogg");
   const time = async () => { const [minutes, rest] = attribute(await find((node) => attribute(node, "resource-id").endsWith("/recording_time"), "the time"), "text").split(":").map(Number); return minutes * 60 + rest; };
@@ -209,9 +218,7 @@ try {
 
   // Android ends the app for it, a moment later, and would end the new screen with it.
   shell(`pm revoke ${APP} android.permission.RECORD_AUDIO`);
-  await until(() => !pid(), "the app to end");
-  await pause(3000);
-  shell("input keyevent KEYCODE_HOME");
+  await home();
   await capture();
   assert.ok(!allowed() && taken().length === 0);
   await tap("capture_record");
@@ -246,7 +253,7 @@ try {
   own(`kill -9 ${pid()}`);
   await until(() => !pid(), "the kill");
   assert.equal(taken().length, 1);
-  shell("input keyevent KEYCODE_HOME");
+  await home();
   await capture();
   await until(() => inbox().length === 2 && sounds().length === 4, "the cut-off recording in the Inbox", 90);
   const cut = lengthOf(bytes(sounds().sort().at(-1)));
