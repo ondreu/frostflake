@@ -148,6 +148,23 @@ async function idle(name, minutes, before, middle) {
 }
 
 let failed = false;
+/** Goes on after a part that failed, so that one run says all it can. What takes long is only measured when the rest is right. */
+async function part(name, work, long = false) {
+  if (long && failed) { console.log(`SKIPPED ${name}: something before it failed`); return; }
+  try { await work(); } catch (error) { await complain(name, error); }
+}
+async function complain(name, error) {
+  failed = true;
+  console.error(`FAILED ${name}:`, error);
+  await shot(`failed-${name.replaceAll(/\W+/g, "-")}`).catch(() => {});
+  console.error(`notification: "${notice()}"; app ${pid(APP) || "-"}, service ${pid(SYNC) || "-"}`);
+  const cut = (text, most) => text.split("\n").slice(0, most).map((line) => line.slice(0, 260)).join("\n");
+  console.error(cut(attempt(() => shell("dumpsys notification --noredact")).split("NotificationRecord(").slice(1).filter((one) => one.includes(APP)).join("\n---\n"), 60));
+  console.error(cut(attempt(() => shell(`dumpsys activity services ${APP}`)), 40));
+  console.error(attempt(() => adb("logcat", "-d", "-v", "time", "-s", "Frostflake:V", "AndroidRuntime:E", "ActivityManager:W", "DEBUG:V")).split("\n").filter((line) => /frostflake|AndroidRuntime|DEBUG/i.test(line)).slice(-50).map((line) => line.slice(0, 260)).join("\n"));
+  console.error(heard.join("").split("\n").slice(-12).join("\n"));
+  attempt(() => shell("cmd statusbar collapse"));
+}
 try {
   attempt(() => adb("uninstall", APP));
   adb("install", apk);
@@ -185,175 +202,178 @@ try {
   await until(same, "the same notes on both");
   passed("the phone and the laptop are paired");
 
-  // --- off at first -----------------------------------------------------------
-  assert.deepEqual(await page.invoke("background_sync"), { on: false, wifiOnly: false, chargingOnly: false, paused: false });
-  assert.equal(pid(SYNC), "", "nothing runs before it is switched on");
-  const click = (body, ...args) => page.until(body, ...args);
-  const SWITCH = "Sync while the app is closed";
-  const row = "const row = [...document.querySelectorAll('[data-setting]')].find((one) => one.dataset.setting === arguments[0]);";
-  page.close();
-  shell(`am force-stop ${APP}`);
-  page = await open();
-  await reach(owner);
-  await click("const b = [...document.querySelectorAll('nav.phone-dock button')].find((b) => b.textContent.trim() === 'Home' || b.getAttribute('aria-label') === 'Home'); b?.click(); return !!b");
-  await click("const b = document.querySelector('.phone-tab [aria-label=\"More\"]'); b?.click(); return !!b");
-  await click("const b = [...document.querySelectorAll('button, [role=menuitem]')].find((b) => b.textContent.trim() === 'Settings'); b?.click(); return !!b");
-  await click("const b = [...document.querySelectorAll('.set-nav button')].find((b) => b.textContent.trim() === 'Sync'); b?.click(); return !!b");
-  await click("const b = document.querySelector('.set-ways [data-way=mesh] button'); b?.click(); return !!b");
-  await click(`${row} row?.scrollIntoView({ block: "center" }); return !!row`, SWITCH);
-  await shot("settings-off");
-  await click(`${row} const b = row?.querySelector('[role=switch], button, input'); b?.click(); return !!b`, SWITCH);
-  await pause(1500);
-  await shot("permission");
-  await tap(/^allow$/i);
-  await until(() => pid(SYNC), "the service");
-  await says(/Frostflake is open/);
-  for (const night of ["no", "yes"]) {
-    shell(`cmd uimode night ${night}`);
-    await pause(2000);
-    await click(`${row} row?.scrollIntoView({ block: "center" }); return !!row`, SWITCH);
-    await pause(500);
-    await shot(`settings-on-${night === "yes" ? "dark" : "light"}`);
-  }
-  shell("cmd uimode night no");
-  passed("switched on in the settings; the service leaves the notes to the open app");
-  const kind = shell(`dumpsys activity services ${APP}`);
-  assert.match(kind, /types=0x0*10\b|foregroundServiceType=0x0*10\b/i, "connectedDevice");
-
-  // --- with the app closed ------------------------------------------------------
-  page.close();
-  await away();
-  await reach(owner);
-  await says(/Last synced|Syncing|No other device/);
-  await write("From the laptop.md", "Written while the app was closed.\n");
-  passed(`a note arrives with the app closed, after ${(await until(() => has("From the laptop.md", "Written while the app was closed."), "the laptop's note")).toFixed(1)} s`);
-  await says(/Last synced/);
-  shell("cmd statusbar expand-notifications");
-  await pause(1500);
-  await shot("notification");
-
-  await tap(/^pause$/i);
-  await says(/Paused/);
-  await shot("notification-paused");
-  await write("While paused.md", "Waits.\n");
-  await pause(20_000);
-  assert.ok(!has("While paused.md", "Waits."), "nothing moves while it is paused");
-  await tap(/^resume$/i);
-  shell("cmd statusbar collapse");
-  await reach(owner);
-  await until(() => has("While paused.md", "Waits."), "the note after the pause");
-  passed("pause and resume in the notification");
-
-  // --- the process ends in the middle ---------------------------------------------
-  const restarts = [];
-  for (let round = 0; round < 4; round++) {
-    await mkdir(join(laptop.vault, `Batch ${round}`));
-    await Promise.all(Array.from({ length: 250 }, (_, i) => write(`Batch ${round}/${i}.md`, `Round ${round}, note ${i}.\n${"More words in it. ".repeat(i % 40)}\n`)));
-    await until(() => Number(attempt(() => shell(`ls '${FOLDER}/Batch ${round}' | wc -l`))) > 5 + round * 40, "the batch to begin");
-    const running = pid(SYNC);
-    shell(`kill -9 ${running}`);
-    restarts.push(Math.round(await until(() => pid(SYNC) && pid(SYNC) !== running, "Android to start the service again", 240)));
-    await reach(owner);
-    await until(same, "the same bytes on both", 180);
-  }
-  assert.deepEqual(Object.keys(phoneSums()).filter((path) => /conflict/i.test(path)), [], "no conflict came of it");
-  passed(`killed four times in the middle of a sync, nothing is lost; Android started it again after ${restarts.join(", ")} s`);
-
-  // --- the app and the service never write at once -----------------------------------
-  page = await open();
-  await says(/Frostflake is open/);
-  await reach(owner);
-  await write("From the laptop.md", "Changed while the app is open.\n");
-  await until(() => has("From the laptop.md", "Changed while the app is open."), "the note in the open app");
-  for (let round = 0; round < 6; round++) {
-    shell("input keyevent KEYCODE_HOME");
-    await reach(owner);
-    await write("Turns.md", `Laptop ${round}.\n`);
-    await until(() => has("Turns.md", `Laptop ${round}.`), "the laptop's turn");
+  await part("off at first", async () => {
+    assert.deepEqual(await page.invoke("background_sync"), { on: false, wifiOnly: false, chargingOnly: false, paused: false });
+    assert.equal(pid(SYNC), "", "nothing runs before it is switched on");
+    const click = (body, ...args) => page.until(body, ...args);
+    const SWITCH = "Sync while the app is closed";
+    const row = "const row = [...document.querySelectorAll('[data-setting]')].find((one) => one.dataset.setting === arguments[0]);";
     page.close();
-    page = await open();
-    await page.invoke("create_note", { request: { title: `Phone ${round}`, body: `From the phone ${round}.\n` } });
-    await reach(owner);
-    await until(same, "the same notes after the turn", 90);
-  }
-  page.close();
-  passed("the app and the service take turns");
-
-  // Opened by mistake and left at once: the service has the notebook again.
-  for (const moment of [0, 150, 400, 900, 1600, 3000]) {
     shell(`am force-stop ${APP}`);
-    shell(`am start -n ${APP}/.MainActivity`);
-    await until(() => pid(SYNC), "the service with the app");
-    await pause(moment);
-    shell("input keyevent KEYCODE_HOME");
-    await says(/Last synced|Syncing|No other/, 30);
+    page = await open();
     await reach(owner);
-    await write("Left at once.md", `After ${moment} ms.\n`);
-    await until(() => has("Left at once.md", `After ${moment} ms.`), `the note after ${moment} ms`);
-  }
-  passed("an app that is left while it opens gives the turn back");
-
-  // --- what the phone is like -------------------------------------------------------------
-  const choose = async (settings) => { const page = await open(); await page.invoke("background_sync_set", { settings, paused: false }); await page.run("window.FrostflakeShell.postMessage(JSON.stringify({ do: 'background-sync' }))"); page.close(); await away(); };
-  await choose({ on: true, wifiOnly: true, chargingOnly: false });
-  shell("svc wifi disable");
-  await says(/Waiting for Wi-Fi/, 90);
-  shell("svc wifi enable");
-  await says(/Last synced|Syncing|No other/, 120);
-  await choose({ on: true, wifiOnly: false, chargingOnly: true });
-  shell("dumpsys battery unplug");
-  await says(/Waiting for the charger/);
-  shell("dumpsys battery set ac 1");
-  await says(/Last synced|Syncing|No other/);
-  await choose({ on: true, wifiOnly: false, chargingOnly: false });
-  shell("dumpsys battery reset");
-  passed("only on Wi-Fi, only while charging");
-
-  // --- a restart of the phone ----------------------------------------------------------------
-  adb("reboot");
-  await pause(5000);
-  adb("wait-for-device");
-  await until(() => attempt(() => shell("getprop sys.boot_completed")) === "1", "the phone to start", 300);
-  adb("root");
-  await pause(3000);
-  adb("wait-for-device");
-  attempt(() => shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"));
-  await until(() => pid(SYNC), "the service after the restart", 180);
-  assert.equal(pid(APP), "", "the app itself was not started");
-  await reach(owner);
-  await write("After the restart.md", "No tap was needed.\n");
-  await until(() => has("After the restart.md", "No tap was needed."), "the note after the restart", 90);
-  passed("it goes on after a restart of the phone");
-
-  // --- idle -------------------------------------------------------------------------------------
-  const quiet = await idle("idle", MINUTES, () => {});
-  assert.ok(quiet.wakeups <= Math.ceil(MINUTES / 15) + 1, "a wake-up every quarter of an hour at most");
-  assert.ok(quiet.awakeSeconds < MINUTES * 60 * 0.05, "awake for under a twentieth of the time");
-  assert.ok(quiet.received + quiet.sent < 200_000, "hardly any data");
-  const doze = await idle("doze", MINUTES, () => assert.match(shell("dumpsys deviceidle force-idle"), /forced in to (deep )?idle/i), async () => {
-    await write("In Doze.md", "Written while the phone sleeps.\n");
-    const began = Date.now();
-    void until(() => has("In Doze.md", "Written while the phone sleeps."), "", MINUTES * 60).then(() => console.log(`MEASURED a note written in Doze arrived after ${Math.round((Date.now() - began) / 1000)} s`), () => console.log("MEASURED a note written in Doze did not arrive before its end"));
+    await click("const b = [...document.querySelectorAll('nav.phone-dock button')].find((b) => b.textContent.trim() === 'Home' || b.getAttribute('aria-label') === 'Home'); b?.click(); return !!b");
+    await click("const b = document.querySelector('.phone-tab [aria-label=\"More\"]'); b?.click(); return !!b");
+    await click("const b = [...document.querySelectorAll('button, [role=menuitem]')].find((b) => b.textContent.trim() === 'Settings'); b?.click(); return !!b");
+    await click("const b = [...document.querySelectorAll('.set-nav button')].find((b) => b.textContent.trim() === 'Sync'); b?.click(); return !!b");
+    await click("const b = document.querySelector('.set-ways [data-way=mesh] button'); b?.click(); return !!b");
+    await click(`${row} row?.scrollIntoView({ block: "center" }); return !!row`, SWITCH);
+    await shot("settings-off");
+    await click(`${row} const b = row?.querySelector('[role=switch], button, input'); b?.click(); return !!b`, SWITCH);
+    await pause(1500);
+    await shot("permission");
+    await tap(/^allow$/i);
+    await until(() => pid(SYNC), "the service");
+    await says(/Frostflake is open/);
+    for (const night of ["no", "yes"]) {
+      shell(`cmd uimode night ${night}`);
+      await pause(2000);
+      await click(`${row} row?.scrollIntoView({ block: "center" }); return !!row`, SWITCH);
+      await pause(500);
+      await shot(`settings-on-${night === "yes" ? "dark" : "light"}`);
+    }
+    shell("cmd uimode night no");
+    passed("switched on in the settings; the service leaves the notes to the open app");
+    const kind = shell(`dumpsys activity services ${APP}`);
+    assert.match(kind, /types=0x0*10\b|foregroundServiceType=0x0*10\b/i, "connectedDevice");
   });
-  shell("dumpsys deviceidle unforce; dumpsys battery reset");
-  assert.ok(doze.awakeSeconds < MINUTES * 60 * 0.05, "Doze is left alone");
-  await until(() => has("In Doze.md", "Written while the phone sleeps."), "the note after Doze", 120);
-  passed("idle and Doze measured");
 
-  // --- off again --------------------------------------------------------------------------------------
-  page = await open();
-  await page.invoke("background_sync_set", { settings: { on: false, wifiOnly: false, chargingOnly: false }, paused: false });
-  await page.run("window.FrostflakeShell.postMessage(JSON.stringify({ do: 'background-sync' }))");
-  await until(() => !pid(SYNC) && notice() === "", "the service to end");
-  page.close();
-  passed("switched off, nothing is left running");
+  await part("with the app closed", async () => {
+    page.close();
+    await away();
+    await reach(owner);
+    await says(/Last synced|Syncing|No other device/);
+    await write("From the laptop.md", "Written while the app was closed.\n");
+    passed(`a note arrives with the app closed, after ${(await until(() => has("From the laptop.md", "Written while the app was closed."), "the laptop's note")).toFixed(1)} s`);
+    await says(/Last synced/);
+    shell("cmd statusbar expand-notifications");
+    await pause(1500);
+    await shot("notification");
+
+    await tap(/^pause$/i);
+    await says(/Paused/);
+    await shot("notification-paused");
+    await write("While paused.md", "Waits.\n");
+    await pause(20_000);
+    assert.ok(!has("While paused.md", "Waits."), "nothing moves while it is paused");
+    await tap(/^resume$/i);
+    shell("cmd statusbar collapse");
+    await reach(owner);
+    await until(() => has("While paused.md", "Waits."), "the note after the pause");
+    passed("pause and resume in the notification");
+  });
+
+  await part("the process ends in the middle", async () => {
+    const restarts = [];
+    for (let round = 0; round < 4; round++) {
+      await mkdir(join(laptop.vault, `Batch ${round}`));
+      await Promise.all(Array.from({ length: 250 }, (_, i) => write(`Batch ${round}/${i}.md`, `Round ${round}, note ${i}.\n${"More words in it. ".repeat(i % 40)}\n`)));
+      await until(() => Number(attempt(() => shell(`ls '${FOLDER}/Batch ${round}' | wc -l`))) > 5 + round * 40, "the batch to begin");
+      const running = pid(SYNC);
+      shell(`kill -9 ${running}`);
+      restarts.push(Math.round(await until(() => pid(SYNC) && pid(SYNC) !== running, "Android to start the service again", 240)));
+      await reach(owner);
+      await until(same, "the same bytes on both", 180);
+    }
+    assert.deepEqual(Object.keys(phoneSums()).filter((path) => /conflict/i.test(path)), [], "no conflict came of it");
+    passed(`killed four times in the middle of a sync, nothing is lost; Android started it again after ${restarts.join(", ")} s`);
+  });
+
+  await part("the app and the service never write at once", async () => {
+    page = await open();
+    await says(/Frostflake is open/);
+    await reach(owner);
+    await write("From the laptop.md", "Changed while the app is open.\n");
+    await until(() => has("From the laptop.md", "Changed while the app is open."), "the note in the open app");
+    for (let round = 0; round < 6; round++) {
+      shell("input keyevent KEYCODE_HOME");
+      await reach(owner);
+      await write("Turns.md", `Laptop ${round}.\n`);
+      await until(() => has("Turns.md", `Laptop ${round}.`), "the laptop's turn");
+      page.close();
+      page = await open();
+      await page.invoke("create_note", { request: { title: `Phone ${round}`, body: `From the phone ${round}.\n` } });
+      await reach(owner);
+      await until(same, "the same notes after the turn", 90);
+    }
+    page.close();
+    passed("the app and the service take turns");
+
+    // Opened by mistake and left at once: the service has the notebook again.
+    for (const moment of [0, 150, 400, 900, 1600, 3000]) {
+      shell(`am force-stop ${APP}`);
+      shell(`am start -n ${APP}/.MainActivity`);
+      await until(() => pid(SYNC), "the service with the app");
+      await pause(moment);
+      shell("input keyevent KEYCODE_HOME");
+      await says(/Last synced|Syncing|No other/, 30);
+      await reach(owner);
+      await write("Left at once.md", `After ${moment} ms.\n`);
+      await until(() => has("Left at once.md", `After ${moment} ms.`), `the note after ${moment} ms`);
+    }
+    passed("an app that is left while it opens gives the turn back");
+  });
+
+  await part("what the phone is like", async () => {
+    const choose = async (settings) => { const page = await open(); await page.invoke("background_sync_set", { settings, paused: false }); await page.run("window.FrostflakeShell.postMessage(JSON.stringify({ do: 'background-sync' }))"); page.close(); await away(); };
+    await choose({ on: true, wifiOnly: true, chargingOnly: false });
+    shell("svc wifi disable");
+    await says(/Waiting for Wi-Fi/, 90);
+    shell("svc wifi enable");
+    await says(/Last synced|Syncing|No other/, 120);
+    await choose({ on: true, wifiOnly: false, chargingOnly: true });
+    shell("dumpsys battery unplug");
+    await says(/Waiting for the charger/);
+    shell("dumpsys battery set ac 1");
+    await says(/Last synced|Syncing|No other/);
+    await choose({ on: true, wifiOnly: false, chargingOnly: false });
+    shell("dumpsys battery reset");
+    passed("only on Wi-Fi, only while charging");
+  });
+
+  await part("a restart of the phone", async () => {
+    adb("reboot");
+    await pause(5000);
+    adb("wait-for-device");
+    await until(() => attempt(() => shell("getprop sys.boot_completed")) === "1", "the phone to start", 300);
+    adb("root");
+    await pause(3000);
+    adb("wait-for-device");
+    attempt(() => shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"));
+    await until(() => pid(SYNC), "the service after the restart", 180);
+    assert.equal(pid(APP), "", "the app itself was not started");
+    await reach(owner);
+    await write("After the restart.md", "No tap was needed.\n");
+    await until(() => has("After the restart.md", "No tap was needed."), "the note after the restart", 90);
+    passed("it goes on after a restart of the phone");
+  });
+
+  await part("idle", async () => {
+    const quiet = await idle("idle", MINUTES, () => {});
+    assert.ok(quiet.wakeups <= Math.ceil(MINUTES / 15) + 1, "a wake-up every quarter of an hour at most");
+    assert.ok(quiet.awakeSeconds < MINUTES * 60 * 0.05, "awake for under a twentieth of the time");
+    assert.ok(quiet.received + quiet.sent < 200_000, "hardly any data");
+    const doze = await idle("doze", MINUTES, () => assert.match(shell("dumpsys deviceidle force-idle"), /forced in to (deep )?idle/i), async () => {
+      await write("In Doze.md", "Written while the phone sleeps.\n");
+      const began = Date.now();
+      void until(() => has("In Doze.md", "Written while the phone sleeps."), "", MINUTES * 60).then(() => console.log(`MEASURED a note written in Doze arrived after ${Math.round((Date.now() - began) / 1000)} s`), () => console.log("MEASURED a note written in Doze did not arrive before its end"));
+    });
+    shell("dumpsys deviceidle unforce; dumpsys battery reset");
+    assert.ok(doze.awakeSeconds < MINUTES * 60 * 0.05, "Doze is left alone");
+    await until(() => has("In Doze.md", "Written while the phone sleeps."), "the note after Doze", 120);
+    passed("idle and Doze measured");
+  }, true);
+
+  await part("off again", async () => {
+    page = await open();
+    await page.invoke("background_sync_set", { settings: { on: false, wifiOnly: false, chargingOnly: false }, paused: false });
+    await page.run("window.FrostflakeShell.postMessage(JSON.stringify({ do: 'background-sync' }))");
+    await until(() => !pid(SYNC) && notice() === "", "the service to end");
+    page.close();
+    passed("switched off, nothing is left running");
+  });
 } catch (error) {
-  failed = true;
-  console.error(error);
-  await shot("failed").catch(() => {});
-  console.error(`notification: "${notice()}"; app ${pid(APP) || "-"}, service ${pid(SYNC) || "-"}`);
-  console.error(heard.join("").split("\n").slice(-25).join("\n"));
-  console.error(attempt(() => adb("logcat", "-d", "-t", "3000")).split("\n").filter((line) => / Frostflake: |RustStdoutStderr: (?!s_gl)|AndroidRuntime|ActivityManager.*frostflake/i.test(line)).slice(-80).map((line) => line.slice(0, 300)).join("\n"));
+  await complain("pairing", error);
 } finally {
   peer?.kill();
   attempt(() => adb("uninstall", APP));
