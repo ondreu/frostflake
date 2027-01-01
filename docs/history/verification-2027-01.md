@@ -115,3 +115,22 @@ container, without `scripts/run_heavy.sh` (no systemd there). Synthetic vaults o
   `desktop_recording.mjs`: since the headings stop at the edge of the list, "Recent"
   covered a part of the menu. It fails without the fix.
 - Not run: a real phone, Windows, Safari, Firefox, a built AppImage or Flatpak.
+
+## January 1, 2027: new tasks as objects while one types on
+
+Synthetic notes, Chromium. `web_new_tasks_probe.mjs` failed in 12 of 36 runs, on
+`main` before this too. Three causes, each with a test that fails without its fix:
+
+- A save in the middle of turning a task into an object ended it ("The note changed
+  in the meantime"). It now starts anew from the task as it is (`task-actions.test.ts`).
+- Each drawing of the editor forgot for a moment that new tasks become objects, so a
+  line left just then stayed a line.
+- When the link took the place of the task while lines below were not saved yet, those
+  lines moved above it, and what was typed next was put behind the banner instead of in
+  the note (`block-model.test.ts`, "what is written below a block stays below" in
+  `web_note_editor_probe.mjs`).
+
+Afterwards: 480 notes with two tasks each, typed without a pause: all objects, every
+letter kept. `web_daily_probe.mjs` counted a picture in sight that got its height late
+as a jump; it now allows what grew in sight, and still fails when the page does not
+hold what is read.

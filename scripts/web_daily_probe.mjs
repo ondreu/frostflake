@@ -445,10 +445,16 @@ async function many() {
       const tall = () => [...document.querySelectorAll(".daily-day")].map((one) => `${one.dataset.date} ${Math.round(one.getBoundingClientRect().height)}px`);
       for (let step = 0; step < 120; step += 1) {
         const edge = document.querySelector(".daily-head").getBoundingClientRect().bottom;
-        const piece = [...document.querySelectorAll(".daily-day")].find((one) => one.getBoundingClientRect().top > edge + 60);
+        // The first thing that begins in sight, a day or a block of one. What comes in above the edge must not
+        // move it; a picture or a card in sight that gets its height only now, as on a slow computer, does.
+        const parts = () => [...document.querySelectorAll(".daily-day .ProseMirror > *:not(.day-title-said)")];
+        const piece = [...document.querySelectorAll(".daily-day, .daily-day .ProseMirror > *:not(.day-title-said)")].find((one) => one.getBoundingClientRect().top >= edge);
+        for (let last = NaN, now = await painted(piece); now !== last;) { last = now; now = await painted(piece); }
+        const seen = new Map(parts().map((one) => [one, one.getBoundingClientRect()]).filter(([one, { bottom }]) => bottom + 60 > edge && one !== piece && !piece.contains(one) && one.compareDocumentPosition(piece) & Node.DOCUMENT_POSITION_FOLLOWING));
+        const grown = () => [...seen].reduce((sum, [one, { height }]) => sum + (one.isConnected ? one.getBoundingClientRect().height - height : 0), 0);
         const before = await painted(piece), was = tall();
         area.scrollTop -= 60;
-        for (let i = 0; i < 2; i += 1) { const off = await painted(piece) - before - 60; if (Math.abs(off) > 2) found.push(`step ${step}.${i}: ${piece.dataset.date} ${Math.round(off)}; other heights: ${tall().filter((now, at) => now !== was[at]).join(", ") || "none"}`); }
+        for (let i = 0; i < 2; i += 1) { const off = await painted(piece) - before - 60; if (Math.abs(off) > 2 && Math.abs(off - grown()) > 2) found.push(`step ${step}.${i}: ${piece.closest(".daily-day").dataset.date} ${Math.round(off)}; other heights: ${tall().filter((now, at) => now !== was[at]).join(", ") || "none"}`); }
       }
       return found;
     });

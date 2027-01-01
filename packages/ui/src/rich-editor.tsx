@@ -79,7 +79,7 @@ import {
 } from "./edit-map";
 import { UNWRITTEN, emptyLinesAgree, emptyLinesBetween, isUnwritten, joinMaps, mapPosition, planDocument, sliceMap, type BlockType, type DocumentPlan, type LiveBlock, type Placed } from "./block-writer";
 import {
-  PARAGRAPH, attrsFor, blockRule, enterRule, inlineRule, leadFor, linesRule, matchUnits, nextItem, pairRuns, pastedBlocks,
+  PARAGRAPH, attrsFor, blockRule, enterRule, inlineRule, leadFor, linesRule, matchUnits, placeTakers, nextItem, pairRuns, pastedBlocks,
   type BlockAttrs, type EnterRule, type PastedBlock, type TextTarget,
 } from "./block-model";
 import { BlockSelection, blockIndexAt } from "./block-selection";
@@ -179,8 +179,6 @@ type Env = {
   onNote: (note: Snapshot) => void;
   onStatus: (text: string) => void;
   onRecovery: (id: string) => void;
-  /** New tasks become objects: takes those whose lines were just written and left. */
-  tasksWritten?: (tasks: VaultTask[]) => void;
   /** Adds text to the "Your text was not saved" banner. */
   lost: (text: string) => void;
   /**
@@ -2854,6 +2852,7 @@ class NoteController {
     const shown = units.filter(isShown);
     const was = old ? old.units.filter(isShown) : [];
     const matched = matchUnits(was, shown);
+    let takers: Map<Unit, Unit> | undefined;
     let hunks: Hunk[] | undefined;
     const moved = (index: number, offset: number): number | undefined => {
       const map = this.entries[index]?.map;
@@ -2895,6 +2894,8 @@ class NoteController {
       const moves = new Set(from.map((unit) => { const next = matched.get(unit); return next ? next.start - unit.start : NaN; }));
       if ((entry.unit && !to) || moves.has(NaN)) {
         if (!clean && text.trim()) lost.push(text);
+        // Another block stands there now, such as the link to what was a task: what was typed below stays below.
+        if (entry.unit) above = (takers ??= placeTakers(was, shown, matched)).get(entry.unit) ?? above;
         return;
       }
       if (entry.map) {
@@ -3065,6 +3066,9 @@ class NoteController {
     });
   }
 
+  /** New tasks become objects: takes those whose lines were just written and left. Not in `env`, which each drawing makes anew: a line left right then would stay a line. */
+  tasksWritten?: (tasks: VaultTask[]) => void;
+
   private settling = false;
 
   /** Draws the panel of a task whose line was typed, once the caret has left it. */
@@ -3074,7 +3078,7 @@ class NoteController {
       return this.editor.view.hasFocus() && !(selection instanceof BlockSelection)
         && index >= selection.$from.index(0) && index <= selection.$to.index(0);
     };
-    const written = this.env.tasksWritten;
+    const written = this.tasksWritten;
     // A line with no words yet stays one to write in until it can be an object.
     const ready = (entry: Entry, index: number) => entry.kind === "text" && !!entry.unit?.vaultTask && !typed(index)
       && (!written || !!entry.unit.vaultTask.text.trim());
@@ -6218,10 +6222,8 @@ export default function RichEditor(props: PreviewProps) {
   const taskActions = useMemo(() => (taskTag === undefined ? null : new TaskActions(host, controller.taskWriter, taskTag)), [host, controller, taskTag]);
   // Where new tasks are objects, a line becomes one once it was written.
   const makesObjects = settings.newTasks === "object" && canWrite && !host.cardOnly && !!host.convertTask && !!taskActions;
-  useEffect(() => {
-    if (!makesObjects) return;
-    const { env } = controller;
-    const written = (tasks: VaultTask[]) => void (async () => {
+  useLayoutEffect(() => {
+    controller.tasksWritten = !makesObjects ? undefined : (tasks) => void (async () => {
       let past = 0;
       for (const task of tasks) {
         // What is under a task goes with it.
@@ -6229,9 +6231,8 @@ export default function RichEditor(props: PreviewProps) {
         if (await taskActions!.convert(task)) past = taskEnd(task);
       }
     })();
-    env.tasksWritten = written;
-    return () => { if (controller.env.tasksWritten === written) controller.env.tasksWritten = undefined; };
   });
+  useEffect(() => () => { controller.tasksWritten = undefined; }, [controller]);
   // The types can arrive after the text: draw the template's words then.
   useEffect(() => {
     if (isTemplate && !controller.editor.isDestroyed) controller.editor.view.dispatch(controller.editor.state.tr.setMeta("frostflake", "local").setMeta("addToHistory", false));
