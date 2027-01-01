@@ -56,7 +56,7 @@ function Pane({ title, onClose, children, into }: Props & { into: HTMLElement })
       if (opener?.isConnected) opener.focus();
     };
   }, [into]);
-  return <section role="dialog" aria-label={title} className="fullscreen fullscreen-pane" style={{ top }} onClick={(event) => event.stopPropagation()}
+  return <section role="dialog" aria-label={title} tabIndex={-1} className="fullscreen fullscreen-pane" style={{ top }} onClick={(event) => event.stopPropagation()}
     onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Escape") { event.preventDefault(); onClose(); } }}>
     <header className="fullscreen-bar"><h2>{title}</h2>
       <button ref={close} type="button" className="secondary" onClick={onClose}>{t("common.close", "Close")}</button></header>

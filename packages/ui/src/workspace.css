@@ -685,7 +685,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .fullscreen { margin: 0; width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; border: 0;
   color: var(--color-text); background: var(--color-canvas); }
 .doc:has(> .fullscreen-pane) { position: relative; overflow: hidden; }
-.fullscreen.fullscreen-pane { position: absolute; z-index: 6; inset: 0; width: auto; height: auto; }
+.fullscreen.fullscreen-pane { position: absolute; z-index: 6; inset: 0; width: auto; height: auto; outline: none; }
 .fullscreen-grid .fullscreen-body { padding: 0; overflow: hidden; }
 .fullscreen-grid .fullscreen-bar { background: var(--color-surface); border-color: var(--color-border); }
 .markdown-grid { display: flex; flex-direction: column; min-width: 0; height: 100%; }

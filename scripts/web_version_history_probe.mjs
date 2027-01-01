@@ -219,6 +219,8 @@ async function run(browser, phone, dark) {
       if (phone) { await dialog.getByRole("button", { name: "All versions" }).tap(); await dialog.locator(".history-timeline").waitFor(); }
     }
     assert.equal(now, 1, `${name} ${kind}: one version is the text now`);
+    // A click beside everything leaves the keys with the history.
+    if (!phone) await dialogOf(page).locator(".fullscreen-bar h2").click();
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
   }
