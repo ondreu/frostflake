@@ -83,7 +83,7 @@ async function run({ name, width, height, dark = false }) {
     ok(await menu.evaluate((node) => { const { left, right, top } = node.getBoundingClientRect(); return [left + 3, right - 3].every((x) => node.contains(document.elementFromPoint(x, top + 12))); })
       && box.x >= 0 && box.x + box.width <= width, `${name}: the New menu is whole`);
     const starts = await menu.locator("svg.icon").evaluateAll((all) => all.map((node) => node.getBoundingClientRect().left));
-    ok(starts.length === 6 && Math.max(...starts) - Math.min(...starts) < 1.5, `${name}: its choices are in line`);
+    ok(starts.length === 7 && Math.max(...starts) - Math.min(...starts) < 1.5, `${name}: its choices are in line`);
     await shot("new");
     const chooser = page.waitForEvent("filechooser");
     await menu.getByRole("menuitem", { name: "Import a folder…" }).click();

@@ -201,7 +201,7 @@ async function objectNotebook(browser, kind, viewport, theme) {
     const names = entries.map(([name]) => name);
     assert.equal(names[0], "Note", `${label}: Note first (${names.join(", ")})`);
     for (const name of ["Book", "Person", "Task", "Table", "Drawing", "Canvas", "New type"]) assert.ok(names.includes(name), `${label}: New offers ${name}`);
-    assert.ok(entries.filter(([name]) => !["Table", "Drawing", "Canvas"].includes(name)).every(([, hint]) => hint), `${label}: each type says what it holds`);
+    assert.ok(entries.filter(([name]) => !["Table", "Drawing", "Canvas", "Record audio"].includes(name)).every(([, hint]) => hint), `${label}: each type says what it holds`);
     assert.ok(!names.some((entry) => /folder/i.test(entry)), `${label}: no folder`);
     await shot(page, `${label}-3-new-menu`);
     await menu.locator(phone ? '[data-sheet-item="type:Task"]' : '[data-new-entry="Task"]').click();

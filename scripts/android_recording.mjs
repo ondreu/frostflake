@@ -196,7 +196,7 @@ try {
       while (over.length && over.at(-1).depth >= depth) over.pop();
       const at = { depth, x: (over.at(-1)?.x ?? frame[0]) + left, y: (over.at(-1)?.y ?? frame[1]) + top, seen: (over.at(-1)?.seen ?? true) && view[2][0] === "V" };
       over.push(at);
-      if (line.includes(`app:id/${id}`)) return at.seen && { x: at.x + ((right - left) >> 1), y: at.y + ((bottom - top) >> 1) };
+      if (new RegExp(`app:id/${id}[ }]`).test(line)) return at.seen && { x: at.x + ((right - left) >> 1), y: at.y + ((bottom - top) >> 1) };
     }
     return null;
   };
