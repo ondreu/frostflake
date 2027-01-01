@@ -709,15 +709,18 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
   // sends them as paragraph units, so find them by hash when the position is
   // not available yet.
   const synthetic = kind === "footnote_definition" || kind === "math_block";
+  // The places in `unit` are places in these bytes. What is drawn or opened later from this picture must read them
+  // here: a save moves everything, and the block is drawn again only some time after it.
+  const { units, bytes } = view;
   const unit = synthetic
-    ? view.units.find((u) => u.hash === node.attrs.hash) ?? view.unitAt(getPos())
-    : view.unitAt(getPos()) ?? view.units.find((u) => u.hash === node.attrs.hash && (u.kind === kind || kind === "task")) ?? null;
-  const text = (start: number, end: number) => visibleOf(view.bytes, start, end);
+    ? units.find((u) => u.hash === node.attrs.hash) ?? view.unitAt(getPos())
+    : view.unitAt(getPos()) ?? units.find((u) => u.hash === node.attrs.hash && (u.kind === kind || kind === "task")) ?? null;
+  const text = (start: number, end: number) => visibleOf(bytes, start, end);
   let body: ReactNode = null;
   /** An embed drawn in this block, by its bytes from `from` on. */
   const embeds = (from: number, find: (unit: Unit, bytes: Uint8Array, start: number, end: number) => EmbedSpot | null): EmbedPlace | null =>
     view.canWrite && unit ? (embed) => {
-      const spot = find(unit, view.bytes, from + embed.start, from + embed.end);
+      const spot = find(unit, bytes, from + embed.start, from + embed.end);
       return spot && embedActions(embed, (change) => view.changeEmbed(getPos, spot, change, unit), () => view.openSource(unit));
     } : null;
   if (unit) {
@@ -732,14 +735,14 @@ function AtomUnitNode({ node, getPos }: ReactNodeViewProps) {
         } : undefined} />;
     } else if (kind === "table") {
       body = (
-        <TableGrid unit={unit} text={(start, end) => decoder.decode(view.bytes.subarray(start, end))}
+        <TableGrid unit={unit} text={(start, end) => decoder.decode(bytes.subarray(start, end))}
           canWrite={view.canWrite} ctx={view.parts} onCellEdit={view.editCell} onCells={view.editCells} undo={view.cells.undo} redo={view.cells.redo}
-          cellEditor={(open) => <CellEditor {...open} {...view.cells} bytes={view.bytes} ctx={view.parts} />}
+          cellEditor={(open) => <CellEditor {...open} {...view.cells} bytes={bytes} ctx={view.parts} />}
           onPlanEdit={view.canWrite ? view.planTable : undefined} embedPlace={embeds(0, cellEmbed)} />
       );
     } else if (kind === "callout") {
       body = <EmbedPlaceContext.Provider value={embeds(unit.start, exactEmbed)}>
-        <CalloutBlock raw={visibleRaw(view.bytes, unit.start, unit.end)} ctx={view.parts} />
+        <CalloutBlock raw={visibleRaw(bytes, unit.start, unit.end)} ctx={view.parts} />
       </EmbedPlaceContext.Provider>;
     } else if (kind === "fence" && /^\s*(`{3,}|~{3,})\s*(csv|tsv)\s*(?:\r?\n|$)/i.test(text(unit.start, unit.end))) {
       body = <CsvFenceView host={view.parts.host} notePath={view.parts.notePath} unitStart={unit.start} unitHash={unit.hash}
@@ -6392,9 +6395,11 @@ export default function RichEditor(props: PreviewProps) {
   }, [anchor?.nonce, version, controller.base]);
 
   const base = controller.base;
-  const openBlockSource = (unit: Unit) => {
+  const openBlockSource = (drawn: Unit) => {
     const current = controller.base;
     if (!current) return;
+    // It may have moved since it was drawn.
+    const unit = findUnit(current.units, drawn.hash, drawn.start) ?? drawn;
     const raw = visibleRaw(current.bytes, unit.start, unit.end);
     sourceTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setBlockProblem(false);
@@ -6478,9 +6483,10 @@ export default function RichEditor(props: PreviewProps) {
     blockMounted,
     changeEmbed: (getPos, spot, change, drawn) => controller.changeEmbed(getPos, spot, change, drawn),
     openSource: openBlockSource,
-    describeTask: canWrite ? (unit, value) => {
+    describeTask: canWrite ? (drawn, value) => {
       const now = controller.base;
-      if (!now || !unit.vaultTask) return;
+      const unit = now && (findUnit(now.units, drawn.hash, drawn.start) ?? drawn);
+      if (!now || !unit?.vaultTask) return;
       const raw = visibleRaw(now.bytes, unit.start, unit.end);
       const own = visible(visibleRaw(now.bytes, unit.start, unit.vaultTask.end_byte)).length;
       void controller.editBlockSource(unit, raw, withTaskDescription(visible(raw), own, value));

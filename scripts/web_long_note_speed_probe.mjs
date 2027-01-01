@@ -99,7 +99,9 @@ try {
         }
         await session.send("Emulation.setCPUThrottlingRate", { rate: 1 });
         // And they are kept: the file has them once the last save is over.
-        await page.waitForFunction(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Long.md")).bytes).includes("abcdefghij"), undefined, { timeout: 15000 });
+        // (`waitForFunction` does not wait for an async answer.)
+        const kept = () => page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Long.md")).bytes).includes("abcdefghij"));
+        for (let tries = 0; !await kept(); tries++) { assert.ok(tries < 60, "the letters are in the file"); await page.waitForTimeout(250); }
         for (const [name, list] of Object.entries(took)) results.push({ lines, slow, place, name, middle: middle(list), high: high(list), most: Math.max(...list) });
         console.log(`${lines} lines, ${slow}x, ${place}: ${Object.entries(took).map(([name, list]) => `${name} ${middle(list).toFixed(0)}/${high(list).toFixed(0)}/${Math.max(...list).toFixed(0)}`).join(", ")}  (middle/95%/longest ms)`);
         await page.waitForTimeout(1500);

@@ -3,7 +3,7 @@
 // done for all of them together. The last change is never left out.
 
 type Clock = { now: () => number; schedule: (run: () => void, ms: number) => unknown; cancel: (handle: unknown) => void };
-const CLOCK: Clock = { now: () => Date.now(), schedule: (run, ms) => setTimeout(run, ms), cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>) };
+const CLOCK: Clock = { now: () => performance.now(), schedule: (run, ms) => setTimeout(run, ms), cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>) };
 
 export type Together = {
   /** Something changed: the work runs once, `soonMs` from now or `everyMs` after the last time. */

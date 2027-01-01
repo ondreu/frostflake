@@ -70,3 +70,17 @@ test("changes during a read are read once more after it, and a failed read does 
   version += 1; read("a.md");
   assert.deepEqual(reads, [0, 20, 21]);
 });
+
+test("a computer's clock that is set back does not stop what follows a change", async () => {
+  const real = Date.now;
+  let runs = 0;
+  const call = together(() => { runs += 1; }, { soonMs: 1, everyMs: 20 });
+  try {
+    call();
+    await new Promise((done) => setTimeout(done, 15));
+    Date.now = () => real() - 3_600_000;
+    call();
+    await new Promise((done) => setTimeout(done, 60));
+  } finally { Date.now = real; call.cancel(); }
+  assert.equal(runs, 2);
+});

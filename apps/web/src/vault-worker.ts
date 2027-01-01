@@ -10,7 +10,8 @@ export type VaultQuestion = { id: number; name: "pkm_graph" | "pkm_similar_pairs
 let core: ReturnType<typeof loadCore> | undefined;
 /** The status and the answer as text; a refusal is the error itself. */
 async function aboutNote(name: "blocks" | "comments" | "tasks", { source, tasks }: NoteQuestion): Promise<[number, string]> {
-  const own = await (core ??= loadCore());
+  core ??= loadCore();
+  const own = await core.catch((error) => { core = undefined; throw error; });
   try {
     return [0, JSON.stringify(name === "tasks" ? await own.tasks(source, tasks as Parameters<typeof own.tasks>[1]) : own[name](source))];
   } catch (error) {

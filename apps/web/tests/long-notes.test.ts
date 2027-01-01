@@ -38,3 +38,24 @@ test("without a worker the page reads the note itself", async () => {
   assert.deepEqual(await texts.blocks(long), [{ start: long.length }]);
   assert.deepEqual(seen, ["blocks"]);
 });
+
+test("a worker that cannot load the core leaves the note to the page", async () => {
+  const { seen, own } = core();
+  let asked = 0;
+  const broken = { onmessage: null, onerror: null, terminate: () => {}, postMessage({ id }: { id: number }) {
+    asked += 1;
+    setTimeout(() => (this.onmessage as never as (event: unknown) => void)({ data: { id, error: "Failed to fetch" } }));
+  } };
+  const texts = longNotes(own, vaultQuestions(async () => { throw new Error("not asked"); }, () => broken as never, 10));
+  assert.deepEqual(await texts.blocks(long), [{ start: long.length }]);
+  assert.deepEqual(await texts.comments(long), []);
+  assert.deepEqual(seen, ["blocks", "comments"]);
+  assert.equal(asked, 1, "the next questions do not wait for it again");
+});
+
+test("a worker that never answers holds up no save for long", async () => {
+  const { seen, own } = core();
+  const texts = longNotes(own, () => new Promise(() => {}), 20);
+  assert.deepEqual(await texts.blocks(long), [{ start: long.length }]);
+  assert.deepEqual(seen, ["blocks"]);
+});

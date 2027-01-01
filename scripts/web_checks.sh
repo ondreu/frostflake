@@ -121,6 +121,8 @@ rest4() {
   # A letter in 6,000 lines takes no longer than in 300, and what is left out of sight keeps its place.
   probe node scripts/web_long_note_speed_probe.mjs
   strict node scripts/web_far_blocks_probe.mjs
+  # A cell opened right after typing above its table holds its own text, and a letter in it changes only that cell.
+  strict node scripts/web_table_after_typing_probe.mjs
   probe node scripts/web_large_search_probe.mjs
   probe node scripts/web_search_probe.mjs "$@"
   probe node scripts/web_large_graph_probe.mjs --notes 1200

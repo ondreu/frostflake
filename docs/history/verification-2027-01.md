@@ -16,6 +16,15 @@ container without a graphics card. Times and causes:
   first byte, 30 by another program, and 30 while one types. Fails on the code
   before (the file list was read 180 times in 11 s).
 - `web_graph_speed_probe.mjs`, and the large graph, look, panel and motion probes.
-- Unit tests: 2,306 pass.
+- A review of the paths that write found two faults of this branch, both fixed
+  with a test that fails without the fix: a table cell could read new bytes at old
+  places right after a save (found in the table on its own; not reached in the app,
+  also not at 6x with 1,400 blocks), and a worker that could not load the core kept
+  a long note from being saved and opened.
+- `web_table_after_typing_probe.mjs`: cells opened at every turn of the page while
+  a save lands hold their own text, and a letter in one changes only that cell.
+- Every element of a note with all kinds of blocks, next to each other in every
+  order, stands where it does on `main`: four layouts, 11,000 elements each.
+- Unit tests: 2310 pass.
 - `block_writer_property.mjs`: 15,211 random edits read back as edited.
 - Not run: the user's laptop, a real phone, Firefox and Safari.
