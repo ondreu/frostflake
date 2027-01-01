@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LARGE_VAULT, vaultQuestions } from "../src/vault-questions.ts";
+import { LARGE_VAULT, vaultQuestions, vaultSize } from "../src/vault-questions.ts";
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 type Fake = Parameters<typeof vaultQuestions>[1] extends (() => infer W) | undefined ? W : never;
@@ -40,4 +40,10 @@ test("a refusal is passed on; a worker that dies is not the end", async () => {
   assert.deepEqual(await dies.ask("pkm_graph", {}, LARGE_VAULT + 1), [0, "here"]);
   const never = vaultQuestions(async () => [0, "here"], () => { throw new Error("no workers"); });
   assert.deepEqual(await never("pkm_graph", {}, LARGE_VAULT + 1), [0, "here"]);
+});
+
+test("one note of thousands of lines is a large vault, a handful of short ones is not", () => {
+  assert.ok(vaultSize([{ text: "a line of an ordinary length in a note\n".repeat(6000) }]) > LARGE_VAULT);
+  assert.ok(vaultSize(Array.from({ length: 40 }, () => ({ text: "word ".repeat(150) }))) <= LARGE_VAULT);
+  assert.equal(vaultSize(Array.from({ length: 1200 }, () => ({ text: "" }))), 1200);
 });

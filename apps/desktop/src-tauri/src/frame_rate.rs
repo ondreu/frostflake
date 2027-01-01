@@ -10,12 +10,27 @@ use webkit2gtk_sys as ffi;
 
 const LIMIT: &CStr = c"PreferPageRenderingUpdatesNear60FPS";
 
+/// `WebKitGTK` puts the whole window together anew for each picture. With this
+/// it draws only what changed, which could bring a laptop with a 120 Hz screen
+/// from 60 pictures a second to 120. It is off in `WebKitGTK` itself and made
+/// no difference without a graphics card, so it stays off here as well until a
+/// recording on such a laptop shows that it helps.
+const ONLY_CHANGES: &CStr = c"UseDamagingInformationForCompositing";
+
+/// Whether this start tries it: `FROSTFLAKE_DRAW_ONLY_CHANGES=1`.
+pub fn draws_only_changes() -> bool {
+    std::env::var_os("FROSTFLAKE_DRAW_ONLY_CHANGES").is_some_and(|value| value == "1")
+}
+
 /// Lets the page be drawn as often as the screen is. A webview without the
 /// switch keeps its own way.
 pub fn follow_screen(window: &tauri::WebviewWindow) {
     let _ = window.with_webview(|webview| {
         if let Some(settings) = webview.inner().settings() {
             set_feature(&settings, LIMIT, false);
+            if draws_only_changes() {
+                set_feature(&settings, ONLY_CHANGES, true);
+            }
         }
     });
 }
@@ -77,6 +92,7 @@ mod tests {
     #[test]
     fn the_webview_knows_the_limit_by_this_name() {
         assert!(with_feature(LIMIT, |_| ()));
+        assert!(with_feature(ONLY_CHANGES, |_| ()));
         assert!(!with_feature(c"NoSuchFeature", |_| ()));
     }
 }

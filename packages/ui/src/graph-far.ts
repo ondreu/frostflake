@@ -41,14 +41,16 @@ export function farSimulation(
     /** Above `RESTED` until the worker is done and every note has arrived. */
     get alpha() { return Math.max(alpha, arrived ? 0 : RESTED * 1.5); },
     set alpha(value) { alpha = value; tell({ op: "alpha", alpha: value }); },
-    tick() {
+    /** One step for the `times` frames since the last one. */
+    tick(times = 1) {
       if (!goal) return;
+      const part = 1 - 0.7 ** times;
       let left = 0;
       nodes.forEach((node, index) => {
         if (node.pinned) return;
         const dx = goal![index * 2] - node.x;
         const dy = goal![index * 2 + 1] - node.y;
-        node.x += dx * 0.3; node.y += dy * 0.3;
+        node.x += dx * part; node.y += dy * part;
         left = Math.max(left, Math.abs(dx), Math.abs(dy));
       });
       arrived = left < 1;

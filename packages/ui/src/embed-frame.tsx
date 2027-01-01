@@ -194,7 +194,7 @@ export function FramedEmbed({ host, path, open, buttons, children }: {
 }) {
   const { items } = useFileItems(host, path, open);
   const writable = useContext(EmbedActionsContext) !== null;
-  return <div className="embed-framed">{children}{writable && <EmbedBar name={baseName(path)} buttons={buttons} items={items} />}</div>;
+  return <div className="embed-framed" data-barred={writable ? "" : undefined}>{children}{writable && <EmbedBar name={baseName(path)} buttons={buttons} items={items} />}</div>;
 }
 
 /** One line for a file: what it is, its name, its size, and what to do with it. */

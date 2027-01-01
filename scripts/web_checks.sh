@@ -118,10 +118,16 @@ rest4() {
   strict node scripts/web_file_ops_probe.mjs
   probe node scripts/web_empty_lines_probe.mjs
   probe node scripts/web_long_note_probe.mjs
+  # A letter in 6,000 lines takes no longer than in 300, and what is left out of sight keeps its place.
+  probe node scripts/web_long_note_speed_probe.mjs
+  strict node scripts/web_far_blocks_probe.mjs
+  # A cell opened right after typing above its table holds its own text, and a letter in it changes only that cell.
+  strict node scripts/web_table_after_typing_probe.mjs
   probe node scripts/web_large_search_probe.mjs
   probe node scripts/web_search_probe.mjs "$@"
   probe node scripts/web_large_graph_probe.mjs --notes 1200
   probe node scripts/web_large_graph_probe.mjs --notes 1200 --phone
+  probe node scripts/web_graph_speed_probe.mjs
 }
 
 rest2() {
@@ -190,6 +196,8 @@ rest3() {
   probe node scripts/web_ai_surfaces_probe.mjs "$@"
   probe node scripts/web_ai_chat_probe.mjs "$@"
   probe node scripts/web_ai_workspace_probe.mjs "$@"
+  # Thirty edits in a row: none is lost, nor what is typed meanwhile, and the window goes on drawing.
+  strict node scripts/web_many_edits_probe.mjs --slow 1
   probe node scripts/web_ai_agents_probe.mjs "$@"
   probe node scripts/web_csv_grid.mjs
   # The formula helper, the row menu, footnotes and the annotations beside an open PDF.

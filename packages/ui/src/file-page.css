@@ -1,6 +1,6 @@
 /* The page of a picture or a PDF in the middle panel. It lies as its own width allows: both side panels may be open. */
-.glacier-shell .doc-scroll:has(.file-page), .phone-shell .doc-scroll:has(.file-page) { padding: 0; overflow: hidden; }
-.doc-inner:has(> .att-view > .file-page) { max-width: none; height: 100%; }
+.glacier-shell .doc-scroll:not(:where([data-text])):has(.file-page), .phone-shell .doc-scroll:not(:where([data-text])):has(.file-page) { padding: 0; overflow: hidden; }
+.doc-inner:not(:where([data-text])):has(> .att-view > .file-page) { max-width: none; height: 100%; }
 .att-view:has(> .file-page) { height: 100%; }
 .file-page { container: file-page / inline-size; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; min-width: 0; background: var(--color-canvas-deep); color: var(--color-text); font-size: var(--type-ui); }
 .file-page > header { display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding: var(--space-3) var(--space-4); background: var(--color-surface); border-bottom: 1px solid var(--color-border); }

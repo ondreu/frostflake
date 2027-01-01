@@ -2,7 +2,6 @@
 // areas of the color groups touch and the graph stays one body. Paths are in
 // the graph's own units and are kept while no note moves. Loaded with the drawing.
 
-import type { ForceNode } from "./graph-force";
 import { MANY, groupName } from "./graph-look.ts";
 
 type Point = { x: number; y: number };
@@ -10,6 +9,8 @@ type Point = { x: number; y: number };
 export type Corner = Point & { beyond: number };
 
 const SIDES = 32;
+
+const TURNS = Array.from({ length: SIDES }, (_, at) => ({ x: Math.cos(at * 2 * Math.PI / SIDES), y: Math.sin(at * 2 * Math.PI / SIDES) }));
 
 /** Finds the ground of one note after another, up to `reach` from it. */
 export function groundFinder(points: readonly Point[], reach: number): (index: number) => Corner[] {
@@ -22,11 +23,14 @@ export function groundFinder(points: readonly Point[], reach: number): (index: n
     const list = grid.get(at);
     if (list) list.push(index); else grid.set(at, [index]);
   });
+  // The ground being cut and the one that is left of it take turns in the same lists.
+  let xs: number[] = []; let ys: number[] = []; let beyond: number[] = [];
+  let nextX: number[] = []; let nextY: number[] = []; let nextBeyond: number[] = [];
   return (index) => {
-    const point = points[index];
-    let ground: Corner[] = Array.from({ length: SIDES }, (_, at) => ({
-      x: point.x + Math.cos(at * 2 * Math.PI / SIDES) * reach, y: point.y + Math.sin(at * 2 * Math.PI / SIDES) * reach, beyond: -1 }));
-    const cx = cell(point.x); const cy = cell(point.y);
+    const { x: px, y: py } = points[index];
+    let corners = SIDES;
+    for (let at = 0; at < SIDES; at += 1) { xs[at] = px + TURNS[at].x * reach; ys[at] = py + TURNS[at].y * reach; beyond[at] = -1; }
+    const cx = cell(px); const cy = cell(py);
     let widest = reach;
     // Ring by ring around the note: the nearest cut the most, and once the rest
     // of the ground is closer than half way to a ring, nothing further cuts it.
@@ -35,9 +39,11 @@ export function groundFinder(points: readonly Point[], reach: number): (index: n
       for (let ox = -ring; ox <= ring; ox += 1) {
         const inner = Math.abs(ox) < ring;
         for (let oy = -ring; oy <= ring; oy += inner ? ring * 2 : 1) {
-          for (const other of grid.get(key(cx + ox, cy + oy)) ?? []) {
-            const far = Math.hypot(points[other].x - point.x, points[other].y - point.y);
-            if (other !== index && far > 0.01 && far < reach * 2) near.push({ other, far });
+          const list = grid.get(key(cx + ox, cy + oy));
+          if (list) for (const other of list) {
+            const dx = points[other].x - px; const dy = points[other].y - py;
+            const far = Math.sqrt(dx * dx + dy * dy);
+            if (other !== index && far > 0.01 && far < reach * 2 && far / 2 < widest) near.push({ other, far });
           }
         }
       }
@@ -48,24 +54,29 @@ export function groundFinder(points: readonly Point[], reach: number): (index: n
       }
     }
     function cut(other: number) {
-      const dx = points[other].x - point.x; const dy = points[other].y - point.y;
-      const middle = (dx * (points[other].x + point.x) + dy * (points[other].y + point.y)) / 2;
-      const past = (corner: Point) => corner.x * dx + corner.y * dy - middle;
-      const left: Corner[] = [];
-      ground.forEach((from, at) => {
-        const to = ground[(at + 1) % ground.length];
-        const a = past(from); const b = past(to);
-        if (a <= 0) left.push(from);
+      const { x: ox, y: oy } = points[other];
+      const dx = ox - px; const dy = oy - py;
+      const middle = (dx * (ox + px) + dy * (oy + py)) / 2;
+      let left = 0; let most = 0;
+      const keep = (x: number, y: number, past: number) => {
+        nextX[left] = x; nextY[left] = y; nextBeyond[left] = past; left += 1;
+        const far = (x - px) * (x - px) + (y - py) * (y - py);
+        if (far > most) most = far;
+      };
+      for (let at = 0; at < corners; at += 1) {
+        const to = at + 1 === corners ? 0 : at + 1;
+        const a = xs[at] * dx + ys[at] * dy - middle; const b = xs[to] * dx + ys[to] * dy - middle;
+        if (a <= 0) keep(xs[at], ys[at], beyond[at]);
         if (a <= 0 !== b <= 0) {
           const part = a / (a - b);
-          left.push({ x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part, beyond: a <= 0 ? other : from.beyond });
+          keep(xs[at] + (xs[to] - xs[at]) * part, ys[at] + (ys[to] - ys[at]) * part, a <= 0 ? other : beyond[at]);
         }
-      });
-      ground = left;
-      widest = 0;
-      for (const corner of ground) widest = Math.max(widest, Math.hypot(corner.x - point.x, corner.y - point.y));
+      }
+      [xs, nextX, ys, nextY, beyond, nextBeyond] = [nextX, xs, nextY, ys, nextBeyond, beyond];
+      corners = left;
+      widest = Math.sqrt(most);
     }
-    return ground;
+    return Array.from({ length: corners }, (_, at) => ({ x: xs[at], y: ys[at], beyond: beyond[at] }));
   };
 }
 export function groundOf(points: readonly Point[], reach: number): Corner[][] {
@@ -120,10 +131,27 @@ export type Areas = {
   /** Everything's outer edge. It is drawn over with a wide line, which leaves an outline without scallops. */
   rim: Path2D;
   trim: number;
-  names: { name: string; slot: number; x: number; y: number }[];
-  /** A name is on its way to its place. */
-  gliding: boolean;
+  spots: PlacedSpot[];
 };
+/** A group's name: the middle of its notes, and the step from there to where the name covers the fewest. */
+export type PlacedSpot = GroupSpot & { x: number; y: number };
+
+/** The names of the groups glide to their spots. */
+export function spotGlide() {
+  const steps = new Map<string, Point>();
+  return (spots: readonly PlacedSpot[]) => {
+    let gliding = false;
+    const names = spots.map(({ name, slot, x, y, dx, dy }) => {
+      const step = steps.get(name) ?? { x: dx, y: dy };
+      const far = Math.hypot(dx - step.x, dy - step.y) > 0.5;
+      gliding ||= far;
+      const now = far ? { x: step.x + (dx - step.x) * 0.14, y: step.y + (dy - step.y) * 0.14 } : { x: dx, y: dy };
+      steps.set(name, now);
+      return { name, slot, x: x + now.x, y: y + now.y };
+    });
+    return { names, gliding };
+  };
+}
 
 /** The areas need more frames. */
 export const UNFINISHED = "unfinished";
@@ -147,14 +175,11 @@ export function areaKeeper(edges: readonly { source: number; target: number }[],
   let rim: Path2D | null = null;
   let work: { find: (index: number) => Corner[]; next: number; lines: Map<number, Path2D>; edge: Path2D } | null = null;
   let spots: GroupSpot[] = [];
-  /** Where the names are drawn; they glide to their spots. */
-  let steps = new Map<string, Point>();
   let key: unknown = null;
   let placed = false;
-  return (at: readonly ForceNode[], groups: readonly (string | null)[], slots: ReadonlyMap<string, number>, moving: boolean): Areas | null | typeof UNFINISHED => {
+  return (at: readonly Point[], groups: readonly (string | null)[], slots: ReadonlyMap<string, number>, moving: boolean): Areas | null | typeof UNFINISHED => {
     if (key !== slots) {
       key = slots; shapes = null; placed = false; work = null;
-      steps = new Map();
       // Until the notes stand, a name is in the middle of its group.
       spots = [...slots].filter(([name, slot]) => slot >= 0 && groups.filter((group) => group === name).length > 2)
         .map(([name, slot]) => ({ name, slot, dx: 0, dy: 0 }));
@@ -193,16 +218,6 @@ export function areaKeeper(edges: readonly { source: number; target: number }[],
       spots = groupSpots(at, groups, slots, Math.max(1, span / 380));
       placed = true;
     }
-    let gliding = false;
-    const names = spots.map(({ name, slot, dx, dy }) => {
-      const { x, y } = middleOf(at, groups, name);
-      const step = steps.get(name) ?? { x: dx, y: dy };
-      const far = Math.hypot(dx - step.x, dy - step.y) > 0.5;
-      gliding ||= far;
-      const now = far ? { x: step.x + (dx - step.x) * 0.14, y: step.y + (dy - step.y) * 0.14 } : { x: dx, y: dy };
-      steps.set(name, now);
-      return { name, slot, x: x + now.x, y: y + now.y };
-    });
-    return { shapes, rim, trim, names, gliding };
+    return { shapes, rim, trim, spots: spots.map((spot) => ({ ...spot, ...middleOf(at, groups, spot.name) })) };
   };
 }

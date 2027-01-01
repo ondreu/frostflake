@@ -1,35 +1,43 @@
 import type { Areas } from "./graph-areas";
-import type { ForceNode } from "./graph-force";
 import type { Motion } from "./graph-motion";
-import { GROUP_COLORS, MANY, drawnRadius, groupName, namesAt, roomForNames, slotToken, type Camera, type GraphLook, type LabelBox } from "./graph-look.ts";
+import { GROUP_COLORS, drawnRadius, groupName, namesAt, roomForNames, slotToken, type Camera, type GraphLook, type LabelBox } from "./graph-look.ts";
 
-// Draws one frame of the graph. Loaded with the layout, on the first open.
+// Draws the graph: its picture (the areas, links and notes) and what lies over
+// it (rings and names). The picture can be drawn in steps and away from the
+// page, by graph-painter.ts, so it reads nothing of the document.
 
-export type DrawnGraph = {
-  nodes: { id: string; name: string; ghost: boolean }[];
-  edges: { source: number; target: number }[];
-};
-export type Frame = {
-  graph: DrawnGraph;
-  /** Color numbers by node; -1 for none. */
-  slots: number[];
-  at: ForceNode[];
-  similar: { source: number; target: number; opacity: number; score: number }[];
+export type Colors = { line: string; accent: string; plain: string; back: string; ink: string; groups: string[]; font: string };
+/** The notes, links and choices a picture is of. */
+export type Scene = {
+  /** x and y of each note in turn. */
+  places: Float32Array | Float64Array;
+  degree: ArrayLike<number>;
+  /** 1 for a note that does not exist yet. */
+  ghosts: ArrayLike<number>;
+  /** Color numbers by note; -1 for none. */
+  slots: ArrayLike<number>;
+  /** Both ends of each link in turn. */
+  links: Int32Array;
+  similar: readonly { source: number; target: number; opacity: number; score: number }[];
   look: GraphLook;
-  camera: Camera;
-  current: string | null;
-  /** The note open in the side panel. */
-  beside: string | null;
-  /** The notes that are lit, and the one whose links are. */
-  lit: ReadonlySet<number> | null;
-  active: number | null;
-  /** The note right under the pointer. */
-  over: number | null;
-  motion: Motion;
-  areas: Areas | null;
-  width: number;
-  height: number;
+  colors: Colors;
+  /** Thousands of notes: they are drawn smaller and lighter. */
+  many: boolean;
+  /** The open note and the one in the side panel. */
+  current: number;
+  beside: number;
 };
+/** What is lit: numbers from 0 to 1 for each note, link and pair. */
+export type Light = {
+  focus: number;
+  active: number | null;
+  lit: ArrayLike<number>;
+  over: ArrayLike<number> | null;
+  links: ArrayLike<number>;
+  pairs: ArrayLike<number>;
+};
+type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+export type Window = ReturnType<typeof windowOf>;
 
 const NAME = 12;
 const LONGEST = 30;
@@ -41,40 +49,70 @@ const SHADES = 12;
 const GROUND = 0.09;
 /** More names than this at once would fill the picture with words. */
 const LIT_NAMES = 40;
+/** So many notes or links are looked at before the work may pause. */
+const PIECE = 5000;
 const short = (name: string) => name.length > LONGEST ? `${name.slice(0, LONGEST - 1).trimEnd()}…` : name;
 const between = (from: number, to: number, part: number) => from + (to - from) * part;
 
-function paint(ctx: CanvasRenderingContext2D, areas: Areas, colors: string[], plain: string): void {
+/** The theme's colors, as the page has them now. */
+export function colorsOf(element: Element): Colors {
+  const style = getComputedStyle(element);
+  const token = (name: string) => style.getPropertyValue(name).trim();
+  return {
+    line: token("--color-border-strong"), accent: token("--color-accent-ink"), plain: token("--graph-plain"),
+    back: token("--color-surface-2"), ink: token("--color-text"),
+    groups: Array.from({ length: GROUP_COLORS + 1 }, (_, slot) => token(slotToken(slot))), font: style.fontFamily,
+  };
+}
+
+/** The part of the graph that is seen, and how large one pixel of the screen is in it. */
+export function windowOf(camera: Camera, width: number, height: number, dpr: number, short = Math.min(width, height)) {
+  const scale = short / camera.size;
+  const px = 1 / scale;
+  const left = camera.x + camera.size / 2 - width / 2 * px;
+  const top = camera.y + camera.size / 2 - height / 2 * px;
+  return { width, height, dpr, scale, px, left, top, right: left + width * px, bottom: top + height * px };
+}
+export function aim(ctx: Context, { dpr, scale, left, top }: Window): void {
+  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, -left * scale * dpr, -top * scale * dpr);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+}
+
+function paint(ctx: Context, areas: Areas, { groups, plain }: Colors): void {
   for (const [slot, shape] of areas.shapes) {
     ctx.globalAlpha = slot >= 0 ? GROUND : GROUND * 0.7;
-    ctx.fillStyle = slot >= 0 ? colors[slot] : plain;
+    ctx.fillStyle = slot >= 0 ? groups[slot] : plain;
     ctx.fill(shape);
   }
   ctx.globalAlpha = 1;
   ctx.lineWidth = areas.trim * 2;
 }
 
-type Picture = { image: HTMLCanvasElement; key: string; x: number; y: number; wide: number; high: number };
+export type Board = HTMLCanvasElement | OffscreenCanvas;
+type Picture = { image: Board; key: string; x: number; y: number; wide: number; high: number };
 const pictures = new WeakMap<Path2D, Picture>();
 /** The areas of thousands of notes are painted once: their outline is too long to draw on every frame. */
-function picture(areas: Areas, at: readonly ForceNode[], colors: string[], plain: string): Picture {
-  const key = [...colors, plain].join();
+function picture(areas: Areas, places: Scene["places"], colors: Colors, board: (width: number, height: number) => Board): Picture {
+  const key = [...colors.groups, colors.plain].join();
   const known = pictures.get(areas.rim);
   if (known?.key === key) return known;
   const edge = areas.trim * 2;
   let left = Infinity; let right = -Infinity; let top = Infinity; let bottom = -Infinity;
-  for (const { x, y } of at) { left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y); }
+  for (let at = 0; at < places.length; at += 2) {
+    left = Math.min(left, places[at]); right = Math.max(right, places[at]);
+    top = Math.min(top, places[at + 1]); bottom = Math.max(bottom, places[at + 1]);
+  }
   const wide = right - left + edge * 2; const high = bottom - top + edge * 2;
   const unit = Math.min(1, 2048 / Math.max(wide, high));
-  const image = document.createElement("canvas");
-  image.width = Math.ceil(wide * unit); image.height = Math.ceil(high * unit);
+  const image = board(Math.ceil(wide * unit), Math.ceil(high * unit));
   const made: Picture = { image, key, x: left - edge, y: top - edge, wide, high };
-  const ctx = image.getContext("2d");
+  const ctx = image.getContext("2d") as Context | null;
   if (ctx) {
     ctx.scale(unit, unit);
     ctx.translate(-made.x, -made.y);
     ctx.lineCap = "round";
-    paint(ctx, areas, colors, plain);
+    paint(ctx, areas, colors);
     ctx.globalCompositeOperation = "destination-out";
     ctx.stroke(areas.rim);
   }
@@ -82,194 +120,249 @@ function picture(areas: Areas, at: readonly ForceNode[], colors: string[], plain
   return made;
 }
 
-export function drawGraph(canvas: HTMLCanvasElement, frame: Frame): void {
-  const { graph, slots, at, similar, look, camera, current, beside, lit, active, over, motion, areas, width: w, height: h } = frame;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const width = Math.round(w * dpr);
-  const height = Math.round(h * dpr);
-  if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
-  const style = getComputedStyle(canvas);
-  const token = (name: string) => style.getPropertyValue(name).trim();
-  const line = token("--color-border-strong");
-  const accent = token("--color-accent-ink");
-  const plain = token("--graph-plain");
-  const back = token("--color-surface-2");
-  const ink = token("--color-text");
-  const colors = Array.from({ length: GROUP_COLORS + 1 }, (_, slot) => token(slotToken(slot)));
+/** Close enough that an outline can be made out. */
+const closeOf = ({ many }: Scene, { scale }: Window) => !many || scale > 0.35;
+/** How much of a note, a link or a name is left when others are lit. */
+const restOf = (focus: number, least: number, part: number) => 1 - (1 - least) * focus * (1 - part);
+const sizeOf = ({ degree, look, many }: Scene, px: number, over: Light["over"]) =>
+  (index: number) => drawnRadius(degree[index], look, px, many) * (1 + 0.2 * (over?.[index] ?? 0));
+const thickOf = ({ look }: Scene, { scale, px }: Window) => Math.max(0.7, Math.min(1.5, scale ** 0.4)) * px * look.linkWidth / 100;
 
-  const scale = Math.min(w, h) / camera.size;
-  const px = 1 / scale;
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.globalAlpha = 1;
-  ctx.clearRect(0, 0, width, height);
-  ctx.setTransform(dpr * scale, 0, 0, dpr * scale,
-    dpr * (w / 2 - (camera.x + camera.size / 2) * scale), dpr * (h / 2 - (camera.y + camera.size / 2) * scale));
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  const many = at.length > MANY;
-  const size = (index: number) => drawnRadius(at[index].degree, look, px, many) * (1 + 0.2 * motion.over[index]);
-  /** The open notes are always shown as themselves. */
-  const open = (index: number) => at[index].id === current || at[index].id === beside;
-  const left = camera.x + camera.size / 2 - w / 2 * px; const right = left + w * px;
-  const top = camera.y + camera.size / 2 - h / 2 * px; const bottom = top + h * px;
-  const outside = (a: ForceNode, b: ForceNode) =>
-    Math.max(a.x, b.x) < left || Math.min(a.x, b.x) > right || Math.max(a.y, b.y) < top || Math.min(a.y, b.y) > bottom;
-  /** Close enough that an outline can be made out. */
-  const close = !many || scale > 0.35;
-  /** How much of a note, a link or a name is left when others are lit. */
-  const rest = (least: number, part: number) => 1 - (1 - least) * motion.focus * (1 - part);
-
-  if (areas && many) {
-    const { image, x, y, wide, high } = picture(areas, at, colors, plain);
-    ctx.drawImage(image, x, y, wide, high);
-  } else if (areas) {
-    paint(ctx, areas, colors, plain);
-    ctx.strokeStyle = back;
-    ctx.stroke(areas.rim);
-  }
-
-  // Links. All of one shade and color go into one path.
+/** Links, all of one shade and color in one path. `only` are their numbers; without it all are drawn but those of the note `but`. */
+export function* paintLinks(ctx: Context, scene: Scene, light: Light, seen: Window, only: readonly number[] | null = null, but = -1): Generator<void> {
+  const { places, links, look, colors, many } = scene;
+  const { scale, px, left, right, top, bottom } = seen;
+  const { active, focus } = light;
+  const count = links.length / 2;
+  const size = sizeOf(scene, px, light.over);
   // Many links would turn into one grey patch: the more there are, the lighter each is.
-  const calm = many ? (close ? 0.45 : 0.3) : Math.max(0.3, Math.min(0.55, 0.57 - graph.edges.length / 4000));
-  const thick = Math.max(0.7, Math.min(1.5, scale ** 0.4)) * px * look.linkWidth / 100;
+  const calm = many ? (closeOf(scene, seen) ? 0.45 : 0.3) : Math.max(0.3, Math.min(0.55, 0.57 - count / 4000));
+  const thick = thickOf(scene, seen);
   // Arrows come with the names of ordinary notes, and always on the links that are lit.
   const pointed = look.names === "all" ? 1 : namesAt(scale, 2);
   const strands = new Map<number, number[]>();
-  graph.edges.forEach(({ source, target }, index) => {
-    if (!at[source] || !at[target] || outside(at[source], at[target])) return;
+  for (let step = 0; step < (only?.length ?? count); step += 1) {
+    if (step % PIECE === PIECE - 1) yield;
+    const index = only ? only[step] : step;
+    const source = links[index * 2]; const target = links[index * 2 + 1];
+    if (!only && (source === but || target === but)) continue;
+    const ax = places[source * 2]; const bx = places[target * 2];
+    if (ax < left && bx < left || ax > right && bx > right) continue;
+    const ay = places[source * 2 + 1]; const by = places[target * 2 + 1];
+    if (ay < top && by < top || ay > bottom && by > bottom) continue;
     // Two lit notes of a picked group keep the link between them.
-    const part = Math.max(motion.links[index], active === null ? Math.min(motion.lit[source], motion.lit[target]) * 0.5 : 0);
+    const part = Math.max(light.links[index], active === null ? Math.min(light.lit[source], light.lit[target]) * 0.5 : 0);
     const shade = Math.round(part * SHADES);
     const list = strands.get(shade);
     if (list) list.push(index); else strands.set(shade, [index]);
-  });
+  }
   for (const [shade, list] of [...strands].sort((a, b) => a[0] - b[0])) {
     const part = shade / SHADES;
-    const alpha = between(calm * rest(0.22, part), 0.95, active === null ? 0 : part);
+    const alpha = between(calm * restOf(focus, 0.22, part), 0.95, active === null ? 0 : part);
     ctx.lineWidth = thick * (1 + 0.55 * part);
     // The accent fades in over the usual color, so a link changes color without a step.
-    for (const [color, share] of part > 0 && active !== null ? [[line, 1 - part], [accent, part]] as const : [[line, 1]] as const) {
+    for (const [color, share] of part > 0 && active !== null ? [[colors.line, 1 - part], [colors.accent, part]] as const : [[colors.line, 1]] as const) {
       if (share <= 0) continue;
       ctx.strokeStyle = ctx.fillStyle = color;
       ctx.globalAlpha = alpha * share;
       for (let from = 0; from < list.length; from += STROKE) {
         ctx.beginPath();
         for (let step = from; step < Math.min(list.length, from + STROKE); step += 1) {
-          const { source, target } = graph.edges[list[step]];
-          ctx.moveTo(at[source].x, at[source].y); ctx.lineTo(at[target].x, at[target].y);
+          const a = links[list[step] * 2] * 2; const b = links[list[step] * 2 + 1] * 2;
+          ctx.moveTo(places[a], places[a + 1]); ctx.lineTo(places[b], places[b + 1]);
         }
         ctx.stroke();
+        yield;
       }
       const arrows = look.arrows ? Math.max(pointed, active === null ? 0 : part) : 0;
       if (arrows <= 0) continue;
       ctx.globalAlpha = alpha * share * arrows;
       ctx.beginPath();
       for (const index of list) {
-        const a = at[graph.edges[index].source]; const b = at[graph.edges[index].target];
-        const angle = Math.atan2(b.y - a.y, b.x - a.x);
-        const tip = size(graph.edges[index].target) + 2.5 * px;
+        const a = links[index * 2] * 2; const b = links[index * 2 + 1] * 2;
+        const angle = Math.atan2(places[b + 1] - places[a + 1], places[b] - places[a]);
+        const tip = size(b / 2) + 2.5 * px;
         const arm = Math.min((4 + look.linkWidth / 160) * px, tip);
-        const x = b.x - Math.cos(angle) * tip;
-        const y = b.y - Math.sin(angle) * tip;
+        const x = places[b] - Math.cos(angle) * tip;
+        const y = places[b + 1] - Math.sin(angle) * tip;
         ctx.moveTo(x, y);
         ctx.lineTo(x - Math.cos(angle - 0.38) * arm, y - Math.sin(angle - 0.38) * arm);
         ctx.lineTo(x - Math.cos(angle + 0.38) * arm, y - Math.sin(angle + 0.38) * arm);
       }
       ctx.fill();
+      yield;
     }
   }
+}
 
-  // Similar notes: dotted arcs, so that they never read as links.
-  const shares: { x: number; y: number; text: string; alpha: number }[] = [];
+/** Where the arc between two similar notes bends to. */
+function bend({ places }: Scene, source: number, target: number) {
+  const ax = places[source * 2]; const ay = places[source * 2 + 1]; const bx = places[target * 2]; const by = places[target * 2 + 1];
+  return { ax, ay, bx, by, x: (ax + bx) / 2 - (by - ay) * 0.16, y: (ay + by) / 2 + (bx - ax) * 0.16 };
+}
+
+/** Similar notes: dotted arcs, so that they never read as links. */
+function paintSimilar(ctx: Context, scene: Scene, light: Light, seen: Window): void {
+  const { look, colors, similar } = scene;
+  const thick = thickOf(scene, seen);
   const always = look.similarWhen === "always" || look.unlinked;
-  ctx.strokeStyle = accent;
+  ctx.strokeStyle = colors.accent;
   ctx.lineWidth = 2 * thick;
   ctx.setLineDash([0.1 * thick, 5.5 * thick]);
-  similar.forEach(({ source, target, opacity, score }, index) => {
-    const a = at[source]; const b = at[target];
-    if (!a || !b) return;
-    const part = motion.pairs[index];
+  similar.forEach(({ source, target, opacity }, index) => {
     // From far they would only cross the whole picture.
-    const alpha = between(always && close ? opacity * rest(0.2, 0) : 0, 0.95, part);
+    const alpha = between(always && closeOf(scene, seen) ? opacity * restOf(light.focus, 0.2, 0) : 0, 0.95, light.pairs[index]);
     if (alpha < 0.01) return;
-    const x = (a.x + b.x) / 2 - (b.y - a.y) * 0.16; const y = (a.y + b.y) / 2 + (b.x - a.x) * 0.16;
+    const { ax, ay, bx, by, x, y } = bend(scene, source, target);
     ctx.globalAlpha = alpha;
-    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.quadraticCurveTo(x, y, b.x, b.y); ctx.stroke();
-    if (part > 0.02 && Math.hypot(a.x - b.x, a.y - b.y) > 90 * px) {
-      shares.push({ x: (a.x + b.x + 2 * x) / 4, y: (a.y + b.y + 2 * y) / 4, text: `${Math.round(score * 100)} %`, alpha: part });
-    }
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.quadraticCurveTo(x, y, bx, by); ctx.stroke();
   });
   ctx.setLineDash([]);
+}
 
-  // Notes, all of one shade and color at once.
-  const batches = new Map<string, number[]>();
-  for (let index = 0; index < at.length; index += 1) {
-    const { x, y } = at[index];
+/** Notes, all of one shade and color at once. */
+export function* paintNotes(ctx: Context, scene: Scene, light: Light, seen: Window, only: readonly number[] | null = null, but = -1): Generator<void> {
+  const { places, ghosts, slots, colors } = scene;
+  const { px, left, right, top, bottom } = seen;
+  const size = sizeOf(scene, px, light.over);
+  const open = (index: number) => index === scene.current || index === scene.beside;
+  const batches = new Map<number, number[]>();
+  const count = only?.length ?? places.length / 2;
+  for (let step = 0; step < count; step += 1) {
+    if (step % PIECE === PIECE - 1) yield;
+    const index = only ? only[step] : step;
+    if (!only && index === but) continue;
+    const x = places[index * 2]; const y = places[index * 2 + 1];
     const r = size(index);
     if (x + r < left || x - r > right || y + r < top || y - r > bottom) continue;
-    const shade = Math.round(rest(0.24, open(index) ? 1 : motion.lit[index]) * SHADES * 2);
-    const key = `${shade} ${graph.nodes[index].ghost ? -2 : slots[index]}`;
+    /** The open notes are always shown as themselves. */
+    const shade = Math.round(restOf(light.focus, 0.24, open(index) ? 1 : light.lit[index]) * SHADES * 2);
+    const key = shade * 100 + (ghosts[index] ? 0 : slots[index] + 2);
     const batch = batches.get(key);
     if (batch) batch.push(index); else batches.set(key, [index]);
   }
-  const dots = (list: number[], more = 0) => {
-    ctx.beginPath();
-    for (const index of list) { const r = size(index) + more; ctx.moveTo(at[index].x + r, at[index].y); ctx.arc(at[index].x, at[index].y, r, 0, Math.PI * 2); }
-  };
-  for (const [key, batch] of [...batches].sort((a, b) => parseInt(a[0], 10) - parseInt(b[0], 10))) {
-    const [shade, slot] = key.split(" ").map(Number);
-    // Links end at a note, also at a faint one.
-    if (close) { ctx.globalAlpha = 1; ctx.fillStyle = back; dots(batch, 1.2 * px); ctx.fill(); }
-    ctx.globalAlpha = shade / SHADES / 2;
-    if (slot === -2) {
-      ctx.strokeStyle = plain;
-      ctx.lineWidth = 1.2 * px;
-      ctx.setLineDash([2 * px, 2.5 * px]);
-      dots(batch); ctx.stroke();
-      ctx.setLineDash([]);
-    } else {
-      ctx.fillStyle = slot >= 0 ? colors[slot] : plain;
-      dots(batch); ctx.fill();
+  function* dots(list: readonly number[], more: number, draw: () => void): Generator<void> {
+    for (let from = 0; from < list.length; from += PIECE) {
+      ctx.beginPath();
+      for (const index of list.slice(from, from + PIECE)) {
+        const r = size(index) + more;
+        ctx.moveTo(places[index * 2] + r, places[index * 2 + 1]); ctx.arc(places[index * 2], places[index * 2 + 1], r, 0, Math.PI * 2);
+      }
+      draw();
+      yield;
     }
   }
+  const fill = () => ctx.fill();
+  // Those of one shade keep the order in which they were found.
+  for (const [key, batch] of [...batches].sort((a, b) => Math.floor(a[0] / 100) - Math.floor(b[0] / 100))) {
+    const shade = Math.floor(key / 100); const slot = key % 100 - 2;
+    // Links end at a note, also at a faint one.
+    if (closeOf(scene, seen)) { ctx.globalAlpha = 1; ctx.fillStyle = colors.back; yield* dots(batch, 1.2 * px, fill); }
+    ctx.globalAlpha = shade / SHADES / 2;
+    if (slot === -2) {
+      ctx.strokeStyle = colors.plain;
+      ctx.lineWidth = 1.2 * px;
+      ctx.setLineDash([2 * px, 2.5 * px]);
+      yield* dots(batch, 0, () => ctx.stroke());
+      ctx.setLineDash([]);
+    } else {
+      ctx.fillStyle = slot >= 0 ? colors.groups[slot] : colors.plain;
+      yield* dots(batch, 0, fill);
+    }
+  }
+}
+
+/** The areas, links and notes. It pauses often, so that it can be drawn over many frames. `but` is a note that is left out. */
+export function* paintPicture(ctx: Context, scene: Scene, light: Light, seen: Window, areas: Areas | null,
+  board: (width: number, height: number) => Board, but = -1): Generator<void> {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  aim(ctx, seen);
+  if (areas && scene.many) {
+    const { image, x, y, wide, high } = picture(areas, scene.places, scene.colors, board);
+    ctx.drawImage(image, x, y, wide, high);
+  } else if (areas) {
+    paint(ctx, areas, scene.colors);
+    ctx.strokeStyle = scene.colors.back;
+    ctx.stroke(areas.rim);
+  }
+  yield* paintLinks(ctx, scene, light, seen, null, but);
+  paintSimilar(ctx, scene, light, seen);
+  yield* paintNotes(ctx, scene, light, seen, null, but);
+}
+
+/** What is not in the picture, since it changes from frame to frame: rings and names. */
+export type Overlay = {
+  names: readonly string[];
+  groups: readonly { name: string; slot: number; x: number; y: number }[] | null;
+  /** The note right under the pointer. */
+  over: number | null;
+  /** The notes that are lit. */
+  lit: ReadonlySet<number> | null;
+  motion: Motion;
+};
+
+/** How wide words are for each unit of their size; a name keeps that at every zoom. */
+const widths = new Map<string, number>();
+let widthsOf = "";
+
+export function drawOver(ctx: CanvasRenderingContext2D, scene: Scene, seen: Window, overlay: Overlay, active: number | null): void {
+  const { places, degree, ghosts, slots, look, many, colors, current, beside } = scene;
+  const { names, groups, over, lit, motion } = overlay;
+  const { scale, px, left, right, top, bottom } = seen;
+  const { accent, back, ink, plain } = colors;
+  aim(ctx, seen);
+  const size = sizeOf(scene, px, motion.over);
+  const open = (index: number) => index === current || index === beside;
+  const X = (index: number) => places[index * 2]; const Y = (index: number) => places[index * 2 + 1];
+  const ring = (index: number, more: number) => { ctx.beginPath(); ctx.arc(X(index), Y(index), size(index) + more, 0, Math.PI * 2); };
   ctx.strokeStyle = accent;
   ctx.lineWidth = 2 * px;
-  for (let index = 0; index < at.length; index += 1) {
-    const ring = open(index) ? 1 : motion.over[index];
-    if (ring < 0.01) continue;
+  for (const index of new Set([current, beside, ...motion.ringed])) {
+    const strong = open(index) ? 1 : motion.over[index];
+    if (index < 0 || !(strong >= 0.01)) continue;
     // The note in the side panel stands in a filled halo of its own color, the open one in a ring.
-    if (at[index].id === beside) {
-      ctx.globalAlpha = 0.28; ctx.fillStyle = slots[index] >= 0 ? colors[slots[index]] : plain;
-      dots([index], 9 * px); ctx.fill();
+    if (index === beside) {
+      ctx.globalAlpha = 0.28; ctx.fillStyle = slots[index] >= 0 ? colors.groups[slots[index]] : plain;
+      ring(index, 9 * px); ctx.fill();
     }
-    ctx.globalAlpha = ring;
-    dots([index], 4 * px); ctx.stroke();
+    ctx.globalAlpha = strong;
+    ring(index, 4 * px); ctx.stroke();
   }
 
   ctx.textAlign = "center";
+  if (widthsOf !== colors.font || widths.size > 20_000) { widths.clear(); widthsOf = colors.font; }
+  const long = (text: string, weight: number, high: number): number => {
+    const key = `${weight} ${text}`;
+    let wide = widths.get(key);
+    if (wide === undefined) {
+      ctx.font = `${weight} ${high}px ${colors.font}`;
+      widths.set(key, wide = ctx.measureText(text).width / high);
+    }
+    return wide * high;
+  };
   const taken: LabelBox[] = [];
   // The names of the groups, from far.
-  const far = areas && look.names !== "hover" ? 1 - namesAt(scale, 2, true) : 0;
-  if (areas && far > 0) {
+  const far = groups && look.names !== "hover" ? 1 - namesAt(scale, 2, true) : 0;
+  if (groups && far > 0) {
     const high = Math.max(14, Math.min(18, 17 * scale ** 0.3)) * px;
-    ctx.font = `600 ${high}px ${style.fontFamily}`;
     ctx.textBaseline = "middle";
     ctx.lineWidth = 4 * px;
     ctx.strokeStyle = back;
-    for (const { name: group, slot, x, y } of areas.names) {
-      const name = groupName(group);
-      const long = ctx.measureText(short(name)).width;
-      const box = { index: -1, x: x - long / 2, y: y - high / 2, width: long, height: high };
+    for (const { name: group, slot, x, y } of groups) {
+      const name = short(groupName(group));
+      const wide = long(name, 600, high);
+      const box = { index: -1, x: x - wide / 2, y: y - high / 2, width: wide, height: high };
       if (roomForNames([...taken, box]).length === taken.length) continue;
       taken.push(box);
+      ctx.font = `600 ${high}px ${colors.font}`;
       ctx.globalAlpha = far * between(1, 0.45, motion.focus);
-      ctx.strokeText(short(name), x, y);
+      ctx.strokeText(name, x, y);
       // The group's color with some ink in it, to be read as words.
-      ctx.fillStyle = colors[slot]; ctx.fillText(short(name), x, y);
+      ctx.fillStyle = colors.groups[slot]; ctx.fillText(name, x, y);
       ctx.globalAlpha *= 0.4;
-      ctx.fillStyle = ink; ctx.fillText(short(name), x, y);
+      ctx.fillStyle = ink; ctx.fillText(name, x, y);
     }
   }
 
@@ -278,60 +371,74 @@ export function drawGraph(canvas: HTMLCanvasElement, frame: Frame): void {
   ctx.textBaseline = "top";
   const key = (index: number) => index === over || index === active || open(index) || (active !== null && lit!.has(index));
   const rank = (index: number) => (index === over || index === active ? 4e6 : open(index) ? 3e6 : key(index) ? 2e6 : 0)
-    + at[index].degree + (motion.names[index] > 0.3 ? 3 : 0);
+    + degree[index] + (motion.names[index] > 0.3 ? 3 : 0);
   const clear = (index: number): number => {
     if (key(index)) return 1;
     const step = lit && !lit.has(index) ? between(1, 0.25, motion.focus) : 1;
-    return look.names === "all" ? step : look.names === "hover" ? 0 : namesAt(scale, at[index].degree, !!areas) * step;
+    return look.names === "all" ? step : look.names === "hover" ? 0 : namesAt(scale, degree[index], !!groups) * step;
   };
   let wanted: number[] = [];
-  motion.wanted.fill(0);
-  for (let index = 0; index < at.length; index += 1) {
-    const { x, y } = at[index];
+  const consider = (index: number) => {
+    const x = X(index); const y = Y(index);
     if (x > left - 80 * px && x < right + 80 * px && y > top - 40 * px && y < bottom && clear(index) > 0.01) wanted.push(index);
-  }
-  wanted.sort((a, b) => rank(b) - rank(a) || a - b);
+  };
+  // From far no note has a name by itself, not even the best linked one.
+  if (look.names === "all" || (look.names === "auto" && namesAt(scale, Infinity, !!groups) > 0)) {
+    for (let index = 0; index < degree.length; index += 1) consider(index);
+  } else for (const index of new Set([over ?? -1, active ?? -1, current, beside, ...(active !== null ? lit! : [])])) if (index >= 0) consider(index);
+  const ranks = new Map(wanted.map((index) => [index, rank(index)]));
+  wanted.sort((a, b) => ranks.get(b)! - ranks.get(a)! || a - b);
   let words = 0;
   wanted = wanted.filter((index) => !key(index) || (words += 1) <= LIT_NAMES);
   if (look.names === "auto" || many) wanted.length = Math.min(wanted.length, 400);
-  const font = (index: number) => `${at[index].degree > 7 ? 600 : 500} ${(at[index].degree > 7 ? NAME + 1 : NAME) * px}px ${style.fontFamily}`;
-  const below = (index: number) => at[index].y + size(index) + (at[index].id === beside ? 12 : open(index) || index === over ? 8 : 5) * px;
+  const weight = (index: number) => degree[index] > 7 ? 600 : 500;
+  const tall = (index: number) => (degree[index] > 7 ? NAME + 1 : NAME) * px;
+  const below = (index: number) => Y(index) + size(index) + (index === beside ? 12 : open(index) || index === over ? 8 : 5) * px;
   const boxes = wanted.map((index): LabelBox => {
-    ctx.font = font(index);
-    const long = ctx.measureText(short(graph.nodes[index].name)).width + 8 * px;
-    return { index, x: at[index].x - long / 2, y: below(index), width: long, height: (NAME + 3) * px };
+    const wide = long(short(names[index]), weight(index), tall(index)) + 8 * px;
+    return { index, x: X(index) - wide / 2, y: below(index), width: wide, height: (NAME + 3) * px };
   });
   // The lit notes keep their names also where a group has its own.
   const order = [...boxes.filter(({ index }) => key(index)), ...taken, ...boxes.filter(({ index }) => !key(index))];
-  for (const { index } of look.names === "all" && !many ? boxes : roomForNames(order)) {
-    if (index >= 0) motion.wanted[index] = clear(index);
-  }
+  const room = roomForNames(order);
+  motion.want(new Map((look.names === "all" && !many ? boxes : room).flatMap(({ index }) => index >= 0 ? [[index, clear(index)]] : [])));
   ctx.lineWidth = 3 * px;
   ctx.strokeStyle = back;
-  for (let index = 0; index < at.length; index += 1) {
+  let font = "";
+  for (const index of [...motion.named].sort((a, b) => a - b)) {
     const shown = motion.names[index];
     if (shown < 0.01) continue;
-    const name = short(graph.nodes[index].name);
-    ctx.font = font(index);
+    const name = short(names[index]);
+    const next = `${weight(index)} ${tall(index)}px ${colors.font}`;
+    if (next !== font) ctx.font = font = next;
+    const x = X(index); const y = below(index);
+    // A name that fades where it cannot be seen is not drawn.
+    if (x < left - 200 * px || x > right + 200 * px || y > bottom || y < top - 40 * px) continue;
     ctx.globalAlpha = 0.8 * shown;
-    ctx.strokeText(name, at[index].x, below(index));
-    ctx.globalAlpha = (graph.nodes[index].ghost ? 0.7 : 1) * shown;
+    ctx.strokeText(name, x, y);
+    ctx.globalAlpha = (ghosts[index] ? 0.7 : 1) * shown;
     ctx.fillStyle = index === active ? accent : ink;
-    ctx.fillText(name, at[index].x, below(index));
+    ctx.fillText(name, x, y);
   }
 
   // How alike the lit notes are, where that covers no name.
-  const covered = roomForNames(order).filter(({ index }) => index < 0 || key(index));
-  ctx.font = `600 ${NAME * px}px ${style.fontFamily}`;
+  const shares = scene.similar.flatMap(({ source, target, score }, index) => {
+    const part = motion.pairs[index];
+    if (!(part > 0.02)) return [];
+    const { ax, ay, bx, by, x, y } = bend(scene, source, target);
+    return Math.hypot(ax - bx, ay - by) > 90 * px ? [{ x: (ax + bx + 2 * x) / 4, y: (ay + by + 2 * y) / 4, text: `${Math.round(score * 100)} %`, alpha: 0.95 * part }] : [];
+  });
+  const covered = shares.length && shares.length <= LIT_NAMES ? room.filter(({ index }) => index < 0 || key(index)) : [];
   ctx.textBaseline = "middle";
   for (const { x, y, text, alpha } of shares.length > LIT_NAMES ? [] : shares) {
-    const long = ctx.measureText(text).width + 12 * px;
-    const box = { index: -1, x: x - long / 2, y: y - 9 * px, width: long, height: 18 * px };
+    ctx.font = `600 ${NAME * px}px ${colors.font}`;
+    const wide = ctx.measureText(text).width + 12 * px;
+    const box = { index: -1, x: x - wide / 2, y: y - 9 * px, width: wide, height: 18 * px };
     if (roomForNames([...covered, box]).length === covered.length) continue;
     covered.push(box);
     ctx.globalAlpha = alpha;
     ctx.fillStyle = accent;
-    ctx.beginPath(); ctx.roundRect(x - long / 2, y - 9 * px, long, 18 * px, 9 * px); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(x - wide / 2, y - 9 * px, wide, 18 * px, 9 * px); ctx.fill();
     ctx.fillStyle = back;
     ctx.fillText(text, x, y + 0.5 * px);
   }

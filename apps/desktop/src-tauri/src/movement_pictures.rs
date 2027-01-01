@@ -102,6 +102,9 @@ mod watch {
                 .unwrap_or_else(|| "no OpenGL".to_owned()),
         ));
         about.push(("Scale of the window", view.scale_factor().to_string()));
+        if crate::frame_rate::draws_only_changes() {
+            about.push(("Draws only what changed", "yes".to_owned()));
+        }
         about.push((
             "Flatpak",
             if std::path::Path::new("/.flatpak-info").exists() {

@@ -55,3 +55,18 @@ export function batchNodeViews(editor: object, portal: Portal): void {
     set: (next: unknown) => { list = next ? nodeViewList(portal) : null; },
   });
 }
+
+/**
+ * React remembers the selection around every redraw of the page while an
+ * editable element has the focus. For that it walks all of the element's text,
+ * which in a note of thousands of lines took longer than the redraw itself, and
+ * the editor looks after its selection anyway. React asks the property; the
+ * browser, the editor and the style sheets go by the attribute, which stays.
+ */
+export function hideFromReactSelection(dom: HTMLElement): void {
+  Object.defineProperty(dom, "contentEditable", {
+    configurable: true,
+    get: () => dom.getAttribute("contenteditable") === "true" ? "" : "false",
+    set: (value: string) => { dom.setAttribute("contenteditable", value); },
+  });
+}

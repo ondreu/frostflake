@@ -145,7 +145,7 @@ export const MAX_VIEW = 60000;
  * The square the shorter side of the stage shows, so that every point has room
  * around it. `foot` is what the legend covers at the bottom.
  */
-export function fitCamera(points: { x: number; y: number }[], width: number, height: number, foot = 0): Camera {
+export function fitCamera(points: readonly { x: number; y: number }[], width: number, height: number, foot = 0): Camera {
   const room = 52;
   const short = Math.max(1, Math.min(width, height));
   let left = Infinity; let right = -Infinity; let top = Infinity; let bottom = -Infinity;
@@ -198,7 +198,10 @@ export function noteAt(notes: readonly { x: number; y: number; degree: number }[
   look: GraphLook, px: number, finger: boolean): number | null {
   let nearest: number | null = null;
   let best = Infinity;
+  /** No note reaches further; almost all are left out by this alone. */
+  const most = reachOf(Infinity, look, px, notes.length > MANY, finger);
   notes.forEach((note, index) => {
+    if (Math.abs(note.x - point.x) > most || Math.abs(note.y - point.y) > most) return;
     const distance = Math.hypot(note.x - point.x, note.y - point.y);
     if (distance < best && distance <= reachOf(note.degree, look, px, notes.length > MANY, finger)) { best = distance; nearest = index; }
   });
