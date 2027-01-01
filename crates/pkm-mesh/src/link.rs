@@ -415,8 +415,7 @@ impl Link {
 
     /// What of `whole` is shared: the files that go on from those the link
     /// was made for. All of what a file shows has to: one that was merged
-    /// with a stranger's text in this very moment waits until the merge is
-    /// the note's own text.
+    /// with another note's text is shared no more.
     pub(crate) fn notes(&self, whole: &Listing, device: &Device, applied: &Applied) -> Listing {
         let Scope::Notes { first, rest, .. } = &self.scope else {
             return Listing::new();

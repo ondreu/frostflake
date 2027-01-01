@@ -1456,25 +1456,39 @@ impl Replica {
         seen
     }
 
-    /// Whether the text of `shown` goes on from one of `roots`, under whatever
-    /// name. Not when it was deleted between: that is another note. The Trash
-    /// syncs as a folder, so a deletion may also be a move into it.
+    /// Whether the text of `shown` goes on from `roots` and from nothing else,
+    /// under whatever name. Not when it was deleted between: what comes back
+    /// is another note, also once an edit by a device that had not heard of
+    /// the deletion is merged into it. The Trash syncs as a folder, so a
+    /// deletion may also be a move into it.
     pub(crate) fn goes_on_from(&self, shown: &VersionId, roots: &BTreeSet<VersionId>) -> bool {
+        let text = |id: &VersionId| self.versions.get(id).is_some_and(Version::has_content);
         let (mut seen, mut stack) = (BTreeSet::new(), vec![*shown]);
+        let mut found = false;
         while let Some(next) = stack.pop() {
+            if !seen.insert(next) {
+                continue;
+            }
             let Some(version) = self.versions.get(&next) else {
-                continue;
+                return false;
             };
-            let text = next == *shown || version.has_content();
-            if !text || in_trash(&version.path) || !seen.insert(next) {
+            if in_trash(&version.path) {
+                return false;
+            }
+            // What was before the sharing does not matter.
+            if roots.contains(&next) {
+                found = true;
                 continue;
             }
-            if roots.contains(&next) {
-                return true;
+            // A rename leaves a deletion at the old name, which a later file
+            // there goes on from too, beside the text it had elsewhere.
+            let before = stack.len();
+            stack.extend(version.parents.iter().filter(|id| text(id)));
+            if stack.len() == before {
+                return false;
             }
-            stack.extend(&version.parents);
         }
-        false
+        found
     }
 
     /// The names (as [`path_key`]) under which the file that was `root` may

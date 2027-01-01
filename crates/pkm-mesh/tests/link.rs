@@ -7,7 +7,7 @@ use std::{
 };
 
 use pkm_mesh::{
-    Argon2Params, Device, MemberKey, RecoveryKit,
+    Argon2Params, Device, MemberKey, RecoveryKit, Replica,
     guest::{Ask, Change, End, File, Guests, LONGEST, NotDone, Pass, Reply, Terms, Why, take},
     link::{
         self, Address, Door, Knocked, LONGEST_LINK, Link, LinkTerms, LinkView, MOST_FILES,
@@ -417,6 +417,54 @@ fn a_shared_note_in_the_trash_is_gone_and_stays_so_when_it_comes_back() {
     member.moved("Packing.md", ".Trash/Packing.md");
     member.moved(".Trash/Packing.md", "Lists/Packing.md");
     assert_eq!(visit.read("Lists/Packing.md"), (Reply::Missing, vec![]));
+}
+
+#[test]
+fn an_edit_that_had_not_heard_of_the_deletion_brings_no_note_back_to_the_guest() {
+    for synced_trash in [true, false] {
+        let member = Arc::new(Member::new(VAULT));
+        let (key, pass) = comes_in(&member, &member.link(&["Trip.md"], OPEN));
+        let mut visit = visit(&member, &key, &pass);
+        watch(&mut visit);
+        let text = VAULT[0].1;
+        let mut laptop = Replica::new("laptop");
+        let all = |replica: &Replica, other: &Replica| replica.missing_for(&other.frontier());
+        let sync = |laptop: &mut Replica| {
+            let mut inner = member.inner.lock().unwrap();
+            let replica = &mut inner.device.replica;
+            laptop.receive(&all(replica, laptop)).unwrap();
+            replica.receive(&all(laptop, replica)).unwrap();
+        };
+        sync(&mut laptop);
+        laptop.write("Trip.md", Some(format!("{text}\nfrom the laptop").into()));
+
+        // Deleted and restored here, before the laptop is heard.
+        if synced_trash {
+            member.moved("Trip.md", ".trash/Trip.md");
+            member.moved(".trash/Trip.md", "Trip.md");
+        } else {
+            member.put("Trip.md", None);
+            member.pass();
+            member.put("Trip.md", Some(text));
+            member.pass();
+        }
+        member.put("Trip.md", Some(&format!("restored\n{text}")));
+        member.pass();
+        assert_eq!(visit.read("Trip.md"), (Reply::Missing, vec![]));
+
+        sync(&mut laptop);
+        for _ in 0..3 {
+            member.pass();
+            assert_eq!(visit.read("Trip.md"), (Reply::Missing, vec![]));
+            let now = member.text("Trip.md").unwrap();
+            assert_eq!(visit.write("Trip.md", Some(&now), "x"), NOT_FOR_GUESTS);
+            member.put("Trip.md", Some(&format!("{now}\nand on")));
+        }
+        assert!(
+            member.text("Trip.md").unwrap().contains("from the laptop"),
+            "the two were merged"
+        );
+    }
 }
 
 #[test]
