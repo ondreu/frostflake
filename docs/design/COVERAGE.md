@@ -402,3 +402,5 @@ Pictures of movements held on their way, desktop (1300×800, 1010×700) and phon
 ## Sync while the app is closed (January 1, 2027)
 
 `node scripts/web_sync_page_probe.mjs --shots DIR`, and `--swap-themes` for the other theme (390×844). The card is in the Android app only, under Settings → Sync → Mesh sync, so a desktop has no view of it. Looked at, as somebody who sees it for the first time: off ([light](../testing/background-sync-2027-01-01/card-off-light.png), [dark](../testing/background-sync-2027-01-01/card-off-dark.png)), on ([light](../testing/background-sync-2027-01-01/card-on-light.png), [dark](../testing/background-sync-2027-01-01/card-on-dark.png)) and paused in the notification ([light](../testing/background-sync-2027-01-01/card-paused-light.png), [dark](../testing/background-sync-2027-01-01/card-paused-dark.png)). It is made of the cards, rows and switches the settings have.
+
+In the Android emulator: the settings in [light](../testing/background-sync-2027-01-01/settings-on-light.png) and [dark](../testing/background-sync-2027-01-01/settings-on-dark.png), and the [notification](../testing/background-sync-2027-01-01/notification.png).

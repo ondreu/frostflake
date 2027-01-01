@@ -129,4 +129,32 @@ what it waits for.
 
 ## Measured
 
-`scripts/android_background_sync.sh` in the CI job `background-sync` (Android 15, emulator, one computer as the other device).
+January 1, 2027, `scripts/android_background_sync.sh` in the CI job
+`background-sync`: Android 15 in the emulator, a small notebook, one computer as
+the other device, on battery with the screen off.
+
+| 16 minutes | Nothing changes | Doze, one note arrives |
+| --- | --- | --- |
+| Wake-ups by the alarm | 1 | 1 |
+| Kept awake | 1.8 s | 7.5 s |
+| Processor | 2.6 s | 6.4 s |
+| Data that Android counted | 12.6 KB | 17.4 KB |
+| Android's estimate | 0.003 mAh | 0.007 mAh |
+
+- A note from the other device was there 2.1 and 2.9 seconds after it was written
+  (two runs), with the app closed.
+- Killed in the middle of a sync four times in a row: both sides had the same notes
+  in the end. Android started the service again after 1, 4, 16 and 64 seconds.
+- After a restart of the phone it went on without a tap.
+
+**What the emulator cannot show.** Only a real phone can say:
+
+- what it costs in battery. The estimate above comes from a made-up battery and
+  leaves out the radio, which is most of the cost on a real phone;
+- how much data the sessions take. They reach the emulator through its debug bridge,
+  which Android does not count;
+- how long a change takes in real Doze. For the same reason the note that arrived
+  there after 4 seconds did not pass through Doze's closed network. Count on the
+  next visit, up to 15 minutes, and longer without alarms to the minute;
+- what a maker's battery saver does to the service, and how it goes between Wi-Fi
+  and mobile data on the move.

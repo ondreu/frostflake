@@ -134,9 +134,11 @@ async function idle(name, minutes, before, middle) {
   await pause(minutes * 30_000);
   const lines = shell("dumpsys batterystats --checkin").split("\n").map((line) => line.split(",")).filter((parts) => Number(parts[1]) === owner && parts[2] === "l");
   const sumOf = (kind, field) => lines.filter((parts) => parts[3] === kind).reduce((all, parts) => all + Number(parts[field] ?? 0), 0);
-  const locks = lines.filter((parts) => parts[3] === "wl" && parts[4].includes("frostflake"));
+  // wl: a name, then per kind its milliseconds and its letter; "p" keeps the processor awake.
+  const locks = lines.filter((parts) => parts[3] === "wl" && /frostflake/i.test(parts[4])).map((parts) => Number(parts[parts.indexOf("p", 5) - 1]));
+  assert.ok(locks.length && locks.every(Number.isFinite) && locks.some((one) => one > 0), "the time it kept the phone awake can be read");
   const result = {
-    minutes, wakeups: sumOf("wua", 5), awakeSeconds: Math.round(locks.reduce((all, parts) => all + Number(parts[9] ?? 0), 0) / 100) / 10,
+    minutes, wakeups: sumOf("wua", 5), awakeSeconds: Math.round(locks.reduce((all, one) => all + one, 0) / 100) / 10,
     // nt: mobile received and sent, then Wi-Fi received and sent.
     received: sumOf("nt", 4) + sumOf("nt", 6), sent: sumOf("nt", 5) + sumOf("nt", 7),
     cpuSeconds: (ticks() - used) / 100, estimatedMah: sumOf("pwi", 5), ...extra,
@@ -255,6 +257,7 @@ try {
 
     await tap(/^pause$/i);
     await says(/Paused/);
+    await pause(1500);
     await shot("notification-paused");
     await write("While paused.md", "Waits.\n");
     await pause(20_000);
