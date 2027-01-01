@@ -145,3 +145,5 @@ time, and the last one asked for is shown; while something is moved, made or bro
 back, the list is still switched off. `web_tab_bin_probe.mjs`, part `slow`, fails
 without the fix. `web_vault_page_probe.mjs` pressed on a page that was just drawing
 itself anew; it now presses again, and its page keeps what it said (32 runs).
+`web_close_flush.mjs` failed in 5 of 48 runs because it read the page at the moment the
+file was right; the sentence was on the page at most 42 ms later, in 48 of 48 runs.
