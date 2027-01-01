@@ -333,6 +333,7 @@ impl Inner {
             match purpose {
                 Purpose::Ask => return self.answer(&mut opened).await,
                 Purpose::Guest => return self.serve_guest(&mut opened).await,
+                Purpose::Link => return self.answer_link(&mut opened).await,
                 Purpose::Sync => {}
             }
             self.exchange(&mut opened, false).await?
@@ -787,6 +788,38 @@ impl Mesh {
         ended.map_err(JsError::new)
     }
 
+    /// Makes a link that is called `title`: for the note at the first of
+    /// `notes` and the files at the others, or for the whole vault when there
+    /// are none. `terms` is a `LinkTerms` as JSON. Returns its fingerprint, or
+    /// rejects with a word of `NotMade`.
+    pub async fn make_link(
+        &self,
+        title: String,
+        notes: Option<Vec<String>>,
+        terms: String,
+        password: String,
+    ) -> Result<String, JsError> {
+        let terms = serde_json::from_str(&terms).map_err(|_| JsError::new("not terms"))?;
+        let made = self.0.make_link(&title, notes, terms, &password).await;
+        made.map_err(|why| {
+            let word = serde_json::to_value(why).ok();
+            let word = word.and_then(|word| word.as_str().map(str::to_owned));
+            JsError::new(&word.unwrap_or_default())
+        })
+    }
+
+    /// What goes behind the `#` of a link's address, a secret; nothing when
+    /// another device made the link, or it is over.
+    pub async fn link_address(&self, fingerprint: String) -> Option<String> {
+        self.0.link_address(&fingerprint).await
+    }
+
+    /// The user's answer to somebody who waits with a link. Returns whether
+    /// that one still waits.
+    pub fn answer_knock(&self, fingerprint: String, yes: bool) -> bool {
+        self.0.answer_knock(&fingerprint, yes)
+    }
+
     pub async fn cancel_pairing(&self) {
         self.0.put_window(None).await;
     }
@@ -811,6 +844,7 @@ impl Mesh {
             removal_unsaved: shown.removal_unsaved,
             devices: map_devices(&shown.devices, now, INTERVAL),
             guests: self.0.guests(),
+            links: self.0.links(),
             last_round_at: shown.last_round,
             next_round_at: shown.next_round,
             writes: shown.writes,

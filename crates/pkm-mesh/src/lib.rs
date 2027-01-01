@@ -43,6 +43,7 @@ pub mod handshake;
 pub mod invite;
 mod keep;
 pub mod kit;
+pub mod link;
 pub mod mailbox;
 pub mod map;
 pub mod membership;
@@ -1453,6 +1454,30 @@ impl Replica {
             }
         }
         seen
+    }
+
+    /// Whether the text of `shown` goes on from one of `roots`, under whatever
+    /// name. Not when it was deleted between: that is another note.
+    pub(crate) fn goes_on_from(&self, shown: &VersionId, roots: &BTreeSet<VersionId>) -> bool {
+        self.versions.contains_key(shown) && !self.texts_in(*shown).is_disjoint(roots)
+    }
+
+    /// The names (as [`path_key`]) under which the file that was `root` may
+    /// be now: its own, and those it was moved to.
+    pub(crate) fn names_since(&self, root: &VersionId) -> BTreeSet<String> {
+        let Some(version) = self.versions.get(root) else {
+            return BTreeSet::new();
+        };
+        let mut near = vec![path_key(&version.path)];
+        let mut names = BTreeSet::from_iter(near.clone());
+        while let Some(name) = near.pop() {
+            for other in self.moved_to.get(&name).into_iter().flatten() {
+                if names.insert(other.clone()) {
+                    near.push(other.clone());
+                }
+            }
+        }
+        names
     }
 
     /// Whether what is at `target` came from `base`, a version at another path.
