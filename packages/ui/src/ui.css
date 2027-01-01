@@ -400,7 +400,7 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
 .ProseMirror > .unit:not(:where(.k-list_item)), .unit.spaced { margin-top: var(--block-gap, var(--space-4)); }
 .unit.close { margin-top: 0; }
 /* A block of a long note well out of sight (far-blocks.ts); its height stands on it. */
-.ProseMirror > .far { content-visibility: auto; }
+.ProseMirror > .far { box-sizing: border-box; content-visibility: auto; }
 @media print { .ProseMirror > .far { content-visibility: visible; } }
 .u-heading + .unit { margin-top: var(--space-1); }
 .u-heading { scroll-margin-top: 80px; }

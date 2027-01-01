@@ -91,8 +91,16 @@ try {
     await same("typed in");
     for (let at = 0; at < "A line of its own".length + 1; at += 1) await page.keyboard.press("Backspace");
     const read = () => page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Long.md")).bytes));
-    const now = await page.waitForFunction(async () => { const now = new TextDecoder().decode((await window.pkmSpike.store.read("Long.md")).bytes); return now.includes(" typed") && !now.includes("A line of its own") && now; }).then((value) => value.jsonValue());
-    assert.equal(now.replace(" typed", ""), text, `only the letters typed after "${words.slice(0, 30)}" are new`);
+    const settled = async (wanted, what) => {
+      const end = Date.now() + 15_000;
+      while (await read() !== wanted && Date.now() < end) await page.waitForTimeout(100);
+      const now = (await read()).split("\n"), due = wanted.split("\n"), at = due.findIndex((line, index) => line !== now[index]);
+      assert.deepEqual(now.slice(Math.max(0, at - 1), at + 3), due.slice(Math.max(0, at - 1), at + 3), `${what}; line ${at + 1}`);
+      assert.equal(now.length, due.length, what);
+    };
+    const typed = text.split("\n").map((line) => line.startsWith(`${words.split(" ").slice(0, 2).join(" ")} `) ? `${line} typed` : line).join("\n");
+    assert.equal(typed.split(" typed").length, 2, "one line was typed in");
+    await settled(typed, `only the letters typed after "${words.slice(0, 30)}" are new`);
 
     if (!phone) {
       // To the ends of the note, and a selection over all that is left out.
@@ -111,8 +119,7 @@ try {
       assert.ok(last > 500, "PageDown takes the caret along");
       for (let at = 0; at < 90; at += 1) { await page.keyboard.press("ArrowDown"); const next = await caret(); assert.ok(next > last && next - last < 600, `each press goes down one line: from ${last} to ${next}`); last = next; }
       await inSight("ArrowDown");
-      await page.waitForFunction(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Long.md")).bytes).trimEnd().endsWith("note.!"));
-      assert.equal((await read()).replace(" typed", "").replace("note.!", "note."), text, "the last line has the sign typed after Ctrl+End");
+      await settled(typed.replace("note.\n", "note.!\n"), "the last line has the sign typed after Ctrl+End");
       // Another width and other letters.
       await page.setViewportSize({ width: 820, height: 800 });
       await page.waitForTimeout(300);

@@ -5,6 +5,8 @@ import { filterGraph, folderOf, withoutNodes, type FilterState } from "./graph-f
 import { useTemplates } from "./templates";
 import type { Simulation } from "./graph-force";
 import type { FarSimulation } from "./graph-far";
+import type { Stage } from "./graph-stage";
+import type { Colors, Scene } from "./graph-draw";
 import {
   DEFAULT_LOOK, LARGE, LOOK_RANGE, RESTED, colorSlots, groupName, slotToken, typeSlots, fitCamera, forcesOf, groupOf, keepPlace, noteAt, reachOf, readLook, withoutLinks, zoomAt,
   type Camera, type GraphColor, type GraphLook, type GraphNames, type GraphSimilar, type LookSlider,
@@ -31,6 +33,12 @@ const edgeOpacity = (score: number) => score <= 0.3 ? 0 : Math.min(0.7, score - 
 const STOPS = 200;
 /** How fast the picture glides to where it is sent, in milliseconds. */
 const GLIDE = 90;
+/** Above this many notes the picture is painted away from the page; fewer are drawn directly, on every frame. */
+const PAINTED = 200;
+/** While the notes move, so many of their elements follow on each frame; what is drawn moves at once. */
+const HITS = 60;
+/** The elements are placed anew this long after the camera stood still, in milliseconds; until then they move as one. */
+const STOOD = 150;
 type Point = { x: number; y: number };
 
 export function GraphView({ host, current: open, beside = null, refresh, onOpen, onSummary }: {
@@ -74,6 +82,8 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
   const stageRef = useRef<HTMLDivElement | null>(null);
   const simRef = useRef<Simulation | null>(null);
   const hitsRef = useRef<(SVGCircleElement | null)[]>([]);
+  /** The notes that have an element. */
+  const stopsRef = useRef<readonly number[]>([]);
   // The camera moves on every frame, so it stays out of React's state.
   const cameraRef = useRef<Camera>({ x: -500, y: -500, size: 1000 });
   /** Every note is kept in view until the person zooms, pans or moves a note. */
@@ -212,15 +222,15 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
   }, [groups, slots, look.areas, look.color]);
   const shownGroup = picked !== null && slots.has(picked) ? picked : null;
 
-  const near = (note: number) => {
-    const found = new Set<number>();
-    for (const { source, target } of [...links, ...similar]) {
-      if (source === note) found.add(target);
-      if (target === note) found.add(source);
-    }
+  /** The neighbors of each note, found once and not on every note the pointer meets. */
+  const around = useMemo(() => {
+    const found = new Map<number, Set<number>>();
+    const add = (from: number, to: number) => { const list = found.get(from); if (list) list.add(to); else found.set(from, new Set([to])); };
+    for (const list of [links, similar]) for (const { source, target } of list) { add(source, target); add(target, source); }
     return found;
-  };
-  const neighbours = useMemo(() => hover === null || !graph ? new Set<number>() : near(hover), [graph, links, similar, hover]);
+  }, [links, similar]);
+  const near = (note: number): ReadonlySet<number> => around.get(note) ?? new Set();
+  const neighbours = useMemo(() => hover === null || !graph ? new Set<number>() : near(hover), [graph, around, hover]);
   /** What is lit: the note pointed at with its neighbours, else the picked group, else the links of the note in the side panel. */
   const lights = useMemo(() => {
     if (!graph) return { lit: null, one: null, dims: false };
@@ -228,12 +238,13 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
     if (shownGroup !== null) return { lit: new Set(groups.flatMap((group, index) => group === shownGroup ? [index] : [])), one: null, dims: true };
     const shown = beside === null ? -1 : graph.nodes.findIndex((node) => node.id === beside);
     return shown < 0 ? { lit: null, one: null, dims: false } : { lit: new Set([shown, ...near(shown)]), one: shown, dims: false };
-  }, [graph, links, similar, hover, neighbours, shownGroup, groups, beside, look.dim]);
+  }, [graph, around, hover, neighbours, shownGroup, groups, beside, look.dim]);
 
   // What the animation reads; a new value is drawn on the next frame.
   const viewRef = useRef({ look, links, similar, groups, slots, beside, lights, together });
   viewRef.current = { look, links, similar, groups, slots, beside, lights, together };
   useEffect(() => { dirtyRef.current = true; }, [look, lights, links, similar, slots, beside, settings, dark]);
+  useEffect(() => { fadesUntil.current = performance.now() + 1500; }, [settings, dark]);
 
   useEffect(() => {
     if (graph) onSummary?.({ notes: graph.nodes.length, links: links.length, similar: similar.length });
@@ -260,17 +271,46 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
     simRef.current = null;
     const large = graph.nodes.length > LARGE;
     let far: FarSimulation | null = null;
+    let stage: Stage | null = null;
+    let keepPlaces = () => {};
     let ready = !large;
     setArranging(large);
-    Promise.all([large ? import("./graph-far") : import("./graph-force"), import("./graph-draw"), import("./graph-areas")])
-      .then(([engine, { drawGraph }, { areaKeeper }]) => {
+    Promise.all([large ? import("./graph-far") : import("./graph-force"), import("./graph-draw"), import("./graph-areas"),
+      graph.nodes.length > PAINTED ? import("./graph-stage") : null])
+      .then(([engine, { colorsOf, drawOver, paintPicture, windowOf }, { areaKeeper, spotGlide }, painted]) => {
       if (cancelled) return;
       const places = placesRef.current;
       const kept = graph.nodes.filter((node) => places.has(node.id)).length;
       const specs = graph.nodes.map((node) => ({ id: node.id, degree: node.degree }));
       const links = graph.edges.map((edge) => ({ source: edge.source, target: edge.target }));
       const options = { seed: 42, start: places, ...forcesOf(viewRef.current.look, large), groups: viewRef.current.together };
-      const areasOf = areaKeeper(links, graph.nodes.map((node) => node.ghost));
+      const hosts = links.filter(({ source, target }) => graph.nodes[source].ghost || graph.nodes[target].ghost);
+      const areasOf = areaKeeper(hosts, graph.nodes.map((node) => node.ghost));
+      stage = painted?.createStage() ?? null;
+      const names = graph.nodes.map((node) => node.name);
+      const fixed = {
+        degree: Int32Array.from(graph.nodes, (node) => node.degree), ghosts: Uint8Array.from(graph.nodes, (node) => node.ghost ? 1 : 0), many: large,
+        current: graph.nodes.findIndex((node) => node.id === centre),
+      };
+      let scene: (Omit<Scene, "places"> & { of: typeof viewRef.current }) | null = null;
+      let colors: Colors | null = null;
+      let colorsAt = 0;
+      let spots = new Float64Array(0);
+      let glide = spotGlide();
+      /** Another number whenever a note has moved. */
+      let version = 0;
+      let held = -1;
+      let tickedAt = 0;
+      let goalOf: { version: number; camera: Camera } | null = null;
+      let lastCamera: Camera | null = null;
+      /** Where the elements are in the SVG: as seen by this camera, on a stage of this size. */
+      let hitsOf: { camera: Camera; rect: DOMRect } | null = null;
+      let hitsNext = 0;
+      let hitsDue = false;
+      let keptAt = -1;
+      let stoodAt = 0;
+      const finger = matchMedia("(pointer: coarse)");
+      const hitAt = new WeakMap<Element, { x: number; y: number; r: number }>();
       let motion: Motion | null = null;
       let moved: { links: unknown; similar: unknown } = { links: null, similar: null };
       let steppedAt = 0;
@@ -278,7 +318,6 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
       if ("farSimulation" in engine) {
         sim = far = engine.farSimulation(specs, links, options, () => {
           ready = true;
-          if (!cancelled) setArranging(false);
         }, () => { if (!cancelled) setEngineFailed(true); });
       } else {
         sim = engine.createSimulation(specs, links, options);
@@ -286,8 +325,15 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
       }
       simRef.current = sim;
       // The first picture is already roughly in shape instead of a cloud.
-      const work = (budget: number) => {
-        if (far) { sim.tick(1); return; }
+      const work = (budget: number, now = 0) => {
+        if (far) {
+          // Each step is another picture, so the next one waits until the last is painted.
+          if (stage && !stage.idle) return;
+          sim.tick(tickedAt ? Math.max(1, Math.min(12, Math.round((now - tickedAt) / 16.7))) : 1);
+          tickedAt = now; version += 1;
+          return;
+        }
+        version += 1;
         const until = performance.now() + budget;
         do sim.tick(1); while (sim.alpha > RESTED && performance.now() < until);
       };
@@ -303,7 +349,12 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
         if (!canvas || !svg || !rect?.width || !rect.height) return;
         const still = stillness();
         const moving = sim.alpha > RESTED && !(still && dragRef.current);
-        if (moving) work(still ? 24 : 0);
+        if (moving) work(still ? 24 : 0, now); else tickedAt = 0;
+        stage?.work();
+        // A note is out of the picture from the press on, so that it follows the hand at once.
+        const hand = dragRef.current?.index ?? -1;
+        if (hand !== held) { held = hand; version += 1; dirtyRef.current = true; }
+        if (hitsDue && !moving && now - stoodAt > STOOD) placeHits(rect);
         // With reduced motion only the finished layout is shown.
         if (still && sim.alpha > RESTED && !dragRef.current) return;
         const resized = !seen || rect.width !== seen.width || rect.height !== seen.height;
@@ -312,7 +363,10 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
         if (seen && resized) cameraRef.current = keepPlace(cameraRef.current, seen, rect);
         seen = rect;
         if (goalRef.current || (followRef.current && (moving || resized || settling || dirtyRef.current))) {
-          const goal = goalRef.current ?? fitCamera(sim.nodes, rect.width, rect.height, legendRef.current?.offsetHeight);
+          if (!goalRef.current && (!goalOf || goalOf.version !== version || resized || dirtyRef.current)) {
+            goalOf = { version, camera: fitCamera(sim.nodes, rect.width, rect.height, legendRef.current?.offsetHeight) };
+          }
+          const goal = goalRef.current ?? goalOf!.camera;
           const from = cameraRef.current;
           const step = still || !drawnAt ? 1 : 1 - Math.exp(-Math.min(64, now - drawnAt) / GLIDE);
           const near = Math.max(Math.abs(goal.x - from.x), Math.abs(goal.y - from.y), Math.abs(goal.size - from.size)) < goal.size / 4000;
@@ -325,52 +379,124 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
         if (!motion || moved.links !== view.links || moved.similar !== view.similar) {
           const before = motion;
           motion = createMotion(graph.nodes.length, view.links, view.similar);
-          if (before) { motion.focus = before.focus; motion.lit.set(before.lit); motion.over.set(before.over); motion.names.set(before.names); motion.wanted.set(before.wanted); }
+          if (before) motion.follow(before);
           moved = { links: view.links, similar: view.similar };
         }
         // Lighting up and stepping back is a slow fade, with reduced motion as well: nothing flashes.
         const passed = Math.min(50, now - steppedAt);
         steppedAt = now;
         const lighting = motion.busy || dirtyRef.current || moving || settling || resized ? motion.step(passed, { ...view.lights, over: overRef.current }) : false;
+        // A new theme fades in, so it is followed for a moment, until it has arrived.
+        if (!colors || (now - colorsAt > 100 && colorsAt < fadesUntil.current + 100) || (dirtyRef.current && now - colorsAt > 2000)) {
+          const next = colorsOf(canvas);
+          colorsAt = now;
+          if (JSON.stringify(next) !== JSON.stringify(colors)) colors = next;
+        }
+        if (!scene || scene.colors !== colors || scene.of !== view && (scene.of.look !== view.look || scene.of.links !== view.links || scene.of.similar !== view.similar
+          || scene.of.groups !== view.groups || scene.of.slots !== view.slots || scene.of.beside !== view.beside || scene.of.together !== view.together)) {
+          // Only what is new goes to the painter: the areas of thousands of notes take a while.
+          const was = scene?.of;
+          const linked = was?.links !== view.links;
+          const grouped = was?.groups !== view.groups || was.slots !== view.slots || was.together !== view.together;
+          scene = { ...fixed, of: view, look: view.look, colors: colors!, similar: view.similar,
+            beside: view.beside === null ? -1 : graph.nodes.findIndex((node) => node.id === view.beside),
+            links: linked || !scene ? Int32Array.from(view.links.flatMap(({ source, target }) => [source, target])) : scene.links,
+            slots: grouped || !scene ? Int8Array.from(view.groups, (group) => group === null ? -1 : view.slots.get(group) ?? -1) : scene.slots };
+          if (grouped) glide = spotGlide();
+          const { of: _of, links: ends, slots: numbers, ...rest } = scene;
+          stage?.change({ ...rest, ...(was ? {} : { hosts }), ...(linked ? { links: ends } : {}),
+            ...(grouped ? { slots: numbers, groups: view.groups, kinds: view.together ? view.slots : null } : {}) });
+          dirtyRef.current = true;
+        }
+        const camera = cameraRef.current;
+        const steady = camera === lastCamera;
+        lastCamera = camera;
+        if (!steady) stoodAt = now;
+        const dpr = Math.min(devicePixelRatio || 1, 2);
+        const shown = { width: rect.width, height: rect.height, dpr, camera, notes: sim.nodes, version, moving, steady,
+          lights: view.lights, over: overRef.current, held, motion, names };
+        stage?.want(shown);
         // At rest nothing is drawn: a large graph costs a phone its battery.
-        // A new theme fades in, so it is followed for a moment.
-        const fading = now < fadesUntil.current && now - drawnAt > 100;
-        if (!moving && !resized && !settling && !lighting && !dirtyRef.current && !fading && ratio === devicePixelRatio) return;
+        if (!moving && !resized && !settling && !lighting && !dirtyRef.current && !stage?.busy && ratio === devicePixelRatio) return;
         ratio = devicePixelRatio;
         dirtyRef.current = false;
         drawnAt = now;
+        if (stage?.draw(canvas, shown, passed)) { if (large) setArranging(false); }
+        else if (large) return;
+        else {
+          // Few notes, or the first picture is not painted yet.
+          const found = view.together ? areasOf(sim.nodes, view.groups, view.slots, moving) : null;
+          const areas = found === "unfinished" ? null : found;
+          if (spots.length !== sim.nodes.length * 2) spots = new Float64Array(sim.nodes.length * 2);
+          sim.nodes.forEach(({ x, y }, index) => { spots[index * 2] = x; spots[index * 2 + 1] = y; });
+          const width = Math.round(rect.width * dpr); const height = Math.round(rect.height * dpr);
+          if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+          const ctx = canvas.getContext("2d");
+          const whole = { ...scene, places: spots };
+          const area = windowOf(camera, rect.width, rect.height, dpr);
+          const placed = areas && glide(areas.spots);
+          if (found === "unfinished" || placed?.gliding) dirtyRef.current = true;
+          if (ctx) {
+            const light = { focus: motion.focus, active: view.lights.one, lit: motion.lit, over: motion.over, links: motion.links, pairs: motion.pairs };
+            for (const _ of paintPicture(ctx, whole, light, area, areas, () => document.createElement("canvas")));
+            drawOver(ctx, whole, area, { names, groups: placed?.names ?? null, over: overRef.current, lit: view.lights.lit, motion }, view.lights.one);
+          }
+        }
+        // A new viewBox lays out every element again, so while the camera moves they only move with it.
+        hitsDue = true;
+        // A zoom would make them larger than a pointer or a finger needs, so they are placed anew on its way.
+        const grown = hitsOf ? hitsOf.camera.size / camera.size : 1;
+        if (!hitsOf || resized || grown > 1.25 || grown < 0.8 || (!moving && steady && !settling)) placeHits(rect);
+        else {
+          const unit = camera.size / Math.min(rect.width, rect.height);
+          const was = hitsOf.camera;
+          svg.style.transform = `translate(${(was.x + was.size / 2 - camera.x - camera.size / 2) / unit}px, ${(was.y + was.size / 2 - camera.y - camera.size / 2) / unit}px) scale(${grown})`;
+          const all = stopsRef.current;
+          if (moving) for (let step = Math.min(HITS, all.length); step > 0; step -= 1) { hitsNext = (hitsNext + 1) % all.length; placeHit(all[hitsNext], hitsOf); }
+          if (overRef.current !== null) placeHit(overRef.current, hitsOf);
+          if (held >= 0) placeHit(held, hitsOf);
+        }
+      };
+      const placeHit = (index: number, { camera, rect }: NonNullable<typeof hitsOf>) => {
+        const hit = hitsRef.current[index];
+        const node = sim.nodes[index];
+        if (!hit || !node) return;
+        const { x, y } = node;
+        const r = reachOf(node.degree, viewRef.current.look, camera.size / Math.min(rect.width, rect.height), large, finger.matches);
+        const was = hitAt.get(hit);
+        if (was?.x === x && was.y === y && was.r === r) return;
+        hitAt.set(hit, { x, y, r });
+        hit.setAttribute("cx", String(x));
+        hit.setAttribute("cy", String(y));
+        hit.setAttribute("r", String(r));
+        hit.setAttribute("data-x", String(Math.round(x)));
+        hit.setAttribute("data-y", String(Math.round(y)));
+      };
+      /** Puts every element where its note is, and keeps the places for the next layout. */
+      const placeHits = (rect: DOMRect) => {
+        const svg = svgRef.current!;
         const camera = cameraRef.current;
-        const found = view.together ? areasOf(sim.nodes, view.groups, view.slots, moving) : null;
-        const areas = found === "unfinished" ? null : found;
-        if (found === "unfinished" || areas?.gliding) dirtyRef.current = true;
-        drawGraph(canvas, {
-          graph: { nodes: graph.nodes, edges: view.links }, at: sim.nodes, similar: view.similar, look: view.look, camera, current: centre, beside: view.beside,
-          slots: view.groups.map((group) => group === null ? -1 : view.slots.get(group) ?? -1),
-          lit: view.lights.lit, active: view.lights.one, over: overRef.current, motion,
-          areas,
-          width: rect.width, height: rect.height,
-        });
-        svg.setAttribute("viewBox", `${camera.x} ${camera.y} ${camera.size} ${camera.size}`);
-        const px = camera.size / Math.min(rect.width, rect.height);
-        const finger = matchMedia("(pointer: coarse)").matches;
-        sim.nodes.forEach((node, index) => {
-          const place = places.get(node.id);
-          if (place) { place.x = node.x; place.y = node.y; } else places.set(node.id, { x: node.x, y: node.y });
-          const hit = hitsRef.current[index];
-          if (!hit) return;
-          hit.setAttribute("cx", String(node.x));
-          hit.setAttribute("cy", String(node.y));
-          hit.setAttribute("r", String(reachOf(node.degree, view.look, px, large, finger)));
-          hit.setAttribute("data-x", String(Math.round(node.x)));
-          hit.setAttribute("data-y", String(Math.round(node.y)));
-        });
+        hitsDue = false;
+        if (hitsOf?.camera !== camera || hitsOf.rect.width !== rect.width || hitsOf.rect.height !== rect.height) {
+          svg.style.transform = "";
+          svg.setAttribute("viewBox", `${camera.x} ${camera.y} ${camera.size} ${camera.size}`);
+        }
+        hitsOf = { camera, rect };
+        for (const index of stopsRef.current) placeHit(index, hitsOf);
+        keepPlaces();
+      };
+      keepPlaces = () => {
+        if (keptAt === version) return;
+        keptAt = version;
+        for (const { id, x, y } of sim.nodes) { const place = places.get(id); if (place) { place.x = x; place.y = y; } else places.set(id, { x, y }); }
       };
       frame = requestAnimationFrame(loop);
     }, () => {
       // An unhandled rejection here left a blank graph and an uncaught page error.
       if (!cancelled) setEngineFailed(true);
     });
-    return () => { cancelled = true; cancelAnimationFrame(frame); far?.stop(); simRef.current = null; };
+    // Notes still on their way go on from here in the next picture, unless that starts anew.
+    return () => { if (placesRef.current.size) keepPlaces(); cancelled = true; cancelAnimationFrame(frame); far?.stop(); stage?.stop(); simRef.current = null; };
   }, [graph, current, engineTry]);
 
   /** The notes with an element of their own to focus, drag and click. */
@@ -381,6 +507,7 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
       .filter((index, at) => at < STOPS || graph.nodes[index].id === current);
   }, [graph, current]);
   const shownStops = hover === null || stops.length === graph?.nodes.length || stops.includes(hover) ? stops : [...stops, hover];
+  stopsRef.current = shownStops;
 
   function noteUnder(event: { clientX: number; clientY: number }, finger = touchRef.current): number | null {
     const rect = stageRef.current?.getBoundingClientRect();
@@ -477,7 +604,7 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
   const filtered = tagFilter.length + folderFilter.length;
   const changed = JSON.stringify(look) !== JSON.stringify(DEFAULT_LOOK) || filtered > 0;
   const legend = [...slots].filter(([, slot]) => slot >= 0);
-  const others = [...slots].some(([, slot]) => slot < 0) || groups.some((group, index) => group === null && !graph?.nodes[index].ghost);
+  const others = useMemo(() => [...slots].some(([, slot]) => slot < 0) || groups.some((group, index) => group === null && !graph?.nodes[index].ghost), [graph, slots, groups]);
 
   return (
     <section className="graph-view glacier-graph" aria-label={t("graph.title", "Flake")}>

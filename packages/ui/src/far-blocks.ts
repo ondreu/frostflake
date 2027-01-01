@@ -94,8 +94,16 @@ class FarBlocks {
     for (let at = from; at < to; at += 1) near.add(blocks[at]!);
     const leave: HTMLElement[] = [];
     for (const block of all ? Array.from(blocks) : this.near) if (!near.has(block) && block.isConnected && !block.classList.contains("far")) leave.push(block);
-    const heights = leave.map((block) => block.getBoundingClientRect().height);
-    leave.forEach((block, at) => { block.style.containIntrinsicBlockSize = `${heights[at]}px`; block.classList.add("far"); });
+    // The space around it is measured as well: a heading's own margin reaches out of its block, and not of one that is left out.
+    const sizes = leave.map((block) => {
+      const { top, bottom, height } = block.getBoundingClientRect();
+      return { height, above: top - block.previousElementSibling!.getBoundingClientRect().bottom, below: block.nextElementSibling!.getBoundingClientRect().top - bottom };
+    });
+    leave.forEach((block, at) => {
+      const { height, above, below } = sizes[at]!;
+      Object.assign(block.style, { blockSize: `${height}px`, marginTop: `${above}px`, marginBottom: `${below}px` });
+      block.classList.add("far");
+    });
     for (const block of near) if (block.classList.contains("far")) bring(block);
     this.near = near;
   }
@@ -114,7 +122,7 @@ class FarBlocks {
 
 function bring(block: HTMLElement): void {
   block.classList.remove("far");
-  block.style.containIntrinsicBlockSize = "";
+  Object.assign(block.style, { blockSize: "", marginTop: "", marginBottom: "" });
 }
 
 export const farBlocks = () => new Plugin({
