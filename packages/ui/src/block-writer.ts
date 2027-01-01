@@ -48,7 +48,16 @@ const AGAIN = "\u0000again";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-const size = (text: string): number => encoder.encode(text).length;
+const size = (text: string): number => text === "\n" ? 1 : encoder.encode(text).length;
+/** Whether the bytes are this text. Between two blocks that is a line break or two, thousands of times: those need no decoder. */
+function says(bytes: Uint8Array, from: number, to: number, text: string): boolean {
+  if (text.length === to - from && text.length < 8) {
+    let at = 0;
+    while (at < text.length && bytes[from + at]! < 0x80 && bytes[from + at] === text.charCodeAt(at)) at += 1;
+    if (at === text.length) return true;
+  }
+  return decoder.decode(bytes.subarray(from, to)) === text;
+}
 
 /** Copies base bytes in order and collects the differences as patches. */
 class Writer {
@@ -69,7 +78,7 @@ class Writer {
 
   private close(until: number): void {
     if (until > this.from || this.text) {
-      if (decoder.decode(this.base.subarray(this.from, until)) !== this.text) {
+      if (!says(this.base, this.from, until, this.text)) {
         this.patches.push({ startByte: this.from, endByte: until, replacement: this.text });
       }
     }
@@ -1184,6 +1193,8 @@ function breaksBetween(prev: LiveBlock, next: LiveBlock): 1 | 2 {
 export function planDocument(bytes: Uint8Array, units: readonly UnitLike[], blocks: readonly LiveBlock[], emptyLines = false): DocumentPlan {
   const w = new Writer(bytes, noteEol(bytes));
   const shown = units.filter((unit) => !HIDDEN.has(unit.kind));
+  /** Where each block of the note stands; looking for each from the start took time that grew with the square of their number. */
+  const order = new Map(shown.map((unit, at) => [unit, at]));
   const top = units.find((unit) => !HIDDEN.has(unit.kind) || unit.kind === "blank")?.start ?? bytes.length;
   const placed: (Placed | null)[] = [];
   w.keep(0, top);
@@ -1205,14 +1216,15 @@ export function planDocument(bytes: Uint8Array, units: readonly UnitLike[], bloc
     w.drop(ends[ends.length - 1]);
     w.keep(Math.max(last, ends[ends.length - 1]), end);
   };
-  for (const block of blocks) {
+  for (let at = 0; at < blocks.length; at += 1) {
+    const block = blocks[at];
     if (isUnwritten(bytes, block)) {
       if (emptyLines && prev && !block.place) empty += 1;
       placed.push(null);
       continue;
     }
     const unit = block.unit;
-    const index = unit ? shown.indexOf(unit) : -1;
+    const index = unit ? order.get(unit) ?? -1 : -1;
     const kept = unit !== null && index >= 0;
     // Between the block before and this one.
     if (kept && !prev && index === 0) w.keep(w.cursor, unit.start);
@@ -1279,7 +1291,7 @@ export function planDocument(bytes: Uint8Array, units: readonly UnitLike[], bloc
     }
     prev = block;
     prevUnit = kept && (block.type === "atom" || block.type === "code" || block.lead === null
-      || endOf(bytes, unit) === unit.content_end) && !splitAfter(blocks, block) ? unit : null;
+      || endOf(bytes, unit) === unit.content_end) && !splitAfter(blocks[at + 1], block) ? unit : null;
   }
   // The end of the note.
   const last = shown[shown.length - 1];
@@ -1291,9 +1303,8 @@ export function planDocument(bytes: Uint8Array, units: readonly UnitLike[], bloc
   return { patches: w.finish(), placed };
 }
 
-/** Whether the blocks after `block` still hold bytes of its unit (the unit was split). */
-function splitAfter(blocks: readonly LiveBlock[], block: LiveBlock): boolean {
-  const next = blocks[blocks.indexOf(block) + 1];
+/** Whether the block after `block` still holds bytes of its unit (the unit was split). */
+function splitAfter(next: LiveBlock | undefined, block: LiveBlock): boolean {
   return next !== undefined && next.unit === null && next.map !== null && next.bytes === undefined && block.unit !== null
     && next.map.left[0] <= block.unit.end && next.map.left[0] >= block.unit.start;
 }

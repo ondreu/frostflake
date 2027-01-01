@@ -19,9 +19,8 @@ const transforms: { kind: BlockKindTarget; key: string; label: string; icon: Ico
 ];
 
 type Props = {
-  unit: BlockId;
-  up?: BlockId;
-  down?: BlockId | null;
+  /** The block and its neighbours as the note has them when something is chosen; null when it is gone. */
+  place: () => { unit: BlockId; up?: BlockId; down: BlockId | null } | null;
   facts: BlockFacts;
   /** The block's current kind key (see `transforms`), left out of "Turn into". */
   current?: string;
@@ -46,11 +45,14 @@ if (typeof document !== "undefined") {
   // A handle is there only while its block is pointed at, and a drag whose handle goes ends at once:
   // it stays from the press on, since a quick hand has left the block before the drag begins.
   let held: HTMLElement | null = null;
-  const letGo = () => { delete held?.dataset.pressed; held = null; };
+  let table: HTMLElement | null = null;
+  const letGo = () => { for (const pressed of [held, table]) delete pressed?.dataset.pressed; held = table = null; };
   document.addEventListener("pointerdown", (event) => {
     letGo();
     held = event.target instanceof Element ? event.target.closest<HTMLElement>(".block-grip, .table-handle-trigger") : null;
-    if (held) held.dataset.pressed = "";
+    // The table says it too: a style that asked what is in a table (`:has`) cost every new block a walk over the note.
+    table = held?.closest<HTMLElement>(".note-table") ?? null;
+    for (const pressed of [held, table]) if (pressed) pressed.dataset.pressed = "";
   }, true);
   for (const end of ["pointerup", "dragend", "drop"]) document.addEventListener(end, letGo, true);
   document.addEventListener("keydown", (event) => { if (event.key === "Tab") root.dataset.tabbing = ""; }, true);
@@ -62,7 +64,7 @@ if (typeof document !== "undefined") {
  * always reachable by keyboard) that drags the block and opens a short menu.
  * The menu also provides the full keyboard path for a move.
  */
-export function BlockControls({ unit, up, down, facts, current, onStep, onAddLine, onSource, onCopyLink, onClearFormatting, onMakeTask, onHeight, onDrag, onTouch }: Props) {
+export function BlockControls({ place, facts, current, onStep, onAddLine, onSource, onCopyLink, onClearFormatting, onMakeTask, onHeight, onDrag, onTouch }: Props) {
   const grip = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -75,9 +77,10 @@ export function BlockControls({ unit, up, down, facts, current, onStep, onAddLin
     setTurning(false);
     if (refocus) grip.current?.focus();
   }
-  function apply(plan: BlockPlan) {
+  function apply(plan: (at: NonNullable<ReturnType<Props["place"]>>) => BlockPlan | null) {
     close();
-    onStep(plan);
+    const at = place(), next = at && plan(at);
+    if (next) onStep(next);
   }
 
   // The menu is fixed to the viewport under the grip, flipped above near the bottom.
@@ -175,16 +178,16 @@ export function BlockControls({ unit, up, down, facts, current, onStep, onAddLin
         {turning ? <>
           {item("back", "chevron", t("block.turnInto", "Turn into"), () => setTurning(false))}
           {transforms.filter(({ key }) => key !== current).map(({ kind, key, label, icon }) =>
-            item(`turn-${key}`, icon, label, () => apply({ op: "transform", unit, kind })))}
+            item(`turn-${key}`, icon, label, () => apply(({ unit }) => ({ op: "transform", unit, kind }))))}
         </> : entries.map((entry, index) => {
           switch (entry.id) {
             case "turnInto": return item("turnInto", "type", t("block.turnInto", "Turn into"), () => setTurning(true), false, false, true);
             case "makeTask": return item("makeTask", "tasks", t("block.makeTask", "Make it a task"), () => { close(false); onMakeTask?.(); }, !onMakeTask);
             case "addLine": return item("addLine", "plus", t("block.addLine", "Add an empty line below"), () => { close(false); onAddLine(); });
-            case "duplicate": return item("duplicate", "copy", t("block.duplicate", "Duplicate"), () => apply({ op: "duplicate", units: [unit] }));
-            case "moveUp": return item("moveUp", "arrowUp", t("block.moveUp", "Move up"), () => up && apply({ op: "move", units: [unit], before: up }), !up);
+            case "duplicate": return item("duplicate", "copy", t("block.duplicate", "Duplicate"), () => apply(({ unit }) => ({ op: "duplicate", units: [unit] })));
+            case "moveUp": return item("moveUp", "arrowUp", t("block.moveUp", "Move up"), () => apply(({ unit, up }) => up ? { op: "move", units: [unit], before: up } : null), !facts.hasUp);
             case "moveDown": return item("moveDown", "arrowDown", t("block.moveDown", "Move down"),
-              () => down !== undefined && apply({ op: "move", units: [unit], before: down }), down === undefined);
+              () => apply(({ unit, down }) => ({ op: "move", units: [unit], before: down })), !facts.hasDown);
             case "copyLink": return item("copyLink", "link", t("block.copyLink", "Copy link"), () => { close(); onCopyLink?.(); }, !onCopyLink);
             case "clearFormatting": return item("clearFormatting", "eraser", t("format.clear", "Clear formatting"),
               () => { close(false); onClearFormatting?.(); }, !onClearFormatting);
@@ -194,7 +197,7 @@ export function BlockControls({ unit, up, down, facts, current, onStep, onAddLin
               return item(`height-${index}`, "resize", t("block.height", "Height: {size}", { size: t(`block.height${label}`, label) }),
                 () => { close(); onHeight?.(entry.value); }, !onHeight);
             }
-            case "delete": return item("delete", "trash", t("block.delete", "Delete block"), () => apply({ op: "delete", units: [unit] }), false, true);
+            case "delete": return item("delete", "trash", t("block.delete", "Delete block"), () => apply(({ unit }) => ({ op: "delete", units: [unit] })), false, true);
           }
         })}
       </div>}

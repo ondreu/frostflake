@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PanelSection } from "./context-panel";
 import type { NoteHost } from "./host";
 import { t } from "./i18n";
@@ -74,6 +74,11 @@ export function OutlineSection({ host, source, view, onJump }: {
     return () => { live = false; };
   }, [host, source]);
   const [current, setCurrent] = useState(-1);
+  // A heading keeps its row whatever is typed above it: by its words, and which one of those with the same words it is.
+  const names = useMemo(() => {
+    const seen = new Map<string, number>();
+    return items.map(({ text }) => { const nth = (seen.get(text) ?? 0) + 1; seen.set(text, nth); return `${nth}:${text}`; });
+  }, [items]);
   const top = items.length ? Math.min(...items.map((item) => item.level)) : 1;
 
   useEffect(() => {
@@ -103,7 +108,7 @@ export function OutlineSection({ host, source, view, onJump }: {
       {items.length === 0 ? <p className="ctx-empty">{t("panel.noHeadings", "No headings.")}</p> : (
         <ol className="panel-outline">
           {items.map((item, index) => (
-            <li key={`${item.offset}:${item.text}`} style={{ "--outline-depth": item.level - top } as React.CSSProperties}>
+            <li key={names[index]} style={{ "--outline-depth": item.level - top } as React.CSSProperties}>
               <button type="button" className="ctx-row panel-outline-row" aria-current={index === current ? "location" : undefined}
                 title={item.text} onClick={() => { setCurrent(index); onJump(item); }}>
                 <span className="ctx-row-name">{item.text}</span>

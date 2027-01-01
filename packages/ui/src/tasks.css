@@ -66,12 +66,11 @@ input.task-title { height: auto; min-height: 0; margin: -3px -5px; padding: var(
 textarea.task-panel-extra { box-sizing: border-box; width: calc(100% - var(--space-8)); margin-inline-start: var(--space-8); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-focus);
   border-radius: var(--radius-subtle); background: var(--color-surface); font: inherit; resize: vertical; field-sizing: content; }
 .unit.k-task { padding-block: var(--space-1); }
-.unit.k-task + .unit.k-task { margin-top: var(--space-2); }
-.node-atomUnit:has(> .k-task) + :not(.node-atomUnit), :not(.node-atomUnit) + .node-atomUnit:has(> .k-task) { margin-top: var(--space-2); }
+/* A block of text beside a task, either way round. */
+.task-apart.task-apart.task-apart { margin-top: var(--space-2); }
 .canvas-md li.task:has(.tcheck) { flex-wrap: wrap; align-items: center; }
-.unit.k-task + .unit.k-list_item, .unit.k-list_item + .unit.k-task { margin-top: var(--space-2); }
 /* A link that is all its line says stands as the task itself, without the list mark. */
-.unit.k-list_item:has(.task-panel) .u-marker { display: none; }
+.u-item.u-item:has(.task-panel) .u-marker { display: none; }
 .preview .unit.k-list_item:has(.node-inlineAtom .task-panel) { margin-inline-start: -10px; }
 /* The editor keeps an empty line after the panel for the caret: it takes no room. */
 .unit .u-text:has(> .node-inlineAtom .task-panel) { flex: 1; min-width: 0; line-height: 0; }
@@ -92,7 +91,7 @@ textarea.task-panel-extra { box-sizing: border-box; width: calc(100% - var(--spa
 .task-bar-status { display: inline-flex; align-items: center; gap: var(--space-2); font-weight: 550; }
 
 /* ---------- overview ---------- */
-.glacier-shell .doc-inner:has(.tasks-view) { max-width: none; }
+.glacier-shell .doc-inner:not(:where([data-text])):has(.tasks-view) { max-width: none; }
 .tasks-view { container: tasks / inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 100%; }
 .tasks-top { display: grid; gap: var(--space-4); padding-block: var(--space-3) var(--space-2); }
 .tasks-head { display: flex; align-items: center; gap: var(--space-3) var(--space-4); min-width: 0; }

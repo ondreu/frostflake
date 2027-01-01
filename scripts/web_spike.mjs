@@ -1827,6 +1827,8 @@ async function scenario(kind, url, workspace) {
   const anchored = page.locator(".preview .unit.anchored");
   await anchored.waitFor();
   assert.equal((await anchored.textContent()).trim(), "Steps");
+  await page.waitForTimeout(400);
+  assert.equal(await anchored.count(), 1, "the mark can be seen, and is not gone with the next drawing of the note");
   assert.ok(await anchored.evaluate((element) => element.getBoundingClientRect().top < window.innerHeight), "scrolled into view");
   await openNote(page, LINKS, "preview");
   await page.getByRole("button", { name: "doc.docx" }).click();

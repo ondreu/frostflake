@@ -1,4 +1,4 @@
-import { vaultQuestions } from "./vault-questions.ts";
+import { vaultQuestions, vaultSize } from "./vault-questions.ts";
 import type { ArtifactSelection, ArtifactSnapshot, ArtifactStateEdit } from "../../../packages/ui/src/artifact-types.ts";
 import type { SearchRequest } from "../../../packages/ui/src/search-request.ts";
 import type { HearthLayout } from "../../../packages/ui/src/hearth-types.ts";
@@ -744,7 +744,7 @@ export function loadWorkflows(url = wasmUrl("pkm_workflows.wasm")): Promise<{
 }
 
 const askVault = vaultQuestions(async (name, request) =>
-  (await loadWorkflows()).call(name, [new TextEncoder().encode(JSON.stringify(request))]));
+  (await loadWorkflows()).call(name as "pkm_graph" | "pkm_similar_pairs", [new TextEncoder().encode(JSON.stringify(request))]));
 
 /** The lazily loaded Hearth module: layout validation, serialization,
  * card paths, the default layout and the Hearth seed files. */
@@ -1086,7 +1086,7 @@ export async function loadCore(url = wasmUrl("pkm_web.wasm")): Promise<Core> {
     async graph(notes, center, depth) {
       const [status, text] = await askVault("pkm_graph",
         // The same as `GraphOptions::for_app` in pkm-retrieval.
-        { notes, center, depth, ...(center ? {} : { limit: 20_000, contexts: false }) }, notes.length);
+        { notes, center, depth, ...(center ? {} : { limit: 20_000, contexts: false }) }, vaultSize(notes));
       const output = JSON.parse(text);
       if (status !== 0) throw { message: output?.message ?? "The graph could not be built." };
       return output as GraphData;
