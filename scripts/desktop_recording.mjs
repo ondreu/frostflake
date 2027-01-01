@@ -68,10 +68,19 @@ function lengthOf(bytes) {
 const servers = [];
 let app;
 const open = async (server) => openApp(binary, workspace, vault, { write: true, before: `export PULSE_SERVER='${server.address}'` });
+const row = (path) => `nav[aria-label="Files"] button[title="${path}"]`;
+/** A click that waits, as a person does, while a menu or a notice on its way out still covers the place. */
+const press = async (selector) => {
+  for (let tries = 0; ; tries += 1) {
+    try { return await app.click(selector); }
+    catch (error) { if (tries === 20 || !/intercepted/.test(error.message)) throw error; }
+    await pause(200);
+  }
+};
 const phase = (name) => app.until(`return document.querySelector('[data-recording="${name}"]') !== null`);
 const start = async () => {
-  await app.click("[data-explorer-new]");
-  await app.click('[data-command="newRecording"]');
+  await press("[data-explorer-new]");
+  await press('[data-command="newRecording"]');
 };
 const seconds = () => app.run(`const [minutes, seconds] = document.querySelector("[data-recording-time]").textContent.split(":").map(Number); return minutes * 60 + seconds`);
 const sounds = async () => (await readdir(join(vault, "Attachments")).catch(() => [])).filter((name) => /^Recording \d{14}( \d+)?\.ogg$/.test(name));
@@ -99,14 +108,14 @@ try {
   await app.until(`return Number(/scaleX\\(([\\d.]+)\\)/.exec(document.querySelector("[data-recording-level]").style.transform)[1]) > 0.3`);
   await until("two seconds", async () => await seconds() >= 2);
   await shot("recording");
-  await app.click("[data-recording-pause]");
+  await press("[data-recording-pause]");
   await phase("paused");
   const stood = await seconds();
   await pause(2000);
   assert.equal(await seconds(), stood);
-  await app.click("[data-recording-pause]");
+  await press("[data-recording-pause]");
   await until("it goes on", async () => await seconds() >= stood + 2);
-  await app.click("[data-recording-stop]");
+  await press("[data-recording-stop]");
   await until("the file is in the vault", async () => (await sounds()).length === 1);
   await app.until(`return document.querySelector("[data-recorder-bar]") === null`);
   const [first] = await sounds();
@@ -115,12 +124,12 @@ try {
   assert.equal((await staged()).length, 0, "nothing stays outside the vault");
   // WebKitGTK takes every second Ogg file for one of no length; the player asks again.
   for (let time = 0; time < 4; time += 1) {
-    if (time) { await app.open("Start.md"); await app.until(`return !document.querySelector("audio")`); await app.open(`Attachments/${first}`); }
+    if (time) { await press(row("Start.md")); await app.until(`return !document.querySelector("audio")`); await press(row(`Attachments/${first}`)); }
     await app.until(`return document.querySelector("audio")?.duration > 0`);
     const length = await app.run(`return document.querySelector("audio").duration`);
     assert.ok(Math.abs(length - made.seconds) < 0.5, `the player knows its length: ${length}`);
   }
-  await app.click(".sound-play");
+  await press(".sound-play");
   await app.until(`return document.querySelector("audio").currentTime > 1`);
   await shot("file");
 
@@ -137,7 +146,7 @@ try {
   app = await open(server);
   await app.until(`return document.querySelector("[data-recording-left]") !== null`);
   await shot("left");
-  await app.click("[data-left-keep]");
+  await press("[data-left-keep]");
   await until("the rest is in the vault", async () => (await sounds()).length === 2);
   const rest = lengthOf(await readFile(join(vault, "Attachments", (await sounds()).find((name) => name !== first))));
   assert.ok(!rest.whole && rest.seconds > 4, `at most two seconds are lost: ${JSON.stringify(rest)}`);

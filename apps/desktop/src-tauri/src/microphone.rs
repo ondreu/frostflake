@@ -230,13 +230,7 @@ fn default_microphone(gst: &Gst) -> Result<Object, &'static str> {
                 Ok(source)
             }
         };
-        glib::g_list_free_full(
-            devices,
-            Some(std::mem::transmute::<
-                unsafe extern "C" fn(Object),
-                unsafe extern "C" fn(*mut c_void),
-            >(gst.gst_object_unref)),
-        );
+        glib::g_list_free_full(devices, Some(gst.gst_object_unref));
         (gst.gst_object_unref)(monitor);
         source
     }
