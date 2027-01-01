@@ -1,5 +1,6 @@
 import { t } from "./i18n.ts";
 import type { MapGuest } from "./private-copy.ts";
+import type { MapLink } from "./share-copy.ts";
 
 // The device map's data and layout, apart from React so it can be tested
 // alone. Mirrors `pkm_mesh_native::map::DeviceMap`.
@@ -27,6 +28,8 @@ export type DeviceMap = {
   devices: MapDevice[];
   /** Private sessions that may read the notes now; none of them is a device. */
   guests: MapGuest[];
+  /** Links that let somebody in, with who came through each. */
+  links: MapLink[];
   last_round_at: number | null;
   next_round_at: number | null;
   /** Files other devices' changes have written here since the app started sync. */

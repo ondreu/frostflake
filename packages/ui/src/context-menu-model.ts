@@ -61,6 +61,8 @@ export type TabMenuKind = "document" | "view";
 export type TabMenuCaps = {
   /** The note can move to the side panel. */
   hasBeside?: boolean;
+  /** A link to the note can be made. */
+  hasShare?: boolean;
   hasRename: boolean;
   hasTrash: boolean;
   /** The Explorer is there to show the file in. */
@@ -82,6 +84,7 @@ export function tabMenuItems(kind: TabMenuKind, caps: TabMenuCaps): ExplorerMenu
   if (caps.hasBeside) entries.push({ id: "openBeside", label: t("explorer.openBeside", "Open in side panel") });
   entries.push({ id: "copyPath", label: t("common.copyPath", "Copy path") });
   if (caps.hasReveal) entries.push({ id: "reveal", label: t("tab.reveal", "Reveal in Explorer") });
+  if (caps.hasShare) entries.push({ id: "share", label: t("share.menu", "Share…") });
   if (caps.hasRename) entries.push({ id: "rename", label: t("common.rename", "Rename") });
   if (caps.hasTrash) entries.push({ id: "delete", label: t("explorer.moveToTrash", "Delete (to Trash)") });
   return entries;

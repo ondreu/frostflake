@@ -568,7 +568,8 @@ fn ending_a_link_ends_everybody_who_came_through_it() {
     let (theirs, still) = comes_in(&member, &other);
     let mut visit = visit(&member, &key, &pass);
     watch(&mut visit);
-    let view = &member.views()[1];
+    let views = member.views();
+    let view = views.iter().find(|view| view.files.is_some()).unwrap();
     assert_eq!(
         (view.files, view.guests.len(), view.mine),
         (Some(1), 1, true)

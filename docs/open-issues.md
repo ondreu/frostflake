@@ -16,7 +16,8 @@ What is known and not done, checked against the code on December 30, 2026. What 
 - **Windows manual checklist not run** on a real Windows machine. Source: `docs/windows.md`, known limitations, bug audit KL-WINDOWS.
 - **macOS/iOS builds and signing not verified locally** (no Mac or iPhone; signing needs an Apple Developer account). Source: known limitations, bug audit KL-MAC.
 - **A notebook in a phone's own folder needs "All files access".** Google Play wants that declared and may refuse it; a build for Play would then leave it out. On such storage only upper and lower case of a name cannot be changed, and a very large change takes longer. Pairing, camera, dictation, widgets and exports are little tried on a real phone. Source: [phone list](testing/android-phone-2026-12-25.md), `apps/desktop/src-tauri/android/README.md`.
-- **Direct sync and the private session are not tried between two real networks**, and no power cut on real storage. Source: [p2p](p2p.md).
+- **Direct sync, the private session and links are not tried between two real networks**, and no power cut on real storage. Source: [p2p](p2p.md).
+- **Links need the Frostflake relay**, one guest of a link cannot be ended alone, and each device counts wrong passwords by itself. Source: [links](links.md#known-limits).
 - **`SECURITY.md` has no contact yet**, and private vulnerability reports are not switched on at GitHub.
 - **The web app holds the whole file list and all tasks in the page**, and a vault of 1,000,000 files was measured on Linux only. Source: [large vault](perf/2026-12-26-large-vault.md).
 - **No app can allow a private session through an own server.** The link and the code come only from the command `pkm-sync-client add-session`; Add a device makes an ordinary device, which the session refuses. WebKit OPFS unverified. Source: `docs/web-server-mode.md`, bug audit KL-WEBSERVER.

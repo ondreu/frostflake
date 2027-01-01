@@ -191,7 +191,11 @@ const MODEL_BROTLI_CAP = 3_180_000;
 // that plus 1%. Raised on December 30, 2026 for private sessions: letting a guest
 // in and answering it, and being one in a tab, took the module from 1,316,704 to
 // 1,362,696 bytes. Both sides are here, since a browser can be either. That plus 1%.
-const MESH_BROTLI_CAP = 1_376_000;
+// Raised on January 1, 2027 for links to a notebook or a note (docs/links.md):
+// knocking and answering, the password (SPAKE2 and Argon2id) and the scope took the
+// module from 1,362,696 to 1,401,053 bytes. The browser that shares has to check
+// the scope itself, and so does the one that opens a link prove it. That plus 1%.
+const MESH_BROTLI_CAP = 1_415_000;
 const CAPS = {
   "pkm_mesh_web_bg.wasm": MESH_BROTLI_CAP,
   "pkm_model.wasm": MODEL_BROTLI_CAP,

@@ -6,10 +6,13 @@
 
 performance.mark("ff:boot:entry");
 
+import { taken, takeLink } from "./link-address.ts";
 import { installStorageGuard } from "./storage-guard.ts";
 import { appWasUsed, registerAppServiceWorker } from "./service-worker.ts";
 import { bootDone, bootFailed } from "../../../packages/ui/src/boot-ui.ts";
 
+// Before anything that could tell the address to somebody.
+taken.link = takeLink(location, history);
 const mode = new URLSearchParams(location.search).get("mode");
 if (mode === "server" || mode === "private") {
   const guard = installStorageGuard();

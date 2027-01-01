@@ -1,0 +1,25 @@
+/* The dialog for a link, the list of links, and who waits at one. */
+@media (min-width: 821px) { dialog.share-dialog { width: 520px; } }
+.share-dialog .new-object-box, .share-fields { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.share-fields { gap: var(--space-4); max-height: 60dvh; }
+.share-fields p, .share-dialog p { margin: 0; }
+.share-choice { display: grid; gap: var(--space-2); }
+.share-choice > b { font-size: var(--type-ui); font-weight: 600; }
+.share-choice .seg { justify-self: start; flex-wrap: wrap; max-width: 100%; border-radius: var(--radius-control); }
+.share-choice .seg button { white-space: nowrap; }
+.share-name, .share-open { display: flex; align-items: flex-start; gap: var(--space-3); overflow-wrap: anywhere; }
+.share-name { font-weight: 600; }
+.share-name .icon, .share-open .icon { flex: none; width: 18px; height: 18px; margin-block-start: 1px; }
+.share-open { padding: var(--pad-notice); border-radius: var(--radius-control); background: var(--color-danger-soft); color: var(--color-danger); font-size: var(--type-meta); line-height: 1.5; }
+.share-files { font-size: var(--type-meta); color: var(--color-text-secondary); }
+.share-files summary { min-height: 24px; cursor: pointer; }
+.share-files ul { display: grid; gap: var(--space-1); max-height: 140px; margin: var(--space-2) 0 0; padding-inline-start: var(--space-5); overflow: auto; overflow-wrap: anywhere; }
+.share-asks { position: fixed; z-index: 60; inset: auto var(--space-5) calc(var(--space-5) + var(--safe-bottom, 0px)) auto; display: grid; gap: var(--space-3); width: min(400px, calc(100vw - 2 * var(--space-5))); }
+.share-ask { display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-card, 12px); background: var(--color-surface); color: var(--color-text); box-shadow: var(--elevation-popover); font-size: var(--type-ui); line-height: 1.5; }
+.share-ask p { margin: 0; overflow-wrap: anywhere; }
+.share-ask .device-fingerprint { color: var(--color-text); font-size: 18px; letter-spacing: .04em; }
+.share-guests { flex: 1 1 100%; display: grid; gap: var(--space-1); margin: 0; padding: 0; margin-inline-start: calc(var(--space-5) + var(--space-4)); list-style: none; color: var(--color-text-secondary); font-size: var(--type-meta); }
+.settings .sync-settings-view .share-guests li { display: block; min-height: 0; padding: 0; border: 0; }
+body:has(.phone-dock) .share-asks { inset-block-end: calc(96px + var(--safe-bottom, 0px)); }
+.share-links .share-locked { color: var(--color-danger); }
+@media (max-width: 820px) { .share-choice .seg button { min-height: var(--target-touch); } .share-choice .seg { justify-self: stretch; } .share-choice .seg button { flex: 1 1 auto; } .share-ask button { min-height: var(--target-touch); } }

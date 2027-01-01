@@ -15,7 +15,7 @@ import { SettingsProvider, useSettings } from "../../../packages/ui/src/settings
 import { Welcome } from "../../../packages/ui/src/welcome";
 import { ConventionsPanel } from "../../../packages/ui/src/conventions-panel";
 import { DefaultFolderSection } from "../../../packages/ui/src/vault-location";
-import { SyncSettings, SyncStatusPill, useSyncChanges } from "./sync-panel";
+import { SyncSettings, SyncStatusPill, tauriShare, useSyncChanges } from "./sync-panel";
 import { allowNetwork, startPhoneShell } from "./phone-shell";
 import { tauriSyncSetup } from "./tauri-sync-setup";
 import { setupStart, type SetupStart } from "../../../packages/ui/src/sync-setup";
@@ -44,6 +44,8 @@ import "../../../packages/ui/src/motion.css";
 import "../../../packages/ui/src/movement.ts";
 import "../../../packages/ui/src/highlight.css";
 import "katex/dist/katex.min.css";
+
+tauriHost.share = tauriShare;
 
 const root = createRoot(document.getElementById("root")!);
 
@@ -148,7 +150,7 @@ function App({ vault, mobile, setup, nativeChrome }: {
       render: () => <VaultSettings vault={vault} />,
     }, {
       id: "sync", name: "Sync", icon: "sync",
-      render: () => <SyncSettings mobile={mobile} open={context.openPath} busy={context.busy} canWrite={context.capabilities.write}
+      render: () => <SyncSettings notebook={vault.name} mobile={mobile} open={context.openPath} busy={context.busy} canWrite={context.capabilities.write}
         refreshFiles={context.refreshFiles} setup={setup} />,
     }, {
       id: "safety", name: t("safety.title", "Safety"), icon: "shield",

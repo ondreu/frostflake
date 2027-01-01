@@ -5,7 +5,7 @@
 //
 //   cargo build --locked -p pkm-relay --example local_relay -p pkm-mesh-iroh --example pair_probe
 //   npm --prefix apps/web ci && npm --prefix apps/web run build
-//   node scripts/web_private_session.mjs target/debug [--only join,close,ended,phone,limits,away] [--shots DIR]
+//   node scripts/web_private_session.mjs target/debug [--only join,close,ended,phone,limits,away,link,linkwho,linkwrite,linkphone] [--shots DIR]
 //
 // The parts run side by side, each with its own devices:
 //   join    from the welcome screen of a browser that never had the app, edits
@@ -20,6 +20,13 @@
 //           the search up to its limit
 //   away    the device that answers goes away: the other one takes over with
 //           nothing lost; with none in reach the page says so
+// and for links (docs/links.md):
+//   link       a note from its menu: what it shares, attempts to get past that,
+//              a note that is renamed, deleted or gains a link; its end
+//   linkwho    a password, the user's word, no device on, expired, half a link
+//   linkwrite  the guest of a note writes in it and does nothing else; two
+//              versions of one place; the guest of the notebook
+//   linkphone  sharing and reading on two phones
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { X509Certificate } from "node:crypto";
@@ -306,6 +313,22 @@ async function profileHolds(web, words) {
     for (const word of words) if (bytes.includes(word) || bytes.includes(Buffer.from(word, "utf16le"))) found.push(`${path.slice(web.profile.length)}: ${word}`);
   }
   return found;
+}
+
+/** Makes the link of an open dialog, and takes its address as "Copy link" gives it. */
+async function made(page, dialog, name) {
+  await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { window.copied = text; }; });
+  await dialog.getByRole("button", { name: "Create link" }).click();
+  await dialog.getByText("The link is ready.").waitFor();
+  if (name) await shot(page, name);
+  await dialog.getByRole("button", { name: "Copy link" }).click();
+  await dialog.getByText("Copied.").waitFor();
+  const url = await page.evaluate(() => window.copied);
+  assert.ok(url.startsWith(`${origin}/?mode=private#`), "the secret is behind the #");
+  secrets.add(url.split("#")[1]);
+  assert.ok(!(await page.evaluate(() => document.documentElement.outerHTML)).includes(url.split("#")[1]), "the secret is not on the screen");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  return url.replace(origin, "");
 }
 
 const MARK = "xylophone-orchard-7731";
@@ -698,6 +721,318 @@ const parts = {
     await until("the last edit", async () => await read(laptop.page, "Plan.md") === "four\n", 90_000);
     await page.getByText("Saved on your devices").waitFor();
     say(part, "a device is back, and has them");
+  },
+  // ----- links (docs/links.md) -----
+
+  async link(part) {
+    // Two of the notes name others. What is shared is settled when the link is made.
+    const laptop = await home(part, {
+      "Trips/Lake.md": `# Lake\n\n${MARK}\n\nSee [[Packing]] and [[Somebody else]].\n\n![[map.svg]]\n`,
+      "Trips/map.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="teal"/></svg>',
+      "Packing.md": "# Packing\n\ntent, then [[Deep]]\n",
+      "Deep.md": "# Deep\n\nold-well\n",
+      "Salary-negotiation.md": `# Salary\n\nhush-hush [[Lake]] ${MARK}\n`,
+      "Files/payslip.svg": '<svg xmlns="http://www.w3.org/2000/svg"/>',
+    });
+    await laptop.page.getByRole("button", { name: "Cancel" }).click();
+    // The notes were written past the app: it lists them when it starts.
+    await laptop.page.reload();
+    await laptop.page.waitForFunction(() => window.pkmSpike?.mesh?.current(), null, { timeout: 60_000 });
+    // From the note's own menu.
+    await laptop.page.getByText("Trips", { exact: true }).first().click();
+    await laptop.page.locator('[data-explorer-note="Trips/Lake.md"]').click({ button: "right" });
+    await shot(laptop.page, "link-1-menu");
+    await laptop.page.getByRole("menuitem", { name: "Share…" }).click();
+    const dialog = laptop.page.getByRole("dialog", { name: "Share a note" });
+    // The note itself, and the picture it shows.
+    await dialog.getByText("1 note, 1 attachment").waitFor();
+    assert.equal(await dialog.getByRole("button", { name: "I allow each" }).getAttribute("aria-pressed"), "true", "the user is asked unless they choose otherwise");
+    assert.equal(await dialog.getByRole("button", { name: "Only read" }).getAttribute("aria-pressed"), "true");
+    await shot(laptop.page, "link-2-dialog");
+    await dialog.getByRole("button", { name: "One level more" }).click();
+    await dialog.getByText("3 notes, 1 attachment").click();
+    await shot(laptop.page, "link-3-levels");
+    await dialog.getByRole("button", { name: "Its links too" }).click();
+    await dialog.getByText("2 notes, 1 attachment").waitFor();
+    await dialog.getByRole("button", { name: "Anybody" }).click();
+    await dialog.getByText("Anybody who has the link gets in").waitFor();
+    await shot(laptop.page, "link-4-anybody");
+    const address = await made(laptop.page, dialog);
+    say(part, "a link from the note's menu, with what it shares said before");
+
+    const web = await openBrowser("guest-link");
+    const page = await web.tab(address);
+    await isOpen(page);
+    assert.equal(await page.evaluate(() => location.hash), "", "the secret is out of the address");
+    await page.locator(".ProseMirror, .cm-content").getByText(MARK).waitFor();
+    const shared = ["Packing.md", "Trips/Lake.md", "Trips/map.svg"];
+    const list = () => page.evaluate(() => window.frostflakePrivate.store.list());
+    const ask = (...request) => page.evaluate((request) => window.frostflakePrivate.ask(request).then((value) => value, (error) => String(error.message)), request);
+    assert.deepEqual(await list(), shared);
+    await shot(page, "link-5-open");
+    // As a guest who changed the page: the device decides, not the page.
+    for (const path of ["Deep.md", "Salary-negotiation.md", "Files/payslip.svg", "trips/../Deep.md", ".frostflake/sync.json"]) assert.equal(await ask("read", path), null, path);
+    assert.deepEqual((await ask("load", ["Deep.md", "Packing.md"])).files.map(({ path }) => path), ["Packing.md"]);
+    for (const change of [{ change: "write", path: "Packing.md", expected: null }, { change: "remove", path: "Packing.md", expected: "00" }]) {
+      assert.equal((await page.evaluate(([change]) => window.frostflakePrivate.ask(["change", JSON.stringify(change), new Uint8Array([65])]), [change])).why, "read_only");
+    }
+    const words = () => page.evaluate(() => document.documentElement.outerHTML);
+    await page.keyboard.press("Control+k");
+    await page.keyboard.type("Salary");
+    await sleep(800);
+    assert.ok(!/Salary-negotiation|hush-hush/.test(await words()), "the search names no other note");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.getByRole("menuitem", { name: "Share…" }).count(), 0);
+    say(part, "the guest gets the note, its link and its picture, and learns of nothing else");
+
+    // The note changes: a new link shares nothing, a name is followed, a deletion ends it.
+    await write(laptop.page, "Trips/Lake.md", `# Lake\n\n${MARK} [[Salary-negotiation]]\n`);
+    await until("the new words", async () => (await gRead(page, "Trips/Lake.md")).includes("[[Salary-negotiation]]"));
+    await sleep(1500);
+    assert.deepEqual(await list(), shared, "a link that is added or taken away changes nothing");
+    assert.equal(await ask("read", "Salary-negotiation.md"), null);
+    await laptop.page.evaluate(async () => { const { store, mesh } = window.pkmSpike; const { revision } = await store.read("Packing.md"); await store.renameIf("Packing.md", "What to take.md", revision); mesh.notifyWrite(); });
+    await until("the new name", async () => (await list()).includes("What to take.md"));
+    await write(laptop.page, "Packing.md", "another note at the old name\n");
+    await sleep(2500);
+    assert.equal(await ask("read", "Packing.md"), null, "what takes the old name is not shared");
+    await laptop.page.evaluate(async () => { const { store, mesh } = window.pkmSpike; const { revision } = await store.read("What to take.md"); await store.removeIf("What to take.md", revision); mesh.notifyWrite(); });
+    await until("the note to be gone", async () => !(await list()).includes("What to take.md"));
+    assert.deepEqual(await list(), ["Trips/Lake.md", "Trips/map.svg"]);
+    say(part, "a new link, a new name and a deletion do what docs/links.md says");
+
+    // The list, and its end for everybody who came.
+    const other = await openBrowser("guest-link-2");
+    const second = await other.tab(address);
+    await isOpen(second);
+    await meshSettings(laptop.page);
+    const row = laptop.page.locator(".share-links li[data-link]");
+    await until("both guests on the list", async () => await row.locator(".share-guests li").filter({ hasText: "Open now" }).count() === 2);
+    assert.match(await row.textContent(), /Lake.*3 files · only reads · anybody with the link · ends in/);
+    await row.scrollIntoViewIfNeeded();
+    await shot(laptop.page, "link-6-list");
+    await page.reload();
+    await page.getByText("Open the link once more").waitFor();
+    assert.deepEqual(await kept(web), NOTHING);
+    const again = await web.tab(address);
+    await isOpen(again);
+    await row.getByRole("button", { name: /^End the link/ }).click();
+    for (const one of [second, again]) await one.getByText("The owner has ended this link.").waitFor();
+    await shot(second, "link-7-ended");
+    assert.equal(await second.getByRole("button", { name: "Open the link again" }).count(), 0);
+    await until("the list without it", async () => await row.count() === 0);
+    const late = await web.tab(address);
+    await late.getByText("The owner has ended this link.").waitFor({ timeout: 60_000 });
+    assert.deepEqual(await kept(web), NOTHING, "nothing is kept");
+    await web.close();
+    assert.deepEqual(await profileHolds(web, [MARK, "old-well", "hush-hush"]), [], "nor on the disk");
+    say(part, "End now ends it for all, and for who comes later");
+  },
+
+  async linkwho(part) {
+    const laptop = await home(part, { "Plan.md": `# Plan\n\n${MARK}\n` });
+    await laptop.page.getByRole("button", { name: "Cancel" }).click();
+    // From Settings → Sync, with a password.
+    await laptop.page.getByRole("button", { name: "Share a note…" }).click();
+    let dialog = laptop.page.getByRole("dialog", { name: "Share a note" });
+    await dialog.getByLabel("Which note?").fill("Plan.md");
+    await dialog.getByText("Only this note is shared.").waitFor();
+    await dialog.getByRole("button", { name: "Password" }).click();
+    await dialog.getByLabel(/^Password, at least/).fill("short");
+    assert.ok(await dialog.getByRole("button", { name: "Create link" }).isDisabled(), "a short password makes no link");
+    const password = "correct-horse-9";
+    secrets.add(password);
+    await dialog.getByLabel(/^Password, at least/).fill(password);
+    await shot(laptop.page, "link-8-password");
+    const address = await made(laptop.page, dialog);
+    const web = await openBrowser("guest-password");
+    const page = await web.tab(address);
+    const field = page.getByLabel("Password", { exact: true });
+    const guess = async (text) => { await until("the field", () => field.isEnabled()); await field.fill(text); await page.getByRole("button", { name: "Open", exact: true }).click(); };
+    await field.waitFor({ timeout: 60_000 });
+    await guess("not-the-one-1");
+    await page.getByText("That is not the password.").waitFor();
+    await shot(page, "link-9-wrong");
+    assert.equal(await page.evaluate(() => window.frostflakePrivate.store.list().then((list) => list.length)), 0);
+    await guess(password);
+    await isOpen(page);
+    say(part, "a wrong password does not open it, the right one does");
+    const other = await (await openBrowser("guest-guesser")).tab(address);
+    const theirs = other.getByLabel("Password", { exact: true });
+    await theirs.waitFor({ timeout: 60_000 });
+    for (let tries = 1; tries < 20; tries += 1) {
+      await until("the field", () => theirs.isEnabled());
+      await theirs.fill(`guess-number-${tries}`);
+      await other.getByRole("button", { name: "Open", exact: true }).click();
+      await until("an answer", async () => (await theirs.count()) === 0 || (await theirs.isEnabled() && await theirs.inputValue() === ""));
+    }
+    await laptop.page.getByText("Too many wrong passwords: nobody new gets in here.").waitFor();
+    // Not even with the right one.
+    await theirs.fill(password);
+    await other.getByRole("button", { name: "Open", exact: true }).click();
+    await other.getByText("Too many wrong passwords were tried").waitFor();
+    await shot(other, "link-10-locked");
+    assert.equal((await view(page)).state, "ready", "who is in stays in");
+    say(part, "after 20 wrong tries it lets nobody new in");
+
+    // The user is asked about each one.
+    await laptop.page.getByRole("button", { name: "Invite to this notebook…" }).click();
+    dialog = laptop.page.getByRole("dialog", { name: "Invite to this notebook" });
+    const asked = await made(laptop.page, dialog);
+    const visitor = await openBrowser("guest-asked");
+    const tab = await visitor.tab(asked);
+    await tab.getByText("The owner is asked to let you in").waitFor({ timeout: 60_000 });
+    const card = laptop.page.locator(".share-ask");
+    await card.waitFor();
+    assert.equal(await card.locator(".device-fingerprint").textContent(), await tab.locator(".device-fingerprint").textContent(), "both see the same number");
+    assert.equal(await tab.evaluate(() => window.frostflakePrivate.store.list().then((list) => list.length)), 0);
+    await shot(laptop.page, "link-11-ask");
+    await shot(tab, "link-12-asking");
+    await card.getByRole("button", { name: "Do not allow" }).click();
+    await tab.getByText("The owner did not let you in.").waitFor();
+    await tab.getByRole("button", { name: "Try again" }).click();
+    await card.getByRole("button", { name: "Allow", exact: true }).click({ timeout: 60_000 });
+    await isOpen(tab);
+    say(part, "nobody gets in before the user allows it");
+
+    // Nobody is there, and then somebody is.
+    const lasting = await laptop.page.evaluate(() => window.pkmSpike.host.share.make("Plan", ["Plan.md"], { lasts: 3600, read_only: true, protection: "none" }, ""));
+    secrets.add(lasting.split("#")[1]);
+    laptop.line.cut();
+    const early = await visitor.tab(lasting.replace(origin, ""));
+    await early.getByRole("heading", { name: "The owner is not available now" }).waitFor({ timeout: 60_000 });
+    await shot(early, "link-13-away");
+    laptop.line.mend();
+    await laptop.page.evaluate(() => dispatchEvent(new Event("online")));
+    await until("the notes by themselves", async () => (await view(early)).state === "ready", 90_000);
+    say(part, "with no device on, the page says so and tries again");
+
+    const brief = await laptop.page.evaluate(() => window.pkmSpike.host.share.make("Plan", ["Plan.md"], { lasts: 12, read_only: true, protection: "none" }, ""));
+    secrets.add(brief.split("#")[1]);
+    const last = await visitor.tab(brief.replace(origin, ""));
+    await isOpen(last);
+    await last.getByText("Its time is up.").waitFor({ timeout: 40_000 });
+    assert.equal(await refusal(last, "Plan.md"), "NotFoundError");
+    const after = await visitor.tab(brief.replace(origin, ""));
+    await until("the link to be over", async () => (await view(after)).state === "over", 60_000);
+    const broken = await visitor.tab(brief.replace(origin, "").slice(0, -3));
+    await broken.getByText("This link is not whole.").waitFor();
+    assert.deepEqual(await kept(visitor), NOTHING);
+    say(part, "an expired link and half a link open nothing");
+  },
+
+  async linkwrite(part) {
+    const laptop = await home(part, { "Plan.md": "# Plan\n\nplan words\n", "Other.md": "other\n" });
+    await laptop.page.getByRole("button", { name: "Cancel" }).click();
+    const make = async (title, notes) => {
+      const url = await laptop.page.evaluate(([title, notes]) => window.pkmSpike.host.share.make(title, notes, { lasts: 3600, read_only: false, protection: "none" }, ""), [title, notes]);
+      secrets.add(url.split("#")[1]);
+      return url.replace(origin, "");
+    };
+    const web = await openBrowser("guest-writes");
+    const page = await web.tab(await make("Plan", ["Plan.md"]));
+    await isOpen(page);
+    await page.locator(".ProseMirror, .cm-content").getByText("plan words").click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" and-the-guests");
+    await until("the guest's words", async () => (await read(laptop.page, "Plan.md")).includes("plan words and-the-guests"));
+    await page.getByText("Saved with the owner").waitFor();
+    await shot(page, "link-14-writes");
+    const change = (change, body = "x") => page.evaluate(([change, body]) => window.frostflakePrivate.ask(["change", JSON.stringify(change), new TextEncoder().encode(body)]), [change, body]);
+    const { revision } = await page.evaluate(() => window.frostflakePrivate.store.read("Plan.md").then(({ revision }) => ({ revision })));
+    for (const one of [
+      { change: "write", path: "New.md", expected: null }, { change: "write", path: "Other.md", expected: null }, { change: "rename", from: "Plan.md", to: "Mine.md", expected: revision },
+      { change: "remove", path: "Plan.md", expected: revision }, { change: "write", path: ".frostflake/sync.json", expected: null },
+    ]) assert.deepEqual(await change(one), { reply: "refused", why: "not_for_guests" }, JSON.stringify(one));
+    assert.equal(await read(laptop.page, "New.md"), null);
+    for (const call of ["removeIf", "renameIf"]) {
+      const code = await page.evaluate(([call, revision]) => (call === "removeIf" ? window.frostflakePrivate.store.removeIf("Plan.md", revision) : window.frostflakePrivate.store.renameIf("Plan.md", "Mine.md", revision)).then(() => "done", (error) => error.code), [call, revision]);
+      assert.equal(code, "not_for_guests");
+    }
+    // Nothing here offers what the devices would refuse.
+    assert.equal(await page.getByRole("button", { name: "New note" }).count(), 0, "no way to make a note");
+    await page.locator("[data-explorer-new]").click();
+    for (const entry of await page.locator(".explorer-new-menu [role=menuitem]").all()) assert.ok(await entry.isDisabled(), await entry.textContent());
+    await page.keyboard.press("Escape");
+    await page.locator('[data-explorer-note="Plan.md"]').click({ button: "right" });
+    assert.deepEqual(await page.getByRole("menuitem").allTextContents().then((names) => names.filter((name) => /Rename|Delete|Share/.test(name))), []);
+    await page.keyboard.press("Escape");
+    say(part, "the guest of a note writes in it and does nothing else");
+
+    // The same place is changed on both sides while the guest is away: nobody's words are lost.
+    web.line.cut();
+    await gWrite(page, "Plan.md", "# Plan\n\nthe guest's version\n");
+    await write(laptop.page, "Plan.md", "# Plan\n\nthe owner's version\n");
+    await sleep(1000);
+    web.line.mend();
+    await page.evaluate(() => dispatchEvent(new Event("online")));
+    await page.getByText("yours is not saved", { exact: false }).waitFor({ timeout: 60_000 });
+    assert.match(await gRead(page, "Plan.md"), /owner's version/);
+    assert.match(await page.evaluate(() => window.frostflakePrivate.store.changesText()), /guest's version/);
+    await shot(page, "link-15-differs");
+    await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { window.copied = text; }; });
+    await page.getByRole("button", { name: "Copy the changes" }).click();
+    await page.getByText("Saved with the owner").waitFor();
+    assert.match(await page.evaluate(() => window.copied), /guest's version/);
+    assert.equal(await read(laptop.page, "Plan.md"), "# Plan\n\nthe owner's version\n");
+    say(part, "two versions of one place: the owner's stays, the guest can copy theirs");
+
+    const whole = await (await openBrowser("guest-whole")).tab(await make("Garden", null));
+    await isOpen(whole);
+    await gWrite(whole, "From a guest.md", "hello\n");
+    await until("a new note by the vault's guest", async () => await read(laptop.page, "From a guest.md") === "hello\n");
+    assert.deepEqual(await whole.evaluate(() => window.frostflakePrivate.ask(["change", JSON.stringify({ change: "write", path: ".frostflake/sync.json", expected: null }), new Uint8Array([123, 125])])), { reply: "refused", why: "not_for_guests" });
+    say(part, "the guest of the notebook makes notes, and no settings of the devices");
+  },
+
+  async linkphone(part) {
+    const small = { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true };
+    // A dialog can be wider than the screen where the page is not.
+    const fits = async (page, what) => assert.deepEqual(await page.evaluate(() => ({
+      wide: document.documentElement.scrollWidth > innerWidth
+        || [...document.querySelectorAll(".share-dialog, .share-dialog *, .share-ask, .share-links *")].some((part) => part.checkVisibility() && part.getBoundingClientRect().right > innerWidth + 0.5),
+      covered: (() => { const card = document.querySelector(".share-ask")?.getBoundingClientRect(), dock = document.querySelector(".phone-dock")?.getBoundingClientRect(); return !!card && !!dock && dock.height > 0 && card.bottom > dock.top; })(),
+      tiny: [...document.querySelectorAll(".share-dialog button, .share-links button, .share-ask button, .private-page button, .private-bar button")]
+        .filter((button) => button.checkVisibility()).map((button) => [button.textContent, button.getBoundingClientRect().height]).filter(([, height]) => height < 43.5),
+    })), { wide: false, covered: false, tiny: [] }, what);
+    const laptop = await home(part, { "Plan.md": "# Plan\n\nplan [[Other]]\n", "Other.md": "other\n" }, small);
+    await laptop.page.getByRole("button", { name: "Cancel" }).click();
+    await laptop.page.locator(".share-links").scrollIntoViewIfNeeded();
+    await fits(laptop.page, "the empty list");
+    await shot(laptop.page, "link-phone-1-empty");
+    await laptop.page.reload();
+    await laptop.page.waitForFunction(() => window.pkmSpike?.mesh?.current(), null, { timeout: 60_000 });
+    await laptop.page.getByRole("button", { name: "Explorer", exact: true }).click();
+    await laptop.page.getByText("Plan", { exact: true }).first().click();
+    await laptop.page.locator(".ProseMirror, .cm-content").getByText("plan").first().waitFor();
+    await laptop.page.locator("button.phone-icon[aria-label=More]").or(laptop.page.getByRole("button", { name: "More", exact: true })).first().click();
+    await shot(laptop.page, "link-phone-2-menu");
+    await laptop.page.getByRole("menuitem", { name: "Share…" }).click();
+    const dialog = laptop.page.getByRole("dialog", { name: "Share a note" });
+    await dialog.getByText("Only this note is shared.").waitFor();
+    await fits(laptop.page, "the dialog");
+    await shot(laptop.page, "link-phone-3-dialog");
+    const address = await made(laptop.page, dialog, "link-phone-4-made");
+    const web = await openBrowser("guest-link-phone", small);
+    const page = await web.tab(address);
+    await page.getByText("The owner is asked to let you in").waitFor({ timeout: 60_000 });
+    await fits(page, "the number");
+    await shot(page, "link-phone-5-asking");
+    await laptop.page.locator(".share-ask").waitFor();
+    await fits(laptop.page, "the question");
+    await shot(laptop.page, "link-phone-6-ask");
+    await laptop.page.locator(".share-ask").getByRole("button", { name: "Allow", exact: true }).click();
+    await isOpen(page);
+    await page.locator(".ProseMirror, .cm-content").getByText("plan").first().waitFor();
+    await fits(page, "the note");
+    await shot(page, "link-phone-7-open");
+    await laptop.page.goBack();
+    await meshSettings(laptop.page);
+    await laptop.page.locator(".share-links").scrollIntoViewIfNeeded();
+    await fits(laptop.page, "the list");
+    await shot(laptop.page, "link-phone-8-list");
+    assert.deepEqual(await kept(web), NOTHING);
+    say(part, "sharing and reading fit a phone");
   },
 };
 
