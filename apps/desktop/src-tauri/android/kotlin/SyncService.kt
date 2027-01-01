@@ -236,6 +236,8 @@ class SyncService : Service() {
             .setOngoing(true)
             .setContentIntent(open(this))
             .addAction(Notification.Action.Builder(null, getString(if (paused) R.string.frostflake_sync_resume else R.string.frostflake_sync_pause), button).build())
+            // Android would hold it back at first: who just switched it on should see what came of it.
+            .apply { if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE) }
             .build()
     }
 

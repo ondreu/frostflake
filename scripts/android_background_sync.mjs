@@ -159,8 +159,8 @@ async function complain(name, error) {
   await shot(`failed-${name.replaceAll(/\W+/g, "-")}`).catch(() => {});
   console.error(`notification: "${notice()}"; app ${pid(APP) || "-"}, service ${pid(SYNC) || "-"}`);
   const cut = (text, most) => text.split("\n").slice(0, most).map((line) => line.slice(0, 260)).join("\n");
-  console.error(cut(attempt(() => shell("dumpsys notification --noredact")).split("NotificationRecord(").slice(1).filter((one) => one.includes(APP)).join("\n---\n"), 60));
-  console.error(cut(attempt(() => shell(`dumpsys activity services ${APP}`)), 40));
+  console.error(cut(attempt(() => shell("dumpsys notification --noredact")).split("NotificationRecord(").slice(1).filter((one) => one.split("\n")[0].includes(APP)).join("\n---\n"), 60));
+  console.error(cut(attempt(() => shell(`dumpsys activity services ${APP}/.SyncService`)), 60));
   console.error(attempt(() => adb("logcat", "-d", "-v", "time", "-s", "Frostflake:V", "AndroidRuntime:E", "ActivityManager:W", "DEBUG:V")).split("\n").filter((line) => /frostflake|AndroidRuntime|DEBUG/i.test(line)).slice(-50).map((line) => line.slice(0, 260)).join("\n"));
   console.error(heard.join("").split("\n").slice(-12).join("\n"));
   attempt(() => shell("cmd statusbar collapse"));
@@ -341,7 +341,8 @@ try {
     adb("wait-for-device");
     attempt(() => shell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"));
     await until(() => pid(SYNC), "the service after the restart", 180);
-    assert.equal(pid(APP), "", "the app itself was not started");
+    // Its reminders are set again after a restart, so the process may be there; the app is not open.
+    assert.doesNotMatch(shell("dumpsys activity activities"), /ActivityRecord\{[^}]*dev\.frostflake\.Frostflake\/\.MainActivity/, "the app itself was not opened");
     await reach(owner);
     await write("After the restart.md", "No tap was needed.\n");
     await until(() => has("After the restart.md", "No tap was needed."), "the note after the restart", 90);
