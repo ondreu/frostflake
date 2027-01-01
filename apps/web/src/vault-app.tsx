@@ -8,6 +8,7 @@ import { SetCard, useSettings } from "../../../packages/ui/src/settings.tsx";
 import { meshOr, PauseSync, ServerAddDevice, ServerDevices, setupStart, SwitchSync, SyncSetup, useSetupState, type SetupStart } from "../../../packages/ui/src/sync-setup.tsx";
 import { SyncPill } from "../../../packages/ui/src/shell.tsx";
 import { otherMembers, type DeviceMap } from "../../../packages/ui/src/devices.ts";
+import type { ShareHost } from "../../../packages/ui/src/share-host.ts";
 import { SyncFold, SyncStatusCard, SyncWays } from "../../../packages/ui/src/sync-page.tsx";
 import { SyncRules } from "../../../packages/ui/src/sync-rules.tsx";
 import { browserSummary, offGlance, serverGlance, serverHost } from "../../../packages/ui/src/sync-view.ts";
@@ -143,6 +144,14 @@ const meshVersions: Pick<NoteHost, "historyDevices" | "listDeviceVersions" | "re
     put: async (own, changed) => { await meshStore.mesh()?.ownSync.put(own, changed); },
     take: async () => await meshStore.mesh()?.ownSync.take() ?? null,
   },
+};
+
+const meshShare: ShareHost = {
+  map: () => meshStore.get()?.map ?? null,
+  subscribe: meshStore.subscribe,
+  make: async (...asked) => (await meshStore.ready()).makeLink(...asked),
+  address: async (fingerprint) => (await meshStore.ready()).linkAddress(fingerprint),
+  answer: async (fingerprint, yes) => (await meshStore.ready()).answerKnock(fingerprint, yes),
 };
 
 const meshMoves = (map: DeviceMap) =>
@@ -387,7 +396,7 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
     </SyncFold>}
     {now === "server" && pause}
   </>;
-  const meshPage = now === "mesh" && meshVault ? <Suspense fallback={null}><MeshPage rules={rules} setup={setupHost} pause={pause} /></Suspense>
+  const meshPage = now === "mesh" && meshVault ? <Suspense fallback={null}><MeshPage rules={rules} setup={setupHost} pause={pause} sharing={{ host, notebook: vaultName }} /></Suspense>
     : now === "server" || isSetUp("mesh") ? <>{change("mesh")}{now === null && rules}</>
     : <><SyncSetup host={setupHost} way="mesh" setup={off} onStarted={changed} />{rules}</>;
   return (
@@ -510,7 +519,7 @@ async function start(options: { root: Root; core?: Core; onReady?: () => void })
   // Only the notebook's own storage: a stand-in for it has other files.
   const meshVault: MeshVault | null = vault && store.kind === vault.store
     ? { id: vault.id, kind: vault.store, name: store.name } : null;
-  if (meshVault) Object.assign(host, meshVersions);
+  if (meshVault) Object.assign(host, meshVersions, { share: meshShare });
   const statePrefix = vault ? `${vault.id}-` : "vault-";
   const way = wayStore(statePrefix);
   const syncStart = createStarter<SyncSettings, WebSync>({

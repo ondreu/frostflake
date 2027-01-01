@@ -1211,6 +1211,17 @@ group by id, and an unknown id shows under More, so nothing is ever hidden:
   to copy it. The page after the end says why it ended, and keeps unsaved
   changes to copy until they are removed. Sessions are listed under the devices
   with End now and are not counted as devices.
+- **Links** ([links.md](links.md), January 1, 2027). "Share…" in a note's menus
+  (Explorer, tab, editor, phone) and "Invite to this notebook…" and "Share a
+  note…" under Links in Settings → Sync open one dialog: what is shared with the
+  list of files, for how long (1 day chosen), only read (chosen) or write, and who
+  gets in: I allow each (chosen), password, or anybody, with a warning. Then only
+  Copy link and Done; the link itself is never shown. Each link on the list says
+  what it gives, until when, who is connected, Copy link (on the device that made
+  it) and End now. A guest who waits is a card in the corner with their number,
+  Allow and Do not allow; it does not stop the work. The guest's page and bar are
+  those of a private session with "the owner" for "your devices". A guest of one
+  note is offered nothing that makes, moves or deletes a file.
 - **Private session through an own server** ([web-server-mode.md](web-server-mode.md#ui-copy),
   December 31). The same page, bar, questions and words as the private session
   above, with "your server" where that says "your devices". It adds the fields

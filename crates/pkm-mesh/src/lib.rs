@@ -43,6 +43,7 @@ pub mod handshake;
 pub mod invite;
 mod keep;
 pub mod kit;
+pub mod link;
 pub mod mailbox;
 pub mod map;
 pub mod membership;
@@ -1455,6 +1456,59 @@ impl Replica {
         seen
     }
 
+    /// Whether the text of `shown` goes on from `roots` and from nothing else,
+    /// under whatever name. Not when it was deleted between: what comes back
+    /// is another note, also once an edit by a device that had not heard of
+    /// the deletion is merged into it. The Trash syncs as a folder, so a
+    /// deletion may also be a move into it.
+    pub(crate) fn goes_on_from(&self, shown: &VersionId, roots: &BTreeSet<VersionId>) -> bool {
+        let text = |id: &VersionId| self.versions.get(id).is_some_and(Version::has_content);
+        let (mut seen, mut stack) = (BTreeSet::new(), vec![*shown]);
+        let mut found = false;
+        while let Some(next) = stack.pop() {
+            if !seen.insert(next) {
+                continue;
+            }
+            let Some(version) = self.versions.get(&next) else {
+                return false;
+            };
+            if in_trash(&version.path) {
+                return false;
+            }
+            // What was before the sharing does not matter.
+            if roots.contains(&next) {
+                found = true;
+                continue;
+            }
+            // A rename leaves a deletion at the old name, which a later file
+            // there goes on from too, beside the text it had elsewhere.
+            let before = stack.len();
+            stack.extend(version.parents.iter().filter(|id| text(id)));
+            if stack.len() == before {
+                return false;
+            }
+        }
+        found
+    }
+
+    /// The names (as [`path_key`]) under which the file that was `root` may
+    /// be now: its own, and those it was moved to.
+    pub(crate) fn names_since(&self, root: &VersionId) -> BTreeSet<String> {
+        let Some(version) = self.versions.get(root) else {
+            return BTreeSet::new();
+        };
+        let mut near = vec![path_key(&version.path)];
+        let mut names = BTreeSet::from_iter(near.clone());
+        while let Some(name) = near.pop() {
+            for other in self.moved_to.get(&name).into_iter().flatten() {
+                if names.insert(other.clone()) {
+                    near.push(other.clone());
+                }
+            }
+        }
+        names
+    }
+
     /// Whether what is at `target` came from `base`, a version at another path.
     fn came_from(&self, target: &str, base: &VersionId) -> bool {
         self.heads(target)
@@ -2221,6 +2275,11 @@ impl Replica {
         }
         self.append(Version::new(path.to_owned(), parents, content));
     }
+}
+
+/// Whether the file at `path` lies in the vault's Trash.
+pub(crate) fn in_trash(path: &str) -> bool {
+    path_key(path).starts_with(".trash/")
 }
 
 /// The version a listing describes `id` by: itself, or for a deletion the

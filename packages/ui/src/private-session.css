@@ -1,6 +1,8 @@
 /* A private session: its start and end on the page of the welcome screen, and the bar above the notes. */
 .private-start { display: grid; justify-items: start; gap: var(--space-5); min-width: 0; }
 .private-start > * { max-width: 100%; }
+.private-start > [role="status"] { display: grid; gap: var(--space-4); }
+.private-start .server-form { display: grid; gap: var(--space-4); }
 .private-start .private-lead { margin: 0; max-width: 56ch; color: var(--color-text-secondary); font-size: 1.0625rem; line-height: 1.5; text-wrap: pretty; }
 .private-start > p.instruction { margin: 0; max-width: 60ch; }
 .private-start .pair-guide { font-size: 1rem; line-height: 1.5; }

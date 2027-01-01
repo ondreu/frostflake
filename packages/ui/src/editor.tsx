@@ -5,7 +5,7 @@ import { FileIcon, KnownObjects, useKnownObjects } from "./file-icon";
 import { appMenu } from "./menu-targets";
 import { movesAsNote } from "./context-menu-model.ts";
 import { newId } from "./id.ts";
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { errorMessage, type Capabilities, type FileKind, type Json, type NoteHost, type ObjectType, type PinnedEntry, type Snapshot } from "./host";
 import { keptMine } from "./text-hunks.ts";
 import { visibleSource } from "./selection";
@@ -100,6 +100,7 @@ import { activateTab, applyHomeChoice, AI, closeTab, GRAPH, historyTarget, leave
 import { t } from "./i18n";
 import { readHomeStart, useSettings, type SettingsSection } from "./settings";
 import { readSettings, setSettingsVault } from "./settings-store.ts";
+import { isPlainNote } from "./share-copy.ts";
 import { readPhoneHome, resolveHomeView } from "./home-choice";
 import { Hearth, hearthLabel, hearthSymbol, type HearthSession } from "./hearth";
 import { hearthUsage, recordNoteOpen } from "./hearth-history";
@@ -209,6 +210,16 @@ function whenIdle(run: () => void, later: number): () => void {
 const { Part: SourceEditor, load: loadSourceEditor } = loadedAhead(() => import("./source-highlight-view"));
 const FindBar = lazy(() => import("./find-bar"));
 const PdfExport = lazy(() => import("./pdf-export"));
+const ShareDialog = lazy(() => import("./share-dialog").then((module) => ({ default: module.ShareDialog })));
+const ShareAsks = lazy(() => import("./share-links").then((module) => ({ default: module.ShareAsks })));
+/** Somebody waits at a link; from then on, the part that asks the user stays. */
+function useAsked(share: NoteHost["share"]): boolean {
+  const waits = useSyncExternalStore(share?.subscribe ?? NEVER, () => share?.map()?.links.some((link) => link.asking.length > 0) ?? false);
+  const [asked, setAsked] = useState(false);
+  useEffect(() => { if (waits) setAsked(true); }, [waits]);
+  return asked || waits;
+}
+const NEVER = () => () => {};
 /** The text Ctrl+F looks through, when the open view has one (see `findRoot` in find-bar). */
 const hasFindText = () => Array.from(document.querySelectorAll(".doc-scroll:not([hidden]) :is(.source-layer, .preview .ProseMirror)")).some((node) => node.getClientRects().length > 0);
 // The object notebook's dialogs (schema, type change, its Inbox) load on demand.
@@ -607,6 +618,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const [creating, setCreating] = useState<{ type: string | null; template?: string; ask?: boolean } | null>(null);
   /** The rename/move or delete dialog for the open note, or closed. */
   // Which note is renamed or deleted; its dialog shows over that very note only.
+  const [sharing, setSharing] = useState<string | null>(null);
+  const shareAsked = useAsked(host.share);
   const [organising, setOrganising] = useState<{ what: "rename" | "delete"; path: string } | null>(null);
   /** The note that was read last, also before it is drawn. */
   const loadedPath = useRef<string | null>(null);
@@ -694,6 +707,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     return () => { live = false; };
   }, [host]);
   const canWrite = capabilities.write;
+  /** Also makes, moves and deletes files; the guest of a shared note only changes its text. */
+  const canMake = canWrite && !capabilities.textOnly;
   const taskStore = useTaskStoreValue({ host, canWrite, state: tasks, onChanged: noteWritten,
     onOpen: (task) => void openPath(task.path, task.object ? undefined : { byte: task.start_byte }),
     onMoved: (from, to) => {
@@ -701,7 +716,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       setRecent((paths) => movedRecent(paths, from, to));
       if (note?.path === from) void host.readNote(to).then(setNote, () => {});
     } });
-  const canPin = canWrite && !!host.pin && !!host.unpin;
+  const canPin = canMake && !!host.pin && !!host.unpin;
 
   useEffect(() => {
     if (!host.listPinned || pinBusy) return;
@@ -734,12 +749,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (write) void changePins(() => write.call(host, path));
   }
   const canCreateNote = typeof host.createNote === "function";
-  const canCapture = typeof host.captureNote === "function" && canWrite;
+  const canCapture = typeof host.captureNote === "function" && canMake;
   const captureSource = mobile ? "mobile" : typeof (globalThis as { __TAURI_INVOKE__?: unknown }).__TAURI_INVOKE__ === "function" ? "desktop" : "web";
   const [capturing, setCapturing] = useState(false);
   const canCreateObject = typeof host.createObject === "function" && !objects.error && objects.types.length > 0;
   const creatableTypes = objectShell ? objects.types.filter((type) => type.name !== "File") : objects.types;
-  const switcherCommands: SwitcherCommand[] = canCreateObject && canWrite ? [
+  const switcherCommands: SwitcherCommand[] = canCreateObject && canMake ? [
     { id: "new-object", label: "New object…", icon: "plus", run: () => setCreating({ type: null }) },
     ...creatableTypes.flatMap((type): SwitcherCommand[] => [
       { id: `new:${type.name}`, label: `New ${type.name}`, icon: "plus", run: () => { rememberObjectType(type.name); setCreating({ type: type.name, ask: true }); } },
@@ -747,7 +762,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     ]),
   ] : [];
   // An object notebook has no untyped note: every new note is a typed object.
-  if (canCreateNote && canWrite && !objectShell) switcherCommands.push(
+  if (canCreateNote && canMake && !objectShell) switcherCommands.push(
     { id: "new-note", label: t("note.newCommand", "New note…"), icon: "plus", run: () => setCreatingNote(true) },
     { id: "new-from-template", label: t("templates.newFrom", "New note from template…"), icon: "file", run: () => setCreatingNote(true) },
   );
@@ -761,7 +776,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   if (canCapture) switcherCommands.push({
     id: "capture-note", label: t("inbox.captureCommand", "Capture to Inbox…"), icon: "inbox", run: () => setCapturing(true),
   });
-  if (canWrite && host.addTask) switcherCommands.push({
+  if (canMake && host.addTask) switcherCommands.push({
     id: "new-task", label: t("tasks.newCommand", "New task…"), icon: "tasks", run: () => openTaskDialog(),
   });
   switcherCommands.push(
@@ -773,20 +788,20 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       { id: "ai-agents", label: t("assistants.open", "AI agents"), icon: "chat" as const, run: () => openAi({ page: "agents" }) }] : []),
     ...(aiVisible ? [{ id: "ai-connections", label: t("connections.open", "AI connections"), icon: "link" as const, run: () => openAi({ page: "connections" }) }] : []),
   );
-  if (canWrite && host.createDrawing) switcherCommands.push(
+  if (canMake && host.createDrawing) switcherCommands.push(
     { id: "new-drawing", label: "New drawing", icon: "drawing", run: () => void newDrawingIn(drawingFolder()) },
   );
-  if (canWrite && host.importAttachment) switcherCommands.push(
+  if (canMake && host.importAttachment) switcherCommands.push(
     { id: "new-artifact", label: t("objects.newArtifact", "New artifact"), icon: "artifact", run: () => void newFileObject("artifact") },
   );
-  if (canWrite && host.importAttachment) switcherCommands.push(
+  if (canMake && host.importAttachment) switcherCommands.push(
     { id: "new-table", label: t("objects.newTable", "New table"), icon: "table", run: () => void newFileObject("table") },
     { id: "new-canvas", label: t("objects.newCanvas", "New canvas"), icon: "canvas", run: () => void newFileObject("canvas") },
   );
-  if (canWrite && note && objectShell && host.previewTypeChange && /\.md$/i.test(note.path) && !note.path.startsWith("Templates/")) switcherCommands.push(
+  if (canMake && note && objectShell && host.previewTypeChange && /\.md$/i.test(note.path) && !note.path.startsWith("Templates/")) switcherCommands.push(
     { id: "change-type", label: t("objects.changeTypeCommand", "Change type…"), icon: "objects", run: () => setChangingType(true) },
   );
-  if (canWrite && note && objectShell && host.previewBulkChange && /\.md$/i.test(note.path) && !note.path.startsWith("Templates/")) switcherCommands.push(
+  if (canMake && note && objectShell && host.previewBulkChange && /\.md$/i.test(note.path) && !note.path.startsWith("Templates/")) switcherCommands.push(
     { id: "merge-object", label: t("bulk.mergeCommand", "Merge with another object…"), icon: "link", run: () => setMerging(true) },
   );
   /** Creates a drawing in `folder` with the plugin's default name, and opens it. */
@@ -1055,7 +1070,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const noteOffer = useRef<FollowLink>(() => {});
   noteOffer.current = (target, from, open) => {
     const words = target.split("#")[0].trim().replace(/\.md$/i, "");
-    if (!words || busy || !canWrite || linksFile(words) || !(objectShell ? canCreateObject : canCreateNote)) {
+    if (!words || busy || !canMake || linksFile(words) || !(objectShell ? canCreateObject : canCreateNote)) {
       setStatus(t("link.missing", "There is no note named {target}.", { target: words || target }));
       return;
     }
@@ -1798,7 +1813,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** What the AI chat sees of the app: the note last open, opening notes, and reloading after its changes. */
   const agentProps: AgentProps = {
     host, notePath: note?.path ?? null, canWrite,
-    ...(homeView === "hearth" && canWrite && host.hearthCardWrite ? { onHearth: (card) => { sendToHearth(card); if (!mobile) selectView(HEARTH); } } : {}),
+    ...(homeView === "hearth" && canMake && host.hearthCardWrite ? { onHearth: (card) => { sendToHearth(card); if (!mobile) selectView(HEARTH); } } : {}),
     onOpen: (next: string) => void openPath(next),
     onChanged: noteWritten,
   };
@@ -1853,7 +1868,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   function renderHearth(parts?: HomeParts) {
     if (capabilityHost !== host) return <p role="status">{t("hearth.loading", "Loading Hearth…")}</p>;
     const usage = hearthUsage(vaultKey ?? "");
-    return <Hearth key={vaultKey} host={host} vaultKey={vaultKey ?? ""} vaultSwitcher={vaultSwitcher} canWrite={canWrite} phone={mobile} phoneParts={parts}
+    return <Hearth key={vaultKey} host={host} vaultKey={vaultKey ?? ""} vaultSwitcher={vaultSwitcher} canWrite={canMake} phone={mobile} phoneParts={parts}
       refresh={filesVersion} recent={[...new Set([...recent, ...usage.recent])]} frequent={usage.frequent} selectedNotePath={note?.path}
       commands={switcherCommands} session={hearthSession.current.state} shortcutLabel={shortcutLabel}
       onDeepSearch={searchDeeper}
@@ -1874,7 +1889,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       typeOf={switcherType} commands={switcherCommands} open={(path, at) => { void openPath(path, at); if (path === activeTab.path) showNote(); }}
       onDeepSearch={(query) => { searchDeeper(query); showNote(); }} /> },
     ...(host.listTrash ? [{ id: TRASH.id, label: TRASH.label, render: (showNote: (path?: string) => void) => (
-        <TrashView host={host} canWrite={canWrite} refresh={filesVersion}
+        <TrashView host={host} canWrite={canMake} refresh={filesVersion}
           onRestored={(path) => afterTrashRestore(path, showNote)}
           onStatus={setStatus} />) }] : []),
     ...(statusSlot ? [{
@@ -1954,6 +1969,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     ...(canPin && pins && /\.md$/i.test(note.path) ? [{
       id: "pin", label: pinLabel, icon: "pin" as const, disabled: pinBusy, onSelect: () => togglePin(note.path),
     }] : []),
+    ...(host.share && isPlainNote(note.path) ? [{
+      id: "share-note", label: t("share.menu", "Share…"), icon: "people" as const, onSelect: () => setSharing(note.path),
+    }] : []),
     ...(canWrite && host.moveNote && !isDefinition ? [{
       id: "rename-move", label: t("note.renameMove", "Rename or move…"), icon: "file" as const,
       onSelect: () => setOrganising({ what: "rename", path: note.path }),
@@ -1978,7 +1996,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       id: "inbox", label: "Inbox", icon: "inbox", visible: inboxStatus.enabled,
       badge: inboxStatus.count ?? undefined,
       render: ({ showNote }) => (
-        <InboxView host={host} canWrite={canWrite} refresh={filesVersion} objectTypes={objectShell ? objects.types : null} selectedPath={null}
+        <InboxView host={host} canWrite={canMake} refresh={filesVersion} objectTypes={objectShell ? objects.types : null} selectedPath={null}
           onSelect={() => {}} inlineDetails
           onOpen={(path) => { void openPath(path); showNote(path); }}
           onProcessed={() => setFilesVersion((version) => version + 1)} />
@@ -1998,7 +2016,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       id: "daily", label: "Daily", icon: "calendar", visible: dailyEnabled,
       onSelect: () => setDailyDay(today),
       render: ({ showNote }) => (
-        <DailyView version={filesVersion} host={host} objects={pageObjects} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
+        <DailyView version={filesVersion} host={host} objects={pageObjects} canWrite={canMake} day={dailyDay} onDay={setDailyDay} today={today}
           onInfo={setDailyInfo} onStatus={setStatus} onRecovery={setRecoveryId} inlineStatus
           openPath={(next, at) => { void openPath(next, at); showNote(next); }}
           onCreated={() => setFilesVersion((version) => version + 1)} />
@@ -2030,7 +2048,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     } catch (problem) { setStatus(errorMessage(problem)); }
   }
   /** What the phone's add button can create. */
-  const phoneItems = (): SheetItem[] => !canWrite ? [] : objectShell
+  const phoneItems = (): SheetItem[] => !canMake ? [] : objectShell
     ? objectEntries().map((entry) => ({ id: entryId(entry), label: entry.label, detail: entry.hint,
       icon: iconFor(entry.icon), iconColor: entry.color, disabled: busy, onSelect: () => newEntry(entry) }))
     : [
@@ -2044,7 +2062,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const overviewType = objectShell && base?.base ? objects.types.find((type) => type.base === base.base) : undefined;
   const fileKind = objectShell && base ? base.files ?? fileKindOfBase(base.base, objects.types.map((type) => type.base)) : null;
   const filesOverview = fileKind ? { kind: fileKind, ...fileKindLabel(fileKind, t), create: newFileOf(fileKind) } : undefined;
-  const listType = canWrite && canCreateObject ? overviewType : undefined;
+  const listType = canMake && canCreateObject ? overviewType : undefined;
   const noteType = objectShell && note && noteShown ? objects.types.find((type) => type.name === reading?.type) : undefined;
   const canEditTypes = objectShell && !!host.previewSchemaChange;
   const pageObjects = objectShell && objects.types.length ? { types: objects.types, onTypeChanged: canEditTypes ? (next: Said) => { setSaid(next); typesChanged(); } : undefined } : undefined;
@@ -2096,7 +2114,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     setRecent((paths) => [...new Set(paths.map((path) => moves.get(path) ?? path))]);
   }
   const typePanel = () => editedType && <Suspense fallback={<p role="status">{t("common.loading", "Loading…")}</p>}>
-    <TypePanel host={host} types={objects.types} type={editedType} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onRenamed={typeRenamed} onMoved={objectsMoved}
+    <TypePanel host={host} types={objects.types} type={editedType} canWrite={canMake} refresh={filesVersion} onChanged={typesChanged} onRenamed={typeRenamed} onMoved={objectsMoved}
       onRemoved={(next) => { setTypeOpen(null); setSaid(next); }} onOpen={(path) => openTemplate(path, false)} />
   </Suspense>;
   // What the right-click menu knows of the open vault; always as it is now.
@@ -2142,6 +2160,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         const can = canWrite && !busy && movesAsNote(path) && !type && NOTE_LIKE.test(path) && !/\.base$/i.test(path);
         return { rename: can && host.moveNote ? organise(path, id, "rename") : undefined, remove: can && host.deleteNote ? organise(path, id, "delete") : undefined };
       },
+      share: host.share ? setSharing : undefined,
       say: setStatus,
     };
   });
@@ -2155,7 +2174,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       : shownAttachment && !remotePicture ? { open: () => setNoteSheet(true), count: null } : undefined,
     sourcePhoto: phoneNote && canWrite && phoneNative() ? (insert) => void sourcePhoto(insert) : undefined,
     vaults: vaultSwitcher && (() => setVaultSheet(true)),
-    explorerMenu: canWrite && !objectShell ? ([
+    explorerMenu: canMake && !objectShell ? ([
       ["newNote", t("explorer.newNote", "New note"), "file", true], ["newNoteFromTemplate", t("explorer.newNoteFromTemplate", "New note from template"), "file", true],
       ["newBase", t("bases.newBase", "New base"), "table", !!host.createBaseFile], ["newFolder", t("files.newFolder", "New folder"), "folder", true],
       ["newDrawing", t("explorer.newDrawing", "New drawing"), "drawing", !!host.createDrawing], ["importFolder", t("files.importFolder", "Import a folder"), "inbox", !!host.importFolder],
@@ -2168,11 +2187,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     if (objectShell) {
       const entries = objectEntries();
       return entries.length > 0 && <NewObjectButton entries={entries} types={[]} plain={false}
-        disabled={busy || !canWrite} onEntry={newEntry} onPick={(type) => setCreating({ type })} onNote={() => {}} />;
+        disabled={busy || !canMake} onEntry={newEntry} onPick={(type) => setCreating({ type })} onNote={() => {}} />;
     }
     // Until the host has said which kind of notebook this is, a click would make an untyped note in an object notebook.
     return creationAvailable && <NewObjectButton types={canCreateObject ? objects.types : []} plain={canCreateNote}
-      disabled={busy || !canWrite || notebook === null} onPick={(type) => setCreating({ type })} onNote={() => setCreatingNote(true)} files={fileEntries()} onEntry={newEntry} />;
+      disabled={busy || !canMake || notebook === null} onPick={(type) => setCreating({ type })} onNote={() => setCreatingNote(true)} files={fileEntries()} onEntry={newEntry} />;
   }
   return (
     <ArtifactRuntimeContext.Provider value={{ vaultKey, recent, refresh: filesVersion, changed: fileChangedByPage }}>
@@ -2290,7 +2309,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       sidebar={(
         <>
           <ExplorerPanel host={host} files={base?.files} tag={base?.tag} onFiles={openFiles} current={base?.base ?? shownAttachment?.path ?? note?.path} refresh={filesVersion} disabled={busy}
-            canWrite={canWrite} newDrawing={(folder) => void newDrawingIn(folder)}
+            canWrite={canMake} newDrawing={(folder) => void newDrawingIn(folder)}
             objects={objects.available && !objects.error ? objects.types : null} notebook={notebook}
             onNewObject={canCreateObject ? (type) => { rememberObjectType(type); setCreating({ type, ask: true }); } : undefined}
             onNewFile={objectShell ? newFileOf : undefined}
@@ -2407,6 +2426,12 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
                       setHistoryPath(note.path);
                     }}><Icon name="history" />{t("history.title", "Version history")}</button>}
+                  {host.share && isPlainNote(note.path) && <button type="button" className="secondary" data-share-note
+                    onClick={(event) => {
+                      const options = event.currentTarget.closest("details");
+                      if (options) { options.open = false; options.querySelector("summary")?.focus(); }
+                      setSharing(note.path);
+                    }}><Icon name="link" />{t("share.menu", "Share…")}</button>}
                   {canWrite && host.moveNote && !isDefinition && <button type="button" className="secondary"
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");
@@ -2486,7 +2511,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             return beside ? <PeekMain name={noteName(note.path)}>{sections}</PeekMain> : sections;
           })()}
           {inboxOn && inboxSelected && (
-            <InboxDetails host={host} note={inboxSelected} canWrite={canWrite}
+            <InboxDetails host={host} note={inboxSelected} canWrite={canMake}
               onOpen={(path) => void openPath(path)} />
           )}
           {inboxOn && !inboxSelected && <InboxSummary host={host} />}
@@ -2512,25 +2537,25 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       settingsSections={[
         ...(vaultKey ? [{
           id: "artifact-permissions", name: t("artifactPermissions.title", "Artifact permissions"), icon: "objects" as const,
-          render: () => <ArtifactPermissionsSettingsSection vaultKey={vaultKey} host={host} canWrite={canWrite} />,
+          render: () => <ArtifactPermissionsSettingsSection vaultKey={vaultKey} host={host} canWrite={canMake} />,
         }] : []),
         ...(tasks.enabled ? [{
           id: "tasks", name: t("tasks.title", "Tasks"), icon: "tasks" as const,
-          render: () => <TaskSettingsSection host={host} canWrite={canWrite} onSaved={refreshFiles} />,
+          render: () => <TaskSettingsSection host={host} canWrite={canMake} onSaved={refreshFiles} />,
         }] : []),
         ...(dailyEnabled ? [{
           id: "daily", name: "Daily notes", icon: "calendar" as const,
-          render: () => <DailySettingsSection host={host} canWrite={canWrite} onSaved={refreshFiles} />,
+          render: () => <DailySettingsSection host={host} canWrite={canMake} onSaved={refreshFiles} />,
         }] : []),
         ...(host.vaultRules ? [{
           id: "inbox", name: t("settings.inbox", "Inbox"), icon: "inbox" as const,
-          render: () => <Suspense fallback={null}><InboxRules host={host} canWrite={canWrite} onSaved={refreshFiles} /></Suspense>,
+          render: () => <Suspense fallback={null}><InboxRules host={host} canWrite={canMake} onSaved={refreshFiles} /></Suspense>,
         }] : []),
         ...(objects.available && objectShell ? [{
           id: "objects", name: "Objects", icon: "objects" as const,
           render: () => <>
             {!objects.error ? <Suspense fallback={<p role="status">{t("objects.loading", "Loading objects…")}</p>}>
-              <TypeSettings host={host} types={objects.types} canWrite={canWrite} refresh={filesVersion} onChanged={typesChanged} onMoved={objectsMoved}
+              <TypeSettings host={host} types={objects.types} canWrite={canMake} refresh={filesVersion} onChanged={typesChanged} onMoved={objectsMoved}
                 onOpen={(path) => openTemplate(path, true)} open={typeShown} /></Suspense>
               : <BrokenTypes state={objects} />}
           </>,
@@ -2557,7 +2582,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {finding > 0 && note && <Suspense fallback={null}><FindBar again={finding} phone={mobile} onClose={closeFind} /></Suspense>}
           {exportingPdf && note && <Suspense fallback={null}><PdfExport key={note.path} host={host} note={note} vaultKey={vaultKey} phone={mobile} onClose={() => setExportingPdf(false)} /></Suspense>}
           <InboxProbe host={host} refresh={filesVersion} onChange={setInboxStatus} />
-          {creatingNote && canCreateNote && canWrite && <NewNoteDialog host={host} onClose={() => setCreatingNote(false)}
+          {creatingNote && canCreateNote && canMake && <NewNoteDialog host={host} onClose={() => setCreatingNote(false)}
             onCreatedReceipt={(receipt) => { pendingCursor.current = receipt.cursor_byte; }}
             onCreated={(path) => void objectCreated(path, t("note.created", "Note created."))} />}
           {capturing && mobile && <PhoneAdd host={host} vaultKey={vaultKey ?? ""} source={captureSource} inbox={phoneInbox} items={phoneItems()}
@@ -2576,7 +2601,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           {vaultSheet && mobile && vaultSwitcher && <VaultSheet current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened}
             canOfferEditing={externalVault && !canWrite} onClose={() => setVaultSheet(false)} />}
           {creating && canCreateObject && (
-            <NewObjectDialog host={host} types={objects.types} initialType={creating.type} template={creating.template} ask={creating.ask} canWrite={canWrite}
+            <NewObjectDialog host={host} types={objects.types} initialType={creating.type} template={creating.template} ask={creating.ask} canWrite={canMake}
               onClose={() => setCreating(null)}
               daily={dailyEnabled ? async (day) => {
                 const opened = await host.dailyNote!(day, dailyNoteSettings);
@@ -2620,9 +2645,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                 }} />
             </Suspense>
           )}
-          {addingView && canWrite && <Suspense fallback={null}><NewBaseDialog host={host} folder="" mobile={mobile} title={t("bases.newView", "New view")} onClose={() => setAddingView(false)}
+          {addingView && canMake && <Suspense fallback={null}><NewBaseDialog host={host} folder="" mobile={mobile} title={t("bases.newView", "New view")} onClose={() => setAddingView(false)}
             onCreated={(path) => { setAddingView(false); void objectCreated(path, t("objects.viewCreated", "View created.")); }} /></Suspense>}
-          {addingType && canWrite && <Suspense fallback={null}><NewType host={host} types={objects.types} onClose={() => setAddingType(false)}
+          {addingType && canMake && <Suspense fallback={null}><NewType host={host} types={objects.types} onClose={() => setAddingType(false)}
             onAdded={() => { void objects.reload(); refreshFiles(); }}
             onCreated={(name) => {
               setAddingType(false);
@@ -2634,6 +2659,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               });
             }} /></Suspense>}
           {mobile && editedType && (typePanelOn || !base) && <Popover label={t("objects.editType", "Edit type")} title={t("objects.editType", "Edit type")} sheet onClose={() => setTypeOpen(null)}>{typePanel()}</Popover>}
+          {sharing && host.share && <Suspense fallback={null}><ShareDialog host={host} share={host.share} what={{ kind: "note", path: sharing }} notebook={subtitle ?? ""}
+            onSync={() => settingsBridge.current.open?.("sync")} onClose={() => setSharing(null)} /></Suspense>}
+          {shareAsked && host.share && <Suspense fallback={null}><ShareAsks share={host.share} /></Suspense>}
           {organising?.what === "rename" && note?.path === organising.path && canWrite && host.moveNote && (
             <RenameMoveDialog host={host} note={note} onClose={() => setOrganising(null)}
               onMoved={(moved, from) => {
@@ -2672,20 +2700,20 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         <TasksView state={tasks} />
       )}
       {inboxOn && !graphOn && (
-        <InboxView host={host} canWrite={canWrite} refresh={filesVersion} objectTypes={objectShell ? objects.types : null}
+        <InboxView host={host} canWrite={canMake} refresh={filesVersion} objectTypes={objectShell ? objects.types : null}
           selectedPath={inboxSelected?.path ?? null}
           onSelect={setInboxSelected}
           onOpen={(path) => void openPath(path)}
           onProcessed={() => setFilesVersion((version) => version + 1)} />
       )}
       {dailyOn && !graphOn && (
-        <DailyView version={filesVersion} host={host} objects={pageObjects} canWrite={canWrite} day={dailyDay} onDay={setDailyDay} today={today}
+        <DailyView version={filesVersion} host={host} objects={pageObjects} canWrite={canMake} day={dailyDay} onDay={setDailyDay} today={today}
           onInfo={setDailyInfo} onStatus={setStatus} onRecovery={setRecoveryId}
           openPath={(next, at) => void openPath(next, at)}
           onCreated={() => setFilesVersion((version) => version + 1)} />
       )}
       {trashOn && !graphOn && (
-        <TrashView host={host} canWrite={canWrite} refresh={filesVersion}
+        <TrashView host={host} canWrite={canMake} refresh={filesVersion}
           onRestored={(path) => afterTrashRestore(path)}
           onStatus={setStatus} />
       )}
@@ -2753,7 +2781,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             isArtifactPath(shownAttachment.path)
               ? <Suspense fallback={<p role="status">{t("artifact.loading", "Loading artifact…")}</p>}>
                 <ArtifactPage host={host} path={shownAttachment.path} canWrite={canWrite}
-                  onHearth={homeView === "hearth" && canWrite && host.hearthCardWrite ? (card) => { sendToHearth(card); if (!mobile) selectView(HEARTH); } : undefined}
+                  onHearth={homeView === "hearth" && canMake && host.hearthCardWrite ? (card) => { sendToHearth(card); if (!mobile) selectView(HEARTH); } : undefined}
                   title={<DocumentTitle key={shownAttachment.path} name={noteName(shownAttachment.path)}
                     onRename={canWrite && host.moveNote ? (name) => renameTitle(shownAttachment.path, name) : undefined} />}
                   onOpenNote={(next) => openPath(next)} onOpenTasks={() => selectView(TASKS)} onChanged={refreshFiles}
@@ -2770,7 +2798,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
             isMedia(shownAttachment.kind)
               ? <MediaAttachment host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
               : <>
-                {canWrite && isWorkbook(shownAttachment.path) && <ImportWorkbook key={shownAttachment.path} host={host} path={shownAttachment.path}
+                {canMake && isWorkbook(shownAttachment.path) && <ImportWorkbook key={shownAttachment.path} host={host} path={shownAttachment.path}
                   onMade={(made) => { refreshFiles(); void openPath(made); }} />}
                 <ExternalFile host={host} path={shownAttachment.path} kind={shownAttachment.kind} />
               </>

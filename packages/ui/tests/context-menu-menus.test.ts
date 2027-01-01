@@ -35,3 +35,9 @@ test("slice 2: a link's menu fits where the link leads", () => {
   assert.deepEqual(menu.linkMenuItems("external", true).map((item) => item.label), ["Open in browser", "Copy address"]);
   assert.deepEqual(menu.linkMenuItems("external", true, true).map((item) => item.id), ["openLink", "copyLink", "editLink"]);
 });
+
+test("a tab's menu shares a note only where a link can be made", () => {
+  const ids = (hasShare: boolean) => menu.tabMenuItems("document", { ...caps, hasShare }).map((item) => item.id);
+  assert.ok(ids(true).includes("share"));
+  assert.ok(!ids(false).includes("share"));
+});

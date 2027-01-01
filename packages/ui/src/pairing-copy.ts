@@ -181,3 +181,6 @@ export function typedCode(text: string): string {
   const plain = text.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 9);
   return plain.match(/.{1,3}/g)?.join("-") ?? "";
 }
+
+/** The number two screens show, in groups that can be read aloud. */
+export const groupedFingerprint = (fingerprint: string) => fingerprint.match(/.{1,4}/g)?.join(" ") ?? fingerprint;

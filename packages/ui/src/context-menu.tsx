@@ -18,6 +18,7 @@ import { linkName } from "./link-name";
 import { shownLink } from "./note-names.ts";
 import { t } from "./i18n";
 import { linksFrom } from "./follow-link.ts";
+import { isPlainNote } from "./share-copy.ts";
 
 // The app's one right-click menu. What is under the pointer decides what is in
 // it: a link, an embed, a tab, a file, text, a field or an empty place. Each
@@ -47,7 +48,7 @@ type Picked = { text: string; before?: string; bytes?: () => Promise<SelectedByt
 
 const ICONS: Record<string, IconName | undefined> = {
   open: "file", openBeside: "panel", openLink: "link", openLinkBeside: "panel", rename: "type", copyPath: "link", copyLink: "link", editLink: "type", delete: "trash",
-  newNoteHere: "file", newNote: "file", newFolderHere: "folder", newFolder: "folder", newDrawing: "drawing", close: "x", reveal: "folder", showInFolder: "external",
+  newNoteHere: "file", newNote: "file", newFolderHere: "folder", newFolder: "folder", newDrawing: "drawing", close: "x", share: "people", reveal: "folder", showInFolder: "external",
   groupMove: "folder", groupCopy: "link", groupClear: "x", groupDelete: "trash", select: "checkbox",
   create: "plus", moveUp: "arrowUp", moveDown: "arrowDown", typeSettings: "gear",
   closeOthers: "x", closeToRight: "arrowRight", undo: "undo", redo: "redo", cut: "cut", copy: "copy", paste: "paste", selectAll: "checkbox",
@@ -61,6 +62,10 @@ const copy = (text: string) => () => {
 /** "Show in folder", where the system has a file manager to show it in. */
 const inFolder = (): ExplorerMenuItem[] => appMenu.current?.showInFolder ? [{ id: "showInFolder", label: t("embed.reveal", "Show in folder") }] : [];
 const withFolder = (items: ExplorerMenuItem[]) => items.flatMap((item) => item.id === "copyPath" ? [item, ...inFolder()] : [item]);
+/** "Share…", for a note where a link to it can be made. */
+const canShare = (path: string) => !!appMenu.current?.share && isPlainNote(path);
+const sharing = (path: string): ExplorerMenuItem[] => canShare(path) ? [{ id: "share", label: t("share.menu", "Share…") }] : [];
+const share = (path: string) => () => appMenu.current?.share?.(path);
 const showInFolder = (path: string) => () => appMenu.current?.showInFolder?.(path);
 const send = (name: string, detail?: object) => () => { window.dispatchEvent(new CustomEvent(name, { detail })); };
 
@@ -196,7 +201,7 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
     const beside = !sheet && /\.md$/i.test(path) ? appMenu.current?.moveBeside : undefined;
     const explorer = explorerRoot();
     const items = withFolder(tabMenuItems(path ? "document" : "view", {
-      hasRename: !!rename, hasTrash: !!remove, hasReveal: !!explorer, hasBeside: !!beside,
+      hasRename: !!rename, hasTrash: !!remove, hasReveal: !!explorer, hasBeside: !!beside, hasShare: canShare(path),
       othersCount: Math.max(0, Number(tab.dataset.tabTotal ?? 1) - 1),
       rightCount: Math.max(0, Number(tab.dataset.tabTotal ?? 1) - Number(tab.dataset.tabIndex ?? 0) - 1),
     }));
@@ -205,6 +210,7 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
       if (entry === "showInFolder") return showInFolder(path);
       if (entry === "openBeside") return () => beside!(id);
       if (entry === "reveal") return () => reveal(path);
+      if (entry === "share") return share(path);
       // In the tree where the row can be seen; else in the note's own dialog.
       if (entry === "rename") return explorerRow(path) ? send("pkm-explorer-command", { command: entry, path }) : rename!;
       if (entry === "delete") return explorer ? send("pkm-explorer-command", { command: entry, path }) : remove!;
@@ -240,10 +246,11 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
     const items = withFolder(explorerMenuItems(note !== undefined ? "note" : folder !== undefined ? "folder" : "empty", caps)
       .filter((item) => note === undefined || (item.id === "openBeside" ? !sheet && /\.md$/i.test(path)
         : item.id === "rename" ? canRename(path, caps.hasFolderWrite) : item.id !== "delete" || canTrash(path, caps.hasFolderWrite))));
+    if (note !== undefined) items.splice(items.findIndex((item) => item.id === "copyPath") + 1, 0, ...sharing(path));
     const undo = explorerRoot()?.dataset.explorerUndoLabel;
     // With a mouse Ctrl and Shift do it; a finger starts here.
     if (sheet && path && caps.canWrite) items.splice(items[0]?.id === "open" ? 1 : 0, 0, { id: "select", label: t("explorer.select", "Select") });
-    const groups = [of(items, (id) => id === "showInFolder" ? showInFolder(path) : send("pkm-explorer-command", { command: id, path }), true),
+    const groups = [of(items, (id) => id === "showInFolder" ? showInFolder(path) : id === "share" ? share(path) : send("pkm-explorer-command", { command: id, path }), true),
       ...(undo ? [[{ id: "explorerUndo", icon: "undo" as const, label: undo, run: send("pkm-explorer-undo") }]] : [])];
     if (path || items.length || undo) return { title: path || undefined, sheet, selection: null, groups };
   }
@@ -274,10 +281,10 @@ function menuFor(target: Element): Pick<Menu, "groups" | "title" | "sheet" | "se
     return { title: path, sheet, selection: null, groups: [of([
       { id: "open", label: t("common.open", "Open") },
       ...(beside ? [{ id: "openBeside", label: t("explorer.openBeside", "Open in side panel") }] : []),
-      { id: "copyPath", label: t("common.copyPath", "Copy path") }, ...inFolder(),
+      { id: "copyPath", label: t("common.copyPath", "Copy path") }, ...sharing(path), ...inFolder(),
       ...(explorerRoot() ? [{ id: "reveal", label: t("tab.reveal", "Reveal in Explorer") }] : []),
       ...(typeSettings ? [{ id: "typeSettings", label: t("objects.typeSettings", "Settings of {type}", { type: typeName! }) }] : []),
-    ], (id) => id === "typeSettings" ? () => typeSettings!(typeName!) : id === "open" ? () => file.click() : id === "openBeside" ? () => beside!(path) : id === "reveal" ? () => reveal(path) : id === "showInFolder" ? showInFolder(path) : copy(path)), ...groupsOf(path === rowPath && ofRow ? ofRow(path) : [])] };
+    ], (id) => id === "typeSettings" ? () => typeSettings!(typeName!) : id === "open" ? () => file.click() : id === "openBeside" ? () => beside!(path) : id === "reveal" ? () => reveal(path) : id === "showInFolder" ? showInFolder(path) : id === "share" ? share(path) : copy(path)), ...groupsOf(path === rowPath && ofRow ? ofRow(path) : [])] };
   }
 
   const field = fieldOf(target);
