@@ -403,14 +403,14 @@ const parts = {
     assert.equal(await page.locator(".sync-state").count(), 0);
 
     await laptop.page.getByRole("button", { name: "Done" }).click();
-    const row = laptop.page.locator(".device-guests li");
+    const row = laptop.page.locator(".device-guests:not(.share-links) li");
     await until("the guest on the list", async () => /(Open now|Not connected to this device) · ends in 7 h/.test(await row.textContent()));
     assert.equal(await laptop.page.locator(".device-list li").filter({ hasText: "Chrome on" }).count(), 1, "among the sessions, not the devices");
     await shot(laptop.page, "8-device-list");
     await row.getByRole("button", { name: /^End the session/ }).click();
     await page.getByRole("heading", { name: "The session has ended" }).waitFor();
     await page.getByText("It was ended on one of your devices.").waitFor();
-    await until("the list without it", async () => await laptop.page.locator(".device-guests li").count() === 0);
+    await until("the list without it", async () => await laptop.page.locator(".device-guests:not(.share-links) li").count() === 0);
     await shot(page, "9-ended");
     assert.equal(await refusal(page, "Plan.md"), "NotFoundError");
     assert.ok(!(await page.evaluate(() => document.documentElement.outerHTML)).includes(MARK), "no words of a note on the page");
@@ -512,7 +512,7 @@ const parts = {
     await shot(page, "12-end");
     await page.locator("dialog").getByRole("button", { name: "End session" }).click();
     await page.getByText("Nothing of your notes is in this browser.").waitFor();
-    await until("the devices to know", async () => { await meshSettings(laptop.page); return await laptop.page.locator(".device-guests li").count() === 0; });
+    await until("the devices to know", async () => { await meshSettings(laptop.page); return await laptop.page.locator(".device-guests:not(.share-links) li").count() === 0; });
     await page.close({ runBeforeUnload: true });
     await until("the tab to close without a question", () => page.isClosed());
     assert.deepEqual(dialogs, []);
@@ -578,7 +578,7 @@ const parts = {
     assert.equal(await refusal(page, "Plan.md"), "NotFoundError");
     assert.equal(await read(laptop.page, "Plan.md"), `${MARK}\n`);
     await laptop.page.getByRole("button", { name: "Done" }).click();
-    await until("the list without it", async () => await laptop.page.locator(".device-guests li").count() === 0);
+    await until("the list without it", async () => await laptop.page.locator(".device-guests:not(.share-links) li").count() === 0);
     assert.deepEqual(await kept(web), NOTHING);
     say(part, "reads only, and ends by itself");
 
@@ -640,7 +640,7 @@ const parts = {
     await page.locator(".ProseMirror, .cm-content").getByText("at nine").waitFor();
     assert.doesNotMatch(await page.evaluate(() => JSON.stringify(history.state)), /clinic/);
     await laptop.page.getByRole("button", { name: "Done" }).click();
-    await laptop.page.locator(".device-guests").scrollIntoViewIfNeeded();
+    await laptop.page.locator(".device-guests:not(.share-links)").scrollIntoViewIfNeeded();
     await fits(laptop.page, "the list");
     await shot(laptop.page, "phone-7-list");
     web.line.cut();
