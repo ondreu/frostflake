@@ -82,12 +82,12 @@ const core = {
   },
 } as unknown as Core;
 
-function open(device: Device, options: { readOnly?: boolean; notesBytes?: number; now?: () => number; slowMs?: number } = {}) {
+function open(device: Device, options: { readOnly?: boolean; notesBytes?: number; now?: () => number; slowMs?: number; textOnly?: boolean } = {}) {
   const notices: GuestNotice[] = [];
   const link: { to: Device } = { to: device };
   const store = new GuestStore({
     read: (path) => link.to.read(path), load: (paths) => link.to.load(paths), change: (change, given) => link.to.change(change, given),
-  }, { core, name: "Firefox on Windows", readOnly: () => !!options.readOnly, onNotice: (one) => notices.push(one), notesBytes: options.notesBytes, now: options.now, slowMs: options.slowMs });
+  }, { core, name: "Firefox on Windows", readOnly: () => !!options.readOnly, onNotice: (one) => notices.push(one), notesBytes: options.notesBytes, now: options.now, slowMs: options.slowMs, textOnly: () => !!options.textOnly, link: options.textOnly });
   store.hear(device.news());
   return { store, notices, link };
 }
@@ -365,4 +365,54 @@ test("the guest's own modules import nothing that opens storage", () => {
     for (const name of imports) assert.doesNotMatch(name, /storage|state|snapshots|vaults|drafts|server-config/, `${file} imports ${name}`);
     assert.doesNotMatch(source(file), /indexedDB|getDirectory|localStorage|sessionStorage|document\.cookie|caches\./, file);
   }
+});
+
+test("the guest of a note changes its text and nothing else", async () => {
+  const device = new Device("laptop", { "Lake.md": "one\n" });
+  const { store } = open(device, { textOnly: true });
+  await edit(store, "Lake.md", "two\n");
+  await settle();
+  assert.equal(text(device.files.get("Lake.md")), "two\n");
+  const { revision } = await store.read("Lake.md");
+  const refused = { code: "not_for_guests" };
+  await assert.rejects(store.writeIf("New.md", bytes("x"), null), refused);
+  await assert.rejects(store.put(".trash/x.md", bytes("x")), refused);
+  await assert.rejects(store.removeIf("Lake.md", revision), refused);
+  await assert.rejects(store.renameIf("Lake.md", "Other.md", revision), refused);
+  assert.deepEqual([...device.files.keys()], ["Lake.md"]);
+  assert.deepEqual(store.pending(), []);
+});
+
+test("what the guest of a note wrote is kept to be copied when two wrote in one place", async () => {
+  const device = new Device("laptop", { "Lake.md": "one\n" });
+  const { store, notices } = open(device, { textOnly: true });
+  await store.read("Lake.md");
+  device.files.set("Lake.md", bytes("theirs\n"));
+  await edit(store, "Lake.md", "mine\n");
+  await settle();
+  assert.equal(text(device.files.get("Lake.md")), "theirs\n");
+  assert.equal(text((await store.read("Lake.md")).bytes), "theirs\n");
+  assert.deepEqual(notices, [{ path: "Lake.md", what: "differs" }]);
+  // A second time does not cost the words of the first.
+  device.files.set("Lake.md", bytes("theirs again\n"));
+  await edit(store, "Lake.md", "mine again\n");
+  await settle();
+  assert.match(store.changesText(), /mine\n[^]*mine again\n/);
+  assert.equal(store.saveState(), "not_saved");
+  store.copied();
+  assert.equal(store.saveState(), "saved");
+  assert.equal(store.changesText(), "");
+});
+
+test("a shared note that was deleted does not come back through its guest, and the words stay", async () => {
+  const device = new Device("laptop", { "Lake.md": "one\n" });
+  const { store, notices } = open(device, { textOnly: true });
+  await store.read("Lake.md");
+  device.files.delete("Lake.md");
+  await edit(store, "Lake.md", "mine\n");
+  await settle();
+  assert.equal(device.files.size, 0);
+  assert.deepEqual(await store.list(), []);
+  assert.deepEqual(notices, [{ path: "Lake.md", what: "gone" }]);
+  assert.match(store.changesText(), /mine/);
 });

@@ -91,6 +91,7 @@ const map = { as_of: now, state: "running", this_removed: false, removal_unsaved
   { name: "Laptop", fingerprint: key("b"), status: "member", added_by: "Desktop", added: [key("c")], last_session_at: now - 40, sessions: 4, via: "lan", active: true },
   { name: "Phone", fingerprint: key("c"), status: "member", added_by: "Laptop", added: [], last_session_at: null, sessions: 0, via: null, active: false },
   { name: "Old tablet", fingerprint: key("d"), status: "removed", added_by: null, added: [], last_session_at: now - 900000, sessions: 9, via: "lan", active: false }],
+  links: [],
   guests: query.has("guests") ? [
     { name: "Chrome on Windows", fingerprint: key("e"), issued: now - 60, expires: now + 7 * 3600, read_only: true, here: true },
     { name: "Firefox on a computer with a rather long name in the library", fingerprint: key("f"), issued: now - 60, expires: now + 59 * 60, read_only: false, here: false }] : [] };
@@ -455,8 +456,8 @@ try {
 
     // Private sessions: apart from the devices, and ended with one press.
     tab = await visit("mesh", "&guests");
-    await tab.locator(".device-guests").scrollIntoViewIfNeeded();
-    assert.deepEqual(await tab.locator(".device-guests .device-contact").allTextContents(),
+    await tab.locator(".device-guests:not(.share-links)").scrollIntoViewIfNeeded();
+    assert.deepEqual(await tab.locator(".device-guests:not(.share-links) .device-contact").allTextContents(),
       ["Open now · ends in 7 h · only reads", "Not connected to this device · ends in 59 min"]);
     assert.equal(await tab.locator(".sync-glance h3").textContent(), "Synced with 1 of 2 devices", "they are not counted as devices");
     await look(tab, "guests");
@@ -466,7 +467,7 @@ try {
     await tab.close();
     tab = await visit("mesh", "&guests&fail");
     await tab.getByRole("button", { name: /^End the session on Chrome/ }).click();
-    await tab.locator(".device-guests [role=alert]").filter({ hasText: "Try again." }).waitFor();
+    await tab.locator(".device-guests:not(.share-links) [role=alert]").filter({ hasText: "Try again." }).waitFor();
     await tab.close();
 
     // With sync on, the choice in use is marked and opens what belongs to it.

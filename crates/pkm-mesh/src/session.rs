@@ -90,6 +90,8 @@ pub(crate) const PACE: u8 = 12;
 const HELLO_ASK: u8 = 9;
 /// The hello of a guest ([`crate::guest`]).
 pub(crate) const HELLO_GUEST: u8 = 10;
+/// The same of somebody who has a link ([`crate::link`]).
+pub(crate) const HELLO_LINK: u8 = 11;
 
 pub struct Hello {
     pub create: OpId,
@@ -684,6 +686,8 @@ pub enum Purpose {
     Ask = HELLO_ASK,
     /// A private session, which is with no member ([`crate::guest`]).
     Guest = HELLO_GUEST,
+    /// Somebody with a link, who wants to be let in ([`crate::link`]).
+    Link = HELLO_LINK,
 }
 
 impl Purpose {
@@ -693,6 +697,7 @@ impl Purpose {
         match first.first() {
             Some(&HELLO_ASK) => Self::Ask,
             Some(&HELLO_GUEST) => Self::Guest,
+            Some(&HELLO_LINK) => Self::Link,
             _ => Self::Sync,
         }
     }

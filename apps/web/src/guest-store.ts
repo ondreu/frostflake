@@ -7,7 +7,8 @@ import type { Core, EditResult } from "./core.ts";
 import { checkPath, type ChangeEvent } from "./memory-store.ts";
 import type { EditRequest, NoteStore, StoredNote } from "./storage.ts";
 
-export type GuestFile = { path: string; revision: string; size: number | null };
+/** `first`: the note the link is about. */
+export type GuestFile = { path: string; revision: string; size: number | null; first?: boolean };
 /** What changed there. `host` is the device that says so. */
 export type GuestNews = { host: string; whole: boolean; files: GuestFile[]; gone: string[] };
 /** `Change` in crates/pkm-mesh/src/guest.rs. */
@@ -31,7 +32,11 @@ export interface GuestLink {
 /** Whether what was written here is on another device. */
 export type SaveState = "saved" | "saving" | "not_saved";
 /** What the person should know of: a change of theirs did not go through as it was made. */
-export type GuestNotice = { path: string; what: "copy" | "kept" | "not_moved"; copy?: string };
+export type GuestNotice = {
+  path: string;
+  /** `differs` and `gone`: what was written here is on no device and waits in the tab to be copied. */
+  what: "copy" | "kept" | "not_moved" | "differs" | "gone"; copy?: string;
+};
 
 const MIB = 1024 * 1024;
 /** As in guest.rs. */
@@ -99,6 +104,10 @@ export type GuestStoreOptions = {
   /** The name of this browser, for a copy that is kept beside a note. */
   name: string;
   readOnly: () => boolean;
+  /** A guest of some notes: only the text of files that are there can change. */
+  textOnly?: () => boolean;
+  /** The devices are somebody else's. */
+  link?: boolean;
   /** Something about what is unsent changed. */
   onState?: () => void;
   onNotice?: (notice: GuestNotice) => void;
@@ -119,6 +128,8 @@ export class GuestStore implements NoteStore {
   private theirs = new Map<string, GuestFile>();
   private host = "";
   private queue: Op[] = [];
+  /** What was written here and can go nowhere: shown to the person, and kept until they have it. */
+  private aside: { path: string; bytes: Uint8Array }[] = [];
   /** What the devices took, for another one that has not heard of it. */
   private taken: { op: Op; host: string; at: number }[] = [];
   private pumping = false;
@@ -152,6 +163,12 @@ export class GuestStore implements NoteStore {
 
   get ready() { return this.listed; }
 
+  /** The note a link is about; null for the whole notebook, and when it is gone. */
+  first(): string | null {
+    return this.main !== null && this.entries.has(this.main) ? this.main : null;
+  }
+  private main: string | null = null;
+
   hear(news: GuestNews) {
     const moved = this.host !== "" && news.host !== this.host;
     this.host = news.host;
@@ -164,6 +181,7 @@ export class GuestStore implements NoteStore {
     for (const path of news.gone) this.theirs.delete(path);
     for (const file of news.files) {
       this.theirs.set(file.path, file);
+      if (file.first) this.main = file.path;
       touched.add(file.path);
     }
     if (moved && news.whole) this.tellAgain();
@@ -272,7 +290,8 @@ export class GuestStore implements NoteStore {
     switch (failureOf(error)) {
       case "too_large": return tooLarge();
       case "over": return guestFailure("session_over", "The private session has ended.");
-      case "unreachable": return guestFailure("unreachable", "None of your devices can be reached right now. Open Frostflake on one of them.");
+      case "unreachable": return guestFailure("unreachable", this.options.link
+        ? "The owner cannot be reached right now. Try again in a while." : "None of your devices can be reached right now. Open Frostflake on one of them.");
       default: return error;
     }
   }
@@ -339,6 +358,12 @@ export class GuestStore implements NoteStore {
     }
   }
 
+  /** The devices would refuse it too; here the person hears of it at once. */
+  private notForGuests(path?: string) {
+    if (!this.options.textOnly?.() || (path !== undefined && this.entries.has(path))) return;
+    throw guestFailure("not_for_guests", "With this link you can only change the text of what is shared.");
+  }
+
   private check(path: string, expected: string | null) {
     if ((this.entries.get(path)?.revision ?? null) !== expected) {
       throw new Error("The note changed since it was read; nothing was written.");
@@ -360,6 +385,7 @@ export class GuestStore implements NoteStore {
     const revision = await sha256(bytes);
     // From here on nothing waits, so the check and the write are one step.
     this.writable(path);
+    this.notForGuests(path);
     const before = this.entries.get(path);
     if (expected !== undefined) this.check(path, expected);
     if (before?.revision === revision) return;
@@ -380,6 +406,7 @@ export class GuestStore implements NoteStore {
 
   async removeIf(path: string, expected: string) {
     this.writable(path);
+    this.notForGuests();
     this.check(path, expected);
     const { bytes } = this.entries.get(path)!;
     this.entries.delete(path);
@@ -390,6 +417,7 @@ export class GuestStore implements NoteStore {
 
   async renameIf(from: string, to: string, expected: string) {
     this.writable(from, to);
+    this.notForGuests();
     this.check(from, expected);
     this.check(to, null);
     // Links in notes that were not read would go on naming the old place.
@@ -418,23 +446,33 @@ export class GuestStore implements NoteStore {
 
   /** Files with a change that no other device has. */
   pending(): string[] {
-    return [...new Set(this.queue.map((op) => op.to ?? op.path))].sort();
+    return [...new Set([...this.queue.map((op) => op.to ?? op.path), ...this.aside.map(({ path }) => path)])].sort();
   }
 
   saveState(): SaveState {
+    if (this.aside.length) return "not_saved";
     return !this.queue.length ? "saved" : this.trouble || this.halted ? "not_saved" : "saving";
   }
 
   /** What is unsent, as text for the clipboard. */
   changesText(): string {
-    return this.pending().map((path) => {
+    const words = (bytes: Uint8Array) => { try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return "(not text)"; } };
+    const waiting = [...new Set(this.queue.map((op) => op.to ?? op.path))].sort();
+    return [...this.aside.map(({ path, bytes }) => `--- ${path} ---\n${words(bytes)}`), ...waiting.map((path) => {
       const bytes = this.entries.get(path)?.bytes;
       const moved = this.queue.find((op) => op.to === path);
       const head = moved ? `--- ${moved.path} → ${path} ---` : `--- ${path} ---`;
       if (!this.entries.has(path)) return `${head}\n(deleted)`;
       if (!bytes) return head;
-      try { return `${head}\n${new TextDecoder("utf-8", { fatal: true }).decode(bytes)}`; } catch { return `${head}\n(not text)`; }
-    }).join("\n\n");
+      return `${head}\n${words(bytes)}`;
+    })].join("\n\n");
+  }
+
+  /** The person has the text of `changesText`: what could go nowhere need not wait any more. */
+  copied() {
+    for (const { bytes } of this.aside) bytes.fill(0);
+    this.aside = [];
+    this.options.onState?.();
   }
 
   /** The way to a device changed: what waits is tried now. */
@@ -460,6 +498,7 @@ export class GuestStore implements NoteStore {
     for (const { bytes, base } of [...this.queue, ...this.taken.map(({ op }) => op)]) { bytes?.fill(0); base?.fill(0); }
     this.entries.clear();
     this.theirs.clear();
+    this.copied();
     this.queue = [];
     this.taken = [];
     this.listeners.clear();
@@ -522,9 +561,25 @@ export class GuestStore implements NoteStore {
       this.dealt(op);
       return true;
     }
+    if (reply.reply === "refused" && reply.why === "not_for_guests" && this.options.textOnly?.()) {
+      // The file was deleted, or is not shared any more.
+      this.theirs.delete(op.path);
+      this.putAside(op, "gone");
+      return true;
+    }
     if (reply.reply !== "conflict") return false;
     await this.differs(op);
     return true;
+  }
+
+  /** The words of a change that can go nowhere stay with the person, and the file is shown as it is there. */
+  private putAside(op: Op, what: "differs" | "gone") {
+    const later = this.queue.filter((other) => other.path === op.path);
+    const { bytes } = later.at(-1) ?? op;
+    this.queue = this.queue.filter((other) => !later.includes(other));
+    if (bytes) this.aside.push({ path: op.path, bytes: bytes.slice() });
+    this.follow(op.path);
+    this.options.onNotice?.({ path: op.path, what });
   }
 
   /** The change is off the list, and its files are shown as they are there. */
@@ -560,6 +615,7 @@ export class GuestStore implements NoteStore {
       this.options.onNotice?.({ path: op.path, what: "not_moved" });
       return;
     }
+    if (!there && this.options.textOnly?.()) { this.putAside(op, "gone"); return; }
     if (!there) {
       // Deleted or moved there: what was written here is kept.
       Object.assign(op, { expected: null, base: null });
@@ -576,6 +632,7 @@ export class GuestStore implements NoteStore {
       }
       return;
     }
+    if (this.options.textOnly?.()) { this.putAside(op, "differs"); return; }
     const copy = this.copyName(op.path);
     this.queue.splice(this.queue.indexOf(op), 1, { ...op, path: copy, expected: null, base: null });
     this.entries.set(copy, { revision: op.revision!, size: op.bytes!.length, modified: ++this.clock, bytes: op.bytes });

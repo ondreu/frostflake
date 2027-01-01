@@ -43,7 +43,7 @@ if you are an agent, a script or a tool working on vault files, and with
 
 ## Apps and reference
 
-- [MCP HTTP transport](mcp-http.md), [private session](private-session.md), [web server mode](web-server-mode.md), [syntax tree](syntax-tree.md), [Comrak upstream notes](comrak-upstream.md).
+- [MCP HTTP transport](mcp-http.md), [private session](private-session.md), [links](links.md), [web server mode](web-server-mode.md), [syntax tree](syntax-tree.md), [Comrak upstream notes](comrak-upstream.md).
 - [RAG evaluation](rag-evaluation.md) and its [results](rag-results/).
 - [Performance notes](perf/).
 

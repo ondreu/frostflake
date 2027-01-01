@@ -18,8 +18,9 @@ import {
 import { meshGlance, offGlance, serverGlance } from "../../../packages/ui/src/sync-view";
 import { SetCard, useSettings } from "../../../packages/ui/src/settings";
 import { phoneBackground } from "./background-sync";
+import type { ShareHost } from "../../../packages/ui/src/share-host";
 import { tauriHost } from "./tauri-host";
-import { endGuest, phoneSyncSetup, tauriMailbox, tauriRelay, tauriSyncSetup } from "./tauri-sync-setup";
+import { endGuest, tauriLinks, phoneSyncSetup, tauriMailbox, tauriRelay, tauriSyncSetup } from "./tauri-sync-setup";
 
 /** Mirrors `pkm_sync_native::SyncStatus`. */
 export type SyncStatus = {
@@ -136,6 +137,9 @@ const store = (() => {
   };
 })();
 
+/** Links for the shared UI, over the same watch. */
+export const tauriShare: ShareHost = { map: () => store.get().mesh, subscribe: store.subscribe, ...tauriLinks };
+
 const useSync = () => useSyncExternalStore(store.subscribe, store.get);
 
 /**
@@ -188,7 +192,9 @@ export function SyncStatusPill({ reread }: { reread: () => void }) {
 }
 
 /** Settings → Sync: the details, files that stay here, and conflict copies. */
-export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, setup, mobile }: {
+export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, setup, mobile, notebook }: {
+  /** The open notebook's name. */
+  notebook: string;
   open: (path: string) => Promise<void>; busy: boolean; canWrite: boolean; refreshFiles: () => void; setup?: SetupStart; mobile: boolean;
 }) {
   const { status, mesh, mailbox, error } = useSync();
@@ -245,7 +251,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, set
     {mesh ? <>
       <SetCard title={t("sync.devices", "Devices")}>
         <DeviceMapView map={mesh} onRemove={(fingerprints) => tauriSyncSetup.removeDevices(fingerprints).finally(() => store.refresh())}
-          onEndGuest={(fingerprint) => endGuest(fingerprint).finally(() => store.refresh())} />
+          onEndGuest={(fingerprint) => endGuest(fingerprint).finally(() => store.refresh())} sharing={{ host: tauriHost, notebook }} />
         {!mesh.this_removed && <AddDevice host={setupHost} />}
       </SetCard>
       {mobile && !mesh.this_removed && <BackgroundSync host={phoneBackground} />}

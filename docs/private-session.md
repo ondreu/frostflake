@@ -10,6 +10,9 @@ A vault that syncs through your own server has its own mode for this,
 [web server mode](web-server-mode.md). The same page leads there ("My vault
 syncs through my own server").
 
+To let **somebody else** in, for the whole notebook or for one note, make a
+[link](links.md). It is a private session too, and all below holds for it.
+
 ## Using it
 
 1. On the other computer: open the web app → **Join a synced notebook → Private session**. It shows a QR

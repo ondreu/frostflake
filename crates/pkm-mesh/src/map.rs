@@ -9,6 +9,7 @@ use crate::{
     Device, MemberKey, MembershipError,
     contacts::{Contact, Contacts},
     guest::GuestView,
+    link::LinkView,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +114,8 @@ pub struct DeviceMap {
     pub devices: Vec<MapDevice>,
     /// Private sessions that are let in now. They are no devices.
     pub guests: Vec<GuestView>,
+    /// The links that let somebody in now.
+    pub links: Vec<LinkView>,
     pub last_round_at: Option<u64>,
     pub next_round_at: Option<u64>,
     /// Files the mesh has written here since it started: moves exactly when

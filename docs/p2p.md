@@ -929,6 +929,13 @@ grants and ends after each session, on the same connection. Nothing has to be
 exchanged for new when one ends. Mailboxes carry no grants. What it can do, its
 limits and who can attack what: [private-session.md](private-session.md).
 
+A guest can also come through a **link** (January 1, 2027): a record beside the
+grants, signed by the device that made it and passed on and ended the same way.
+Whoever proves its key knocks at a member, which lets them in as the link says
+and signs an ordinary grant that names the link. A link for some notes holds the
+versions of those files; what a guest is told is the folder cut down to what
+descends from them. [links.md](links.md).
+
 ## Setting up from an app
 
 The app sets up the same LAN mesh without a terminal. `MeshConfig::for_app`

@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { errorMessage } from "./host";
+import { errorMessage, type NoteHost } from "./host";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { DeviceOwner, KeysThere } from "./own-choice";
 import { isOwn } from "./own-devices";
+import { Links } from "./share-links";
 import { SyncFold } from "./sync-page";
 import { guestLine, type MapGuest } from "./private-copy.ts";
 import { addedDevices, addedLine, contactLine, mapLayout, seenAgo, viaLabel, type DeviceMap, type MapDevice, type Placed } from "./devices";
@@ -125,8 +126,10 @@ function Guests({ guests, now, onEnd }: { guests: MapGuest[]; now: number; onEnd
 }
 
 /** `onRemove` takes fingerprints; without it the list only shows. */
-export function DeviceMapView({ map, onRemove, onEndGuest }: {
+export function DeviceMapView({ map, onRemove, onEndGuest, sharing }: {
   map: DeviceMap; onRemove?: (fingerprints: string[]) => Promise<void>; onEndGuest?: (fingerprint: string) => Promise<void>;
+  /** Where links can be made, the open notebook and its name. */
+  sharing?: { host: NoteHost; notebook: string };
 }) {
   const [removing, setRemoving] = useState<string | null>(null);
   const now = map.as_of;
@@ -159,6 +162,7 @@ export function DeviceMapView({ map, onRemove, onEndGuest }: {
         ))}
       </ul>
       {map.guests.length > 0 && <Guests guests={map.guests} now={now} onEnd={map.this_removed ? undefined : onEndGuest} />}
+      {sharing?.host.share && onEndGuest && !map.this_removed && <Links host={sharing.host} share={sharing.host.share} notebook={sharing.notebook} links={map.links} now={now} onEnd={onEndGuest} />}
       <SyncFold title={t("sync.map", "Device map and key fingerprints")}>
         <svg viewBox={`0 0 ${SIZE} ${SIZE}`} role="img" aria-label={label} className="map-picture">
           {center && members.map((placed) => (

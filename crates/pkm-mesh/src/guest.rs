@@ -20,8 +20,12 @@
 //! member that has not heard of a grant takes it from the guest itself; the
 //! signature says that it is real. One that was away has not heard of an end
 //! either: that is what the hours are for.
+//!
+//! A guest may also come through a link ([`crate::link`]), to the whole vault
+//! or to some notes. Its grant names the link and counts only while the link
+//! does.
 
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{cell::Cell, collections::BTreeMap, sync::Arc, time::Duration};
 
 use pkm_core::paths::path_key;
 use pkm_pairing::AsyncConn;
@@ -31,6 +35,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     Device, Hash,
     disk::{Applied, AsyncDisk, stays_here},
+    link::{Asking, KeptLink, Link, LinkView, MOST_GUESTS, MOST_LINKS, Scope},
     membership::{MemberKey, OpId, Signer},
     session::{HELLO_GUEST, SessionError, exchange},
     store::{Reader, put_bytes},
@@ -48,13 +53,14 @@ pub const WATCH: Duration = Duration::from_secs(20);
 const LOOK: Duration = Duration::from_millis(250);
 /// How long a guest may be silent. It says something more often than that.
 pub const PATIENCE: Duration = Duration::from_secs(60);
-/// How many grants a device keeps.
+/// How many private sessions a device keeps. The guests of links have room of
+/// their own ([`MOST_GUESTS`]): whoever holds one takes none of it.
 const MOST: usize = 200;
 /// How long an end is remembered after the grant would have been over by
 /// itself: the clocks of two devices differ.
 const REMEMBER: u64 = 24 * 60 * 60;
 
-const GRANT: &[u8] = b"pkm-mesh guest grant 1\0";
+const GRANT: &[u8] = b"pkm-mesh guest grant 2\0";
 const END: &[u8] = b"pkm-mesh guest end 1\0";
 const PROOF: &[u8] = b"pkm-mesh guest session 1\0";
 
@@ -86,6 +92,8 @@ pub struct Grant {
     pub issued: u64,
     pub expires: u64,
     pub read_only: bool,
+    /// The link it came through. It counts only while that one does.
+    pub link: Option<MemberKey>,
     pub granter: MemberKey,
     pub signature: [u8; 64],
 }
@@ -97,7 +105,7 @@ pub struct End {
     pub signature: [u8; 64],
 }
 
-fn signed(key: &MemberKey, message: &[u8], signature: &[u8; 64]) -> bool {
+pub(crate) fn signed(key: &MemberKey, message: &[u8], signature: &[u8; 64]) -> bool {
     ed25519_dalek::VerifyingKey::from_bytes(&key.0).is_ok_and(|key| {
         let signature = ed25519_dalek::Signature::from_bytes(signature);
         key.verify_strict(message, &signature).is_ok()
@@ -114,12 +122,26 @@ impl Grant {
         terms: Terms,
         now: u64,
     ) -> Self {
+        Self::through(signer, vault, guest, name, terms, None, now)
+    }
+
+    /// A grant for somebody who came through a link.
+    pub(crate) fn through(
+        signer: &dyn Signer,
+        vault: &OpId,
+        guest: MemberKey,
+        name: &str,
+        terms: Terms,
+        link: Option<MemberKey>,
+        now: u64,
+    ) -> Self {
         let mut grant = Self {
             guest,
             name: name.to_owned(),
             issued: now,
             expires: now.saturating_add(terms.lasts.min(LONGEST)),
             read_only: terms.read_only,
+            link,
             granter: signer.member_key(),
             signature: [0; 64],
         };
@@ -133,6 +155,8 @@ impl Grant {
         out.extend(self.issued.to_be_bytes());
         out.extend(self.expires.to_be_bytes());
         out.push(u8::from(self.read_only));
+        out.push(u8::from(self.link.is_some()));
+        out.extend(self.link.iter().flat_map(|link| link.0));
         out.extend(self.granter.0);
     }
 
@@ -168,6 +192,11 @@ impl Grant {
                 1 => true,
                 _ => return None,
             },
+            link: match reader.u8()? {
+                0 => None,
+                1 => Some(reader.key()?),
+                _ => return None,
+            },
             granter: reader.key()?,
             signature: reader.take(64)?.try_into().ok()?,
         })
@@ -188,6 +217,25 @@ impl End {
         out.extend(guest.0);
         out
     }
+
+    fn put(end: Option<&Self>, out: &mut Vec<u8>) {
+        out.push(u8::from(end.is_some()));
+        if let Some(end) = end {
+            out.extend(end.by.0);
+            out.extend(end.signature);
+        }
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Option<Option<Self>> {
+        Some(match reader.u8()? {
+            0 => None,
+            1 => Some(Self {
+                by: reader.key()?,
+                signature: reader.take(64)?.try_into().ok()?,
+            }),
+            _ => return None,
+        })
+    }
 }
 
 /// Why a guest gets nothing.
@@ -207,11 +255,22 @@ pub struct Standing {
     /// Seconds left.
     pub left: u64,
     pub read_only: bool,
+    /// The link whose notes are all it gets. `None`: the whole vault.
+    pub only: Option<MemberKey>,
 }
 
 struct Kept {
     grant: Grant,
     end: Option<End>,
+    /// When it last asked here for something. Not saved.
+    seen: Cell<u64>,
+}
+
+impl Kept {
+    fn new(grant: Grant, end: Option<End>) -> Self {
+        let seen = Cell::new(grant.issued);
+        Self { grant, end, seen }
+    }
 }
 
 /// A guest as the list in Settings shows it.
@@ -227,12 +286,13 @@ pub struct GuestView {
     pub here: bool,
 }
 
-/// The grants and ends a device knows of. Saved beside the device, never in
+/// The grants, links and ends a device knows of. Saved beside the device, never in
 /// the vault.
 #[derive(Default)]
 pub struct Guests {
     kept: BTreeMap<MemberKey, Kept>,
-    /// No grant from before this counts. Set when what was saved could not be
+    links: BTreeMap<MemberKey, KeptLink>,
+    /// No grant or link from before this counts. Set when what was saved could not be
     /// read: an end may have been in it.
     not_before: u64,
 }
@@ -242,53 +302,110 @@ impl Guests {
     pub fn grant(&mut self, grant: Grant, now: u64) -> bool {
         self.forget(now);
         // Never over one that is known: its end would be forgotten.
-        if self.kept.len() >= MOST || self.kept.contains_key(&grant.guest) {
+        if self.kept.contains_key(&grant.guest) || !self.has_room(&grant) {
             return false;
         }
-        self.kept.insert(grant.guest, Kept { grant, end: None });
+        self.keep(grant, now);
         true
     }
 
-    /// Takes a grant that somebody else tells of. Returns whether it is new.
+    /// Takes a grant that a guest itself shows. Returns whether it is new.
+    pub fn shown(&mut self, vault: &OpId, grant: &Grant, now: u64) -> bool {
+        // It is here, so it does not give way to one that is not.
+        self.take(vault, grant, now, now)
+    }
+
+    /// Takes a grant that another member tells of. Returns whether it is new.
     pub fn learn(&mut self, vault: &OpId, grant: &Grant, now: u64) -> bool {
-        if self.kept.contains_key(&grant.guest) || self.kept.len() >= MOST {
+        self.take(vault, grant, grant.issued, now)
+    }
+
+    fn take(&mut self, vault: &OpId, grant: &Grant, seen: u64, now: u64) -> bool {
+        if self.kept.contains_key(&grant.guest) || !self.has_room(grant) {
             return false;
         }
         if now >= grant.expires.saturating_add(REMEMBER) || !grant.holds(vault) {
             return false;
         }
-        let kept = Kept {
-            grant: grant.clone(),
-            end: None,
-        };
-        self.kept.insert(grant.guest, kept);
-        true
+        self.keep(grant.clone(), seen);
+        self.kept.contains_key(&grant.guest)
     }
 
-    /// Ends a guest for good: no later word lets it in again. `member` says
-    /// who may end one, beside itself. Returns whether that is new.
+    fn of_link(&self, link: Option<MemberKey>) -> impl Iterator<Item = &Kept> {
+        let kept = self.kept.values();
+        kept.filter(move |kept| kept.grant.link == link)
+    }
+
+    fn has_room(&self, grant: &Grant) -> bool {
+        match &grant.link {
+            None => self.of_link(None).count() < MOST,
+            Some(link) => self.links.contains_key(link),
+        }
+    }
+
+    /// Of a link's guests only so many are kept: who was not here for the
+    /// longest time gives way. One that comes back shows its grant again,
+    /// which is real.
+    fn keep(&mut self, grant: Grant, seen: u64) {
+        let link = grant.link;
+        let kept = Kept::new(grant, None);
+        kept.seen.set(seen);
+        self.kept.insert(kept.grant.guest, kept);
+        if link.is_none() {
+            return;
+        }
+        let last = |kept: &Kept| (kept.seen.get(), kept.grant.guest);
+        while self.of_link(link).count() > MOST_GUESTS {
+            let oldest = self.of_link(link).map(last).min();
+            self.kept.remove(&oldest.expect("there are some").1);
+        }
+    }
+
+    /// Ends a guest or a link for good: no later word lets it in again.
+    /// `member` says who may end one, beside a guest itself. Returns whether
+    /// that is new.
     pub fn end(
         &mut self,
         vault: &OpId,
-        guest: &MemberKey,
+        whom: &MemberKey,
         end: &End,
         member: &dyn Fn(&MemberKey) -> bool,
     ) -> bool {
-        let Some(kept) = self.kept.get_mut(guest) else {
+        let (kept, may) = if let Some(kept) = self.kept.get_mut(whom) {
+            (
+                &mut kept.end,
+                end.by == *whom || end.by == kept.grant.granter,
+            )
+        } else if let Some(kept) = self.links.get_mut(whom) {
+            // Not by the key of the link: everybody who has it holds that.
+            (&mut kept.end, end.by == kept.link.maker)
+        } else {
             return false;
         };
-        if kept.end.is_some()
-            || !(end.by == *guest || end.by == kept.grant.granter || member(&end.by))
-            || !signed(&end.by, &End::message(vault, guest), &end.signature)
+        if kept.is_some()
+            || !(may || member(&end.by))
+            || !signed(&end.by, &End::message(vault, whom), &end.signature)
         {
             return false;
         }
-        kept.end = Some(end.clone());
+        *kept = Some(end.clone());
         true
     }
 
-    /// Whether the guest gets an answer now.
+    /// Whether the guest gets an answer now, when it asks for one.
     pub fn standing(
+        &self,
+        guest: &MemberKey,
+        now: u64,
+        member: &dyn Fn(&MemberKey) -> bool,
+    ) -> Result<Standing, Why> {
+        if let Some(kept) = self.kept.get(guest) {
+            kept.seen.set(now);
+        }
+        self.stands(guest, now, member)
+    }
+
+    fn stands(
         &self,
         guest: &MemberKey,
         now: u64,
@@ -304,25 +421,119 @@ impl Guests {
         if !member(&kept.grant.granter) || kept.grant.issued < self.not_before {
             return Err(Why::Unknown);
         }
+        let link = match &kept.grant.link {
+            Some(link) => Some(self.link(link, now, member)?),
+            None => None,
+        };
         Ok(Standing {
             // Never more than a grant can give, whatever the clock says.
             left: (kept.grant.expires - now).min(kept.grant.expires - kept.grant.issued),
-            read_only: kept.grant.read_only,
+            read_only: kept.grant.read_only || link.is_some_and(|link| link.read_only),
+            only: link
+                .filter(|link| matches!(link.scope, Scope::Notes { .. }))
+                .map(|link| link.id),
         })
     }
 
-    /// The guests that are let in now, the newest first. `here` says which are
-    /// connected to this device.
+    /// The link `id`, while it lets anybody in.
+    pub fn link(
+        &self,
+        id: &MemberKey,
+        now: u64,
+        member: &dyn Fn(&MemberKey) -> bool,
+    ) -> Result<&Link, Why> {
+        let kept = self.links.get(id).ok_or(Why::Unknown)?;
+        if kept.end.is_some() {
+            return Err(Why::Ended);
+        }
+        if now >= kept.link.expires {
+            return Err(Why::Expired);
+        }
+        if !member(&kept.link.maker) || kept.link.issued < self.not_before {
+            return Err(Why::Unknown);
+        }
+        Ok(&kept.link)
+    }
+
+    /// The links that let somebody in now, the newest first. `me` is this
+    /// device, `asking` who waits for its user.
+    pub fn links(
+        &self,
+        me: &MemberKey,
+        asking: &Asking,
+        now: u64,
+        member: &dyn Fn(&MemberKey) -> bool,
+        here: &dyn Fn(&MemberKey) -> bool,
+    ) -> Vec<LinkView> {
+        let live = self.links.values();
+        let live = live.filter(|kept| self.link(&kept.link.id, now, member).is_ok());
+        let mut views: Vec<LinkView> = live
+            .map(|kept| {
+                let guests = self.view(Some(kept.link.id), now, member, here);
+                kept.view(guests, me, asking)
+            })
+            .collect();
+        views.sort_by_key(|view| std::cmp::Reverse(view.issued));
+        views
+    }
+
+    /// Keeps a link that was made here. The caller saves before it is shown.
+    pub fn add_link(&mut self, link: Link, verifier: Option<[u8; 32]>, now: u64) -> bool {
+        self.forget(now);
+        if self.links.len() >= MOST_LINKS {
+            return false;
+        }
+        self.links.insert(link.id, KeptLink::new(link, verifier));
+        true
+    }
+
+    /// A link that could not be saved: nobody has heard of it.
+    pub fn drop_link(&mut self, id: &MemberKey) {
+        self.links.remove(id);
+    }
+
+    /// Takes back a grant that could not be saved: the guest has not heard.
+    pub(crate) fn take_back(&mut self, guest: &MemberKey) {
+        self.kept.remove(guest);
+    }
+
+    pub(crate) fn kept_link(&mut self, id: &MemberKey) -> Option<&mut KeptLink> {
+        self.links.get_mut(id)
+    }
+
+    pub(crate) fn link_records(&self) -> impl Iterator<Item = &Link> {
+        self.links.values().map(|kept| &kept.link)
+    }
+
+    /// When the last guests of a link came, if it has all it may have.
+    pub(crate) fn crowd(&self, link: &MemberKey) -> Option<u64> {
+        let came = || self.of_link(Some(*link)).map(|kept| kept.grant.issued);
+        (came().count() >= MOST_GUESTS)
+            .then(|| came().min())
+            .flatten()
+    }
+
+    /// The private sessions that are open now, the newest first. `here` says
+    /// which are connected to this device.
     pub fn views(
         &self,
         now: u64,
         member: &dyn Fn(&MemberKey) -> bool,
         here: &dyn Fn(&MemberKey) -> bool,
     ) -> Vec<GuestView> {
+        self.view(None, now, member, here)
+    }
+
+    fn view(
+        &self,
+        link: Option<MemberKey>,
+        now: u64,
+        member: &dyn Fn(&MemberKey) -> bool,
+        here: &dyn Fn(&MemberKey) -> bool,
+    ) -> Vec<GuestView> {
         let mut views: Vec<GuestView> = self
-            .kept
-            .values()
-            .filter(|kept| self.standing(&kept.grant.guest, now, member).is_ok())
+            .of_link(link)
+            .filter(|kept| self.stands(&kept.grant.guest, now, member).is_ok())
             .map(|kept| GuestView {
                 fingerprint: kept.grant.guest.hex()[..16].to_owned(),
                 name: kept.grant.name.clone(),
@@ -336,11 +547,12 @@ impl Guests {
         views
     }
 
-    /// The guest with this fingerprint.
+    /// The guest or the link with this fingerprint.
     pub fn named(&self, fingerprint: &str) -> Option<MemberKey> {
         let mut named = self
             .kept
             .keys()
+            .chain(self.links.keys())
             .filter(|key| key.hex()[..16] == *fingerprint);
         let first = named.next().copied()?;
         named.next().is_none().then_some(first)
@@ -350,24 +562,32 @@ impl Guests {
     pub fn forget(&mut self, now: u64) {
         self.kept
             .retain(|_, kept| now < kept.grant.expires.saturating_add(REMEMBER));
+        self.links
+            .retain(|_, kept| now < kept.link.expires.saturating_add(REMEMBER));
+        let links = &self.links;
+        self.kept.retain(|_, kept| {
+            let link = kept.grant.link;
+            link.is_none_or(|link| links.contains_key(&link))
+        });
     }
 
     pub fn is_empty(&self) -> bool {
-        self.kept.is_empty()
+        self.kept.is_empty() && self.links.is_empty()
     }
 
     /// For saving, and for the other members.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = vec![GUESTS];
         out.extend(self.not_before.to_be_bytes());
+        out.extend((self.links.len() as u64).to_be_bytes());
+        for kept in self.links.values() {
+            kept.put(&mut out);
+            End::put(kept.end.as_ref(), &mut out);
+        }
         out.extend((self.kept.len() as u64).to_be_bytes());
         for kept in self.kept.values() {
             kept.grant.put(&mut out);
-            out.push(u8::from(kept.end.is_some()));
-            if let Some(end) = &kept.end {
-                out.extend(end.by.0);
-                out.extend(end.signature);
-            }
+            End::put(kept.end.as_ref(), &mut out);
         }
         out
     }
@@ -377,23 +597,28 @@ impl Guests {
         Hash(Sha256::digest(self.to_bytes()).into())
     }
 
-    /// What was saved here. When it cannot be read, no grant from before
-    /// `now` counts.
+    /// What was saved here. When it cannot be read, no grant or link from
+    /// before `now` counts.
     pub fn from_bytes(bytes: Option<&[u8]>, now: u64) -> Self {
         let Some(bytes) = bytes else {
             return Self::default();
         };
-        let Some((not_before, records)) = records(bytes) else {
+        let Some(records) = records(bytes) else {
             return Self {
-                kept: BTreeMap::new(),
                 not_before: now.saturating_add(1),
+                ..Self::default()
             };
         };
         let kept = records
+            .kept
             .into_iter()
-            .map(|(grant, end)| (grant.guest, Kept { grant, end }))
-            .collect();
-        Self { kept, not_before }
+            .map(|kept| (kept.grant.guest, kept));
+        let links = records.links.into_iter().map(|kept| (kept.link.id, kept));
+        Self {
+            kept: kept.collect(),
+            links: links.collect(),
+            not_before: records.not_before,
+        }
     }
 
     /// Takes over what another member knows. Returns whether that was news.
@@ -404,40 +629,66 @@ impl Guests {
         now: u64,
         member: &dyn Fn(&MemberKey) -> bool,
     ) -> Option<bool> {
-        let (_, records) = records(bytes)?;
+        let records = records(bytes)?;
         let mut news = false;
-        for (grant, end) in records {
-            news |= self.learn(vault, &grant, now);
+        // The links first: a guest of an unknown one is not taken.
+        for kept in records.links {
+            let (id, end) = (kept.link.id, kept.end.clone());
+            if !self.links.contains_key(&id)
+                && self.links.len() < MOST_LINKS
+                && now < kept.link.expires.saturating_add(REMEMBER)
+                && kept.holds(vault)
+            {
+                // How often somebody guessed is each device's own count.
+                let verifier = kept.verifier;
+                self.links.insert(id, KeptLink::new(kept.link, verifier));
+                news = true;
+            }
             if let Some(end) = end {
-                news |= self.end(vault, &grant.guest, &end, member);
+                news |= self.end(vault, &id, &end, member);
+            }
+        }
+        for kept in records.kept {
+            news |= self.learn(vault, &kept.grant, now);
+            if let Some(end) = kept.end {
+                news |= self.end(vault, &kept.grant.guest, &end, member);
             }
         }
         Some(news)
     }
 }
 
-type Record = (Grant, Option<End>);
+struct Records {
+    not_before: u64,
+    links: Vec<KeptLink>,
+    kept: Vec<Kept>,
+}
 
-fn records(bytes: &[u8]) -> Option<(u64, Vec<Record>)> {
+fn records(bytes: &[u8]) -> Option<Records> {
     let mut reader = Reader(bytes);
     (reader.u8()? == GUESTS).then_some(())?;
     let not_before = reader.u64()?;
     let count = reader.count()?;
-    (count <= MOST).then_some(())?;
-    let mut out = Vec::with_capacity(count);
+    (count <= MOST_LINKS).then_some(())?;
+    let mut links = Vec::with_capacity(count);
+    for _ in 0..count {
+        let mut link = KeptLink::read(&mut reader)?;
+        link.end = End::read(&mut reader)?;
+        links.push(link);
+    }
+    let count = reader.count()?;
+    (count <= MOST + MOST_LINKS * MOST_GUESTS).then_some(())?;
+    let mut kept = Vec::with_capacity(count);
     for _ in 0..count {
         let grant = Grant::read(&mut reader)?;
-        let end = match reader.u8()? {
-            0 => None,
-            1 => Some(End {
-                by: reader.key()?,
-                signature: reader.take(64)?.try_into().ok()?,
-            }),
-            _ => return None,
-        };
-        out.push((grant, end));
+        let end = End::read(&mut reader)?;
+        kept.push(Kept::new(grant, end));
     }
-    reader.0.is_empty().then_some((not_before, out))
+    reader.0.is_empty().then_some(Records {
+        not_before,
+        links,
+        kept,
+    })
 }
 
 /// Two members tell each other of their guests, after a session, on the same
@@ -556,6 +807,9 @@ pub struct File {
     pub revision: String,
     /// `None` when the member does not know without reading it.
     pub size: Option<u64>,
+    /// The note that a link is about.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub first: bool,
 }
 
 /// The files of a member's folder that a guest sees, by path.
@@ -576,10 +830,48 @@ pub fn listing(device: &Device, applied: &Applied) -> Listing {
                 path: path.to_owned(),
                 revision: revision.to_owned(),
                 size: size.map(|bytes| bytes.len() as u64),
+                first: false,
             };
             (path.to_owned(), file)
         })
         .collect()
+}
+
+/// What each guest sees of a folder: all of it, or the notes of its link.
+#[derive(Default)]
+pub struct Shelf {
+    whole: Arc<Listing>,
+    of: BTreeMap<MemberKey, Arc<Listing>>,
+}
+
+impl Shelf {
+    /// Takes the folder as it is now. What did not change stays the same
+    /// `Arc`.
+    pub fn set(&mut self, guests: &Guests, device: &Device, applied: &Applied) {
+        let whole = listing(device, applied);
+        let mut of = BTreeMap::new();
+        for link in guests.link_records() {
+            let Scope::Notes { .. } = link.scope else {
+                continue;
+            };
+            let now = link.notes(&whole, device, applied);
+            let before = self.of.remove(&link.id);
+            let same = before.filter(|before| **before == now);
+            of.insert(link.id, same.unwrap_or_else(|| Arc::new(now)));
+        }
+        self.of = of;
+        if *self.whole != whole {
+            self.whole = Arc::new(whole);
+        }
+    }
+
+    /// What a guest that stands so sees. Nothing, when its link is not known.
+    pub fn of(&self, standing: &Standing) -> Arc<Listing> {
+        match &standing.only {
+            None => Arc::clone(&self.whole),
+            Some(link) => self.of.get(link).cloned().unwrap_or_default(),
+        }
+    }
 }
 
 // --- what is asked and answered ---------------------------------------------
@@ -683,13 +975,13 @@ pub enum Reply {
     },
 }
 
-const ASK: u8 = 1;
+pub(crate) const ASK: u8 = 1;
 const REPLY: u8 = 2;
-const PROVE: u8 = 3;
+pub(crate) const PROVE: u8 = 3;
 const ENTRY: u8 = 4;
-const GUESTS: u8 = 11;
+const GUESTS: u8 = 12;
 
-fn message(tag: u8, head: &impl Serialize, bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn message(tag: u8, head: &impl Serialize, bytes: &[u8]) -> Vec<u8> {
     let head = serde_json::to_vec(head).expect("plain data");
     let mut out = Vec::with_capacity(9 + head.len() + bytes.len());
     out.push(tag);
@@ -698,7 +990,10 @@ fn message(tag: u8, head: &impl Serialize, bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-fn parse<T: for<'a> Deserialize<'a>>(tag: u8, message: &[u8]) -> Result<(T, &[u8]), SessionError> {
+pub(crate) fn parse<T: for<'a> Deserialize<'a>>(
+    tag: u8,
+    message: &[u8],
+) -> Result<(T, &[u8]), SessionError> {
     let mut reader = Reader(message);
     if reader.u8() != Some(tag) {
         return Err(SessionError::Protocol);
@@ -729,13 +1024,16 @@ pub trait Desk {
     async fn shown(&self, grant: &Grant);
     /// Asked before every answer. Also says that the guest is here.
     fn standing(&self, guest: &MemberKey) -> Result<Standing, Why>;
-    /// The files as they are now: the same `Arc` while nothing changed.
-    fn files(&self) -> Arc<Listing>;
+    /// The files as they are now, for a guest that stands so
+    /// ([`Shelf::of`]): the same `Arc` while nothing changed.
+    fn files(&self, standing: &Standing) -> Arc<Listing>;
+    /// Takes the folder as it is now into the device and into the list.
+    async fn refresh(&self);
     /// The bytes of a file that syncs; `None` when there is none.
     async fn read(&self, path: &str) -> Option<Vec<u8>>;
-    /// Makes a change with [`apply`], takes it into the device, saves it and
+    /// Makes a change with [`make`], takes it into the device, saves it and
     /// tells the others.
-    async fn change(&self, change: &Change, bytes: Vec<u8>) -> Reply;
+    async fn change(&self, guest: &MemberKey, change: &Change, bytes: Vec<u8>) -> Reply;
     /// The guest ends its own session.
     async fn end(&self, guest: &MemberKey, end: End);
     /// Whether this device stops, or takes no more connections of this guest:
@@ -823,15 +1121,15 @@ pub async fn serve(conn: &mut impl AsyncConn, desk: &impl Desk) -> Result<Member
                     },
                     Vec::new(),
                 ),
-                Ask::Read { path } => read(desk, &path).await,
-                Ask::Many { paths } => many(desk, &paths).await,
+                Ask::Read { path } => read(desk, &standing, &path).await,
+                Ask::Many { paths } => many(desk, &standing, &paths).await,
                 Ask::Change(_) if standing.read_only => (refused(NotDone::ReadOnly), Vec::new()),
                 Ask::Change(_) if bytes.len() > MAX_FILE => {
                     (refused(NotDone::TooLarge), Vec::new())
                 }
                 Ask::Change(change) => {
                     let bytes = bytes.to_vec();
-                    (desk.change(&change, bytes).await, Vec::new())
+                    (desk.change(&guest, &change, bytes).await, Vec::new())
                 }
                 Ask::End { signature } => {
                     let signature = unhex(&signature).ok_or(SessionError::Protocol)?;
@@ -867,26 +1165,42 @@ fn refused(why: NotDone) -> Reply {
     Reply::Refused { why }
 }
 
-async fn read(desk: &impl Desk, path: &str) -> (Reply, Vec<u8>) {
-    // Only what is in the list: a file that is there and does not sync stays
-    // unknown to the guest.
-    let Some(file) = desk.files().get(path).cloned() else {
-        return (Reply::Missing, Vec::new());
+async fn read(desk: &impl Desk, standing: &Standing, path: &str) -> (Reply, Vec<u8>) {
+    for _ in 0..3 {
+        let (reply, bytes, listed) = read_once(desk, standing, path).await;
+        // A guest of some notes gets what the list speaks of and nothing
+        // else: the file may be another note by now, under the same name.
+        match &reply {
+            Reply::File { revision } if standing.only.is_some() && *revision != listed => {
+                desk.refresh().await;
+            }
+            _ => return (reply, bytes),
+        }
+    }
+    (refused(NotDone::Failed), Vec::new())
+}
+
+async fn read_once(desk: &impl Desk, standing: &Standing, path: &str) -> (Reply, Vec<u8>, String) {
+    let without = |reply| (reply, Vec::new(), String::new());
+    // Only what is in the list: a file that is there and does not sync, or is
+    // not shared, stays unknown to the guest.
+    let Some(file) = desk.files(standing).get(path).cloned() else {
+        return without(Reply::Missing);
     };
     if file.size.is_some_and(|size| size > MAX_FILE as u64) {
-        return (refused(NotDone::TooLarge), Vec::new());
+        return without(refused(NotDone::TooLarge));
     }
     match desk.read(path).await {
-        None => (Reply::Missing, Vec::new()),
-        Some(bytes) if bytes.len() > MAX_FILE => (refused(NotDone::TooLarge), Vec::new()),
+        None => without(Reply::Missing),
+        Some(bytes) if bytes.len() > MAX_FILE => without(refused(NotDone::TooLarge)),
         Some(bytes) => {
             let revision = pkm_core::Revision::of(&bytes).to_string();
-            (Reply::File { revision }, bytes)
+            (Reply::File { revision }, bytes, file.revision)
         }
     }
 }
 
-async fn many(desk: &impl Desk, paths: &[String]) -> (Reply, Vec<u8>) {
+async fn many(desk: &impl Desk, standing: &Standing, paths: &[String]) -> (Reply, Vec<u8>) {
     let (mut files, mut bodies) = (Vec::new(), Vec::new());
     let mut asked = 0;
     for path in paths {
@@ -894,11 +1208,12 @@ async fn many(desk: &impl Desk, paths: &[String]) -> (Reply, Vec<u8>) {
             break;
         }
         asked += 1;
-        if let (Reply::File { revision }, body) = read(desk, path).await {
+        if let (Reply::File { revision }, body) = read(desk, standing, path).await {
             files.push(File {
                 path: path.clone(),
                 revision,
                 size: Some(body.len() as u64),
+                first: false,
             });
             bodies.extend(body);
         }
@@ -915,7 +1230,7 @@ async fn watch(
 ) -> Option<Reply> {
     let mut waited = Duration::ZERO;
     let (now, whole) = loop {
-        let now = desk.files();
+        let now = desk.files(&standing);
         let Some(before) = told.as_ref() else {
             break (now, true);
         };
@@ -952,6 +1267,46 @@ async fn watch(
         left: standing.left,
         read_only: standing.read_only,
     })
+}
+
+/// Makes the change of a guest that stands so. A guest of some notes changes
+/// the text of these and nothing else, and every other change gets the same
+/// answer, whether or not there is such a file. For such a guest the caller
+/// has just reconciled, so that `files` is what the folder holds.
+pub async fn make<D: AsyncDisk>(
+    disk: &D,
+    files: &Listing,
+    standing: &Standing,
+    change: &Change,
+    bytes: &[u8],
+) -> Reply {
+    if standing.read_only {
+        return refused(NotDone::ReadOnly);
+    }
+    if standing.only.is_none() {
+        return apply(disk, files, change, bytes).await;
+    }
+    let Change::Write {
+        path,
+        expected: Some(expected),
+    } = change
+    else {
+        return refused(NotDone::NotForGuests);
+    };
+    let Some(file) = files.get(path) else {
+        return refused(NotDone::NotForGuests);
+    };
+    let conflict = Reply::Conflict {
+        current: Some(file.revision.clone()),
+    };
+    if file.revision != *expected && file.revision != disk.revision(bytes) {
+        return conflict;
+    }
+    match apply(disk, files, change, bytes).await {
+        // What is there now may be another note: nothing is said of it.
+        Reply::Conflict { .. } => conflict,
+        reply => reply,
+    }
 }
 
 /// Makes a guest's change in the member's folder, if the file is still what

@@ -20,6 +20,7 @@ use std::{
     time::Duration,
 };
 
+use pkm_mesh::link::{LinkTerms, NotMade};
 use pkm_mesh_iroh::{Node, Relay, check_relay};
 use pkm_mesh_native::{
     config::MeshConfig,
@@ -1855,6 +1856,61 @@ pub async fn mesh_end_guest(
             })
     })
     .await
+}
+
+/// A new link (`docs/links.md`): its fingerprint. Without `notes` it is for
+/// the whole notebook. The password comes as a value of this call alone; it
+/// is in no log and in no error.
+#[tauri::command]
+pub async fn mesh_make_link(
+    session: tauri::State<'_, Session>,
+    title: String,
+    notes: Option<Vec<String>>,
+    terms: LinkTerms,
+    password: String,
+) -> Result<String, CommandError> {
+    let open = session.current()?;
+    run_blocking(move || {
+        let made =
+            running(&open)?
+                .service
+                .make_link(&title, notes.as_deref(), terms, Some(&password));
+        made.map_err(|why| {
+            let code = match why {
+                NotMade::Missing => "missing",
+                NotMade::TooManyFiles => "too_many_files",
+                NotMade::TooManyLinks => "too_many_links",
+                NotMade::Password => "password",
+                NotMade::NotAMember => "not_a_member",
+                NotMade::NotSaved => "not_saved",
+            };
+            failed(code, "The link was not made.")
+        })
+    })
+    .await
+}
+
+/// What goes behind the `#` of a link's address: a secret, for the clipboard
+/// alone. `None` when another device made the link, or it is over.
+#[tauri::command]
+pub async fn mesh_link_address(
+    session: tauri::State<'_, Session>,
+    fingerprint: String,
+) -> Result<Option<String>, CommandError> {
+    let open = session.current()?;
+    run_blocking(move || Ok(running(&open)?.service.link_address(&fingerprint))).await
+}
+
+/// Lets somebody in who waits with a link, or not. False when nobody waits
+/// any more.
+#[tauri::command]
+pub async fn mesh_answer_knock(
+    session: tauri::State<'_, Session>,
+    fingerprint: String,
+    yes: bool,
+) -> Result<bool, CommandError> {
+    let open = session.current()?;
+    run_blocking(move || Ok(running(&open)?.service.answer_knock(&fingerprint, yes))).await
 }
 
 /// What the user's other devices sent, for the window (`own-sync.ts`).

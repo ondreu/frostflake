@@ -24,6 +24,7 @@ use pkm_mesh::{
     disk::Report,
     guest::GuestView,
     handshake::PairError,
+    link::LinkView,
     map::NotRemoved,
     pace::{self, Mark, Paces},
     private::{self, Records},
@@ -94,6 +95,8 @@ pub struct MeshStatus {
     pub removal_unsaved: bool,
     /// The private sessions that are let in now.
     pub guests: Vec<GuestView>,
+    /// The links that let somebody in now.
+    pub links: Vec<LinkView>,
     /// Pending-conflict records at snapshot time (path, shown bytes and the
     /// other side are read from the replica; the list is just paths here).
     pub pending_conflicts: Vec<String>,
@@ -417,6 +420,7 @@ impl MeshService {
             writes: 0,
             removal_unsaved: false,
             guests: Vec::new(),
+            links: Vec::new(),
             pending_conflicts: Vec::new(),
         };
         let guests = GuestSide::load(state.dir());
@@ -555,6 +559,10 @@ impl MeshService {
                 }
                 Purpose::Guest => {
                     self.serve_guest(&mut opened);
+                    return None;
+                }
+                Purpose::Link => {
+                    self.answer_link(&mut opened);
                     return None;
                 }
                 Purpose::Sync => {}
@@ -1847,6 +1855,7 @@ impl MeshService {
     pub fn status(&self) -> MeshStatus {
         let mut status = lock(&self.snapshot).clone();
         status.guests = self.guests();
+        status.links = self.links();
         status
     }
 }

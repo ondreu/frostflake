@@ -18,16 +18,17 @@ function report() {
   if (guest) tell({ status: JSON.parse(guest.status()) });
 }
 
-async function show(name: string) {
+async function show(name: string, address?: string) {
   // With a query, the app's offline worker does not keep it: a browser that
   // had no use for it before must not have it afterwards.
   await init({ module_or_path: `${module}?private` });
   let due = false;
-  const mine = Guest.show({
-    files: (news) => tell({ news: JSON.parse(news) }),
+  const page = {
+    files: (news: string) => tell({ news: JSON.parse(news) }),
     // Never from inside the call that says something changed.
     changed: () => { if (!due) { due = true; setTimeout(() => { due = false; report(); }, 0); } },
-  }, name);
+  };
+  const mine = address === undefined ? Guest.show(page, name) : Guest.follow(page, name, address);
   guest = mine;
   const timer = setInterval(report, STATUS_EVERY_MS);
   void mine.run().finally(() => { clearInterval(timer); report(); });
@@ -35,10 +36,11 @@ async function show(name: string) {
 }
 
 async function answer(request: GuestRequest): Promise<unknown> {
-  if (request[0] === "show") return show(request[1]);
+  if (request[0] === "show" || request[0] === "follow") return show(request[1], request[2]);
   if (!guest) throw new Error("unreachable");
   switch (request[0]) {
     case "online": return guest.online();
+    case "password": return guest.password(request[1]);
     case "read": {
       const file = await guest.read(request[1]) as [string, Uint8Array] | null;
       return file && { revision: file[0], bytes: file[1] };

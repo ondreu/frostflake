@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { DeviceMapView } from "../../../packages/ui/src/device-map.tsx";
-import { errorMessage } from "../../../packages/ui/src/host.ts";
+import { errorMessage, type NoteHost } from "../../../packages/ui/src/host.ts";
 import { t } from "../../../packages/ui/src/i18n.ts";
 import { OutsideNetwork } from "../../../packages/ui/src/outside-network.tsx";
 import { mailboxWorks } from "../../../packages/ui/src/mailbox-view.ts";
@@ -46,14 +46,14 @@ export function MeshStatus({ vault }: { vault: MeshVault }) {
 }
 
 /** What Mesh sync opens there: the devices, the relay and the rules. */
-export function MeshPage({ rules, setup, pause }: { rules: ReactNode; setup: SyncSetupHost; /** The way to turn sync off here. */ pause: ReactNode }) {
+export function MeshPage({ rules, setup, pause, sharing }: { /** The notebook that links are made for. */ sharing?: { host: NoteHost; notebook: string }; rules: ReactNode; setup: SyncSetupHost; /** The way to turn sync off here. */ pause: ReactNode }) {
   const status = useMesh();
   const mesh = meshStore.mesh();
   if (!status || !mesh) return <>{rules}{pause}</>;
   const { map } = status;
   return <>
     <SetCard title={t("sync.devices", "Devices")}>
-      <DeviceMapView map={map} onRemove={(fingerprints) => mesh.removeDevices(fingerprints)} onEndGuest={(fingerprint) => mesh.endGuest(fingerprint)} />
+      <DeviceMapView map={map} onRemove={(fingerprints) => mesh.removeDevices(fingerprints)} onEndGuest={(fingerprint) => mesh.endGuest(fingerprint)} sharing={sharing} />
       {!map.this_removed && <AddDevice host={setup} />}
     </SetCard>
     {!map.this_removed && (
