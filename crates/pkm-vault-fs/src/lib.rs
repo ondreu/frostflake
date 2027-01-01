@@ -1008,6 +1008,12 @@ impl Vault {
         let _guard = SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
+        // Sync in another process replaces this file under the same lock.
+        let _journal = self
+            .batch_store
+            .as_ref()
+            .map(batch::BatchStore::lock)
+            .transpose()?;
         self.write_config_locked(path, expected, text)
     }
 
@@ -1037,6 +1043,12 @@ impl Vault {
         let _guard = SAVE_LOCK
             .lock()
             .map_err(|_| io::Error::other("vault save lock is poisoned"))?;
+        // Sync in another process replaces this file under the same lock.
+        let _journal = self
+            .batch_store
+            .as_ref()
+            .map(batch::BatchStore::lock)
+            .transpose()?;
         self.write_config_locked_limited(path, expected, text, limit)
     }
 

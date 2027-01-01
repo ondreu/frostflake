@@ -277,6 +277,20 @@ try {
   page.close();
   passed("the app and the service take turns");
 
+  // Opened by mistake and left at once: the service has the notebook again.
+  for (const moment of [0, 150, 400, 900, 1600, 3000]) {
+    shell(`am force-stop ${APP}`);
+    shell(`am start -n ${APP}/.MainActivity`);
+    await until(() => pid(SYNC), "the service with the app");
+    await pause(moment);
+    shell("input keyevent KEYCODE_HOME");
+    await says(/Last synced|Syncing|No other/, 30);
+    await reach(owner);
+    await write("Left at once.md", `After ${moment} ms.\n`);
+    await until(() => has("Left at once.md", `After ${moment} ms.`), `the note after ${moment} ms`);
+  }
+  passed("an app that is left while it opens gives the turn back");
+
   // --- what the phone is like -------------------------------------------------------------
   const choose = async (settings) => { const page = await open(); await page.invoke("background_sync_set", { settings, paused: false }); await page.run("window.FrostflakeShell.postMessage(JSON.stringify({ do: 'background-sync' }))"); page.close(); await away(); };
   await choose({ on: true, wifiOnly: true, chargingOnly: false });

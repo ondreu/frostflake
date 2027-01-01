@@ -353,3 +353,56 @@ fn a_synced_edit_reaches_a_note_in_the_trash() {
     assert!(vault.sync_write(".trash/Note.md", b"x", Some(old)).is_err());
     assert!(vault.read_note(".trash/Note.md").is_err());
 }
+
+/// On a phone the app and its sync service are two processes on one notebook.
+/// Whatever sync deletes, replaces or moves waits for a save that the other one
+/// is in the middle of, and then sees what it wrote.
+#[cfg(unix)]
+#[test]
+fn sync_waits_for_a_save_in_another_process() {
+    let app = tempfile::tempdir().unwrap();
+    let root = pkm_vault_fs::vault_path(app.path(), "Notes").unwrap();
+    fs::create_dir_all(&root).unwrap();
+    let id = "0123456789abcdef";
+    let vault = pkm_vault_fs::open_app_vault(&root, app.path(), id).unwrap();
+    // The first write makes the lock file.
+    vault.sync_write("First.md", b"first\n", None).unwrap();
+    let state = pkm_vault_fs::batch_state_dir(app.path(), id).unwrap();
+    let locks: Vec<_> = fs::read_dir(state)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ending| ending == "lock"))
+        .collect();
+    assert_eq!(locks.len(), 1, "{locks:?}");
+
+    type Work = fn(&Vault, &str, pkm_core::Revision) -> Result<(), pkm_vault_fs::VaultError>;
+    let works: [(&str, Work); 3] = [
+        ("Deleted.md", |vault, path, was| {
+            vault.sync_delete(path, was)
+        }),
+        ("Replaced.canvas", |vault, path, was| {
+            vault.sync_write(path, b"from elsewhere", Some(was))
+        }),
+        ("Moved.md", |vault, path, was| {
+            vault.sync_rename(path, "Elsewhere.md", was)
+        }),
+    ];
+    for (path, work) in works {
+        fs::write(root.join(path), "before").unwrap();
+        // A lock of its own, as another process has it.
+        let other = fs::File::options().write(true).open(&locks[0]).unwrap();
+        pkm_vault_fs::file_lock::lock(&other).unwrap();
+        std::thread::scope(|scope| {
+            let working = scope.spawn(|| work(&vault, path, revision(b"before")));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            fs::write(root.join(path), "saved just now").unwrap();
+            drop(other);
+            assert!(working.join().unwrap().is_err(), "{path}");
+        });
+        assert_eq!(
+            fs::read_to_string(root.join(path)).unwrap(),
+            "saved just now",
+            "{path}"
+        );
+    }
+}

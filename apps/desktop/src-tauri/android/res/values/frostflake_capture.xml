@@ -61,6 +61,7 @@
     <string name="frostflake_sync_last">Last synced with another device: %1$s.</string>
     <string name="frostflake_sync_alone">No other device was reached yet.</string>
     <string name="frostflake_sync_failed">A notebook could not be synced. Open it in Frostflake.</string>
+    <string name="frostflake_sync_stopped">Android ended it. Open Frostflake to go on.</string>
     <string name="frostflake_sync_pause">Pause</string>
     <string name="frostflake_sync_resume">Resume</string>
 

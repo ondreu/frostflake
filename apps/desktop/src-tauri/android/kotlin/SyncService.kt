@@ -76,6 +76,7 @@ class SyncService : Service() {
             return START_NOT_STICKY
         }
         if (!ready) begin()
+        getSystemService(NotificationManager::class.java).cancel(STOPPED)
         when (intent?.action) {
             PAUSE, RESUME -> orders.execute { FrostflakeCore.syncPause(this, intent.action == PAUSE) }
             SETTINGS -> orders.execute { FrostflakeCore.syncSettings() }
@@ -90,7 +91,7 @@ class SyncService : Service() {
     } catch (error: RuntimeException) {
         // Android refuses it when it starts this again by itself, with the app
         // long out of sight. An alarm may, when the user allows those.
-        Log.w("Frostflake", "background sync waits: ${error.javaClass.simpleName}")
+        refused(this, error)
         alarm(this, System.currentTimeMillis() + 60_000)
         false
     }
@@ -130,6 +131,10 @@ class SyncService : Service() {
         charging = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
     }
 
+    /** A cable counts, too. Over a VPN Android names both. */
+    private fun isWifi(can: NetworkCapabilities) =
+        can.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || can.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+
     /** The strength of the signal comes here, too: only what matters goes on. */
     private fun changed(network: Boolean, wifi: Boolean, charging: Boolean) {
         if (network == this.network && wifi == this.wifi && charging == this.charging) return
@@ -166,7 +171,7 @@ class SyncService : Service() {
     /** Shows each new state; sleeps in between. */
     private fun follow() {
         var seen = 0L
-        while (true) {
+        while (running === this) {
             val news = FrostflakeCore.syncNews(seen) ?: return
             seen = news.version
             main.post { show(news) }
@@ -174,6 +179,7 @@ class SyncService : Service() {
     }
 
     private fun show(news: Shown) {
+        if (running !== this) return
         // For a look with adb: no name and no place, only the state.
         if (news.state != state) Log.i("Frostflake", "background sync: ${news.state}")
         state = news.state
@@ -210,16 +216,12 @@ class SyncService : Service() {
     }
 
     private fun notice(): Notification {
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            // Low: no sound, and no icon that jumps into view.
-            NotificationChannel(CHANNEL, getString(R.string.frostflake_sync), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
-        )
+        channel(this)
         val paused = state == "paused"
         val button = PendingIntent.getForegroundService(
             this, 0, Intent(this, SyncService::class.java).setAction(if (paused) RESUME else PAUSE),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val open = packageManager.getLaunchIntentForPackage(packageName)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.frostflake_ic_sync)
             .setContentTitle(getString(R.string.frostflake_sync))
@@ -230,21 +232,25 @@ class SyncService : Service() {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setOngoing(true)
-            .setContentIntent(open?.let { PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE) })
+            .setContentIntent(open(this))
             .addAction(Notification.Action.Builder(null, getString(if (paused) R.string.frostflake_sync_resume else R.string.frostflake_sync_pause), button).build())
             .build()
     }
 
     override fun onDestroy() {
         running = null
-        getSystemService(AlarmManager::class.java).cancel(wake(this))
+        // Ended by Android, it is to come back; switched off, it is not.
+        if (!FrostflakeCore.syncWanted(this)) getSystemService(AlarmManager::class.java).cancel(wake(this))
+        state = ""
+        rest()
         if (ready) {
             getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(way)
             unregisterReceiver(power)
-            // The process is there for this alone, and the core starts once in it.
+            // The process is there for this alone.
             thread {
                 FrostflakeCore.syncStop()
-                Process.killProcess(Process.myPid())
+                // Unless it was switched on again meanwhile.
+                main.post { if (running == null) Process.killProcess(Process.myPid()) }
             }
         }
         super.onDestroy()
@@ -256,6 +262,7 @@ class SyncService : Service() {
     companion object {
         private const val CHANNEL = "sync"
         private const val NOTICE = 1
+        private const val STOPPED = 2
         private const val WORKING = "working"
         private const val PAUSE = "dev.frostflake.Frostflake.SYNC_PAUSE"
         private const val RESUME = "dev.frostflake.Frostflake.SYNC_RESUME"
@@ -277,10 +284,35 @@ class SyncService : Service() {
             try {
                 context.startForegroundService(service)
             } catch (error: IllegalStateException) {
-                // Not now: the next start of the app or of the phone.
-                Log.w("Frostflake", "background sync waits: ${error.javaClass.simpleName}")
+                refused(context, error)
             }
         }
+
+        /** Android lets it start only when the app is opened. Said aloud: the user counts on it. */
+        private fun refused(context: Context, error: RuntimeException) {
+            Log.w("Frostflake", "background sync waits: ${error.javaClass.simpleName}")
+            channel(context)
+            val text = context.getString(R.string.frostflake_sync_stopped)
+            context.getSystemService(NotificationManager::class.java).notify(
+                STOPPED,
+                Notification.Builder(context, CHANNEL)
+                    .setSmallIcon(R.drawable.frostflake_ic_sync)
+                    .setContentTitle(context.getString(R.string.frostflake_sync))
+                    .setContentText(text)
+                    .setStyle(Notification.BigTextStyle().bigText(text))
+                    .setOnlyAlertOnce(true)
+                    .setContentIntent(open(context))
+                    .build(),
+            )
+        }
+
+        private fun channel(context: Context) = context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+            // Low: no sound, and no icon that jumps into view.
+            NotificationChannel(CHANNEL, context.getString(R.string.frostflake_sync), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
+        )
+
+        private fun open(context: Context): PendingIntent? = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            ?.let { PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE) }
 
         /** The app and the service take turns; the app says when it is in sight. */
         fun watch(activity: Activity) {
@@ -310,15 +342,11 @@ class SyncService : Service() {
 /** The quarter of an hour is over, or the phone or the app was started anew. */
 class SyncReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (!FrostflakeCore.syncWanted(context)) return
+        // First, so that it is tried again when Android refuses it now.
+        SyncService.next(context)
         val service = SyncService.running
-        if (service == null) {
-            if (FrostflakeCore.syncWanted(context)) SyncService.start(context)
-            return
-        }
-        if (intent.action == VISIT) {
-            SyncService.next(context)
-            service.visit()
-        }
+        if (service == null) SyncService.start(context) else if (intent.action == VISIT) service.visit()
     }
 
     companion object {

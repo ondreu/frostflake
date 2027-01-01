@@ -30,6 +30,8 @@ use crate::{
 };
 
 const PLACE: &str = "FF_TEST_KEEPER";
+/// The alarm rings every second instead of every quarter of an hour.
+const ALARMS: &str = "FF_TEST_KEEPER_ALARMS";
 
 /// Not a test of its own: what the other tests start as the service.
 #[test]
@@ -44,6 +46,15 @@ fn service_process() {
         charging: false,
     };
     let keeper = Keeper::start(&place, &place, phone).unwrap();
+    if std::env::var_os(ALARMS).is_some() {
+        let keeper = Arc::clone(&keeper);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+                keeper.visit();
+            }
+        });
+    }
     let mut seen = 0;
     loop {
         let (version, shown) = keeper.next(seen);
@@ -62,7 +73,12 @@ struct Phone {
 
 impl Phone {
     fn start_service(&mut self) {
-        let child = Command::new(std::env::current_exe().unwrap())
+        self.start_service_with(|_| {});
+    }
+
+    fn start_service_with(&mut self, more: impl FnOnce(&mut Command)) {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
             .args([
                 "--exact",
                 "background_sync::tests::service_process",
@@ -70,10 +86,9 @@ impl Phone {
             ])
             .env(PLACE, self.dir.path())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        self.service = Some(child);
+            .stderr(Stdio::null());
+        more(&mut command);
+        self.service = Some(command.spawn().unwrap());
     }
 
     /// As the system does it: at once, in the middle of whatever it does.
@@ -272,6 +287,30 @@ fn the_app_and_the_service_take_turns() {
     eventually("a save is sent on", || {
         read(computer.notes.path(), "Three.md") == "three\n"
     });
+    computer.service.stop();
+}
+
+/// Right after the phone started, its card may not be there yet. The notebook
+/// syncs as soon as it is, and its missing files are no deletions.
+#[test]
+fn a_notebook_that_was_not_there_is_tried_again() {
+    let (mut phone, computer) = pair();
+    fs::write(phone.notes.join("Kept.md"), "kept\n").unwrap();
+    let away = phone.notes.with_extension("away");
+    fs::rename(&phone.notes, &away).unwrap();
+    fs::write(computer.notes.path().join("One.md"), "one\n").unwrap();
+    phone.start_service_with(|service| {
+        service.env(ALARMS, "1");
+    });
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(!phone.notes.exists());
+    fs::rename(&away, &phone.notes).unwrap();
+    eventually("the notebook syncs", || {
+        read(&phone.notes, "One.md") == "one\n"
+            && read(computer.notes.path(), "Kept.md") == "kept\n"
+    });
+    // And the app gets its turn from a service that visits all the time.
+    drop(turn::ask(phone.dir.path(), Duration::from_secs(20)).unwrap());
     computer.service.stop();
 }
 

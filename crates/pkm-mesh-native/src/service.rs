@@ -2058,15 +2058,15 @@ mod tests {
         let desktop = service.status().device.hex()[..16].to_owned();
         other.set_private(std::slice::from_ref(&desktop), Records::new());
         service.round();
-        assert_eq!(service.take_private().says[&phone], true);
+        assert!(service.take_private().says[&phone]);
         other.set_private(&[], Records::new());
         other.set_quiet(900);
         service.round();
-        assert_eq!(service.take_private().says[&phone], true);
+        assert!(service.take_private().says[&phone]);
         other.set_quiet(0);
         fs::write(dirs[2].path().join("Plan.md"), "second\n").unwrap();
         service.round();
-        assert_eq!(service.take_private().says[&phone], false);
+        assert!(!service.take_private().says[&phone]);
         other.stop();
         service.stop();
     }

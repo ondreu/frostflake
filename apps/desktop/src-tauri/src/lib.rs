@@ -2749,8 +2749,7 @@ async fn switch_to(
         .open
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(open);
-    // Where the vault had to wait for its turn to sync.
-    background_sync::come_back();
+    background_sync::opened();
     Ok(info)
 }
 

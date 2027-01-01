@@ -240,6 +240,8 @@ impl<'a> Busy<'a> {
         open: &'a Open,
         check: impl FnOnce() -> Result<(), CommandError>,
     ) -> Result<Self, CommandError> {
+        // May take a while, and the page asks for `setup` meanwhile.
+        crate::background_sync::take_turn()?;
         let mut setup = lock(&open.setup);
         if setup.busy {
             return Err(failed(

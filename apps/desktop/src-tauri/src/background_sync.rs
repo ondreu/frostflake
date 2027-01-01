@@ -122,6 +122,15 @@ pub fn take_turn() -> Result<(), CommandError> {
                 "Background sync is still finishing. Try again in a moment.",
             )
         })?);
+        drop(turn);
+        // The app went out of sight while it waited, and what that let go is
+        // over: this turn goes back, too, once it was used.
+        if HIDDEN.load(Ordering::SeqCst) {
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_secs(1));
+                give(front);
+            });
+        }
     }
     Ok(())
 }
@@ -142,7 +151,10 @@ pub fn come_back() {
     std::thread::spawn(|| {
         let front = FRONT.get().expect("checked before");
         let _step = lock(&front.step);
-        while !HIDDEN.load(Ordering::SeqCst) && take_turn().is_err() {}
+        while !HIDDEN.load(Ordering::SeqCst) && take_turn().is_err() {
+            // It may have failed at once.
+            std::thread::sleep(Duration::from_secs(1));
+        }
         if HIDDEN.load(Ordering::SeqCst) {
             return;
         }
@@ -150,6 +162,16 @@ pub fn come_back() {
             open.sync_again();
         }
     });
+}
+
+/// A notebook is open now. Its sync started with it, or waits for its turn;
+/// and when the app went out of sight meanwhile, it is the service's.
+pub fn opened() {
+    if HIDDEN.load(Ordering::SeqCst) {
+        hidden();
+    } else {
+        come_back();
+    }
 }
 
 /// The app came into sight.
@@ -246,7 +268,7 @@ pub fn background_sync_set(
 impl Open {
     /// Starts the notebook's sync unless it runs, or the notebook was closed
     /// meanwhile.
-    fn sync_again(&self) {
+    pub fn sync_again(&self) {
         let closed = lock(&self.closed);
         if !*closed && self.sync().is_none() && self.mesh().is_none() {
             sync_setup::autostart(self);
@@ -454,14 +476,15 @@ pub mod keeper {
         data: PathBuf,
         wish: Mutex<Wish>,
         wished: Condvar,
-        /// The notebooks that sync now.
-        runs: Mutex<Vec<Arc<MeshRun>>>,
+        /// The notebooks that sync now, by their ids.
+        runs: Mutex<Vec<(String, Arc<MeshRun>)>>,
         failed: AtomicUsize,
         /// The lock is this process's.
         mine: AtomicBool,
         /// Sessions and visits that run.
         working: AtomicUsize,
-        visiting: Mutex<()>,
+        /// Held while a visit runs; whether there may be one now.
+        visiting: Mutex<bool>,
         seen: Mutex<Seen>,
         news: Condvar,
     }
@@ -533,7 +556,7 @@ pub mod keeper {
                             keeper.change(|wish| wish.asked -= 1);
                         }
                         turn::WROTE => {
-                            for run in &*lock(&keeper.runs) {
+                            for run in keeper.running() {
                                 run.service.round_soon();
                             }
                         }
@@ -567,8 +590,9 @@ pub mod keeper {
                 }
                 if lock(&self.wish).runs() {
                     self.mine.store(true, Ordering::SeqCst);
-                    self.begin();
-                    self.show();
+                    *lock(&self.visiting) = true;
+                    let visiting = Arc::clone(self);
+                    std::thread::spawn(move || visiting.visit());
                     self.wait_until(|wish| !wish.runs());
                     self.end();
                     self.mine.store(false, Ordering::SeqCst);
@@ -578,14 +602,23 @@ pub mod keeper {
             }
         }
 
-        /// Starts every notebook that syncs between devices.
+        fn running(&self) -> Vec<Arc<MeshRun>> {
+            let runs = lock(&self.runs);
+            runs.iter().map(|(_, run)| Arc::clone(run)).collect()
+        }
+
+        /// Starts every notebook that syncs between devices and does not run.
+        /// One that could not start, as its card was not there yet, is tried
+        /// again at the next visit.
         fn begin(self: &Arc<Self>) {
-            let _work = Work::begin(self);
             let mut failed = 0;
             for known in Registry::new(self.dir.clone()).list() {
                 // The app or a change of the phone does not wait for the rest.
                 if !lock(&self.wish).runs() {
                     return;
+                }
+                if lock(&self.runs).iter().any(|(id, _)| *id == known.id) {
+                    continue;
                 }
                 match self.begin_one(&known) {
                     Ok(None) => {}
@@ -593,7 +626,7 @@ pub mod keeper {
                         let working = Arc::clone(self);
                         run.service.on_busy(move |busy| working.worked(busy));
                         run.service.set_quiet(EVERY);
-                        lock(&self.runs).push(run);
+                        lock(&self.runs).push((known.id, run));
                     }
                     Err(error) => {
                         log_line!("background sync: a notebook does not sync: {error}");
@@ -602,8 +635,6 @@ pub mod keeper {
                 }
             }
             self.failed.store(failed, Ordering::SeqCst);
-            let visiting = Arc::clone(self);
-            std::thread::spawn(move || visiting.visit());
         }
 
         fn begin_one(&self, known: &KnownVault) -> Result<Option<Arc<MeshRun>>, String> {
@@ -626,28 +657,36 @@ pub mod keeper {
         }
 
         fn end(&self) {
-            let runs = std::mem::take(&mut *lock(&self.runs));
-            // Side by side: the app waits for the slowest, not for all.
-            std::thread::scope(|scope| {
-                for run in &runs {
-                    scope.spawn(|| run.stop_now());
+            loop {
+                let runs = std::mem::take(&mut *lock(&self.runs));
+                // Side by side: the app waits for the slowest, not for all.
+                std::thread::scope(|scope| {
+                    for (_, run) in &runs {
+                        scope.spawn(|| run.stop_now());
+                    }
+                });
+                // A visit holds them too, and may just have started one more.
+                if let Ok(mut may) = self.visiting.try_lock()
+                    && lock(&self.runs).is_empty()
+                {
+                    *may = false;
+                    return;
                 }
-            });
-            // A visit holds them too.
-            drop(runs);
-            drop(lock(&self.visiting));
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
 
         /// Meets the other devices once, and returns when that is over. On
         /// battery the way over the internet is open only meanwhile: its
         /// server would otherwise wake the phone several times a minute.
-        pub fn visit(&self) {
-            let _one = lock(&self.visiting);
-            let runs = lock(&self.runs).clone();
-            if runs.is_empty() {
+        pub fn visit(self: &Arc<Self>) {
+            let may = lock(&self.visiting);
+            if !*may {
                 return;
             }
             let _work = Work::begin(self);
+            self.begin();
+            let runs = self.running();
             std::thread::scope(|scope| {
                 for run in &runs {
                     scope.spawn(|| {
@@ -677,7 +716,7 @@ pub mod keeper {
             if before.charging && !phone.charging {
                 // Unless a visit runs, which does it at its end.
                 if let Ok(_one) = self.visiting.try_lock() {
-                    self.settle(&lock(&self.runs).clone());
+                    self.settle(&self.running());
                 }
             }
             (phone.network && (!before.network || before.wifi != phone.wifi))
@@ -688,6 +727,11 @@ pub mod keeper {
         pub fn read_settings(&self) {
             let (settings, paused) = (Settings::load(&self.dir), paused(&self.dir));
             self.change(|wish| (wish.settings, wish.paused) = (settings, paused));
+        }
+
+        /// Whether [`Self::stop`] was called.
+        pub fn ended(&self) -> bool {
+            lock(&self.wish).ended
         }
 
         /// Ends for good. The process may go when this returns.
@@ -736,7 +780,8 @@ pub mod keeper {
             let mut seen = lock(&self.seen);
             let last = match state {
                 // Read only when it may have changed.
-                Standing::Idle | Standing::Offline => lock(&self.runs)
+                Standing::Idle | Standing::Offline => self
+                    .running()
                     .iter()
                     .flat_map(|run| run.service.status().devices)
                     .filter_map(|device| device.contact.map(|contact| contact.last))
@@ -775,7 +820,7 @@ mod android {
     use std::{
         panic::{AssertUnwindSafe, catch_unwind},
         path::PathBuf,
-        sync::{Arc, OnceLock},
+        sync::{Arc, Mutex, Once},
     };
 
     use jni::{
@@ -786,7 +831,9 @@ mod android {
 
     use super::keeper::{Conditions, Keeper};
 
-    static KEEPER: OnceLock<Arc<Keeper>> = OnceLock::new();
+    /// A service that was switched off and on again at once has a second one.
+    static KEEPER: Mutex<Option<Arc<Keeper>>> = Mutex::new(None);
+    static PROCESS: Once = Once::new();
 
     fn folder(env: &mut JNIEnv<'_>, value: &JString<'_>) -> PathBuf {
         let text: String = env.get_string(value).map(Into::into).unwrap_or_default();
@@ -796,8 +843,8 @@ mod android {
     /// Runs `work` on the keeper, once there is one. A panic must not cross
     /// into Java.
     fn with<T>(work: impl FnOnce(&Arc<Keeper>) -> T) -> Option<T> {
-        let keeper = KEEPER.get()?;
-        catch_unwind(AssertUnwindSafe(|| work(keeper))).ok()
+        let keeper = super::lock(&KEEPER).clone()?;
+        catch_unwind(AssertUnwindSafe(|| work(&keeper))).ok()
     }
 
     fn phone(network: jboolean, wifi: jboolean, charging: jboolean) -> Conditions {
@@ -830,29 +877,35 @@ mod android {
         wifi: jboolean,
         charging: jboolean,
     ) -> jboolean {
-        if KEEPER.get().is_some() {
-            return 1;
-        }
         let data = folder(&mut env, &data);
         let (Ok(vm), Ok(context)) = (env.get_java_vm(), env.new_global_ref(context)) else {
             return 0;
         };
         let phone = phone(network, wifi, charging);
         catch_unwind(AssertUnwindSafe(|| {
-            crate::panic_log::install(&data);
-            // SAFETY: called once in this process, before anything of this
-            // library runs here. The reference is never given back, so it
-            // stays valid; the variable is read by this library alone.
-            unsafe {
-                std::env::set_var("PKM_CONFIG_DIR", &data);
-                ndk_context::initialize_android_context(
-                    vm.get_java_vm_pointer().cast(),
-                    context.as_raw().cast(),
-                );
+            PROCESS.call_once(|| {
+                crate::panic_log::install(&data);
+                // SAFETY: called once in this process, before anything of this
+                // library runs here. The reference is never given back, so it
+                // stays valid; the variable is read by this library alone.
+                unsafe {
+                    std::env::set_var("PKM_CONFIG_DIR", &data);
+                    ndk_context::initialize_android_context(
+                        vm.get_java_vm_pointer().cast(),
+                        context.as_raw().cast(),
+                    );
+                }
+                std::mem::forget(context);
+            });
+            let mut kept = super::lock(&KEEPER);
+            if kept.as_ref().is_some_and(|keeper| !keeper.ended()) {
+                return true;
             }
-            std::mem::forget(context);
             match Keeper::start(&data, &data, phone) {
-                Ok(keeper) => KEEPER.set(keeper).is_ok(),
+                Ok(keeper) => {
+                    *kept = Some(keeper);
+                    true
+                }
                 Err(error) => {
                     log_line!("background sync did not start: {error}");
                     false
