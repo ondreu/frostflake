@@ -3,14 +3,16 @@
 // type keeps its own look in its template; these have none, so the vault keeps
 // it in one small file, the same on every device. Pure: no host, no React.
 
-import type { ObjectType } from "./host";
+import type { Json, ObjectProperty, ObjectType } from "./host";
 import { fileKindLabel, fileKindOf, type FileKind, type ObjectRow } from "./object-shell-model.ts";
 import { TYPE_COLORS, type TypeColor } from "./type-color.ts";
 
 export const OBJECTS_PATH = ".frostflake/objects.json";
 
-export type Look = { icon?: string; color?: TypeColor; /** The template new files of the kind start from, when it is not the one called after the kind. */ template?: string };
-export type Arrangement = { order: string[]; looks: Partial<Record<FileKind, Look>> };
+export type Look = { icon?: string; color?: TypeColor; /** The template new files of the kind start from, when it is not the one called after the kind. */ template?: string; /** What files of the kind have beside them; a type keeps this in its template. */ properties?: ObjectProperty[] };
+export type Arrangement = { order: string[]; looks: Partial<Record<FileKind, Look>>;
+  /** The colours chosen for options, by their names in small letters: an option looks the same wherever it stands. */
+  tones?: Record<string, TypeColor> };
 export const PLAIN: Arrangement = { order: [], looks: {} };
 
 export const FILE_KINDS: readonly FileKind[] = ["tables", "drawings", "canvases", "artifacts", "views", "files"];
@@ -18,17 +20,33 @@ const COLORS: Record<FileKind, TypeColor> = { tables: "green", drawings: "orange
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
 
+const KINDS = ["text", "number", "date", "checkbox", "list", "link"];
+function readProperties(value: unknown): ObjectProperty[] {
+  const seen = new Set<string>();
+  return (Array.isArray(value) ? value : []).map(record).flatMap((item) => {
+    const { key, kind, target, many, choices, stars } = item;
+    if (typeof key !== "string" || !key || seen.has(key) || !KINDS.includes(kind as string)) return [];
+    seen.add(key);
+    return [{ key, kind: kind as ObjectProperty["kind"], ...(typeof target === "string" ? { target } : {}), ...(many === true ? { many } : {}),
+      ...(Array.isArray(choices) ? { choices: choices.filter((choice): choice is string => typeof choice === "string") } : {}), ...(typeof stars === "number" ? { stars } : {}),
+      ...("default" in item ? { default: item.default as Json } : {}) }];
+  });
+}
+
 /** Reads the file; what is not understood is left out. A file that is no JSON throws, so that nothing is saved over it. */
 export function readArrangement(text: string | null): Arrangement {
   if (text === null) return PLAIN;
   const stored = record(JSON.parse(text));
   const looks: Arrangement["looks"] = {};
   for (const kind of FILE_KINDS) {
-    const { icon, color, template } = record(record(stored.looks)[kind]);
+    const { icon, color, template, properties } = record(record(stored.looks)[kind]);
     const look: Look = { ...(typeof icon === "string" ? { icon } : {}), ...((TYPE_COLORS as readonly unknown[]).includes(color) ? { color: color as TypeColor } : {}), ...(typeof template === "string" ? { template } : {}) };
-    if (look.icon || look.color || look.template) looks[kind] = look;
+    const own = readProperties(properties);
+    if (own.length) look.properties = own;
+    if (Object.keys(look).length) looks[kind] = look;
   }
-  return { order: Array.isArray(stored.order) ? [...new Set(stored.order.filter((id): id is string => typeof id === "string"))] : [], looks };
+  const tones = Object.fromEntries(Object.entries(record(stored.tones)).filter((each): each is [string, TypeColor] => (TYPE_COLORS as readonly unknown[]).includes(each[1])));
+  return { order: Array.isArray(stored.order) ? [...new Set(stored.order.filter((id): id is string => typeof id === "string"))] : [], looks, ...(Object.keys(tones).length ? { tones } : {}) };
 }
 
 /** The file after a change; what else is in it stays. */
@@ -36,10 +54,10 @@ export function arrangementText(before: string | null, next: Arrangement): strin
   const stored = before === null ? {} : record(JSON.parse(before));
   const looks = { ...record(stored.looks) };
   for (const kind of FILE_KINDS) {
-    if (next.looks[kind]) looks[kind] = { ...record(looks[kind]), icon: undefined, color: undefined, template: undefined, ...next.looks[kind] };
+    if (next.looks[kind]) looks[kind] = { ...record(looks[kind]), icon: undefined, color: undefined, template: undefined, properties: undefined, ...next.looks[kind] };
     else delete looks[kind];
   }
-  return `${JSON.stringify({ version: 1, ...stored, order: next.order, looks }, null, 2)}\n`;
+  return `${JSON.stringify({ version: 1, ...stored, order: next.order, looks, tones: next.tones }, null, 2)}\n`;
 }
 
 /** The icon and the colour of a kind of file: the chosen ones, or its own. */
@@ -54,13 +72,22 @@ export function fileLook(path: string, looks: Arrangement["looks"]): { icon: str
   return kind && kind !== "attachment" ? kindLook(kind, looks) : null;
 }
 
-export function withLook(now: Arrangement, kind: FileKind, change: { icon?: string; color?: TypeColor | null; template?: string | null }): Arrangement {
+export function withLook(now: Arrangement, kind: FileKind, change: { icon?: string; color?: TypeColor | null; template?: string | null; properties?: ObjectProperty[] | null }): Arrangement {
   const look: Look = { ...now.looks[kind], ...(change.icon ? { icon: change.icon } : {}), ...(change.color ? { color: change.color } : {}), ...(change.template ? { template: change.template } : {}) };
+  if (change.properties) look.properties = change.properties;
+  if (change.properties === null || look.properties?.length === 0) delete look.properties;
   if (change.template === null) delete look.template;
   if (change.color === null) delete look.color;
   if (look.icon === fileKindLabel(kind).icon) delete look.icon;
   const { [kind]: _gone, ...rest } = now.looks;
   return { ...now, looks: Object.keys(look).length ? { ...rest, [kind]: look } : rest };
+}
+
+export const toneKey = (option: string): string => option.trim().toLowerCase();
+/** An option gets a colour; null gives back the one it has by itself. */
+export function withTone(now: Arrangement, option: string, color: TypeColor | null): Arrangement {
+  const { [toneKey(option)]: _gone, ...tones } = now.tones ?? {};
+  return { ...now, tones: color ? { ...tones, [toneKey(option)]: color } : tones };
 }
 
 /** `items` in the chosen order. One the order does not know stays after the one it follows by default. */

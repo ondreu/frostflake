@@ -341,7 +341,8 @@ function Frame({ top, topRight, commandMenu, sidebar, sidebarTop, sidebarTop2, s
         {showSide && !narrowSide && grip("side", t("workspace.resizeSidebar", "Resize sidebar"), sideWidth)}
       </nav>
       <main className="doc panel" ref={documentArea} onKeyDown={(event) => {
-        if (shown && event.key === "Escape" && !event.defaultPrevented) closeSettings();
+        // A window over the settings takes its own Escape.
+        if (shown && event.key === "Escape" && !event.defaultPrevented && !(event.target as Element).closest?.("dialog[open]")) closeSettings();
       }}>
         <div className="doc-head">{tabs?.({ open: !!held, shown: !!shown, close: closeSettings, leave: leaveSettings, back: backToSettings })}{!shown && docHead}</div>
         <div className="doc-scroll" ref={scroll} hidden={!!shown} id={tabPanelId} role={tabPanelId ? "tabpanel" : undefined}

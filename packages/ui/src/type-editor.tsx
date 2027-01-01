@@ -1,17 +1,19 @@
 import { reordered, useReorder } from "./reorder.ts";
 import { KnownObjects } from "./file-icon";
-import { FILE_KINDS, inOrder, kindLook, PLAIN, renamedRow, typeId, withLook } from "./object-look.ts";
+import { FILE_KINDS, inOrder, kindLook, PLAIN, renamedRow, toneKey, typeId, withLook, withTone } from "./object-look.ts";
 import { createFileTemplate, FILE_TEMPLATES, isTemplated, ownTemplate, templatesOfKind, type TemplatedKind } from "./file-templates";
+import { isKindType } from "./file-kind-type.ts";
+import { useKindType } from "./use-kind-type.ts";
 import { fileKindLabel, objectFileTitle, operationProblem, propertyKeyProblem, type FileKind } from "./object-shell-model.ts";
 import { TYPE_COLORS, typeColor, type TypeColor } from "./type-color.ts";
 import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import "./type-editor.css";
-import { isBlank, toneOf, type ValueKind } from "./base-model.ts";
+import { isBlank, type ValueKind } from "./base-model.ts";
 import { boxOf, MenuItem, Popover } from "./base-popover";
 import { nameFrom, sampleNow } from "./template-variables.ts";
 import { VariableField } from "./variable-field";
 import { placeholderTitle } from "./new-untitled.ts";
-import { Value, ValueEditor } from "./base-values";
+import { useTone, Value, ValueEditor } from "./base-values";
 import { mediaPropertyFor, type MediaRole } from "./object-media.ts";
 import { DATE_KEYS, missingDates, undated, type Moves } from "./bulk-model.ts";
 import { errorMessage } from "./host";
@@ -30,7 +32,6 @@ import {
 import { DEFAULT_FILE_NAME, pluralOf } from "./objects-model";
 import { applyChanges, typeUsage, updateType, type Usage } from "./type-changes.ts";
 
-const FileProperties = lazy(() => import("./file-properties"));
 const ReadyTypes = lazy(() => import("./type-ready").then((module) => ({ default: module.ReadyTypes })));
 const AddDates = lazy(() => import("./bulk-change").then((module) => ({ default: module.AddDates })));
 const FillMedia = lazy(() => import("./bulk-change").then((module) => ({ default: module.FillMedia })));
@@ -55,6 +56,26 @@ function useUsage(host: NoteHost, type: ObjectType | undefined, version: number)
   return usage;
 }
 
+function Colors({ value, onPick }: { value?: string; onPick: (color: TypeColor | null) => void }) {
+  return <div className="type-colors" role="group" aria-label={t("objects.color", "Colour")}>
+    <button type="button" className="ghost" aria-pressed={!value} onClick={() => onPick(null)}>{t("objects.colorAuto", "Auto")}</button>
+    {TYPE_COLORS.map((item) => <button key={item} type="button" className="type-color" data-type-color={item} aria-label={COLOR_NAMES[item]} title={COLOR_NAMES[item]}
+      aria-pressed={item === value} onClick={() => onPick(item)} />)}</div>;
+}
+
+/** The dot before an option: its colour, and where another one is chosen. */
+function OptionColor({ name, disabled }: { name: string; disabled?: boolean }) {
+  const { arrangement, arrange } = useContext(KnownObjects);
+  const [at, setAt] = useState<Box | null>(null);
+  const mobile = useIsMobile();
+  const tone = useTone(name || "?");
+  const label = t("objects.optionColor", "Colour of {name}", { name: name || t("objects.newOption", "the new option") });
+  return <><button type="button" className="type-dot" data-option-color={name} aria-label={label} title={label} aria-haspopup="dialog" disabled={disabled || !arrange || !name.trim()} onClick={(event) => setAt(boxOf(event.currentTarget))}><i {...tone} aria-hidden="true" /></button>
+    {at && <Popover label={label} title={label} anchor={at} sheet={mobile} onClose={() => setAt(null)}>
+      <Colors value={arrangement?.tones?.[toneKey(name)]} onPick={(color) => { setAt(null); arrange!((now) => withTone(now, name, color)); }} />
+      <p className="bv-faint">{t("objects.optionColorHint", "An option of this name has the same colour everywhere.")}</p></Popover>}</>;
+}
+
 /** Without `color` the app picks one, which `auto` is. */
 function IconPicker({ value, color, auto, disabled, own, onPick, onColor }: {
   /** An icon only this one has, offered first. */
@@ -69,10 +90,7 @@ function IconPicker({ value, color, auto, disabled, own, onPick, onColor }: {
     <button type="button" className="type-icon" data-type-color={chosen ?? auto} aria-label={label} title={label} aria-haspopup="dialog" disabled={disabled} onClick={(event) => setAt(boxOf(event.currentTarget))}>
       <Icon name={iconFor(value)} /><Icon name="chevron" className="bv-caret" /></button>
     {at && <Popover label={label} title={label} anchor={at} sheet={mobile} onClose={() => setAt(null)}>
-      <div className="type-colors" role="group" aria-label={t("objects.color", "Colour")}>
-        <button type="button" className="ghost" aria-pressed={!chosen} onClick={() => { setAt(null); if (chosen) onColor(null); }}>{t("objects.colorAuto", "Auto")}</button>
-        {TYPE_COLORS.map((item) => <button key={item} type="button" className="type-color" data-type-color={item} aria-label={COLOR_NAMES[item]} title={COLOR_NAMES[item]}
-          aria-pressed={item === chosen} onClick={() => { setAt(null); if (item !== chosen) onColor(item); }} />)}</div>
+      <Colors value={chosen} onPick={(next) => { setAt(null); if (next !== (chosen ?? null)) onColor(next); }} />
       <div className="type-icons">{(own ? [iconFor(own), ...TYPE_ICONS.filter((icon) => icon !== own)] : TYPE_ICONS).map((icon) => <button key={icon} type="button" className="icobtn" aria-label={icon} aria-pressed={icon === value}
         data-autofocus={icon === value || undefined} onClick={() => { setAt(null); onPick(icon); }}><Icon name={icon} /></button>)}</div>
     </Popover>}
@@ -109,6 +127,7 @@ export function PropertyForm({ host, types, type, property, usage, onSave, onRem
   onRemove?: () => void;
   onMove?: (before: string | null) => void;
 }) {
+  const { arrange } = useContext(KnownObjects);
   const [draft, setDraft] = useState<PropertyDraft>(() => draftOf(property, types));
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
@@ -144,7 +163,11 @@ export function PropertyForm({ host, types, type, property, usage, onSave, onRem
     if (early) { setProblem(early); return; }
     setBusy(true);
     const refused = await onSave(changes);
-    if (refused) { setProblem(refused); setBusy(false); }
+    if (refused) { setProblem(refused); setBusy(false); return; }
+    for (const change of changes) if (change.action === "rename_choice") arrange?.((now) => {
+      const [from, to] = [now.tones?.[toneKey(change.from)], now.tones?.[toneKey(change.to)]];
+      return change.swap ? withTone(withTone(now, change.to, from ?? null), change.from, to ?? null) : from && !to ? withTone(now, change.to, from) : now;
+    });
   }
 
   // A date the app keeps has no kind, options or first value to set.
@@ -174,7 +197,7 @@ export function PropertyForm({ host, types, type, property, usage, onSave, onRem
         {[3, 4, 5, 6, 7, 8, 9, 10].map((count) => <option key={count}>{count}</option>)}</select></div>}
     {draft.look === "choice" && <fieldset className="type-options"><legend>{t("objects.options", "Options")}</legend>
       <ul>{draft.options.map((option, at) => <li key={option.from ?? `new-${at}`} {...options(at)}>
-        <Grip /><i className={`bv-pill bv-tone-${toneOf(option.name || "?")}`} aria-hidden="true" />
+        <Grip /><OptionColor name={option.name} disabled={busy} />
         <input value={option.name} disabled={busy} aria-label={t("objects.optionName", "Option {number}", { number: at + 1 })} autoFocus={option.from === null && !option.name}
           onChange={(event) => { const name = event.currentTarget.value; change({ options: draft.options.map((item, other) => other === at ? { ...item, name } : item) }); }}
           onKeyDown={(event) => { if (event.key === "Enter" && option.name.trim()) { event.preventDefault(); change({ options: [...draft.options, { from: null, name: "" }] }); } }} />
@@ -309,7 +332,7 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
   const mobile = useIsMobile();
   const usage = useUsage(host, type, refresh + version);
   const usable = canWrite && !!host.previewSchemaChange && !!host.applySchemaChange;
-  const bulk = usable && !!host.previewBulkChange && type.name !== "File" && type.name !== "Inbox item";
+  const bulk = usable && !isKindType(type) && !!host.previewBulkChange && type.name !== "File" && type.name !== "Inbox item";
   useEffect(() => { setName(type.name); setPlural(typePlural(type)); setPattern(type.file_name); }, [type.name, type.plural, type.file_name]);
   useEffect(() => { setProblem(""); setEditing(null); }, [type.name]);
   /** The cover and picture its template gives to every new object. */
@@ -364,7 +387,7 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
   });
 
   /** The Files row has the look, and its name and its place are the app's. */
-  const builtIn = type.name === "File";
+  const builtIn = type.name === "File" || isKindType(type);
   const shown = withOwnDay(type);
   const added = shown.properties.length - type.properties.length;
   const templates = templatesOf(type);
@@ -396,7 +419,7 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
         const index = at - added;
         const target = property.target ? types.find((item) => item.name === property.target) : undefined;
         return <li key={property.key} data-property={property.key} {...(usable && !mobile && index >= 0 ? rows(index) : {})}>
-          {usable && !mobile && index >= 0 && <Grip />}
+          {usable && !mobile && (index >= 0 ? <Grip /> : <span className="type-grip" data-fixed aria-hidden="true" />)}
           <button type="button" disabled={!usable || busy} title={mobile ? undefined : t("objects.reorderHint", "Drag, or press Alt and an arrow, to move it")}
             onClick={(event) => setEditing({ key: property.key, at: boxOf(event.currentTarget) })}>
             <Icon name={target ? iconFor(target.icon) : LOOK_ICONS[lookOf(property)]} color={target && typeColor(target)} /><span>{propertyLabel(property.key)}</span><small>{propertyDetail(property, type)}</small><Icon name="chevron" /></button></li>;
@@ -409,6 +432,7 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
       role === "cover" ? t("bulk.coverOpen", "Cover for all {types}…", { types: pluralWord(type) }) : t("bulk.pictureOpen", "Picture for all {types}…", { types: pluralWord(type) })}</button>)}
     {bulk && missingDates(type).length > 0 && <button type="button" className="ghost type-add" data-add-dates disabled={busy} onClick={() => setAsking("dates")}><Icon name="calendar" />{t("bulk.datesOpen", "Add dates kept by Frostflake…")}</button>}
 
+    {isKindType(type) ? <KindTemplates key={type.files} kind={type.files} canWrite={canWrite} host={host} refresh={refresh} onChanged={onChanged} onOpen={onOpen} /> : <>
     <h3>{t("objects.templates", "Templates")}</h3>
     <ul className="type-rows">
       {templates.map((path, index) => <li key={path}><button type="button" data-template={path} onClick={() => onOpen(path)}><Icon name="file" /><span>{objectName(path)}</span>
@@ -416,7 +440,7 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
         {index > 0 && bulk && <button type="button" className="type-side" data-make-default={path} disabled={busy} onClick={() => void run(() => makeDefault(path))}>{t("objects.makeDefault", "Make default")}</button>}</li>)}
     </ul>
     {templates.length > 1 && <p className="bv-faint">{t("objects.templatesHint", "A new {type} starts from the default one. You can choose another when you make it.", { type: typeWord(type) })}</p>}
-    {usable && host.createTypeTemplate && <button type="button" className="ghost type-add" data-add-template disabled={busy} onClick={() => setAsking("template")}><Icon name="plus" />{t("objects.addTemplate", "Add a template")}</button>}
+    {usable && host.createTypeTemplate && <button type="button" className="ghost type-add" data-add-template disabled={busy} onClick={() => setAsking("template")}><Icon name="plus" />{t("objects.addTemplate", "Add a template")}</button>}</>}
 
     {usable && !builtIn && <details className="type-more"><summary>{t("common.more", "More")}</summary>
       {host.updateObjectType && <form onSubmit={(event) => { event.preventDefault(); if (pattern.trim() !== type.file_name) void setField({ file_name: pattern.trim() || DEFAULT_FILE_NAME }, t("objects.didPattern", "New {types} are named this way from now on.", { types: pluralWord(type) })); }}>
@@ -553,20 +577,24 @@ export function NewType({ host, types, onClose, onCreated, onAdded }: {
 }
 
 /** Tables, drawings, canvases, artifacts, views and files: a look like any type, and templates that new ones start from. */
-function KindPanel({ kind, canWrite, host, refresh, onChanged, onOpen }: { kind: FileKind; canWrite: boolean; host: NoteHost; refresh: number; onChanged: () => void; onOpen: (path: string) => void }) {
+function KindPanel({ kind, types, canWrite, host, refresh, onChanged, onOpen }: { kind: FileKind; types: readonly ObjectType[]; canWrite: boolean; host: NoteHost; refresh: number; onChanged: () => void; onOpen: (path: string) => void }) {
   const { arrangement = PLAIN, arrange } = useContext(KnownObjects);
   const look = kindLook(kind, arrangement.looks);
   const { label } = fileKindLabel(kind, t);
+  const [version, setVersion] = useState(0);
+  const changed = useCallback(() => { setVersion((count) => count + 1); onChanged(); }, [onChanged]);
+  const own = useKindType(host, hasOwnProperties(kind) ? kind : null, refresh + version);
   return <div className="type-panel" data-kind-panel={kind}>
     <div className="type-kind"><IconPicker value={look.icon} color={arrangement.looks[kind]?.color} auto={kindLook(kind, {}).color} disabled={!canWrite || !arrange} own={fileKindLabel(kind).icon}
       onPick={(icon) => arrange?.((now) => withLook(now, kind, { icon }))} onColor={(color) => arrange?.((now) => withLook(now, kind, { color }))} />
       <h3>{label}</h3></div>
     <p className="bv-faint">{t("objects.kindHint", "The icon and the colour are used in the list on the left, in search, in tabs and in the @ menu.")}</p>
-    {isTemplated(kind) && <KindTemplates key={kind} kind={kind} canWrite={canWrite} host={host} refresh={refresh} onChanged={onChanged} onOpen={onOpen} />}
+    {own ? <TypePanel key={kind} host={own.host} types={types} type={own.type} canWrite={canWrite} refresh={refresh + version} onChanged={changed} onOpen={onOpen} />
+      : isTemplated(kind) && !hasOwnProperties(kind) && <KindTemplates key={kind} kind={kind} canWrite={canWrite} host={host} refresh={refresh} onChanged={onChanged} onOpen={onOpen} />}
   </div>;
 }
 
-/** The templates of a kind of file: opened and changed like any file, their properties right here. */
+/** The templates of a kind of file: opened and changed like any file, like those of a type. */
 function KindTemplates({ kind, canWrite, host, refresh, onChanged, onOpen }: { kind: TemplatedKind; canWrite: boolean; host: NoteHost; refresh: number; onChanged: () => void; onOpen: (path: string) => void }) {
   const { arrangement = PLAIN, arrange } = useContext(KnownObjects);
   const [version, setVersion] = useState(0);
@@ -587,10 +615,6 @@ function KindTemplates({ kind, canWrite, host, refresh, onChanged, onOpen }: { k
   if (!found) return null;
   const first = templates[0];
   return <>
-    {kind !== "artifacts" && <><h3>{t("objects.properties", "Properties")}</h3>
-      <p className="bv-faint">{t("objects.kindProperties", "What new ones start with. Each can have more of its own.")}</p>
-      {first ? <Suspense fallback={null}><FileProperties key={first} host={host} path={first} revision="" refresh={refresh + version} canWrite={canWrite} onOpen={onOpen} onChanged={changed} /></Suspense>
-        : usable && <button type="button" className="ghost type-add" data-add-property disabled={busy} onClick={() => void make(() => {})}><Icon name="plus" />{t("objects.addProperty", "Add a property")}</button>}</>}
     <h3>{t("objects.templates", "Templates")}</h3>
     <ul className="type-rows">
       {templates.length ? templates.map((path, index) => <li key={path}><button type="button" data-template={path} onClick={() => onOpen(path)}><Icon name={iconFor(kindLook(kind, arrangement.looks).icon)} /><span>{objectFileTitle(path)}</span>
@@ -616,6 +640,17 @@ function KindTemplates({ kind, canWrite, host, refresh, onChanged, onOpen }: { k
   </>;
 }
 
+const hasOwnProperties = (kind: FileKind): kind is "tables" | "drawings" | "canvases" => kind === "tables" || kind === "drawings" || kind === "canvases";
+const propertyCount = (type: ObjectType) => { const { length } = withOwnDay(type).properties; return length === 1 ? t("objects.oneProperty", "1 property") : t("objects.propertyCount", "{count} properties", { count: length }); };
+function KindRow({ kind, fileType, host, refresh, onClick }: { kind: FileKind; fileType?: ObjectType; host: NoteHost; refresh: number; onClick: () => void }) {
+  const { arrangement = PLAIN } = useContext(KnownObjects);
+  const own = useKindType(host, hasOwnProperties(kind) ? kind : null, refresh);
+  const type = own?.type ?? (kind === "files" ? fileType : undefined);
+  const { icon, color } = kindLook(kind, arrangement.looks);
+  return <MenuItem icon={iconFor(icon)} iconColor={color} label={fileKindLabel(kind, t).label} onClick={onClick}
+    detail={type ? propertyCount(type) : hasOwnProperties(kind) ? undefined : isTemplated(kind) ? t("objects.kindLookTemplates", "Look and templates") : t("objects.kindDetail", "Icon and colour")} />;
+}
+
 /** Settings → Objects of an object notebook: every type, and the same panel for the one picked. */
 export function TypeSettings({ host, types, canWrite, refresh, onChanged, onMoved, onOpen, open }: {
   /** The type to show at once. */
@@ -638,14 +673,13 @@ export function TypeSettings({ host, types, canWrite, refresh, onChanged, onMove
     (row) => row.id, arrangement.order);
   return <div className="type-settings">
     <p className="instruction">{t("objects.typesIntro", "A type says what you keep: a person, a book, a recipe. All objects of a type have the same properties.")}</p>
-    {!type && !kind && <><div className="bv-menu">{rows.map(({ type: item, kind: files }) => files ? <MenuItem key={files} icon={iconFor(kindLook(files, arrangement.looks).icon)} iconColor={kindLook(files, arrangement.looks).color}
-      label={fileKindLabel(files, t).label} detail={files === "views" ? t("objects.kindDetail", "Icon and colour") : t("objects.kindDetails", "Look, properties and templates")} onClick={() => { setSaid(null); setPicked(`files:${files}`); }} /> : <MenuItem key={item.name} icon={iconFor(item.icon)} iconColor={typeColor(item)} label={item.name}
-      detail={item.properties.length === 1 ? t("objects.oneProperty", "1 property") : t("objects.propertyCount", "{count} properties", { count: item.properties.length })} onClick={() => { setSaid(null); setPicked(item.name); }} />)}</div>
+    {!type && !kind && <><div className="bv-menu">{rows.map(({ type: item, kind: files }) => files ? <KindRow key={files} kind={files} fileType={fileType} host={host} refresh={refresh} onClick={() => { setSaid(null); setPicked(`files:${files}`); }} /> : <MenuItem key={item.name} icon={iconFor(item.icon)} iconColor={typeColor(item)} label={item.name}
+      detail={propertyCount(item)} onClick={() => { setSaid(null); setPicked(item.name); }} />)}</div>
       {canWrite && host.createObjectType && <button type="button" className="ghost type-add" data-add-ready onClick={() => setReady(true)}><Icon name="objects" />{t("ready.open", "Add ready-made types…")}</button>}
       {canWrite && host.createObjectType && <button type="button" className="ghost type-add" data-add-type onClick={() => setAdding(true)}><Icon name="plus" />{t("objects.newTypeTitle", "New type")}</button>}
       {canWrite && host.previewBulkChange && undated(datable).length > 0 && <button type="button" className="ghost type-add" data-add-dates onClick={() => setDating(true)}><Icon name="calendar" />{t("bulk.datesOpenAll", "Add dates to the types you have…")}</button>}</>}
     {kind && <><button type="button" className="ghost type-back" onClick={() => setPicked(null)}><Icon name="chevron" className="back-icon" />{t("objects.allTypes", "All types")}</button>
-      <KindPanel kind={kind} canWrite={canWrite} host={host} refresh={refresh} onChanged={onChanged} onOpen={onOpen} />
+      <KindPanel key={kind} kind={kind} types={types} canWrite={canWrite} host={host} refresh={refresh} onChanged={onChanged} onOpen={onOpen} />
       {kind === "files" && fileType && <TypePanel key="files" host={host} types={types} type={fileType} canWrite={canWrite} refresh={refresh} onChanged={onChanged} onMoved={onMoved} onOpen={onOpen} />}</>}
     {type && <><button type="button" className="ghost type-back" onClick={() => setPicked(null)}><Icon name="chevron" className="back-icon" />{t("objects.allTypes", "All types")}</button>
       <TypePanel key="panel" host={host} types={types} type={type} canWrite={canWrite} refresh={refresh} onChanged={onChanged} onMoved={onMoved} onOpen={onOpen}

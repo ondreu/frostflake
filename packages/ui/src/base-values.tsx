@@ -1,7 +1,8 @@
 import { useApart } from "./file-icon";
 import { filledPattern, hasVariables, type Sample } from "./template-variables.ts";
 import { VariableField, VariableRows, VariableText } from "./variable-field";
-import { LinkIcon, useMissing } from "./file-icon";
+import { KnownObjects, LinkIcon, useMissing } from "./file-icon";
+import { toneKey } from "./object-look.ts";
 import { NewLinked, useLinkOffers, useMentions } from "./link-offers";
 import { MentionRows } from "./slash-menu-view";
 import { firstMention } from "./slash-menu";
@@ -32,8 +33,14 @@ export const KIND_ICONS: Record<ValueKind, IconName> = {
   list: "list", tags: "list", link: "link", choice: "board", file: "file",
 };
 
+/** How an option is coloured: as it was chosen in the vault, else by its name. */
+export function useTone(value: string): { className: string; "data-type-color"?: string } {
+  const chosen = useContext(KnownObjects).arrangement?.tones?.[toneKey(value)];
+  return chosen ? { className: "bv-pill", "data-type-color": chosen } : { className: `bv-pill bv-tone-${toneOf(value)}` };
+}
+
 export function Pill({ value }: { value: string }) {
-  return <span className={`bv-pill bv-tone-${toneOf(value)}`}>{value}</span>;
+  return <span {...useTone(value)}>{value}</span>;
 }
 
 /** A value as it reads: a pill, a date, chips, links or plain text. */

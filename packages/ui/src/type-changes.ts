@@ -3,6 +3,8 @@
 // change of objects carries over. No interface here, so it is tested alone.
 
 import type { Json, NoteHost, ObjectType, SchemaChange, SchemaChangePlan, TypeChangeMode, TypeChangePlan } from "./host";
+import { fileFilter } from "./file-bases.ts";
+import { isKindType } from "./file-kind-type.ts";
 import { shownValue } from "./object-props.ts";
 
 export type Applied = { undo: () => Promise<void>; plans: SchemaChangePlan[] };
@@ -49,7 +51,7 @@ const quoted = (text: string) => `'${text.replace(/'/g, "''")}'`;
 export async function typeUsage(host: NoteHost, type: ObjectType): Promise<Usage> {
   const keys = type.properties.map((property) => property.key);
   // A template is a shape of an object, not one of them.
-  const objects = [`type == ${JSON.stringify(type.name)}`, ...[type.template, ...(type.templates ?? [])].filter(Boolean).map((path) => `file.path != ${JSON.stringify(path)}`)];
+  const objects = isKindType(type) ? [fileFilter(type.files)] : [`type == ${JSON.stringify(type.name)}`, ...[type.template, ...(type.templates ?? [])].filter(Boolean).map((path) => `file.path != ${JSON.stringify(path)}`)];
   const source = `filters: ${quoted(objects.join(" && "))}\nviews:\n  - type: table\n    name: All\n    order:\n      - file.name\n`
     + keys.map((key) => `      - ${JSON.stringify(`note.${key}`)}\n`).join("");
   const { id, total } = await host.askBase(null, {}, { source });

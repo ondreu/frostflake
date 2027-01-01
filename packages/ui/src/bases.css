@@ -62,6 +62,7 @@
 /* ---------- values ---------- */
 .bv-pill { display: inline-flex; align-items: center; gap: var(--space-3); max-width: 100%; padding: 1px var(--space-3); border-radius: var(--radius-pill); font-size: var(--type-meta); font-weight: 600; line-height: 1.6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bv-pill::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.bv-pill[data-type-color] { background: color-mix(in srgb, var(--type-color) 16%, transparent); color: color-mix(in srgb, var(--type-color) 72%, var(--color-text)); }
 .bv-tone-slate { background: var(--color-slate-soft); color: var(--color-slate); }
 .bv-tone-green { background: var(--color-success-soft); color: var(--color-success); }
 .bv-tone-sand { background: var(--color-warning-soft); color: var(--color-warning); }

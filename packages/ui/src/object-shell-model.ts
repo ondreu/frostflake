@@ -331,6 +331,7 @@ export function operationProblem(error: unknown, t: Translate = plain): string {
   if (code === "invalid_type" || code === "invalid_name") return t("objects.opName", "This name cannot be used. Leave out signs such as / or [. Nothing was changed.");
   if (code === "invalid_choices") return t("objects.opChoices", "Two options have the same name, or one is too long. Nothing was changed.");
   if (code === "unsupported_frontmatter_layout" || code === "invalid_frontmatter") return t("objects.opLayout", "The properties of one note are written in a way that cannot be changed safely, so nothing was changed.");
+  if (code === "undone_in_part") return t("objects.opUndonePart", "Some files were changed since and stay as they are. Everything else is as it was.");
   if (code === "unknown_property") return t("objects.opUnknownProperty", "This type has no such property. Nothing was changed.");
   return t("objects.opFailed", "This could not be done, so nothing was changed.");
 }

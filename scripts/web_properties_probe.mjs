@@ -104,12 +104,17 @@ try {
     for (const [name, file] of [["Map", "Map.canvas"], ["Data", "Data.csv"]]) {
       await open(name);
       if (phone) await page.getByRole("button", { name: "Links" }).last().click();
-      await page.locator(".file-properties .add-prop").click();
+      // As with any object: the property is for all of the kind, the value is this one's.
+      await page.locator(".file-properties [data-add-property]").click();
+      await page.locator("[data-property-name]").fill("Status");
+      await page.locator("[data-property-save]").click();
+      const own = page.locator('.file-properties .obj-row[data-key="status"]');
+      await own.waitFor();
       assert.equal((await page.evaluate(() => window.pkmSpike.store.list())).includes(`Plans/.${file}.properties.md`), false, "nothing is made before something is filled in");
-      await page.locator("form.add-own input").nth(0).fill("status");
-      await page.locator("form.add-own input").nth(1).fill("open");
-      await page.locator("form.add-own button[type=submit]").click();
-      await page.locator(".file-properties .prop-row").first().waitFor();
+      await own.locator(".obj-value").click();
+      await page.locator("dialog[open] input").last().fill("open");
+      await page.keyboard.press("Enter");
+      await until(async () => /status: open/.test(await r.source(`Plans/.${file}.properties.md`).catch(() => "") ?? ""), "the value is kept beside the file");
       assert.equal(await r.source(`Plans/.${file}.properties.md`), "---\nstatus: open\n---\n");
       assert.equal(await r.source(`Plans/${file}`), NOTES[`Plans/${file}`], "the file itself is not written to");
       await shot(name.toLowerCase());
