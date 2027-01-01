@@ -196,8 +196,8 @@ function SlashCard({ state, onHover, onPick, into }: Omit<Props, "onClose">) {
         : picker
         ? <>
           <div className="slash-group">{t("insert.language", "Code language")}</div>
-          {languages.map((language, index) => row(index, "code", language, CODE_LANGUAGES.includes(language) ? "" : t("insert.ownLanguage", "A name of your own"), language))}
-          {!state.query && <p className="slash-empty">{t("insert.languageHint", "Type to find one, or any name of your own.")}</p>}</>
+          {!state.query && <p className="slash-empty">{t("insert.languageHint", "Type to find one, or any name of your own.")}</p>}
+          {languages.map((language, index) => row(index, "code", language, CODE_LANGUAGES.includes(language) ? "" : t("insert.ownLanguage", "A name of your own"), language))}</>
         : mentionPicker
           ? <MentionRows rows={mentions} paths={state.paths} selected={state.selected} onHover={onHover} onPick={onPick} />
         : SLASH_GROUPS.flatMap((group) => {
