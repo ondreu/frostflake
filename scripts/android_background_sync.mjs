@@ -50,7 +50,7 @@ async function laptopSums() {
 }
 const sorted = (sums) => JSON.stringify(Object.entries(sums).sort());
 const same = async () => sorted(attempt(phoneSums) || {}) === sorted(await laptopSums());
-const has = (path, text) => attempt(() => shell(`cat '${FOLDER}/${path}'`)) === text.trim();
+const has = (path, text, folder = FOLDER) => attempt(() => shell(`cat '${folder}/${path}'`)) === text.trim();
 
 // --- what Android says ------------------------------------------------------
 
@@ -312,6 +312,26 @@ try {
       await until(() => has("Left at once.md", `After ${moment} ms.`), `the note after ${moment} ms`);
     }
     passed("an app that is left while it opens gives the turn back");
+  });
+
+  await part("a new name", async () => {
+    // At once after it came to the front: the service is only just letting go.
+    page = await open(false);
+    const garden = FOLDER.replace(/Notes$/, "Garden");
+    assert.match(await page.invoke("rename_vault", { folder: FOLDER, name: "Garden" }), /\/vaults\/Garden$/);
+    page.close();
+    await away();
+    await reach(owner);
+    await write("Under the new name.md", "Here.\n");
+    await until(() => has("Under the new name.md", "Here.", garden), "the note in the renamed notebook");
+    assert.ok(attempt(() => shell(`ls -d ${FOLDER}`)) === "", "nothing under the old name");
+    page = await open(false);
+    await page.invoke("rename_vault", { folder: garden, name: "Notes" });
+    page.close();
+    await away();
+    await reach(owner);
+    await until(same, "the same notes on both");
+    passed("a renamed notebook goes on and loses nothing");
   });
 
   await part("what the phone is like", async () => {

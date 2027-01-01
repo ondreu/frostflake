@@ -335,6 +335,41 @@ fn a_notebook_that_was_not_there_is_tried_again() {
     computer.service.stop();
 }
 
+/// As `rename_vault` does it: refused while the service has the notebook, done
+/// in the app's turn, and the service goes on in the folder of the new name.
+#[test]
+fn a_notebook_renamed_between_two_syncs_loses_nothing() {
+    let (mut phone, computer) = pair();
+    fs::write(computer.notes.path().join("One.md"), "one\n").unwrap();
+    phone.start_service();
+    eventually("the notebook syncs", || {
+        read(&phone.notes, "One.md") == "one\n"
+    });
+    let files = phone.files();
+    assert!(files.lock_way().is_err(), "the service has it");
+
+    let turn = turn::ask(phone.dir.path(), Duration::from_secs(20)).unwrap();
+    let way = files.lock_way().ok().unwrap();
+    assert!(!files.in_use());
+    let to = phone.notes.with_file_name("Garden");
+    let registry = Registry::new(phone.dir.path().to_owned());
+    crate::vault_rename::rename(&registry, &phone.id, &phone.notes, &to, "Garden").unwrap();
+    // Both change something before the service looks again.
+    fs::write(to.join("Phone.md"), "from the phone\n").unwrap();
+    fs::write(computer.notes.path().join("Two.md"), "two\n").unwrap();
+    drop(way);
+    drop(turn);
+
+    eventually("it goes on under the new name", || {
+        read(&to, "Two.md") == "two\n"
+            && read(computer.notes.path(), "Phone.md") == "from the phone\n"
+    });
+    assert_eq!(read(&to, "One.md"), "one\n");
+    assert_eq!(read(computer.notes.path(), "One.md"), "one\n");
+    assert!(!phone.notes.exists(), "nothing is made under the old name");
+    computer.service.stop();
+}
+
 /// The system may end the service at any moment. The notes on both sides stay
 /// whole, nothing is lost, and the next service goes on.
 #[test]
