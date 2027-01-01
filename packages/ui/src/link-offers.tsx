@@ -1,30 +1,56 @@
-import { useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { useApart } from "./file-icon";
-import type { NoteHost } from "./host";
-import { t } from "./i18n";
-import { Icon } from "./icons";
+import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import type { NoteHost, PathAsk } from "./host";
 import { typedLink, withLink } from "./link-typing.ts";
-import { shownName, shownPath } from "./note-names.ts";
+import { useIsMobile } from "./mobile";
+import SlashMenuView from "./slash-menu-view";
+import { firstMention, linkable, mentionRows, type MentionRow } from "./slash-menu";
 import { usePaths } from "./use-paths.ts";
 import { noteLink } from "./vault-paths.ts";
 
-/** The notes that fit a link being typed in a text field, and the keys that go through them. */
+const InsertCards = lazy(() => import("./insert-cards"));
+/** Everything "@" links to. */
+const ANYTHING: PathAsk = { endings: [".md", ".canvas", ".artifact.html", ".excalidraw"] };
+
+const NO_SHAPES: ReadonlySet<string> = new Set();
+
+/** What can be linked for these words, as "@" in a note offers it. Null asks for nothing. */
+export function useMentions(host: NoteHost | undefined, query: string | null, { ask = ANYTHING, creates = true }: { ask?: PathAsk; creates?: boolean } = {}): { paths: string[]; rows: MentionRow[]; first: number; /** These answer to what is typed now: a name that is not among them is new. */ ready: boolean } {
+  const asks = !!host && query !== null;
+  const answer = usePaths(host!, asks ? ask : null, query ?? "");
+  const found = answer.paths;
+  // Templates lie in a folder of their own.
+  const mixed = !ask.folder;
+  const [shapes, setShapes] = useState<ReadonlySet<string> | null>(null);
+  useEffect(() => {
+    if (!asks || shapes || !mixed) return;
+    let live = true;
+    void Promise.resolve(host!.listTemplates?.()).then((list) => new Set(list?.templates.map((template) => template.path)), () => new Set<string>())
+      .then((next) => { if (live) setShapes(next); });
+    return () => { live = false; };
+  }, [host, asks, shapes, mixed]);
+  const known = mixed ? shapes : NO_SHAPES;
+  const paths = asks && found && known ? linkable(found, known) : [];
+  const rows = asks ? mentionRows(paths, query ?? "", creates) : [];
+  return { paths, rows, first: firstMention(rows, query ?? ""), ready: !!known && !!found && (answer.all || answer.words === query) };
+}
+
+/** The window of "New object…", opened at `at` with what was typed. */
+export function NewLinked({ host, name, at, onDone }: { host: NoteHost; name: string; at: DOMRect; onDone: (link: string | null) => void }) {
+  const phone = useIsMobile();
+  return <Suspense fallback={null}><InsertCards card={{ kind: "object", name, x: at.left, y: at.bottom }} host={host} note="" sheet={phone} onDone={(link) => onDone(link)} /></Suspense>;
+}
+
+/** The menu of "@" for a text field, and the keys that go through it. */
 export function useLinkOffers(host: NoteHost | undefined, field: RefObject<HTMLInputElement | HTMLTextAreaElement | null>, text: string, onText: (text: string) => void) {
   const [caret, setCaret] = useState<number | null>(null);
-  const [row, setRow] = useState(0);
+  const [row, setRow] = useState<number | null>(null);
+  const [making, setMaking] = useState<string | null>(null);
   const typed = host && caret !== null && caret <= text.length ? typedLink(text, caret) : null;
-  const query = typed?.query.trim() ?? "";
-  const paths = usePaths(host!, typed ? { endings: [".md"] } : null, query).paths ?? [];
-  const apart = useApart(paths);
-  const low = query.toLowerCase();
-  const starts = (path: string) => Number(!shownName(path).toLowerCase().startsWith(low));
-  const found = !typed ? [] : paths.filter((path) => shownName(path).toLowerCase().includes(low) || path.toLowerCase().includes(low))
-    .sort((a, b) => starts(a) - starts(b) || shownName(a).localeCompare(shownName(b))).slice(0, 8);
-  const fresh = !!typed && !!query && !found.some((path) => shownName(path).toLowerCase() === low);
-  const count = found.length + Number(fresh);
-  const at = Math.min(row, count - 1);
+  const { paths, rows, first } = useMentions(host, typed && making === null ? typed.query : null, { creates: !!host?.createNote });
+  const at = Math.min(row ?? first, rows.length - 1);
   const now = useRef({ text, caret });
   now.current = { text, caret };
+  const asking = useRef(false);
   const put = (link: string) => {
     const next = withLink(now.current.text, now.current.caret ?? now.current.text.length, link);
     onText(next.text);
@@ -32,17 +58,33 @@ export function useLinkOffers(host: NoteHost | undefined, field: RefObject<HTMLI
     requestAnimationFrame(() => { field.current?.focus(); field.current?.setSelectionRange(next.caret, next.caret); });
   };
   const pick = (index: number) => {
-    const path = found[index];
-    if (path) void noteLink(host!, path).then(put); else put(`[[${query}]]`);
+    const chosen = rows[index];
+    if (!chosen) return;
+    if (chosen.path !== null) { void noteLink(host!, chosen.path).then(put); return; }
+    asking.current = true;
+    setMaking(chosen.name);
   };
+  // The window the field is in may still be finding its place while the first letters come.
+  const [, placed] = useState(0);
+  const offers = !!typed;
+  useEffect(() => {
+    if (!offers) return;
+    const again = () => placed((count) => count + 1);
+    const frame = requestAnimationFrame(again);
+    window.addEventListener("resize", again);
+    return () => { cancelAnimationFrame(frame); window.removeEventListener("resize", again); };
+  }, [offers, text]);
+  const box = typed || making !== null ? field.current?.getBoundingClientRect() : undefined;
   return {
     /** Tells where the caret is, after what was typed. */
-    typed: (element: HTMLInputElement | HTMLTextAreaElement) => { setCaret(element.selectionStart); setRow(0); },
+    typed: (element: HTMLInputElement | HTMLTextAreaElement) => { setCaret(element.selectionStart); setRow(null); },
     close: () => setCaret(null),
-    /** Whether the key was for the notes offered. */
+    /** The field lost the focus to the window of a new object: what was typed is not finished. */
+    asking: () => asking.current,
+    /** Whether the key was for the menu. */
     key: (event: KeyboardEvent): boolean => {
-      if (!count) return false;
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") setRow((at + (event.key === "ArrowDown" ? 1 : count - 1)) % count);
+      if (!typed || !rows.length || making !== null) return false;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") setRow((at + (event.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length);
       else if (event.key === "Enter" || event.key === "Tab") pick(at);
       else if (event.key === "Escape") setCaret(null);
       else return false;
@@ -50,11 +92,15 @@ export function useLinkOffers(host: NoteHost | undefined, field: RefObject<HTMLI
       event.stopPropagation();
       return true;
     },
-    list: count > 0 && <div className="bv-list link-offers" data-link-offers role="listbox" aria-label={t("objects.linkOffers", "Notes to link to")} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}>
-      {found.map((path, index) => <button key={path} type="button" role="option" tabIndex={-1} aria-selected={index === at} className="bv-item" data-active={index === at || undefined} title={shownPath(path)} onClick={() => pick(index)}>
-        <Icon name="link" /><span className="bv-item-label">{shownName(path)}</span>{apart(path) && <span className="bv-item-detail">{apart(path)}</span>}</button>)}
-      {fresh && <button type="button" role="option" tabIndex={-1} aria-selected={at === found.length} className="bv-item" data-active={at === found.length || undefined} onClick={() => pick(found.length)}>
-        <Icon name="plus" /><span className="bv-item-label">{t("objects.linkNamed", "Link to “{name}”", { name: query })}</span></button>}
-    </div>,
+    open: !!typed,
+    list: <>
+      {typed && making === null && box && <SlashMenuView into={field.current?.closest("dialog")} onHover={setRow} onPick={pick} onClose={() => setCaret(null)}
+        state={{ kind: "mentions", query: typed.query, paths, canCreate: !!host?.createNote, selected: at, x: box.left, y: box.bottom + 6, lineTop: box.top }} />}
+      {making !== null && box && <NewLinked host={host!} name={making} at={box} onDone={(link) => {
+        asking.current = false;
+        setMaking(null);
+        if (link) put(link); else { setCaret(null); field.current?.focus(); }
+      }} />}
+    </>,
   };
 }

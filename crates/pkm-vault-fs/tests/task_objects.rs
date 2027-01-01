@@ -80,6 +80,7 @@ fn converting_moves_the_fields_and_leaves_only_a_link() {
 #[test]
 fn an_object_is_edited_in_its_frontmatter_only() {
     let root = tempfile::tempdir().unwrap();
+    // Far ahead: a repeat that is overdue moves on to a day after today.
     let body = "\n# Notes\n- [ ] a step\n\ntail";
     let source = format!(
         "---\ntype: Task\nstatus: Todo\ndue: 2099-12-25 # Christmas\nrepeat: every week\nown: {{a: 1}}\n---\n{body}"

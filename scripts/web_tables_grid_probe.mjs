@@ -604,6 +604,18 @@ try {
         await polishBar.press("Enter");
         await waitSource(page, polishPath, ruled.replace("| Ada |", "| " + longText + " |"));
         const defaultWidth = await polishGrid.locator('th[data-column-header="0"]').boundingBox();
+        if (device !== "phone") {
+          // All the columns that are selected fit what is in them, by one double click.
+          const head = (index) => polishGrid.locator(`th[data-column-header="${index}"]`);
+          const wide = async () => Promise.all([0, 1].map(async (index) => Math.round((await head(index).boundingBox()).width)));
+          const was = await wide();
+          await head(0).click({ position: { x: 20, y: 8 } });
+          await head(1).click({ position: { x: 20, y: 8 }, modifiers: ["Shift"] });
+          await head(1).locator(".grid-column-resizer").dblclick();
+          const now = await wide();
+          assert.ok(now[0] !== was[0] && now[1] !== was[1], `both columns fit: ${was} → ${now}`);
+          await head(1).locator(".grid-column-resizer").focus();
+        }
         assert.ok(defaultWidth && defaultWidth.width >= 115 && defaultWidth.width <= 125,
           `a long value keeps the default column width (got ${defaultWidth?.width})`);
         await polishGrid.locator('[data-grid-cell="A2"]').click();

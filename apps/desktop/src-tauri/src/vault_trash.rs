@@ -11,7 +11,7 @@ use crate::{AppConfig, CommandError, Session, failed, forget, sync_setup::SyncFi
 /// Why the folder may not go, if so. `kept` are folders that must stay: the
 /// home folder and the app's own ones. `vaults` are the other vaults: one of
 /// them around this folder would sync the missing files as deleted ones.
-fn refusal(folder: &Path, kept: &[PathBuf], vaults: &[PathBuf]) -> Option<&'static str> {
+pub(crate) fn refusal(folder: &Path, kept: &[PathBuf], vaults: &[PathBuf]) -> Option<&'static str> {
     if vaults.iter().any(|vault| folder.starts_with(vault)) {
         return Some(
             "This folder is a part of another vault, which would delete its notes on your other devices too. Nothing was moved. Remove the vault from the list instead.",
@@ -30,7 +30,29 @@ fn refusal(folder: &Path, kept: &[PathBuf], vaults: &[PathBuf]) -> Option<&'stat
     None
 }
 
-fn canonical(path: &Path) -> Result<PathBuf, CommandError> {
+/// The folders that must stay, and the vaults other than `id`.
+pub(crate) fn around(config: &AppConfig, id: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let vaults = config
+        .registry
+        .list()
+        .into_iter()
+        .filter(|vault| vault.id != id)
+        .filter_map(|vault| Path::new(&vault.location).canonicalize().ok())
+        .collect();
+    let kept = [
+        Some(config.dir.clone()),
+        Some(config.data.clone()),
+        std::env::var_os("HOME").map(PathBuf::from),
+        std::env::var_os("USERPROFILE").map(PathBuf::from),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|path| path.canonicalize().ok())
+    .collect();
+    (kept, vaults)
+}
+
+pub(crate) fn canonical(path: &Path) -> Result<PathBuf, CommandError> {
     path.canonicalize().map_err(|_| {
         failed(
             "invalid_folder",
@@ -116,23 +138,7 @@ pub async fn trash_vault(
             "Another Frostflake window or program syncs this vault. Close it, then try again.",
         ));
     }
-    let vaults: Vec<PathBuf> = config
-        .registry
-        .list()
-        .into_iter()
-        .filter(|vault| vault.id != id)
-        .filter_map(|vault| Path::new(&vault.location).canonicalize().ok())
-        .collect();
-    let kept: Vec<PathBuf> = [
-        Some(config.dir.clone()),
-        Some(config.data.clone()),
-        std::env::var_os("HOME").map(PathBuf::from),
-        std::env::var_os("USERPROFILE").map(PathBuf::from),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(|path| path.canonicalize().ok())
-    .collect();
+    let (kept, vaults) = around(&config, &id);
     if let Some(reason) = refusal(&real, &kept, &vaults) {
         return Err(failed("invalid_folder", reason));
     }

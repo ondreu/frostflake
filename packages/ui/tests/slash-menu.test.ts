@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  CODE_LANGUAGES, SLASH_GROUPS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, itemDay, linkQuery, linkable, mentionRows, moveIndex, slashQuery,
+  CODE_LANGUAGES, SLASH_GROUPS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, languageName, withLanguage, firstMention, insertFor, itemDay, linkQuery, linkable, mentionRows, moveIndex, slashQuery,
 } from "../src/slash-menu.ts";
 
 /** The ids of the items a query offers, in menu order. */
@@ -90,9 +90,14 @@ test("languages are a common, filterable list with a stable order", () => {
   assert.ok(CODE_LANGUAGES.length >= 12);
   assert.equal(CODE_LANGUAGES.length, new Set(CODE_LANGUAGES).size);
   assert.deepEqual(filterLanguages(""), CODE_LANGUAGES);
-  assert.deepEqual(filterLanguages("PY"), ["python"]);
-  assert.deepEqual(filterLanguages("script"), ["javascript", "typescript"]);
-  assert.deepEqual(filterLanguages("zzz"), []);
+  assert.deepEqual(filterLanguages("PY"), ["python", "PY"]);
+  assert.deepEqual(filterLanguages("script"), ["javascript", "typescript", "script"]);
+  assert.deepEqual(filterLanguages("zzz"), ["zzz"], "any name is a language");
+  assert.deepEqual(filterLanguages("rust"), ["rust"]);
+  assert.equal(languageName(" My `own` {x} lang\n"), "My-own-x-lang");
+  assert.equal(withLanguage("```js {a=1}\r\nx\r\n```", "rust"), "```rust {a=1}\r\nx\r\n```");
+  assert.equal(withLanguage("~~~~\n```js\n~~~~", "md"), "~~~~md\n```js\n~~~~");
+  assert.equal(withLanguage("``` js\nx\n```", ""), "```\nx\n```");
 });
 
 test("slashQuery opens at the start or after whitespace, and follows the typed filter", () => {

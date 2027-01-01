@@ -82,15 +82,68 @@ export async function resolvePath(host: NoteHost, named: string): Promise<string
   return titled.length === 1 ? titled[0] : null;
 }
 
-/** The byte patch that replaces `find` (which must occur exactly once) in `source`. */
-export function planReplace(source: string, find: string, replace: string):
-  { ok: true; startByte: number; endByte: number; index: number } | { ok: false; reason: string } {
+const lineAt = (source: string, index: number): number => {
+  let line = 1;
+  for (let at = source.indexOf("\n"); at >= 0 && at < index; at = source.indexOf("\n", at + 1)) line += 1;
+  return line;
+};
+const placesOf = (source: string, find: string): number[] => {
+  const places: number[] = [];
+  for (let at = source.indexOf(find); at >= 0; at = source.indexOf(find, at + find.length)) places.push(at);
+  return places;
+};
+const someLines = (lines: number[]) => `${lines.slice(0, 20).join(", ")}${lines.length > 20 ? ` and ${lines.length - 20} more` : ""}`;
+
+/** The byte patch that replaces `find` in `source`: its only place, the one that begins on `line`, or with `all` every one of them. */
+export function planReplace(source: string, find: string, replace: string, { line, all, before = 0 }: { line?: number; all?: boolean; /** Lines of the note before `source`. */ before?: number } = {}):
+  { ok: true; startByte: number; endByte: number; index: number; text: string; length: number } | { ok: false; reason: string } {
   if (!find) return { ok: false, reason: "`find` is empty." };
-  const first = source.indexOf(find);
-  if (first < 0) return { ok: false, reason: "The passage was not found in the note. Read the note again and quote it exactly." };
-  if (source.indexOf(find, first + 1) >= 0) return { ok: false, reason: "The passage occurs more than once. Quote a longer, unique passage." };
-  const startByte = bytes(source.slice(0, first));
-  return { ok: true, startByte, endByte: startByte + bytes(find), index: first };
+  const places = placesOf(source, find);
+  if (!places.length) return { ok: false, reason: "The passage was not found in the note. Read that part of the note again and quote it exactly; what a search shows is not its exact text." };
+  let chosen = places;
+  if (!all && (places.length > 1 || line !== undefined)) {
+    const lines = places.map((at) => before + lineAt(source, at));
+    chosen = line === undefined ? [] : places.filter((_, index) => lines[index] === line);
+    if (chosen.length !== 1) return { ok: false, reason: chosen.length ? `The passage occurs ${chosen.length} times on line ${line}. Quote a longer one.`
+      : `The passage ${places.length > 1 ? `occurs ${places.length} times, on lines` : "occurs on line"} ${someLines(lines)}. Say which with \`line\`, quote a longer passage, or use \`all\` to change every one.` };
+  }
+  const index = chosen[0], end = chosen[chosen.length - 1] + find.length;
+  const startByte = bytes(source.slice(0, index));
+  const text = chosen.map((at, i) => (i ? source.slice(chosen[i - 1] + find.length, at) : "") + replace).join("");
+  return { ok: true, startByte, endByte: startByte + bytes(source.slice(index, end)), index, text, length: end - index };
+}
+
+/** How much of a note one reading returns. */
+export const READ_LIMIT = 20_000;
+/** A note for the model: all of a short one, else its lines from `from_line` on, or the places of `find` with the lines around them. */
+export function readPart(source: string, { from_line, find }: { from_line?: unknown; find?: unknown } = {}): string {
+  const lines = source.split("\n");
+  if (typeof find === "string" && find.trim()) {
+    const wanted = find.trim().toLowerCase();
+    const hits = lines.flatMap((text, index) => text.toLowerCase().includes(wanted) ? [index] : []);
+    if (!hits.length) return `“${find}” is on none of the ${lines.length} lines.`;
+    const out: string[] = [];
+    let shown = 0, room = READ_LIMIT, count = 0;
+    for (const hit of hits) {
+      const from = Math.max(shown, hit - 2), to = Math.min(lines.length, hit + 3);
+      if (from < to) {
+        const part = lines.slice(from, to).join("\n");
+        if (part.length > room && out.length) break;
+        room -= part.length;
+        out.push(`[lines ${from + 1}–${to}]\n${part.slice(0, READ_LIMIT)}`);
+        shown = to;
+      }
+      count += 1;
+    }
+    return `${hits.length} of ${lines.length} lines have it: ${someLines(hits.map((index) => index + 1))}.${count < hits.length ? ` The first ${count} are shown.` : ""}\n\n${out.join("\n\n")}`;
+  }
+  const first = Math.min(lines.length, Math.max(1, Math.floor(Number(from_line)) || 1));
+  if (first === 1 && source.length <= READ_LIMIT) return source;
+  let to = first - 1, size = 0;
+  while (to < lines.length && (to < first || size + lines[to].length < READ_LIMIT)) size += lines[to++].length + 1;
+  const text = lines.slice(first - 1, to).join("\n");
+  const cut = text.length > READ_LIMIT;
+  return `[lines ${first}–${to} of ${lines.length}${to < lines.length ? `; read on with from_line ${to + 1}, or look something up with find` : ""}]\n${cut ? `${text.slice(0, READ_LIMIT)}\n[…this line is longer]` : text}`;
 }
 
 /** A few lines around a range, for the change card. */

@@ -33,15 +33,8 @@
 .pop-shade { display: none; }
 .pop-menu { position: fixed; z-index: 1000; display: grid; width: max-content; min-width: 200px; max-width: min(320px, calc(100vw - 16px)); max-height: calc(100dvh - 16px);
   overflow: auto; padding: var(--pad-menu); border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--elevation-dialog); }
-.pop-menu button { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-3); width: 100%; min-height: var(--control-height); padding: var(--pad-item); border: 0;
-  border-radius: var(--radius-control); background: transparent; color: var(--color-text); box-shadow: none; font: 450 var(--type-ui)/1.3 var(--font-ui); text-align: start; }
 .pop-menu button > span { flex: 1; }
-.pop-menu button:is(:hover, :focus-visible):not(:disabled) { background: var(--color-surface-2); filter: none; }
-.pop-menu button:disabled { opacity: .45; }
-.pop-menu button.danger { color: var(--color-danger); }
-.pop-menu .icon { width: 16px; height: 16px; color: var(--color-text-muted); }
 .pop-menu .pop-back .icon { transform: rotate(180deg); }
-.pop-menu hr { width: auto; margin: var(--space-2) var(--space-3); border: 0; border-top: 1px solid var(--color-border); }
 @media (max-width: 600px) {
   .pop-shade { display: block; position: fixed; inset: 0; z-index: 999; background: #10182055; }
   .pop-menu { inset: auto 0 0 !important; width: auto; max-width: none; max-height: 70dvh; border-width: 1px 0 0; border-radius: 18px 18px 0 0;

@@ -466,20 +466,20 @@ export function HearthCardActions({ vaultKey, artifactId, title, description = "
       <summary aria-label={t("hearth.card.actions", "Card menu")} title={t("hearth.card.actions", "Card menu")}><Icon name="dots" /></summary>
       <nav className="hearth-card-actions__menu" aria-label={t("hearth.card.actions", "Card menu")}>
         <strong className="hearth-card-actions__title">{title}</strong>
-        {onConfigure && <button type="button" onClick={onConfigure}>{configureLabel ?? t("hearth.card.configure", "Configure")}</button>}
-        {onCopyToNote && <button type="button" onClick={() => void onCopyToNote()}>{t("hearth.card.copyToNote", "Copy to note")}</button>}
+        {onConfigure && <button type="button" onClick={onConfigure}><Icon name="gear" />{configureLabel ?? t("hearth.card.configure", "Configure")}</button>}
+        {onCopyToNote && <button type="button" onClick={() => void onCopyToNote()}><Icon name="copy" />{t("hearth.card.copyToNote", "Copy to note")}</button>}
         {onCopyToVault && <button type="button" onClick={() => {
           if (window.confirm(t("hearth.card.copyVaultConfirm", "Copy {title} into another vault? Its permissions will not be copied.", { title }))) void onCopyToVault();
-        }}>{t("hearth.card.copyToVault", "Copy to another vault")}</button>}
-        <button type="button" onClick={() => void saveToMine()}>{t("hearth.card.saveToLibrary", "Save to My cards")}</button>
-        <button type="button" onClick={() => onExport ? void onExport(source) : downloadHtml(title, source)}>{t("hearth.card.export", "Export artifact")}</button>
-        {onOpenArtifact && <button type="button" onClick={onOpenArtifact}>{t("hearth.card.openArtifact", "Open the artifact")}</button>}
-        {onFollow && <button type="button" onClick={onFollow}>{onUnfollow ? t("hearth.card.followOther", "Follow another artifact") : t("hearth.card.follow", "Follow an artifact")}</button>}
-        {onUnfollow && <button type="button" onClick={onUnfollow}>{t("hearth.card.unfollow", "Stop following the artifact")}</button>}
-        {onEditSave && <button type="button" onClick={() => { editRevision.current = revision; setDraft(source); setError(null); setEditing(true); }}>{t("hearth.card.editSource", "Edit source")}</button>}
-        {onPermissions && <button type="button" onClick={onPermissions}>{t("hearth.card.permissions", "Permissions")}</button>}
+        }}><Icon name="copy" />{t("hearth.card.copyToVault", "Copy to another vault")}</button>}
+        <button type="button" onClick={() => void saveToMine()}><Icon name="book" />{t("hearth.card.saveToLibrary", "Save to My cards")}</button>
+        <button type="button" onClick={() => onExport ? void onExport(source) : downloadHtml(title, source)}><Icon name="download" />{t("hearth.card.export", "Export artifact")}</button>
+        {onOpenArtifact && <button type="button" onClick={onOpenArtifact}><Icon name="artifact" />{t("hearth.card.openArtifact", "Open the artifact")}</button>}
+        {onFollow && <button type="button" onClick={onFollow}><Icon name="link" />{onUnfollow ? t("hearth.card.followOther", "Follow another artifact") : t("hearth.card.follow", "Follow an artifact")}</button>}
+        {onUnfollow && <button type="button" onClick={onUnfollow}><Icon name="x" />{t("hearth.card.unfollow", "Stop following the artifact")}</button>}
+        {onEditSave && <button type="button" onClick={() => { editRevision.current = revision; setDraft(source); setError(null); setEditing(true); }}><Icon name="code" />{t("hearth.card.editSource", "Edit source")}</button>}
+        {onPermissions && <button type="button" onClick={onPermissions}><Icon name="shield" />{t("hearth.card.permissions", "Permissions")}</button>}
         <span className="hearth-card-actions__planned" aria-disabled="true">{t("hearth.card.sharePlanned", "Public sharing · Planned")}</span>
-        {onRemove && <button type="button" className="hearth-card-actions__danger" onClick={() => void onRemove()}>{t("hearth.card.remove", "Remove card")}</button>}
+        {onRemove && <button type="button" className="danger" onClick={() => void onRemove()}><Icon name="trash" />{t("hearth.card.remove", "Remove card")}</button>}
       </nav>
     </details>
     {notice && <span role="status" className="hearth-card-actions__notice">{notice}</span>}

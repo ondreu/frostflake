@@ -61,17 +61,10 @@ test("run8 #3 (RED): a long Explorer title ellipsizes inside the sidebar and kee
     "with a zero-min track the label is clipped inside the sidebar, not past it");
 });
 
-test("run9 #1 (RED): the Remove card divider reaches 3:1 against both Glacier menu surfaces", () => {
-  const danger = rule(source("hearth-library.css"), ".hearth-card-actions__danger");
-  const divider = /border-top:\s*1px solid var\(--([\w-]+)/.exec(danger);
-  assert.ok(divider, "the divider must use a shared Glacier colour token, not a hard-coded colour");
-  const role = divider![1];
-  assert.match(role, /^color-/, `expected a semantic Glacier colour role, got --${role}`);
-
-  for (const theme of ["glacier-light", "glacier-dark"]) {
-    const ratio = contrast(token(theme, role), token(theme, "color-surface"));
-    assert.ok(ratio >= 3,
-      `--${role} against --color-surface in ${theme} is ${ratio.toFixed(2)}:1, below 3:1`);
+test("run9 #1 (RED): what deletes is told apart by more than a line: its red reaches 4.5:1 on a menu, in rest and under the pointer", () => {
+  for (const theme of ["glacier-light", "glacier-dark"]) for (const surface of ["color-surface", "color-danger-soft"]) {
+    const ratio = contrast(token(theme, "color-danger"), token(theme, surface));
+    assert.ok(ratio >= 4.5, `--color-danger against --${surface} in ${theme} is ${ratio.toFixed(2)}:1`);
   }
 });
 

@@ -112,6 +112,10 @@ export function webVaultHost(
       await import("./recordings.ts").then(({ forgetRecordings }) => forgetRecordings(vault.id)).catch(() => undefined);
     },
     forgetDeletes: () => true,
+    async renameVault(location, name) {
+      list.rename(byLocation(location).id, name);
+      return location;
+    },
     ...(directoryPickerSupported() ? {
       folderAnswer: async (location: string) => {
         const directory = directoryById(location);
