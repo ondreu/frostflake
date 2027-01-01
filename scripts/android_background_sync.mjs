@@ -61,7 +61,7 @@ function notice() {
   return /android\.text=(?:String|SpannableString) \((.*?)\)\n/.exec(one)?.[1] ?? "";
 }
 const says = (words, seconds = 60) => until(() => words.test(notice()), `the notification to say ${words}, not "${notice()}"`, seconds)
-  .catch((error) => { throw new Error(`${error.message}; it says "${notice()}"`); });
+  .catch((error) => { throw new Error(`${error.message}; it says "${notice()}"${attempt(() => shell("dumpsys notification --noredact")).includes(`pkg=${APP}`) ? "" : " and there is none"}`); });
 
 /** Presses a button or a switch of the system. */
 async function tap(words, patience = 15) {

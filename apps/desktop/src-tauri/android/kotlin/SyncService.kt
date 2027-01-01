@@ -89,6 +89,8 @@ class SyncService : Service() {
     private fun comeForward(): Boolean = try {
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTICE, notice(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         else startForeground(NOTICE, notice())
+        // Android shows this one a little later, over a newer one of `show`.
+        main.postDelayed({ if (running === this) getSystemService(NotificationManager::class.java).notify(NOTICE, notice()) }, 1_000)
         true
     } catch (error: RuntimeException) {
         // Android refuses it when it starts this again by itself, with the app
