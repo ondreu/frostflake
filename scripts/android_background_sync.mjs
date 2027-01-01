@@ -162,6 +162,9 @@ async function complain(name, error) {
   console.error(cut(attempt(() => shell("dumpsys notification --noredact")).split("NotificationRecord(").slice(1).filter((one) => one.split("\n")[0].includes(APP)).join("\n---\n"), 60));
   console.error(cut(attempt(() => shell(`dumpsys activity services ${APP}/.SyncService`)), 60));
   console.error(attempt(() => adb("logcat", "-d", "-v", "time", "-s", "Frostflake:V", "AndroidRuntime:E", "ActivityManager:W", "DEBUG:V")).split("\n").filter((line) => /frostflake|AndroidRuntime|DEBUG/i.test(line)).slice(-50).map((line) => line.slice(0, 260)).join("\n"));
+  // Every notification Android took, changed or removed, with its reason.
+  console.error(attempt(() => adb("logcat", "-d", "-v", "time", "-b", "events,main,system")).split("\n").filter((line) => line.includes(APP) && /notification_|NotificationService|PermissionController|am_(foreground|kill|proc_start|proc_died)/.test(line)).slice(-60).map((line) => line.slice(0, 260)).join("\n"));
+  console.error(attempt(() => shell(`dumpsys package ${APP}`)).split("\n").filter((line) => /POST_NOTIFICATIONS/.test(line)).join("\n"));
   console.error(heard.join("").split("\n").slice(-12).join("\n"));
   attempt(() => shell("cmd statusbar collapse"));
 }
