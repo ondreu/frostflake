@@ -41,6 +41,9 @@ container without a graphics card. Times and causes:
 - `web_many_edits_probe.mjs`: 30 edits in the chat with Undo for each back to the
   first byte, 30 by another program, and 30 while one types. Fails on the code
   before (the file list was read 180 times in 11 s).
+- Its part `ahead`: another program changes the note each time the app wants to save.
+  Before, the save gave up after nine tries and put the typed text aside ("Your text
+  was not saved"), on `main` too; now it waits for the run and saves.
 - `web_graph_speed_probe.mjs`, and the large graph, look, panel and motion probes.
 - A review of the paths that write found two faults of this branch, both fixed
   with a test that fails without the fix: a table cell could read new bytes at old

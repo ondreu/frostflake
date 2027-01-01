@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Dozens of edits in a row, as an agent makes them, while the note they go to
 // is open in a vault of some size:
-//   node scripts/web_many_edits_probe.mjs [--edits 30] [--slow 4] [--report] [--only chat,outside,typing]
+//   node scripts/web_many_edits_probe.mjs [--edits 30] [--slow 4] [--report] [--only chat,outside,typing,ahead]
 // `chat`: a fake model in the app's own chat changes one place after another,
 // with the AI cursor writing in the note. `outside`: another program writes the
 // files, and the app is told of each. `typing`: the same while the user writes
-// on in the note. Counted: how evenly the window draws
-// meanwhile, and how often the vault is read again. Kept: every edit in the
+// on in the note. `ahead`: the other program is faster each time the app saves.
+// Counted: how evenly the window draws meanwhile, and how often the vault is
+// read again. Kept: every edit in the
 // file and on the page, what the user typed in between, and Undo for each.
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
@@ -19,7 +20,7 @@ import { parseArgs } from "node:util";
 import { longNote } from "./long_note.mjs";
 
 const { values } = parseArgs({ options: { edits: { type: "string", default: "30" }, lines: { type: "string", default: "1500" }, notes: { type: "string", default: "400" },
-  slow: { type: "string", default: "4" }, report: { type: "boolean", default: false }, only: { type: "string", default: "chat,outside,typing" }, profile: { type: "string" } } });
+  slow: { type: "string", default: "4" }, report: { type: "boolean", default: false }, only: { type: "string", default: "chat,outside,typing,ahead" }, profile: { type: "string" } } });
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = resolve(process.env.FROSTFLAKE_TEST_DIST ?? join(root, "apps/web/dist"));
 const { chromium } = createRequire(new URL("../apps/web/package.json", import.meta.url))("playwright");
@@ -81,7 +82,7 @@ try {
     await page.waitForFunction(() => [...document.querySelectorAll(".ProseMirror p")].some((each) => each.textContent.startsWith("The last line")));
     const read = () => page.evaluate(async () => new TextDecoder().decode((await window.pkmSpike.store.read("Long.md")).bytes));
     if (way === "chat" && !await page.locator(".agent-dock").getByRole("textbox", { name: "Message" }).count()) await page.locator(".agent-dock .agent-toggle").click();
-    if (way === "typing") { await page.locator(".ProseMirror p").filter({ hasText: LAST }).last().click(); await page.keyboard.press("End"); }
+    if (way === "typing" || way === "ahead") { await page.locator(".ProseMirror p").filter({ hasText: LAST }).last().click(); await page.keyboard.press("End"); }
     await page.waitForTimeout(2500);
     const session = await context.newCDPSession(page);
     await session.send("Emulation.setCPUThrottlingRate", { rate: Number(values.slow) });
@@ -94,7 +95,21 @@ try {
       requestAnimationFrame((now) => { seen.last = now; requestAnimationFrame(look); });
     });
     const began = Date.now();
-    if (way === "chat") {
+    if (way === "ahead") {
+      // The other program is always faster: whatever the app wants to write, the file has just changed.
+      await page.evaluate(([pairs]) => {
+        const { store } = window.pkmSpike, edit = store.edit.bind(store), decode = new TextDecoder(), encode = new TextEncoder();
+        store.edit = async (request) => {
+          const pair = request.path === "Long.md" && pairs.shift();
+          if (pair) {
+            const now = await store.read(request.path);
+            await store.writeIf(request.path, encode.encode(decode.decode(now.bytes).replace(...pair)), now.revision);
+          }
+          return edit(request);
+        };
+      }, [Array.from({ length: EDITS }, (_, at) => [before(at + 1), after(at + 1)])]);
+      await page.keyboard.type(TYPED);
+    } else if (way === "chat") {
       const box = page.locator(".agent-dock").getByRole("textbox", { name: "Message" });
       await box.fill("Write every part anew");
       await box.press("Enter");
@@ -115,7 +130,7 @@ try {
       if (way === "typing") for (const letter of TYPED) { await page.keyboard.type(letter); await page.waitForTimeout(120); }
       await agent;
     }
-    const first = way === "typing" ? text.replace(LAST, LAST + TYPED) : text;
+    const first = way === "typing" || way === "ahead" ? text.replace(LAST, LAST + TYPED) : text;
     const wanted = Array.from({ length: EDITS }, (_, at) => at + 1).reduce((text, part) => text.replace(before(part), after(part)), first);
     const end = Date.now() + 90_000;
     while (await read() !== wanted) { assert.ok(Date.now() < end, `${way}: every edit is in the file, ${(await read()).split("The agent wrote part").length - 1} of ${EDITS} are`); await page.waitForTimeout(200); }
@@ -143,6 +158,7 @@ try {
       }
       assert.equal(await read(), text, "Undo for each edit leads back to every byte");
     }
+    assert.equal(await page.getByText("Your text was not saved").count(), 0, `${way}: nothing typed is put aside`);
     assert.deepEqual(errors, []);
     await context.close();
   }

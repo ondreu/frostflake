@@ -218,7 +218,7 @@ const COMPOSED_AFTER_MS = 100;
 const HELD_MS = 400;
 /** How often a write that met yet another change made elsewhere starts over. */
 const MOST_ATTEMPTS = 8;
-/** On a slow device keys fall into every merge: after the first few they are waited for, this often, this long. */
+/** On a slow device keys fall into every merge, and an agent's run of edits into every save: after the first few they are waited for, this often, this long. */
 const MOST_MERGES = 100;
 const BETWEEN_MERGES_MS = 100;
 const TEXT_KINDS = new Set(["heading", "paragraph", "list_paragraph", "list_item", "quote"]);
@@ -3840,14 +3840,16 @@ class NoteController {
     } catch (error) {
       this.log = null;
       const result = error as { kind?: string; recovery_id?: string } | null;
-      if (result?.kind === "conflict" && attempt < MOST_ATTEMPTS) {
+      if (result?.kind === "conflict" && attempt < MOST_MERGES) {
+        // An agent can write faster than a long note is saved: its run is waited for, and the text stays open.
+        if (attempt >= MOST_ATTEMPTS) await new Promise((done) => window.setTimeout(done, BETWEEN_MERGES_MS));
         await this.reload(options, attempt);
         return;
       }
       if (result?.kind === "recovery_required" && result.recovery_id) {
         this.env.onRecovery(result.recovery_id);
         this.env.onStatus(`${RECOVERY} Your text is kept below.`);
-      } else this.env.onStatus(errorMessage(error));
+      } else this.env.onStatus(result?.kind === "conflict" ? CONFLICT_SAVE : errorMessage(error));
       this.env.lost(this.unsavedText().join("\n\n"));
       return;
     }
