@@ -9,7 +9,8 @@ container, without `scripts/run_heavy.sh` (no systemd there). Synthetic vaults o
 
 - `web_recording_probe.mjs` (Chromium with its made-up microphone): from the slash
   menu and the phone's + menu into the note, light and dark; the place while the
-  note is written in and left; quick capture on desktop and phone; New; cancel; a
+  note is written in and left; quick capture and the Inbox's own button on
+  desktop and phone; New; cancel; a
   tab that ends without warning, whose recording is offered and saved afterwards;
   no microphone; a refused one. No question for the microphone before a recording
   starts.

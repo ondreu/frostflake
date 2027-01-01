@@ -334,7 +334,9 @@ export async function putRecording(host: NoteHost, note: string | null, file: Im
     } catch (error) { if (tries === 2 || (error as { kind?: string }).kind !== "conflict") throw error; }
   } catch { /* gone or locked: the Inbox takes it */ }
   if (host.captureNote) try {
-    await host.captureNote({ title: recordingName(started), body: file.embed, source: "app" });
+    const { path } = await host.captureNote({ title: recordingName(started), body: file.embed, source: "app" });
+    // The Inbox may be open.
+    globalThis.window?.dispatchEvent(new CustomEvent(TASKS_CHANGED_EVENT, { detail: { path } }));
     return t("record.inInbox", "The recording is in your Inbox.");
   } catch { /* the file itself is saved */ }
   return t("record.inFiles", "The recording is in {path}.", { path: file.path });

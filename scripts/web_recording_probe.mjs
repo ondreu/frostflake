@@ -268,6 +268,28 @@ for (const [kind, settings] of [["desktop", desktop], ["phone", phone]]) await c
   assert.equal(await r.staged(), 0);
 });
 
+for (const [kind, settings] of [["desktop", { ...desktop, colorScheme: "light" }], ["phone", { ...phone, colorScheme: "dark" }]]) await check(`inbox-${kind}`, settings, async (r) => {
+  const { page } = r;
+  if (kind === "phone") await page.getByRole("button", { name: /^Inbox/ }).first().click();
+  else await page.locator(".sidebar-shortcuts").getByRole("button", { name: /^Inbox/ }).click();
+  const button = page.locator("[data-inbox-record]");
+  await button.waitFor();
+  await r.shot("button");
+  assert.equal(await page.evaluate(() => window.asked), 0);
+  await button.click();
+  await r.phase("recording");
+  await page.waitForTimeout(1500);
+  await r.shot("recording");
+  await page.locator("[data-recording-stop]").click();
+  await r.until("the Inbox has it", async () => {
+    const inbox = (await r.paths()).filter((path) => path.startsWith("Inbox/"));
+    return inbox.length === 1 && (await r.read(inbox[0])).includes("![[Attachments/Recording");
+  });
+  await page.locator(".inbox-list").getByText(/^Recording/).first().waitFor();
+  await page.waitForTimeout(600);
+  await r.shot("item");
+});
+
 for (const colorScheme of ["light", "dark"]) await check(`note-phone-${colorScheme}`, { ...phone, colorScheme }, async (r) => {
   const { page } = r;
   await r.open("Start.md");
