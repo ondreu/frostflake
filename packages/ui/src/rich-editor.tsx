@@ -6351,6 +6351,9 @@ export default function RichEditor(props: PreviewProps) {
     };
   }, [controller]);
 
+  /** Takes the mark off the block a link led to. */
+  const marked = useRef<(() => void) | null>(null);
+  useEffect(() => () => marked.current?.(), []);
   // Shows the heading, block, or unit a link pointed at, once the note is drawn.
   useEffect(() => {
     if (!anchor || !controller.base || !root.current || jumped.current === anchor.nonce) return;
@@ -6385,11 +6388,14 @@ export default function RichEditor(props: PreviewProps) {
       return;
     }
     target.scrollIntoView({ block: "start" });
+    // The mark stays its whole time: the note is drawn again right after the jump, which must not take it away.
+    marked.current?.();
     target.classList.add("anchored");
-    const timer = window.setTimeout(() => target.classList.remove("anchored"), 1600);
-    return () => {
+    const timer = window.setTimeout(() => marked.current?.(), 1600);
+    marked.current = () => {
       window.clearTimeout(timer);
       target.classList.remove("anchored");
+      marked.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anchor?.nonce, version, controller.base]);

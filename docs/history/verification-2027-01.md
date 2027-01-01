@@ -25,6 +25,9 @@ container without a graphics card. Times and causes:
   a save lands hold their own text, and a letter in one changes only that cell.
 - Every element of a note with all kinds of blocks, next to each other in every
   order, stands where it does on `main`: four layouts, 11,000 elements each.
+- `web_spike.mjs` failed at random, on `main` too: the mark on a heading that a link
+  led to was gone after 5 ms, with the next drawing of the note. It now stays its
+  1.6 s, and the check looks again after 0.4 s.
 - Unit tests: 2310 pass.
 - `block_writer_property.mjs`: 15,211 random edits read back as edited.
 - Not run: the user's laptop, a real phone, Firefox and Safari.
