@@ -14,6 +14,9 @@ const FILTERS: Record<FileKind, string> = {
   files: 'file.ext != "md" && file.ext != "csv" && file.ext != "tsv" && file.ext != "canvas" && file.ext != "base" && file.ext != "excalidraw" && !file.name.endsWith(".artifact.html")',
 };
 
+/** Which files are of the kind, without its templates. */
+export const fileFilter = (kind: FileKind): string => `${FILTERS[kind].includes("||") ? `(${FILTERS[kind]})` : FILTERS[kind]} && ${LISTED}`;
+
 /** The name of the file it is saved as; the same in every language, so that the vault means the same everywhere. */
 export const fileBaseName = (kind: FileKind): string => kind[0].toUpperCase() + kind.slice(1);
 
@@ -25,7 +28,7 @@ export function fileViews(kind: FileKind): ("gallery" | "table" | "cards")[] {
 export function fileBaseSource(kind: FileKind): string {
   const views = fileViews(kind).map((type) => `  - type: ${type}\n    name: ${type[0].toUpperCase() + type.slice(1)}\n    order:\n      - file.name\n`
     + (type === "table" ? "      - file.folder\n      - file.mtime\n" : "") + "    sort:\n      - property: file.name\n        direction: ASC\n");
-  return `filters: '${FILTERS[kind].includes("||") ? `(${FILTERS[kind]})` : FILTERS[kind]} && ${LISTED}'\nviews:\n${views.join("")}`;
+  return `filters: '${fileFilter(kind)}'\nviews:\n${views.join("")}`;
 }
 
 const viewKey = (kind: FileKind) => `pkm-file-view:${kind}`;

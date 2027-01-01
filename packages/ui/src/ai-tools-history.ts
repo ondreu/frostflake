@@ -1,7 +1,7 @@
 // Earlier versions, the Trash, and taking the last change back: the same
 // snapshots, sync history and Trash the app's own views use.
 import { companionOwner } from "./companion.ts";
-import { changeId, needs, record, rewriteChange, str, type ProposedChange } from "./ai-change.ts";
+import { readPart, changeId, needs, record, rewriteChange, str, type ProposedChange } from "./ai-change.ts";
 import { allFiles, changedLines, namesOf, localTime, noteNamed, oneFile, type AreaContext, type AreaModule } from "./ai-tool-kit.ts";
 import { mergeDeleted } from "./deleted-model.ts";
 import { keepUpdated } from "./history.ts";
@@ -9,7 +9,6 @@ import type { DeletedEntry, NoteHost, Snapshot } from "./host.ts";
 import { historyRows } from "./note-history-model.ts";
 import { propertiesOf } from "./note-parts.ts";
 
-const READ_LIMIT = 20_000;
 
 /** What a host throws when the vault keeps no history of that sort. */
 const none = (error: unknown) => { if (record(error).code === "no_history") return []; throw error; };
@@ -74,7 +73,7 @@ export const read: AreaModule["read"] = async (call, { host, report, whole }: Ar
       const { saved, snapshot } = await versionOf(host, path, str(call.args.version));
       report?.({ kind: "read", label: "Read a saved version of", paths: [path] });
       const { source } = snapshot;
-      return `${path} as saved ${saved}\n\n${!whole && source.length > READ_LIMIT ? `${source.slice(0, READ_LIMIT)}\n\n[…cut: it is longer]` : source}`;
+      return `${path} as saved ${saved}\n\n${whole ? source : readPart(source, call.args)}`;
     }
     case "list_trash": {
       const rows = await deletedFiles(host);

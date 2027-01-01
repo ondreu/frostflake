@@ -239,7 +239,7 @@ export default function NoteHistory({ host, path, canWrite, unfinished = false, 
         : selected ? goesBack(kind, versionFrom(selected.time)) : "";
 
   const title = t("history.title", "Version history");
-  return <FullScreen title={title} onClose={() => { if (!saving) onClose(); }}>
+  return <FullScreen pane title={title} onClose={() => { if (!saving) onClose(); }}>
     <div className="note-history">
       {error && <p role="alert" className="history-problem"><span>{error}</span> <button type="button" className="secondary" disabled={saving}
         onClick={() => { setError(""); if (rows) setRetry((count) => count + 1); else setLoadRetry((count) => count + 1); }}>{t("history.retry", "Try again")}</button></p>}

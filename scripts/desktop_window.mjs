@@ -392,7 +392,7 @@ try {
     await window.click(await window.css("[aria-label='View options']"));
     await window.until("return !!document.querySelector('.editor-options[open]')");
     await window.click(await window.find("xpath", "//button[normalize-space()='Version history']"));
-    await window.until("return !!document.querySelector('dialog[aria-label=\"Version history\"] [data-version-source=\"local\"]')");
+    await window.until("return !!document.querySelector('[role=dialog][aria-label=\"Version history\"] [data-version-source=\"local\"]')");
   } catch (error) {
     throw new Error(`${error.message}; on the screen: ${JSON.stringify(await window.run(`return {
       menu: !!document.querySelector('.editor-options[open]'), focus: document.activeElement?.outerHTML.slice(0, 200),
@@ -400,12 +400,12 @@ try {
       status: document.querySelector('p.status')?.textContent }`))}`);
   }
   const localVersions = await window.run(
-    "return document.querySelectorAll('dialog[aria-label=\"Version history\"] [data-version-source=\"local\"]').length");
+    "return document.querySelectorAll('[role=dialog][aria-label=\"Version history\"] [data-version-source=\"local\"]').length");
   assert.ok(localVersions > 0, "local snapshots appear in the shared timeline");
-  await window.click(await window.css('dialog[aria-label="Version history"] [data-version-source="local"]'));
-  await window.until("return document.querySelector('dialog[aria-label=\"Version history\"] .history-preview .preview') !== null");
-  await window.type(await window.css('dialog[aria-label="Version history"]'), ESCAPE);
-  await window.until("return document.querySelector('dialog[aria-label=\"Version history\"]') === null");
+  await window.click(await window.css('[role=dialog][aria-label="Version history"] [data-version-source="local"]'));
+  await window.until("return document.querySelector('[role=dialog][aria-label=\"Version history\"] .history-preview .preview') !== null");
+  await window.type(await window.css('[role=dialog][aria-label="Version history"]'), ESCAPE);
+  await window.until("return document.querySelector('[role=dialog][aria-label=\"Version history\"]') === null");
 
   // Bases: the automatic view, evaluated by the core's ask_base command,
   // lists every note; reading it writes nothing.

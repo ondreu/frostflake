@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ObjectType } from "../src/host.ts";
 import {
-  appendText, databaseRows, foldedRows, inboxOrder, linkKey, linkNames, linksFile, missingLinks, newMenuEntries, objectRows, operationProblem, panelModes, propertyKeyProblem, resolvePanelMode,
+  appendText, databaseRows, inboxOrder, linkKey, linkNames, linksFile, missingLinks, newMenuEntries, objectRows, operationProblem, panelModes, propertyKeyProblem, resolvePanelMode,
   toInboxItem,
 } from "../src/object-shell-model.ts";
 
@@ -17,19 +17,10 @@ const person = type("Person", "People", [{ key: "company", kind: "text" }, { key
 const inbox = type("Inbox item", "Inbox");
 const file = type("File", "Files", [{ key: "file", kind: "text" }]);
 
-test("an empty type waits in the fold, whatever is open, and only a first object takes it out", () => {
-  // Nothing says which list is open, so a click cannot move the row it was on.
-  const ids = (paths: string[]) => {
-    const { filled, empty } = foldedRows(objectRows([note, person, task], paths), () => true);
-    return { filled: filled.map((row) => row.id), empty: empty.map((row) => row.id) };
-  };
-  const before = ids(["Notes/a.md"]);
-  assert.deepEqual(before.filled, ["type:Note"]);
-  assert.ok(before.empty.includes("type:Person") && before.empty.includes("type:Task"));
-  assert.deepEqual(ids(["Notes/a.md", "People/b.md"]).filled, ["type:Note", "type:Person"]);
-  // A new notebook shows everything it can hold: its tables and drawings wait no more than its types.
-  assert.deepEqual(ids([]), { filled: objectRows([note, person, task], []).map((row) => row.id), empty: [] });
-  assert.ok(["tables", "drawings", "canvases", "artifacts"].every((kind) => ids([]).filled.some((id) => id.includes(kind))), String(ids([]).filled));
+test("every type and kind of file is listed, also with nothing in it", () => {
+  const ids = (paths: string[]) => objectRows([note, person, task], paths).map((row) => row.id);
+  assert.deepEqual(ids(["Notes/a.md"]), ids([]));
+  for (const id of ["type:Note", "type:Person", "type:Task", "tables", "drawings", "canvases", "artifacts"]) assert.ok(ids(["Notes/a.md"]).includes(id), id);
 });
 
 test("a link leads nowhere when no file has its name or path", () => {

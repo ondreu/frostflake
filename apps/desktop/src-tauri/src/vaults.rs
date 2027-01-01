@@ -146,6 +146,20 @@ impl Registry {
         Ok(known)
     }
 
+    /// The vault with this ID is called `name` now and is at `location`.
+    pub fn rename(&self, id: &str, name: &str, location: &Path) -> io::Result<()> {
+        let mut vaults = self.list();
+        let entry = vaults
+            .iter_mut()
+            .find(|vault| vault.id == id)
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "that vault is not in the list")
+            })?;
+        name.clone_into(&mut entry.name);
+        entry.location = location.to_path_buf();
+        self.save(&vaults)
+    }
+
     /// The ID of the vault at `path`, however it is spelled.
     pub fn id_of(&self, path: &Path) -> Option<String> {
         let path = canonical(path);

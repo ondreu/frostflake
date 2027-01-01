@@ -88,7 +88,7 @@ export function MenuItem({ icon, iconColor, label, detail, danger, pressed, disa
   onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
   return (
-    <button type="button" className={`bv-item${danger ? " bv-danger" : ""}`} aria-pressed={pressed} disabled={disabled} onClick={onClick}>
+    <button type="button" className={`bv-item${danger ? " danger" : ""}`} aria-pressed={pressed} disabled={disabled} onClick={onClick}>
       {icon && <Icon name={icon} color={iconColor} />}<span className="bv-item-label">{label}</span>
       {detail !== undefined && <span className="bv-item-detail">{detail}</span>}
       {pressed && <Icon name="check" className="bv-item-check" />}

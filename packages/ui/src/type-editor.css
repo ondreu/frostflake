@@ -1,6 +1,7 @@
 /* Editing a type of object, and the warnings around it. Loaded with it. */
 .type-panel, .type-settings { display: grid; gap: var(--space-3); min-width: 0; align-content: start; font-size: var(--type-ui); }
 .type-panel { padding: var(--space-2) var(--space-3) var(--space-3); }
+.type-panel .type-panel { padding: 0; }
 .type-panel p, .type-new p { margin: 0; }
 .type-panel h3, .type-new h3 { margin: var(--space-3) 0 0; font-size: var(--type-ui); font-weight: 600; }
 .type-head { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: var(--space-3); }
@@ -19,6 +20,7 @@
 .type-rows li > button.type-side { flex: none; padding: 0 var(--space-3); color: var(--color-accent-ink); font-size: var(--type-meta); font-weight: 500; }
 .type-rows li span { flex: 1; min-width: 0; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .type-rows li .type-grip { flex: none; }
+.type-rows .type-grip[data-fixed] { visibility: hidden; }
 .type-rows small { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); font-size: var(--type-meta); font-weight: 400; }
 .type-rows .icon { flex: none; width: 14px; height: 14px; color: var(--color-text-muted); }
 [data-over="before"] { box-shadow: inset 0 2px 0 var(--color-accent-strong); }
@@ -27,7 +29,7 @@
   background-image: radial-gradient(circle, var(--color-text-muted) 1px, transparent 1.2px); background-size: 4px 4px; }
 .type-add, .type-back, .type-remove { justify-self: start; height: 28px; padding: 0 var(--space-3) 0 var(--space-2); gap: var(--space-2); font-size: var(--type-meta); }
 .type-add { color: var(--color-accent-ink); }
-.type-remove, button.danger { color: var(--color-danger); }
+.type-remove { color: var(--color-danger); }
 button.danger { height: var(--control-height); padding: 0 var(--space-4); border: 1px solid var(--color-danger); border-radius: var(--radius-pill); background: var(--color-danger-soft); font-weight: 600; }
 .type-more { margin-top: var(--space-4); }
 .type-more summary { color: var(--color-text-muted); font-size: var(--type-meta); cursor: pointer; }
@@ -46,6 +48,8 @@ button.danger { height: var(--control-height); padding: 0 var(--space-4); border
 .type-options legend { padding: 0 0 var(--space-2); color: var(--color-text-secondary); font-size: var(--type-meta); }
 .type-options li { display: flex; align-items: center; gap: var(--space-2); }
 .type-options li .bv-pill { flex: none; padding: var(--space-2); }
+.type-options li .type-dot { flex: none; display: grid; place-items: center; width: 24px; height: 24px; min-height: 24px; padding: 0; border: 0; background: none; border-radius: var(--radius-control); }
+.type-options li .type-dot:hover:not(:disabled) { background: var(--color-surface-2); }
 .type-options li input { flex: 1; height: 28px; border-color: transparent; background: none; }
 .type-options li input:is(:hover, :focus) { border-color: var(--color-border-strong); }
 .type-options li .icobtn { width: 24px; height: 24px; min-height: 24px; }
@@ -66,7 +70,7 @@ button.danger { height: var(--control-height); padding: 0 var(--space-4); border
 .type-said { justify-self: stretch; align-self: end; }
 @media (pointer: coarse) {
   .type-rows li > button, .type-add, .type-back, .type-remove, .type-preset, button.danger, .type-icon, .type-options li input, .type-line { min-height: var(--target-touch); }
-  .type-options li .icobtn { width: var(--target-touch); height: var(--target-touch); }
+  .type-options li :is(.icobtn, .type-dot) { width: var(--target-touch); height: var(--target-touch); }
   .type-icons { grid-template-columns: repeat(6, 44px); }
 }
 .type-change p { margin: 0; }

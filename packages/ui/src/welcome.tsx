@@ -1,4 +1,5 @@
 import { AppContextMenu } from "./context-menu";
+import { VaultRename } from "./vault-rename";
 import { lazy, Suspense, useEffect, useRef, useState, useId, type CSSProperties, type FormEvent } from "react";
 import { lastTime } from "./date-format.ts";
 import { errorMessage } from "./host";
@@ -84,6 +85,8 @@ export interface VaultHost {
    * app's storage), so the screen asks first; otherwise the folder stays.
    */
   forgetDeletes?(location: string): boolean;
+  /** Gives a vault another name, and its folder too where it has one; returns where it is then. An open vault is closed for it. */
+  renameVault?(location: string, name: string): Promise<string>;
   /** Moves a vault's folder to the trash of the computer and takes it off the list; missing where the system has none. */
   trashVault?(location: string): Promise<void>;
   canTrash?(): Promise<boolean>;
@@ -286,6 +289,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
   /** What the system will ask before a folder can be opened. */
   const [explains, setExplains] = useState(false);
   const [deleting, setDeleting] = useState<KnownVault | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
   const [trashes, setTrashes] = useState(false);
   useEffect(() => {
     let live = true;
@@ -416,6 +420,11 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
     requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(`[data-more="${deleting?.id}"]`)?.focus());
   }
 
+  function endRename(id: string) {
+    setRenaming(null);
+    requestAnimationFrame(() => content.current?.querySelector<HTMLButtonElement>(`[data-more="${id}"]`)?.focus());
+  }
+
   const home = step === null && !sampleAsks;
   // The arrow keys walk the screen, from wherever the focus is; Escape leaves the form of a new notebook.
   useEffect(() => {
@@ -446,6 +455,7 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
     const sample = sampleNotebook([vault]) !== undefined;
     const { view, mirrored } = sample ? { view: SNOWBOX_COVER, mirrored: false } : coverOf(vault.id);
     const confirming = deleting?.id === vault.id;
+    const naming = renaming === vault.id;
     const deletes = host.forgetDeletes?.(vault.location) ?? false;
     const forgetLabel = deletes ? t("welcome.deleteNamed", "Delete {vault}", { vault: vault.name }) : t("welcome.removeNamed", "Remove {vault} from this list", { vault: vault.name });
     const more = <button type="button" className="icobtn welcome-more" data-more={vault.id} aria-haspopup="menu" disabled={working}
@@ -455,9 +465,10 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
     const when = vault.last_opened > 0 && <small className="welcome-when">{lastTime(vault.last_opened * 1000)}</small>;
     const press = { type: "button" as const, className: "welcome-vault", "aria-labelledby": `vault-${vault.id}`, "aria-describedby": `vault-${vault.id}-more`,
       disabled: working, title: host.pickFolder && vault.location, onClick: () => void open(vault.location) };
-    return <li key={vault.id} className={index ? undefined : "welcome-last"} style={turn(index + 1)} data-confirming={confirming || undefined}
-      ref={(row) => { if (row && !confirming) thingMenus.set(row, () => ({ title: vault.name, items: [
+    return <li key={vault.id} className={index ? undefined : "welcome-last"} style={turn(index + 1)} data-confirming={confirming || naming || undefined}
+      ref={(row) => { if (row && !confirming && !naming) thingMenus.set(row, () => ({ title: vault.name, items: [
         { id: "open", icon: "book", label: t("common.open", "Open"), run: () => void open(vault.location) },
+        ...(host.renameVault ? [{ id: "rename", icon: "type" as const, label: t("vault.renameEllipsis", "Rename…"), run: () => { setDeleting(null); setRenaming(vault.id); } }] : []),
         { id: "forget", icon: "trash", danger: deletes, label: deletes ? t("welcome.deleteEllipsis", "Delete…") : t("welcome.removeFromList", "Remove from this list"),
           run: () => { if (deletes) setDeleting(vault); else void forget(vault); } },
         ...(trashes ? [{ id: "trash", icon: "trash" as const, danger: true, label: t("welcome.trashEllipsis", "Move to trash…"), run: () => setDeleting(vault) }] : []),
@@ -470,6 +481,10 @@ export function Welcome({ host, onOpened }: { host: VaultHost; onOpened: (intent
           <button type="button" className="danger" disabled={working} onClick={() => void forget(vault, trashes)}>{trashes ? t("welcome.trash", "Move to trash") : t("welcome.delete", "Delete")}</button>
           <button type="button" className="ghost" disabled={working} ref={safeDelete} onClick={cancelDelete}>{t("welcome.keep", "Keep")}</button>
         </div>
+      </> : naming ? <>
+        <Cover view={view} mirrored={mirrored} />
+        <VaultRename vault={vault} vaults={vaults ?? []} host={host} onClose={() => endRename(vault.id)}
+          rename={async (name) => { await host.renameVault!(vault.location, name); await refresh(); endRename(vault.id); }} />
       </> : index === 0 ? <>
         <Cover view={view} mirrored={mirrored} />
         <div className="welcome-last-text">

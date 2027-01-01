@@ -7,6 +7,7 @@ import {
 import { runAgent, systemPrompt, WITHHELD } from "../src/ai-agent.ts";
 import { chatState, decideChange, decideShare, reloadChatStore, resetChatStore, selectChat, sendMessage, type Entry } from "../src/ai-chat-store.ts";
 import { ProviderError, sseData, streamChat, type StreamEvent } from "../src/ai-providers.ts";
+import { readPart } from "../src/ai-change.ts";
 import { planReplace, resolvePath, resultCarriesVaultContent, runTool, toolSpecs, type ProposedChange } from "../src/ai-tools.ts";
 import { prepareAttachments } from "../src/ai-attachments.ts";
 import type { NoteHost, Snapshot } from "../src/host.ts";
@@ -237,7 +238,7 @@ function vault(files: Record<string, string>) {
 }
 
 test("planReplace needs exactly one match and counts bytes", () => {
-  assert.deepEqual(planReplace("é a b", "a", "x"), { ok: true, startByte: 3, endByte: 4, index: 2 });
+  assert.deepEqual(planReplace("é a b", "a", "x"), { ok: true, startByte: 3, endByte: 4, index: 2, text: "x", length: 1 });
   assert.equal(planReplace("a a", "a", "x").ok, false);
   assert.equal(planReplace("abc", "z", "x").ok, false);
 });
@@ -489,4 +490,34 @@ test("Don't ask writes at once but still asks before text is taken out, undoes i
   const offered = (body: string) => (JSON.parse(body) as { tools: { function: { name: string } }[] }).tools.map((tool) => tool.function.name);
   assert.ok(!offered(bodies.at(-2)!).includes("edit_table"), "not before it was asked for");
   assert.ok(offered(bodies.at(-1)!).includes("edit_table"), "with the very next request");
+});
+
+test("a passage that occurs more often is changed where the model says, or everywhere", () => {
+  const source = "é one\ntwo\none\nthree one\n";
+  const many = planReplace(source, "one", "1");
+  assert.ok(!many.ok && /3 times, on lines 1, 3, 4\./.test(many.reason), JSON.stringify(many));
+  const third = planReplace(source, "one", "1", { line: 3 });
+  assert.ok(third.ok && third.text === "1" && third.index === 10 && third.startByte === 11);
+  const all = planReplace(source, "one", "1", { all: true });
+  assert.ok(all.ok && source.slice(0, all.index) + all.text + source.slice(all.index + all.length) === "é 1\ntwo\n1\nthree 1\n");
+  assert.equal(planReplace(source, "one", "1", { line: 2 }).ok, false);
+  assert.equal(planReplace("one one\n", "one", "1", { line: 1 }).ok, false);
+  assert.equal(planReplace("x\none\n", "one", "1", { line: 12, before: 10 }).ok, true, "lines are those of the whole note");
+});
+
+test("a long note is read in parts that join without a gap, and words are looked up in it", () => {
+  const source = Array.from({ length: 3_000 }, (_, index) => `Line ${index + 1} of it (#${index})`).join("\n");
+  const read: string[] = [];
+  for (let from: number | undefined = 1; from;) {
+    const part = readPart(source, { from_line: from });
+    assert.ok(part.length < 20_200);
+    read.push(part.slice(part.indexOf("\n") + 1));
+    from = Number(/from_line (\d+)/.exec(part.split("\n")[0])?.[1]) || undefined;
+  }
+  assert.equal(read.join("\n"), source);
+  assert.match(readPart(source, { find: "line 2000 " }), /^1 of 3000 lines have it: 2000\.\n\n\[lines 1998–2002\]\nLine 1998/);
+  assert.match(readPart(source, { find: "of it" }), /^3000 of 3000 lines have it: 1, 2, .* and 2980 more\. The first \d+ are shown\./);
+  assert.match(readPart(source, { find: "nowhere" }), /none of the 3000 lines/);
+  assert.equal(readPart("short\n"), "short\n");
+  assert.ok(readPart(`${"x".repeat(50_000)}\nend`).includes("read on with from_line 2"), "one line longer than a part does not stop the reading");
 });

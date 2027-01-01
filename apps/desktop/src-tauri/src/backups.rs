@@ -176,7 +176,7 @@ fn back_up(app: &AppHandle, open: &Open) -> Result<ReportRow, CommandError> {
     let name = folder_name(&open.path);
     let notebook = Notebook {
         name: &name,
-        id: &id,
+        id: settings.mark(&id),
     };
     let now = now_ms();
     let made = place::write(app, open, notebook, &settings, now);
@@ -213,7 +213,7 @@ fn status(app: &AppHandle, open: &Open) -> StatusRow {
     let files = if settings.folder.is_empty() {
         Vec::new()
     } else {
-        place::list(&settings.folder, &id)
+        place::list(&settings.folder, settings.mark(&id))
     };
     StatusRow {
         notice: notice(&settings, now_ms()),

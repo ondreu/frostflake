@@ -286,6 +286,36 @@ try {
   await page.goto(`${url}?vault=${"0".repeat(32)}`);
   await page.getByRole("button", { name: "New notebook" }).waitFor();
 
+  // 5b. A vault gets another name; a name that is taken is refused, and the notes stay where they are.
+  const rename = async (from, to) => {
+    await recent.getByRole("button", { name: `More for ${from}` }).click();
+    await page.getByRole("menuitem", { name: "Rename…" }).click();
+    const form = page.getByRole("form", { name: `Rename ${from}` });
+    await form.getByLabel("New name").fill(to);
+    if (options.screenshots) await page.screenshot({ path: join(root, "evidence", `welcome-rename-${to}.png`) });
+    await form.getByRole("button", { name: "Rename" }).click();
+    return form;
+  };
+  const refused = await rename("Field notes", "Garden");
+  await refused.getByRole("alert").filter({ hasText: "Another vault has that name." }).waitFor();
+  await refused.getByRole("button", { name: "Cancel" }).click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "More for Field notes");
+  await (await rename("Field notes", "Meadow")).waitFor({ state: "detached" });
+  assert.deepEqual((await vaultList()).filter((vault) => vault.id === first).map((vault) => [vault.name, vault.location]), [["Meadow", `notes-${first}`]]);
+  // The open one is renamed from the vault switcher.
+  await recent.getByRole("button", { name: "Meadow", exact: true }).click();
+  await page.waitForFunction(() => window.pkmSpike?.store);
+  await page.locator(".vault-trigger").click();
+  await page.getByRole("button", { name: "Rename this vault…" }).click();
+  await page.getByLabel("New name").fill("Field notes");
+  if (options.screenshots) await page.screenshot({ path: join(root, "evidence", "switcher-rename.png") });
+  await page.getByRole("button", { name: "Rename", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector("header .subtitle")?.textContent === "Field notes");
+  await page.waitForFunction(() => window.pkmSpike?.store);
+  assert.ok((await page.evaluate(() => window.pkmSpike.store.list())).includes("Inbox/Synthetic.md"));
+  await page.goto(`${url}?vault=${"0".repeat(32)}`);
+  await page.getByRole("button", { name: "New notebook" }).waitFor();
+
   // 6. Deleting asks first; Keep changes nothing, Delete removes the entry
   // and the vault's notes, and leaves the other vault alone.
   // Each vault has a private snapshot directory beside it. Deleting a vault

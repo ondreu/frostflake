@@ -114,6 +114,17 @@ export class VaultList {
     return vault;
   }
 
+  /** Gives the vault another name; where its notes are stays. */
+  rename(id: string, name: string): void {
+    const trimmed = name.trim();
+    if (!trimmed) throw new Error("Name the vault.");
+    const vaults = this.list();
+    const vault = vaults.find((item) => item.id === id);
+    if (!vault) throw new Error("That vault is no longer in this browser.");
+    if (vaults.some((item) => item !== vault && item.name === trimmed)) throw new Error(`This browser already has a vault named ${trimmed}. Choose another name.`);
+    this.save([{ ...vault, name: trimmed }]);
+  }
+
   /** Removes the vault from the list (its notes are deleted separately). */
   forget(id: string): void {
     this.save([], [id]);
