@@ -10,8 +10,17 @@ import { errorMessage, type AttachmentUrl, type FileKind, type NoteHost } from "
 /** How long an opened tab's blob URL lives: long enough for the browser to load it. */
 const TAB_RELEASE_MS = 60_000;
 
-/** Shapes of images seen in this session, so one that loads again keeps its room. */
-const shapes = new Map<string, number>();
+/** Sizes of images seen in this session, so one that loads again keeps its room. */
+const sizes = new Map<string, { wide: number; high: number }>();
+
+/** The room of an image that is still on its way, when it was seen before. */
+export function imageRoom(path: string, width?: number, height?: number): CSSProperties | undefined {
+  const size = sizes.get(path);
+  if (!size) return undefined;
+  // A width of its own, not a share of the line: what stands around an image is only as wide as the image.
+  const wide = width ?? size.wide;
+  return { display: "inline-block", maxWidth: "100%", width: wide, aspectRatio: height ? wide / height : size.wide / size.high };
+}
 
 export function baseName(path: string): string {
   return path.split("/").pop() ?? path;
@@ -75,6 +84,8 @@ export function AttachmentImage({ host, path, mime, alt, width, height, classNam
   const { url, error } = useAttachmentUrl(host, path, mime);
   const [converted, setConverted] = useState<AttachmentUrl | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  /** The path whose image stands on the page; until then it keeps the room of the last time. */
+  const [drawn, setDrawn] = useState<string | null>(null);
   const tried = useRef(false);
   const current = useRef(path);
   const mounted = useRef(true);
@@ -131,13 +142,12 @@ export function AttachmentImage({ host, path, mime, alt, width, height, classNam
     );
   }
   if (!shown) {
-    const shape = shapes.get(path);
-    return <span className="att-pending" style={shape ? { display: "inline-block", maxWidth: "100%", width: width ?? "100%", aspectRatio: shape } : undefined}>{alt}</span>;
+    return <span className="att-pending" style={{ ...imageRoom(path, width, height), ...style }}>{alt}</span>;
   }
   return (
     <img className={["att-image", className].filter(Boolean).join(" ")} src={shown} alt={alt}
-      width={width} height={height} style={style} onError={() => void onError()} data-name={baseName(path)}
-      onLoad={(event) => { const { naturalWidth, naturalHeight } = event.currentTarget; if (naturalHeight) shapes.set(path, naturalWidth / naturalHeight); onShown?.(event.currentTarget); }}
+      width={width} height={height} style={drawn === path ? style : { ...imageRoom(path, width, height), display: undefined, ...style }} onError={() => void onError()} data-name={baseName(path)}
+      onLoad={(event) => { const { naturalWidth, naturalHeight } = event.currentTarget; if (naturalHeight) sizes.set(path, { wide: naturalWidth, high: naturalHeight }); setDrawn(path); onShown?.(event.currentTarget); }}
       role={onActivate ? "button" : undefined} tabIndex={onActivate ? 0 : undefined}
       onClick={onActivate ? (event) => {
         // A click on an image in a note must not start editing that note's unit.

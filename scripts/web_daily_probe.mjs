@@ -460,6 +460,23 @@ async function many() {
     });
     assert.deepEqual(jumps, []);
   });
+  await check("1000 days: a picture seen before has its room as soon as the day's text is there", async () => {
+    const seen = await page.evaluate(async () => {
+      const area = document.querySelector(".daily-view").closest(".doc-scroll"), heights = new Map();
+      const watch = new ResizeObserver((entries) => { for (const { target } of entries) {
+        if (!target.querySelector(".ProseMirror [data-picture-name='pond.png'], .ProseMirror .att-pending") || target.querySelector(".day-body").style.minHeight) continue;
+        heights.set(target.dataset.date, [...heights.get(target.dataset.date) ?? [], Math.round(target.getBoundingClientRect().height)]);
+      } });
+      for (const day of document.querySelectorAll(".daily-day")) watch.observe(day);
+      const from = area.scrollTop;
+      for (let step = 0; step < 150; step += 1) { area.scrollTop += 60; await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); }
+      watch.disconnect();
+      area.scrollTop = from;
+      return [...heights];
+    });
+    assert.ok(seen.length > 2, `${seen.length} days with the picture`);
+    assert.deepEqual(seen.filter(([, all]) => Math.max(...all) - Math.min(...all) > 2).map(([day, all]) => `${day} ${all.join(" ")}`), []);
+  });
   await check("1000 days: caret, text and Undo outlast a journey", async () => {
     await page.waitForTimeout(500);
     await h.settled();
