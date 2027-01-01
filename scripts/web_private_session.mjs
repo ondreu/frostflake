@@ -85,6 +85,8 @@ const present = (path) => stat(path).then(() => true, () => false);
 async function serveDist() {
   const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json" };
   const server = createServer(async (request, response) => {
+    // As it came over the wire.
+    heard.push(`server got: ${request.url}`);
     const path = join(dist, new URL(request.url, "http://localhost").pathname.replace(/\/$/, "/index.html"));
     if (!path.startsWith(dist) || !(await stat(path).catch(() => null))?.isFile()) return response.writeHead(404).end();
     response.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });
@@ -991,7 +993,7 @@ const parts = {
     const fits = async (page, what) => assert.deepEqual(await page.evaluate(() => ({
       wide: document.documentElement.scrollWidth > innerWidth
         || [...document.querySelectorAll(".share-dialog, .share-dialog *, .share-ask, .share-links *")].some((part) => part.checkVisibility() && part.getBoundingClientRect().right > innerWidth + 0.5),
-      covered: (() => { const card = document.querySelector(".share-ask")?.getBoundingClientRect(), dock = document.querySelector(".phone-dock")?.getBoundingClientRect(); return !!card && !!dock && dock.height > 0 && card.bottom > dock.top; })(),
+      covered: (() => { const card = document.querySelector(".share-ask")?.getBoundingClientRect(), dock = document.querySelector(".phone-bar")?.getBoundingClientRect(); return !!card && (!dock || card.bottom > dock.top); })(),
       tiny: [...document.querySelectorAll(".share-dialog button, .share-links button, .share-ask button, .private-page button, .private-bar button")]
         .filter((button) => button.checkVisibility()).map((button) => [button.textContent, button.getBoundingClientRect().height]).filter(([, height]) => height < 43.5),
     })), { wide: false, covered: false, tiny: [] }, what);
@@ -1064,6 +1066,8 @@ try {
   for (const secret of secrets) {
     const line = heard.find((entry) => entry.includes(secret));
     assert.ok(!line, `a secret was seen: ${line?.slice(0, 40)}`);
+    // Nor in what the relay or a device says; the relay prints its own link.
+    for (const child of running) assert.ok(secret === link || !child.said.includes(secret), "a secret was printed");
   }
   const outside = heard.find((entry) => / request: /.test(entry) && !/ request: ((blob:|data:)|https?:\/\/(localhost|127\.0\.0\.1):)/.test(entry));
   assert.ok(!outside, `a request left this machine: ${outside}`);

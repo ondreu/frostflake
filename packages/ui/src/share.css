@@ -20,6 +20,6 @@
 .share-ask .device-fingerprint { color: var(--color-text); font-size: 18px; letter-spacing: .04em; }
 .share-guests { flex: 1 1 100%; display: grid; gap: var(--space-1); margin: 0; padding: 0; margin-inline-start: calc(var(--space-5) + var(--space-4)); list-style: none; color: var(--color-text-secondary); font-size: var(--type-meta); }
 .settings .sync-settings-view .share-guests li { display: block; min-height: 0; padding: 0; border: 0; }
-body:has(.phone-dock) .share-asks { inset-block-end: calc(96px + var(--safe-bottom, 0px)); }
-.share-links .share-locked { color: var(--color-danger); }
+body:has(.phone-bar) .share-asks { inset-block-end: calc(96px + var(--safe-bottom, 0px)); }
+.settings .share-links .device-list li .share-locked.device-contact { color: var(--color-danger); }
 @media (max-width: 820px) { .share-choice .seg button { min-height: var(--target-touch); } .share-choice .seg { justify-self: stretch; } .share-choice .seg button { flex: 1 1 auto; } .share-ask button { min-height: var(--target-touch); } }
