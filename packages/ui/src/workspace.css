@@ -230,17 +230,17 @@
 .doc .editor > label textarea { background: var(--color-canvas); font-family: var(--mono); color: var(--color-text); border-color: var(--color-border); }
 .glacier-shell .doc-scroll { --room-top: clamp(var(--space-5), 3vw, var(--space-9)); padding: var(--room-top) clamp(var(--space-5), 4vw, var(--space-10)) var(--space-11); }
 .glacier-shell .doc-inner { max-width: min(100%, var(--line-width)); }
-.glacier-shell .doc-scroll:has(.doc-inner > .base-view) { padding: var(--panel-gap); }
-.glacier-shell .doc-inner:has(> .base-view) { max-width: 100%; }
+.glacier-shell .doc-scroll:not(:where([data-text])):has(.doc-inner > .base-view) { padding: var(--panel-gap); }
+.glacier-shell .doc-inner:not(:where([data-text])):has(> .base-view) { max-width: 100%; }
 .base-title { margin: var(--space-3) var(--space-2) 0; font-size: var(--type-page); }
 .phone-shell .base-title { display: none; }
-.glacier-shell .doc-scroll:has(.doc-inner > section > .canvas-view) { padding: 0; }
-.glacier-shell .doc-inner:has(> section > .canvas-view) { max-width: 100%; }
+.glacier-shell .doc-scroll:not(:where([data-text])):has(.doc-inner > section > .canvas-view) { padding: 0; }
+.glacier-shell .doc-inner:not(:where([data-text])):has(> section > .canvas-view) { max-width: 100%; }
 /* The graph's bar, picture and panel are cards: the same room around them and between them, as in a database. */
-.glacier-shell .doc-scroll:has(.doc-inner > div:not([hidden]) > .glacier-graph) { padding: var(--panel-gap); }
-.glacier-shell .doc-inner:has(> div:not([hidden]) > .glacier-graph) { max-width: 100%; height: 100%; }
+.glacier-shell .doc-scroll:not(:where([data-text])):has(.doc-inner > div:not([hidden]) > .glacier-graph) { padding: var(--panel-gap); }
+.glacier-shell .doc-inner:not(:where([data-text])):has(> div:not([hidden]) > .glacier-graph) { max-width: 100%; height: 100%; }
 .glacier-graph { position: relative; gap: var(--panel-gap); height: calc(100dvh - 96px); min-height: 340px; }
-.glacier-shell .doc-inner > div:not([hidden]):has(> .glacier-graph), .glacier-shell .doc-inner > div > .glacier-graph { height: 100%; }
+.glacier-shell .doc-inner > div:not([hidden]):not(:where([data-text])):has(> .glacier-graph), .glacier-shell .doc-inner > div > .glacier-graph { height: 100%; }
 .glacier-graph svg.graph {
   min-height: 0;
   height: 100%;
@@ -288,7 +288,7 @@
 .comment-form textarea { width: 100%; min-width: 0; min-height: 5em; resize: vertical; }
 .preview .unit blockquote { border-radius: 0; border-inline-start-color: var(--color-accent-ink); background: transparent; }
 .preview .unit :not(pre) > code { color: var(--color-text); background: var(--color-accent-soft); }
-.preview .note-table :is(th, td) + :is(th, td) { border-inline-start: 1px solid var(--color-border); }
+.preview .note-table tr > :is(th, td):not(:where(:first-child)) { border-inline-start: 1px solid var(--color-border); }
 .preview figure.mermaid { width: 100%; min-width: 0; background: transparent; border: 0; padding: 0; }
 .preview .mermaid-frame { max-width: 100%; overflow-x: auto; }
 .diagram-options { position: relative; justify-self: end; }
@@ -361,8 +361,8 @@
 .ai-composer input { flex: 1; min-width: 0; }
 .beside-head { justify-content: space-between; }
 .beside-editor :is(.preview, .unit) { min-width: 0; overflow-wrap: anywhere; }
-.glacier-shell .doc-scroll:has(.quick-access) { padding: 0; }
-.glacier-shell .doc-scroll:has(.quick-access) .doc-inner { display: grid; min-height: 100%; width: 100%; max-width: none; }
+.glacier-shell .doc-scroll:not(:where([data-text])):has(.quick-access) { padding: 0; }
+.glacier-shell .doc-scroll:not(:where([data-text])):has(.quick-access) .doc-inner { display: grid; min-height: 100%; width: 100%; max-width: none; }
 /* Ambient snowfall: decorative, behind the quick access content. */
 .graph-snow { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; opacity: .65; }
 .snow-particle {
@@ -715,7 +715,7 @@ summary.tag-row { list-style: none; cursor: pointer; }
 }
 .markdown-grid .cell-bar input:focus { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .cell-bar output { font-family: var(--mono); color: var(--color-text-secondary); }
-.note-table table :is(th, td) + :is(th, td) { border-inline-start: 1px solid var(--color-border); }
+.note-table table tr > :is(th, td):not(:where(:first-child)) { border-inline-start: 1px solid var(--color-border); }
 .markdown-grid .fullscreen-table { min-height: 0; }
 .markdown-grid .sheet-grid { min-width: 0; table-layout: fixed; border-spacing: 0; }
 .markdown-grid .grid-row-label { width: 3em; }
@@ -796,10 +796,10 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 .csv-grid { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; height: 100%; }
 .csv-grid > .markdown-grid { flex: 1; min-height: 0; }
 /* A CSV file fills the page under its name; the one over a note has its dialog. */
-:is(.glacier-shell, .phone-shell) .doc-scroll:has(> .doc-inner > section > .csv-grid) { padding: 0 0 var(--toolbar-h, 0px); overflow: hidden; }
-.doc-inner:has(> section > .csv-grid) { max-width: none; height: 100%; }
-.glacier-shell .doc-inner:has(> section > .csv-grid) { max-width: none; }
-.doc-inner > section:has(> .csv-grid) { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+:is(.glacier-shell, .phone-shell) .doc-scroll:not(:where([data-text])):has(> .doc-inner > section > .csv-grid) { padding: 0 0 var(--toolbar-h, 0px); overflow: hidden; }
+.doc-inner:not(:where([data-text])):has(> section > .csv-grid) { max-width: none; height: 100%; }
+.glacier-shell .doc-inner:not(:where([data-text])):has(> section > .csv-grid) { max-width: none; }
+.doc-inner > section:not(:where([data-text])):has(> .csv-grid) { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 /* Not ":has(> .csv-grid) > :not(.csv-grid)": with that, each element that comes or goes anywhere has the browser work out the style of the whole page again. */
 .doc-inner > .sheet-page > :not(.csv-grid) { margin-inline: var(--space-4); }
 /* Rows and columns that stay in view, with a line where the rest begins. */
@@ -1019,24 +1019,24 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 .sync-rules { display: grid; gap: var(--space-2); }
 
 /* Excalidraw fills the central panel, edge to edge, in the app's theme. */
-.glacier-shell .doc-scroll:has(.drawing-editor) { padding: 0; overflow: hidden; }
-.glacier-shell .doc-inner:has(.drawing-editor) { max-width: 100%; height: calc(100dvh - 96px); }
+.glacier-shell .doc-scroll:not(:where([data-text])):has(.drawing-editor) { padding: 0; overflow: hidden; }
+.glacier-shell .doc-inner:not(:where([data-text])):has(.drawing-editor) { max-width: 100%; height: calc(100dvh - 96px); }
 .glacier-shell .drawing-editor { height: 100%; min-height: 60vh; gap: 0; }
 .glacier-shell .drawing-canvas { min-height: 60vh; height: 100%; border-radius: 0; background: var(--panel); }
 /* The drawing's one line: the way back, its name, and whether it is saved. */
 /* A canvas and a drawing fill the panel; the name above them stands in one bar, as far in as its text needs. */
-.note-header.drawing-bar, .artifact-page > .note-header, .doc-inner > section:has(> .canvas-view) > .note-header { display: flex; align-items: center; gap: var(--space-3); min-height: 48px; margin: 0; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); }
+.note-header.drawing-bar, .artifact-page > .note-header, .doc-inner > section:not(:where([data-text])):has(> .canvas-view) > .note-header { display: flex; align-items: center; gap: var(--space-3); min-height: 48px; margin: 0; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--line); }
 .drawing-bar .back-icon { transform: rotate(180deg); }
 .drawing-bar > .btn > span { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.note-header.drawing-bar h1, .artifact-page > .note-header h1, .doc-inner > section:has(> .canvas-view) > .note-header h1 { display: block; flex: 1; min-width: 0; margin: 0; padding: 0; font-size: var(--type-subheading); line-height: 1.4; }
+.note-header.drawing-bar h1, .artifact-page > .note-header h1, .doc-inner > section:not(:where([data-text])):has(> .canvas-view) > .note-header h1 { display: block; flex: 1; min-width: 0; margin: 0; padding: 0; font-size: var(--type-subheading); line-height: 1.4; }
 .drawing-bar h1 .document-title { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; }
 .drawing-bar > [data-drawing-saved] { flex: none; color: var(--muted); font-size: var(--type-ui); }
 .drawing-start { position: absolute; inset: 40% 24px auto; margin: 0; text-align: center; color: var(--muted); pointer-events: none; z-index: 2; }
 
 /* An artifact opened as its own file: the page has the whole panel under the bar. */
-.glacier-shell .doc-scroll:has(> .doc-inner .artifact-page) { padding: 0; overflow: hidden; }
-.glacier-shell .doc-inner:has(.artifact-page) { max-width: 100%; height: 100%; }
-.glacier-shell .doc-inner > section:has(.artifact-page) { height: 100%; min-height: 0; margin: 0; }
+.glacier-shell .doc-scroll:not(:where([data-text])):has(> .doc-inner .artifact-page) { padding: 0; overflow: hidden; }
+.glacier-shell .doc-inner:not(:where([data-text])):has(.artifact-page) { max-width: 100%; height: 100%; }
+.glacier-shell .doc-inner > section:not(:where([data-text])):has(.artifact-page) { height: 100%; min-height: 0; margin: 0; }
 .artifact-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .artifact-page > .note-header > button { flex: none; }
 .artifact-page > .notice { margin: var(--space-2) var(--space-4); }
@@ -1056,7 +1056,7 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 .html-page .artifact-page-body:has(.html-page-frame) :is(.artifact-view-embedded, .artifact-runner) { height: 100%; min-height: 0; padding: 0; }
 .html-page .artifact-runner:has(> .html-page-frame) { display: grid; align-content: stretch; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto; }
 .html-page .artifact-runner:has(> .html-page-frame) > .artifact-problem { margin: 0; padding: var(--space-2) var(--space-4); align-self: center; }
-.html-page .artifact-runner:has(> .html-page-frame) > button { align-self: center; margin-inline-end: var(--space-4); }
+.html-page .artifact-runner > button.beside-page { align-self: center; margin-inline-end: var(--space-4); }
 .html-page .artifact-runner > .html-page-frame { grid-column: 1 / -1; }
 .html-page-source { padding: var(--space-4); }
 .code-field { flex: 1; min-height: 0; display: grid; background: var(--panel); }
@@ -1214,8 +1214,8 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 .grid-status { padding: var(--space-1) var(--space-3); }
 .grid-narrow-only { display: none; }
 
-.glacier-shell .doc-scroll:has(.workbook-view), .phone-shell .doc-scroll:has(.workbook-view) { padding: 0; overflow: hidden; }
-.doc-inner:has(> .workbook-view) { max-width: none; height: 100%; }
+.glacier-shell .doc-scroll:not(:where([data-text])):has(.workbook-view), .phone-shell .doc-scroll:not(:where([data-text])):has(.workbook-view) { padding: 0; overflow: hidden; }
+.doc-inner:not(:where([data-text])):has(> .workbook-view) { max-width: none; height: 100%; }
 .workbook-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .workbook-view .markdown-grid { flex: 1; min-height: 0; }
 .workbook-title { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2);
@@ -1368,8 +1368,8 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 .ai-composer-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding-inline-start: var(--space-1); }
 .ai-composer-foot small { color: var(--color-text-muted); font-size: var(--type-meta); }
 @media (max-width: 900px) { .ai-history { width: 220px; flex-basis: 220px; } }
-.glacier-shell .doc-scroll:has(.ai-workspace) { padding: 0; overflow: hidden; }
-.glacier-shell .doc-inner:has(.ai-workspace) { max-width: 100%; height: 100%; }
+.glacier-shell .doc-scroll:not(:where([data-text])):has(.ai-workspace) { padding: 0; overflow: hidden; }
+.glacier-shell .doc-inner:not(:where([data-text])):has(.ai-workspace) { max-width: 100%; height: 100%; }
 
 
 .u-table table { width: 100%; }
@@ -1379,8 +1379,8 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 .doc-head:hover .reload-action, .doc-head:focus-within .reload-action { opacity: 1; }
 
 /* The drawing's section is the height carrier; the editor fills it. */
-.glacier-shell .doc-inner > section:has(.drawing-editor) { display: flex; flex-direction: column; height: 100%; min-height: 60vh; }
-.glacier-shell .doc-inner > section:has(.drawing-editor) .drawing-editor { flex: 1; }
+.glacier-shell .doc-inner > section:not(:where([data-text])):has(.drawing-editor) { display: flex; flex-direction: column; height: 100%; min-height: 60vh; }
+.glacier-shell .doc-inner > section:not(:where([data-text])):has(.drawing-editor) .drawing-editor { flex: 1; }
 
 /* Phone notes read first: properties are one control below the document. */
 .phone-shell .preview .phone-properties {

@@ -56,8 +56,8 @@
   --line: var(--color-border); --line-2: var(--color-border-strong); --ink: var(--color-text); --ink-2: var(--color-text);
   --muted: var(--color-text-muted); --faint: var(--color-text-muted); --accent: var(--color-accent); --accent-ink: var(--color-accent); --accent-soft: var(--color-accent-soft);
 }
-.glacier-shell .doc-scroll:has(.doc-inner > .hearth) { padding: 0; overflow: hidden; }
-.glacier-shell .doc-inner:has(> .hearth) { width: 100%; max-width: none; height: 100%; margin: 0; padding: 0; }
+.glacier-shell .doc-scroll:not(:where([data-text])):has(.doc-inner > .hearth) { padding: 0; overflow: hidden; }
+.glacier-shell .doc-inner:not(:where([data-text])):has(> .hearth) { width: 100%; max-width: none; height: 100%; margin: 0; padding: 0; }
 .phone-main :is(.phone-tab, .phone-panel):has(> .hearth) { height: 100%; min-height: 0; padding: 0; overflow: hidden; }
 .hearth-light {
   position: absolute;
@@ -344,7 +344,7 @@
 /* Buttons a page just puts one after another: as wide as their words, and apart. */
 .hearth-card-body .artifact-runner > button.secondary, .hearth-card-body :is(.artefact-frame, .artefact-frame > main:not([style])) > button:not([data-ui]) { align-self: flex-start; }
 .hearth-card-body :is(.artefact-frame, .artefact-frame > main:not([style])) > button:not([data-ui]) { margin: 0 var(--space-2) var(--space-2) 0; }
-.hearth-card-status > button + button { margin-inline-start: var(--space-2); }
+div.hearth-card-status > button:not(:where(:first-of-type)) { margin-inline-start: var(--space-2); }
 .hearth-card-body .artefact-frame select:not([data-ui]) { height: 30px; padding: var(--space-1) var(--space-2); }
 .hearth-card-body .artefact-frame textarea { height: 60px; min-height: 60px; }
 .hearth-card-body .artefact-frame :is(label,p):not([data-ui]) { font-size: 11.5px; line-height: 1.3; }

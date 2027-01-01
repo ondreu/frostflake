@@ -265,7 +265,7 @@ textarea { min-height: 120px; padding-block: var(--space-3); resize: vertical; }
   font-size: 10px; letter-spacing: .09em; text-transform: uppercase; font-weight: 650; color: var(--accent-ink);
 }
 .crumbs::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--color-accent-ink); }
-.crumbs span + span::before { content: "/"; margin-right: var(--space-3); color: var(--line-2); }
+p.crumbs > span:not(:where(:first-child))::before { content: "/"; margin-right: var(--space-3); color: var(--line-2); }
 .editor { display: grid; gap: var(--space-5); }
 .with-replacement { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); }
 .editor > label textarea { min-height: 380px; background: var(--panel-2); }
@@ -395,8 +395,13 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
 .u-heading:is(h2) { font-size: var(--type-heading); line-height: 1.25; font-weight: 600; letter-spacing: -.015em; margin: var(--space-6) 0 var(--space-1); }
 .u-heading:is(h3) { font-size: var(--type-subheading); line-height: 1.35; font-weight: 600; margin: var(--space-5) 0 var(--space-1); }
 .u-heading:is(h4, h5, h6) { font-size: var(--type-editor); font-weight: 600; margin: var(--space-4) 0 0; }
-.unit + .unit { margin-top: var(--block-gap, var(--space-4)); }
-.unit.k-list_item + .unit.k-list_item { margin-top: 0; }
+/* The editor marks the blocks with another space above (block-decorations.ts). Never by the block before: with `.unit + .unit`
+   anywhere in the style sheets, a block put into a long note has the browser work out the style of all blocks again. */
+.ProseMirror > .unit:not(:where(.k-list_item)), .unit.spaced { margin-top: var(--block-gap, var(--space-4)); }
+.unit.close { margin-top: 0; }
+/* A block of a long note well out of sight (far-blocks.ts); its height stands on it. */
+.ProseMirror > .far { content-visibility: auto; }
+@media print { .ProseMirror > .far { content-visibility: visible; } }
 .u-heading + .unit { margin-top: var(--space-1); }
 .u-heading { scroll-margin-top: 80px; }
 .u-item > .u-heading.u-text { margin: 0; }
@@ -688,7 +693,7 @@ svg.drawing { display: block; max-width: 100%; height: auto; margin: 0 auto; }
   background: var(--panel); border: 1px solid var(--line-2); color: var(--ink); font-size: 13px; opacity: 0; transition: opacity 100ms; }
 .drawing-embed:hover > .drawing-edit, .drawing-embed:focus-visible > .drawing-edit { opacity: 1; }
 /* In a note that is written, Edit is in the embed's own bar. */
-.embed-framed:has(> .embed-bar) .drawing-edit { display: none; }
+.embed-framed[data-barred] .drawing-edit { display: none; }
 .drawing-embed.empty { display: grid; place-items: center; min-height: 140px; border: 1.5px dashed var(--line-strong); color: var(--ink-2); }
 .drawing-embed.empty:hover { background: var(--accent-softer); color: var(--ink); }
 .drawing-embed.empty > p { display: flex; align-items: center; gap: var(--space-3); margin: 0; padding: var(--space-5); }
@@ -975,7 +980,7 @@ button.inbox-done:is(:hover, :focus-visible):not(:disabled) { background: var(--
 
 /* Daily: one day in the editor, or every day in one column (docs/ui-spec.md, docs/ui-first-draft). */
 .daily-open span { flex: 1; }
-.doc-inner:has(.daily-view) { max-width: var(--line-width, 760px); }
+.doc-inner:not(:where([data-text])):has(.daily-view) { max-width: var(--line-width, 760px); }
 .daily-view { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
 .daily-top { container: daily-top / inline-size; display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); }
 .daily-top .grow { flex: 1; }

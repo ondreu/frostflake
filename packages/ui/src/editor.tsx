@@ -113,6 +113,7 @@ import { GraphView } from "./graph";
 import { findTasks } from "./task-list.ts";
 import { QuickAdd, TaskSettingsSection, TasksView, useTaskStoreValue, useTasks } from "./tasks-view";
 import { TaskStoreContext, TaskToast } from "./task-parts";
+import { oneAtATime, together } from "./burst.ts";
 import { TASKS_CHANGED_EVENT, TaskDialog, openTaskDialog } from "./task-dialog.tsx";
 import { movedStatus, taskNotice } from "./task-actions.ts";
 import { widgetTask, type WidgetNews, type WidgetOpening } from "./tasks-widget.ts";
@@ -347,6 +348,17 @@ function DocumentTitle({ name, onRename }: {
   </span>;
 }
 
+/**
+ * Says on the page and what it stands in that it is a note's text. The style
+ * sheets then need not look for a canvas, a table or a drawing in it (`:has`),
+ * which the browser did over the whole note with every block that was added.
+ */
+function markText(section: HTMLElement | null, text: boolean) {
+  const around = [section, section?.parentElement, section?.parentElement?.parentElement].filter((element) => !!element);
+  for (const element of around) element.toggleAttribute("data-text", text);
+  return () => { for (const element of around) element.removeAttribute("data-text"); };
+}
+
 function DocHeader({ path, name, hideName = false, fileName = false, tags = [], onRename, chip, tagsSlot }: { chip?: ReactNode; /** Holds the tags the editor shows and changes; without it they are only shown. */ tagsSlot?: (element: HTMLDivElement | null) => void; path: string; name: string; hideName?: boolean; fileName?: boolean; tags?: readonly string[]; onRename?: (name: string) => Promise<void> }) {
   return (
     <header className="note-header" data-path={path}>
@@ -530,25 +542,27 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const tasks = useTasks(host, filesVersion);
   const openNow = useRef<string[]>([]);
   openNow.current = [note?.path, beside?.path].filter((path) => path !== undefined);
-  const taskRefresh = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(taskRefresh.current), []);
-  /** A task action wrote `path`: an open note shows it, and lists follow once a burst of writes is over. */
-  function taskFileChanged(path: string) {
-    if (openNow.current.includes(path)) void readLatest(path).then(acceptNote, () => {});
-    window.clearTimeout(taskRefresh.current);
-    taskRefresh.current = window.setTimeout(refreshFiles, 60);
+  /** The lists, the tasks and the views follow a run of changes (an agent's edits, a page's writes) together, not after each. */
+  const [listsFollow] = useState(() => together(() => setFilesVersion((version) => version + 1)));
+  useEffect(() => () => listsFollow.cancel(), [listsFollow]);
+  /** An open note is read again at once, and once more after the changes that came meanwhile. */
+  const readOpen = useRef<(path: string) => Promise<void>>(async () => {});
+  const [openFollows] = useState(() => oneAtATime((path) => readOpen.current(path), 150));
+  /** Something in the app wrote `path`: an open note shows it, and the lists follow once a burst of writes is over. */
+  function noteWritten(path: string) {
+    if (openNow.current.includes(path)) openFollows(path);
+    listsFollow();
   }
   /** A page changed `path`, or took changes back (""): what is open is read again. */
   function fileChangedByPage(path: string) {
-    if (path) taskFileChanged(path); else for (const open of openNow.current) taskFileChanged(open);
-    void tasks.reload();
+    if (path) noteWritten(path); else for (const open of openNow.current) noteWritten(open);
   }
   useEffect(() => {
     // The note a task went into may be open: it shows it at once.
     const changed = (event: Event) => {
       const path = (event as CustomEvent<{ path?: string } | null>).detail?.path;
-      if (path) taskFileChanged(path); else refreshFiles();
-      void tasks.reload();
+      // The tasks are read with the lists.
+      if (path) noteWritten(path); else listsFollow();
     };
     window.addEventListener(TASKS_CHANGED_EVENT, changed);
     return () => window.removeEventListener(TASKS_CHANGED_EVENT, changed);
@@ -678,7 +692,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     return () => { live = false; };
   }, [host]);
   const canWrite = capabilities.write;
-  const taskStore = useTaskStoreValue({ host, canWrite, state: tasks, onChanged: taskFileChanged,
+  const taskStore = useTaskStoreValue({ host, canWrite, state: tasks, onChanged: noteWritten,
     onOpen: (task) => void openPath(task.path, task.object ? undefined : { byte: task.start_byte }),
     onMoved: (from, to) => {
       retarget(from, to);
@@ -1652,16 +1666,20 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     }
   }
 
-  /** Sync wrote something: the open notes follow their files, with no other sign than the new text. */
-  function reread() {
-    const shown = noteRef.current;
-    for (const path of new Set(openNow.current)) void readLatest(path).then((latest) => {
-      if (path !== shown?.path || latest.revision !== noteRef.current?.revision || beside?.path === path) acceptNote(latest);
-    }, (error) => {
+  readOpen.current = async (path) => {
+    if (!openNow.current.includes(path)) return;
+    try {
+      const latest = await readLatest(path);
+      if (!openNow.current.includes(path)) return;
+      if (path !== noteRef.current?.path || latest.revision !== noteRef.current.revision || beside?.path === path) acceptNote(latest);
+    } catch (error) {
       // Deleted on another device: say so, as opening it would.
       if (path === noteRef.current?.path && /NotFoundError|not_found/i.test(errorMessage(error)) && !isUnsaved(path)) void loadNote(path);
-    });
-  }
+    }
+  };
+
+  /** Sync wrote something: the open notes follow their files, with no other sign than the new text. */
+  function reread() { for (const path of new Set(openNow.current)) openFollows(path); }
 
   function acceptNote(saved: Snapshot) {
     saves.current.set(saved.path, (saves.current.get(saved.path) ?? 0) + 1);
@@ -1673,6 +1691,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const source = note ? visibleSource(note.source) : "";
   // An Excalidraw drawing (an `.excalidraw.md` note) is read-only here.
   const drawing = !!note && (isDrawingPath(note.path) || (/\.md$/i.test(note.path) && isDrawing(note.source)));
+  const isText = view === "preview" && !!note && !isSheet(note.path) && !isCanvas(note.path) && !drawing;
+  const notePage = useCallback((section: HTMLElement | null) => markText(section, isText), [isText]);
   /** The way back from a drawing to the note it was opened from; the note's own tab when it is still there. */
   const drawingFrom = drawing ? historyTarget(activeTab, -1) : undefined;
   function leaveDrawing() {
@@ -1778,10 +1798,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     host, notePath: note?.path ?? null, canWrite,
     ...(homeView === "hearth" && canWrite && host.hearthCardWrite ? { onHearth: (card) => { sendToHearth(card); if (!mobile) selectView(HEARTH); } } : {}),
     onOpen: (next: string) => void openPath(next),
-    onChanged: (changed: string) => {
-      refreshFiles();
-      if (note?.path === changed) void loadNote(changed);
-    },
+    onChanged: noteWritten,
   };
   const openAiPage = useRef<Parameters<typeof onOpenAi>[0]>(() => {});
   openAiPage.current = (target) => {
@@ -2763,7 +2780,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           openPath={(next, at) => void openPath(next, at)} />
       </Suspense>}
       {note && noteShown && !activeTab.workbook && (
-        <section className={view === "preview" && isSheet(note.path) ? "sheet-page" : undefined} onBlur={(event) => {
+        <section ref={notePage}
+          className={view === "preview" && isSheet(note.path) ? "sheet-page" : undefined} onBlur={(event) => {
           if (titledRef.current === note.path && !event.currentTarget.contains(event.relatedTarget as Node | null)) commitTitleRename(note.path);
         }}>
           <OnGone run={() => { if (titledRef.current === note.path) commitTitleRename(note.path); }} />
