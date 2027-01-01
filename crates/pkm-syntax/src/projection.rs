@@ -21,6 +21,11 @@ fn is_tag_character(ch: char) -> bool {
         || ch == '\u{20E3}'
 }
 
+/// Whether what follows a `#`, a `*` or a digit makes a keycap of it.
+fn is_keycap(rest: &str) -> bool {
+    rest.starts_with("\u{FE0F}\u{20E3}") || rest.starts_with('\u{20E3}')
+}
+
 /// Whether a tag name has an emoji that stands on its own. A keycap sequence
 /// (`1️⃣`, `#️⃣`, `*️⃣`) counts as a whole; a bare keycap base does not.
 fn tag_has_emoji(tag: &str) -> bool {
@@ -30,7 +35,7 @@ fn tag_has_emoji(tag: &str) -> bool {
         // standalone pictographs; only a complete keycap sequence counts.
         if matches!(ch, '#' | '*' | '0'..='9') {
             let rest: String = chars.clone().take(2).collect();
-            if rest == "\u{FE0F}\u{20E3}" || rest.starts_with('\u{20E3}') {
+            if is_keycap(&rest) {
                 return true;
             }
             continue;
@@ -465,8 +470,13 @@ impl Projection<'_> {
                     let previous = self.source[..start].chars().next_back();
                     let tag = &rest[1..];
                     let width = tag
-                        .find(|ch: char| !is_tag_character(ch))
-                        .unwrap_or(tag.len());
+                        .char_indices()
+                        .find(|&(at, ch)| {
+                            !is_tag_character(ch)
+                                // These two belong to a tag as a keycap only: `#36/#37` names two issues.
+                                || (matches!(ch, '#' | '*') && !is_keycap(&tag[at + 1..]))
+                        })
+                        .map_or(tag.len(), |(at, _)| at);
                     let tag = tag[..width].trim_end_matches('/');
                     // A slash makes a numeric nested tag such as 2026/12
                     // valid, as Obsidian does; a bare number, including a

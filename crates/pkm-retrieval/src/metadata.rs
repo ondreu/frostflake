@@ -3241,6 +3241,12 @@ mod tests {
             ["12/a", "2026/12", "a/2026"]
         );
         assert_eq!(tags("#cafe\u{301} #café\n"), ["café"]);
+        // Numbers of issues are no tags, one beside another neither.
+        assert!(tags("Fixed (#501, issue #481) #36/#37 and #481/#478.\n").is_empty());
+        assert_eq!(
+            tags("#a#b #one*two #k/#\u{FE0F}\u{20E3}\n"),
+            ["a", "k/#\u{FE0F}\u{20E3}", "one"]
+        );
     }
 
     #[test]

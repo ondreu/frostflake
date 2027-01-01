@@ -56,10 +56,13 @@ async function run(name, options) {
   await page.reload();
   await page.waitForFunction(() => window.pkmSpike);
   panel = await settings("canvases");
-  await panel.locator(".file-properties").waitFor();
-  await shot("panel");
-  assert.match(await panel.locator(".file-properties").evaluate((box) => [box.textContent, ...[...box.querySelectorAll("input, textarea")].map((input) => input.value)].join(" ")), /open/);
-  assert.equal(await panel.locator("[data-template]").count(), 2);
+  // The same rows as a type of object has; what an older template holds are its properties.
+  await panel.locator('[data-property="started"]').waitFor();
+  assert.deepEqual(await panel.locator("[data-property]").evaluateAll((all) => all.map((each) => `${each.dataset.property}: ${each.querySelector("small").textContent}`)), ["status: Text", "started: Date"]);
+  await panel.locator('[data-property="status"] > button').click();
+  assert.match(await page.locator("dialog[open] .type-preset").innerText(), /open/, "what a new one starts with");
+  await page.keyboard.press("Escape");
+  await until("both templates are listed", async () => await panel.locator("[data-template]").count() === 2);
   await shot("panel");
   // The list offers both, the default first.
   if (!phone) {
@@ -86,8 +89,23 @@ async function run(name, options) {
   // A property for tables, from their settings; a new table starts with it.
   panel = await settings("tables");
   await panel.locator("[data-add-property]").click();
-  await until("the table template is made", () => text("Templates/Table.csv"));
-  await panel.locator(".file-properties").waitFor();
+  await page.locator("[data-property-name]").fill("Status");
+  await page.locator('.kind-tiles [data-kind="choice"]').click();
+  await page.getByRole("button", { name: "Add an option" }).click();
+  await page.locator(".type-options li input").fill("Draft");
+  await page.locator('[data-option-color="Draft"]').click();
+  await page.locator('.type-colors [data-type-color="rose"]').click();
+  await shot("option-colour");
+  await page.locator("dialog[open] .type-preset").click();
+  await page.locator("dialog[open]").last().getByRole("button", { name: "Draft" }).click();
+  assert.equal(await page.locator("dialog[open] .type-preset .bv-pill").getAttribute("data-type-color"), "rose", "the colour is the option's everywhere");
+  await page.locator("[data-property-save]").click();
+  await panel.locator('[data-property="status"]').waitFor();
+  assert.match(await panel.locator('[data-property="status"]').innerText(), /Choice · 1/);
+  await until("the table template is made, with what new ones start with", async () => /status: Draft/.test(await text("Templates/.Table.csv.properties.md") ?? "") && await text("Templates/Table.csv") !== null);
+  await until("the vault keeps it", async () => JSON.parse(await text(".frostflake/objects.json") ?? "{}").looks?.tables?.properties);
+  const kept = JSON.parse(await text(".frostflake/objects.json"));
+  assert.deepEqual([kept.looks.tables.properties, kept.tones], [[{ key: "status", kind: "text", choices: ["Draft"], default: "Draft" }], { draft: "rose" }]);
   await shot("table-panel");
   // A drawing's template opens as a drawing.
   panel = await settings("drawings");

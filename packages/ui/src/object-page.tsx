@@ -21,6 +21,8 @@ import type { Said } from "./said";
 import type { Sample } from "./template-variables.ts";
 import { createUntitled } from "./new-untitled.ts";
 import { pathsOf } from "./vault-paths.ts";
+import { fileFilter } from "./file-bases.ts";
+import { isKindType } from "./file-kind-type.ts";
 
 // What an object's page shows around its text: its properties in one quiet
 // column under the title, and what links to it below the text.
@@ -36,28 +38,32 @@ const OWN = new Set(["type", "frostflake"]);
 
 const NONE: Record<string, string[]> = {};
 /** What the type's other objects have in each property, asked for once somebody edits one. */
-function useUsedValues(host: NoteHost, type: string, wanted: boolean): Record<string, string[]> {
+function useUsedValues(host: NoteHost, of: ObjectType, wanted: boolean): Record<string, string[]> {
   const [used, setUsed] = useState<{ type: string; values: Record<string, string[]> } | null>(null);
+  const type = of.name;
+  const filter = isKindType(of) ? fileFilter(of.files) : `type == ${JSON.stringify(type)}`;
   const there = used?.type === type;
   useEffect(() => {
     if (!wanted || there) return;
     const stop = new AbortController();
-    const source = `filters: ${JSON.stringify(`type == ${JSON.stringify(type)}`)}\nviews:\n  - type: table\n    name: All\n    order:\n      - file.name\n`;
+    const source = `filters: ${JSON.stringify(filter)}\nviews:\n  - type: table\n    name: All\n    order:\n      - file.name\n`;
     someRows(host, null, 1, { properties: true }, { source, signal: stop.signal }).then((result) => {
       if (!stop.signal.aborted) setUsed({ type, values: Object.fromEntries(result.properties.map((one) => [one.id.replace(/^note\./, ""), one.values])) });
     }, () => {});
     return () => stop.abort();
-  }, [host, type, wanted, there]);
+  }, [host, type, filter, wanted, there]);
   return there ? used!.values : NONE;
 }
 
 type Open = { at: Box } & ({ kind: "value" | "menu"; id: string } | { kind: "property"; key: string } | { kind: "add" });
 
-export function ObjectProperties({ host, type, types, properties, shownAbove, propertyTypes, canWrite, relativeDates, media, variables, bare = false, only, onEdit, onOpen, onTypeChanged }: {
+export function ObjectProperties({ host, type, types, properties, shownAbove, propertyTypes, canWrite, relativeDates, media, pictures = true, variables, bare = false, only, onEdit, onOpen, onTypeChanged }: {
   /** The note is a template: its values may be filled in later. */
   variables?: Sample;
   /** A cover or a picture for this note. */
   media: MediaChoice;
+  /** False for a file with no place for a cover above its title. */
+  pictures?: boolean;
   /** The view around it has its own way to open and close them: no heading here, and nothing is folded. */
   bare?: boolean;
   /** Which rows to show; what is left out has its place elsewhere, and so has adding one. */
@@ -76,7 +82,7 @@ export function ObjectProperties({ host, type, types, properties, shownAbove, pr
   const [fold, setClosed] = useState(folded);
   const closed = fold && !bare;
   const [open, setOpen] = useState<Open | null>(null);
-  const used = useUsedValues(host, type.name, open?.kind === "value");
+  const used = useUsedValues(host, type, open?.kind === "value");
   const all = declaredRows(type, properties.properties ?? []).filter((row) => !OWN.has(row.key) && !shownAbove?.has(row.key) && (!only || only(row.key, row.value)));
   const rows = all.map((row) => {
     const choice: PropertyChoice = row.declared ? propertyChoice(row.declared, types, ["text", "list"].includes(lookOf(row.declared)) ? used[row.key] : undefined)
@@ -124,7 +130,7 @@ export function ObjectProperties({ host, type, types, properties, shownAbove, pr
     </div>}
     {!closed && <div className="obj-rows">
       {rows.filter((item) => item.declared).map(render)}
-      {!bare && extras.length > 0 && <p className="obj-extra">{t("objects.extras", "Only here")}</p>}
+      {(!bare || isKindType(type)) && extras.length > 0 && <p className="obj-extra">{t("objects.extras", "Only here")}</p>}
       {extras.map(render)}
       {bare && !only && canWrite && <button type="button" className="obj-add" data-add-property aria-haspopup="dialog" aria-expanded={open?.kind === "add"}
         onClick={(event) => setOpen({ kind: "add", at: boxOf(event.currentTarget) })}><Icon name="plus" />{t("properties.add", "Add property")}</button>}
@@ -138,7 +144,7 @@ export function ObjectProperties({ host, type, types, properties, shownAbove, pr
       {row.declared && !isBlank(row.value) && <MenuItem icon="x" label={t("common.clear", "Clear")} onClick={() => { close(); void save(row.key, null); }} />}
       {!row.declared && <MenuItem icon="trash" danger label={t("objects.removeExtra", "Remove from this {type}", { type: typeWord(type) })} onClick={() => { close(); void onEdit({ remove: [row.key] }); }} />}
     </div></Popover>}
-    {open?.kind === "add" && <Suspense fallback={null}><AddProperty at={open.at} media={media} properties={properties.properties ?? []} type={type} types={types} onEdit={onEdit} onClose={close}
+    {open?.kind === "add" && <Suspense fallback={null}><AddProperty at={open.at} media={media} pictures={pictures} properties={properties.properties ?? []} type={type} types={types} onEdit={onEdit} onClose={close}
       onTypeChanged={canShape ? (said) => { close(); onTypeChanged!(said); } : undefined} /></Suspense>}
     {open?.kind === "property" && <Suspense fallback={null}><PropertyWindow host={host} types={types} type={type} propertyKey={open.key} at={open.at}
       onClose={close} onChanged={(said) => { close(); onTypeChanged!(said); }} /></Suspense>}

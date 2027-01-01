@@ -101,11 +101,10 @@ import { refusedTexts } from "./refused-text";
 import { MathSpan } from "./math";
 import { openTaskDialog } from "./task-dialog.tsx";
 import {
-  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, linkable, itemDay, linkQuery, mentionRows, moveIndex, slashQuery, ADD_AGENT, setAgentItems,
+  CARD_WRITE_ITEMS, SLASH_ITEMS, baseChoices, baseEmbed, filterItems, filterLanguages, firstMention, insertFor, languageName, linkable, itemDay, withLanguage, linkQuery, mentionRows, moveIndex, slashQuery, ADD_AGENT, setAgentItems,
 } from "./slash-menu";
 import { createNewBase } from "./new-base";
 import { chatState, subscribeChat } from "./ai-chat-store";
-import { agentsView, refreshAgents } from "./ai-agents";
 import { openAi } from "./ai-open";
 import { savesOnLeave } from "./leave-safely";
 
@@ -467,7 +466,7 @@ class CodeUnitView implements NodeView {
   readonly contentDOM: HTMLElement;
   private node: PMNode;
 
-  constructor(node: PMNode) {
+  constructor(node: PMNode, rename: ((language: string) => void) | null) {
     this.node = node;
     const outer = document.createElement("div");
     outer.className = "unit k-fence";
@@ -475,8 +474,28 @@ class CodeUnitView implements NodeView {
     const figure = document.createElement("figure");
     figure.className = "u-code";
     // The language only: what else stands on the opening line is Markdown of the block's own.
-    const language = /^[^\s{]+/.exec(String(node.attrs.info ?? ""))?.[0];
-    if (language) {
+    const language = /^[^\s{]+/.exec(String(node.attrs.info ?? ""))?.[0] ?? "";
+    if (rename) {
+      const caption = document.createElement("figcaption");
+      caption.contentEditable = "false";
+      const field = document.createElement("input");
+      Object.assign(field, { type: "text", className: "code-language", value: language, spellcheck: false, autocapitalize: "none", placeholder: t("block.language", "Language") });
+      field.setAttribute("aria-label", t("block.languageOf", "Language of this code block"));
+      const done = () => {
+        const next = languageName(field.value);
+        field.value = next;
+        if (next !== language) rename(next);
+      };
+      field.addEventListener("blur", done);
+      field.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== "Escape") return;
+        event.preventDefault();
+        if (event.key === "Escape") field.value = language;
+        field.blur();
+      });
+      caption.append(field);
+      figure.append(caption);
+    } else if (language) {
       const caption = document.createElement("figcaption");
       caption.contentEditable = "false";
       caption.textContent = language;
@@ -503,7 +522,7 @@ class CodeUnitView implements NodeView {
   }
 
   stopEvent(event: Event): boolean {
-    return blockControlEvent(event);
+    return blockControlEvent(event) || (event.target as Element).matches?.(".code-language");
   }
 }
 
@@ -1026,7 +1045,7 @@ class NoteController {
       },
       renderHTML: () => ["pre", ["code", 0]],
       addNodeView() {
-        return ({ node }) => new CodeUnitView(node);
+        return ({ node, getPos }) => new CodeUnitView(node, ctl.canWriteNote() ? (language) => ctl.setLanguage(getPos(), language) : null);
       },
     });
     const atomNodeView = ReactNodeViewRenderer(AtomUnitNode, { stopEvent: () => true });
@@ -2191,6 +2210,19 @@ class NoteController {
   }
 
   /** Writes only the edited source within the original unit. A stale unit keeps the open draft. */
+  canWriteNote(): boolean { return this.env.canWrite; }
+
+  /** Another language for the code block at `at`. */
+  async setLanguage(at: number | undefined, language: string): Promise<void> {
+    if (at === undefined) return;
+    const index = this.editor.state.doc.resolve(at).index(0);
+    await this.flush();
+    const unit = this.entries[index]?.unit;
+    if (!this.base || !unit || unit.kind !== "fence") return;
+    const raw = visibleRaw(this.base.bytes, unit.start, unit.end);
+    await this.editBlockSource(unit, raw, visible(withLanguage(raw, language)));
+  }
+
   editBlockSource(unit: Unit, raw: string, value: string): Promise<boolean> {
     if (!this.env.canWrite) return Promise.resolve(false);
     if (value === visible(raw)) return Promise.resolve(true);
@@ -5213,9 +5245,9 @@ class NoteController {
     const y = coords.bottom + 6;
     const { host } = this.env;
     // The agents' names are read when the menu opens; it shows them as they come.
-    if (!this.menu && host.aiFiles && !host.cardOnly) void refreshAgents(host).then(() => {
-      if (setAgentItems(agentsView(host).cards) && this.menu?.kind === "items") this.env.changed();
-    });
+    if (!this.menu && host.aiFiles && !host.cardOnly) void import("./agent-choices").then(({ agentChoices }) => agentChoices(host)).then(({ cards, own }) => {
+      if (setAgentItems(cards, own) && this.menu?.kind === "items") this.env.changed();
+    }, () => undefined);
     const previous = this.menu;
     if (previous && previous.from === from && previous.query === found.query
       && previous.to === sel.from && previous.x === x && previous.y === y) return;
@@ -5268,9 +5300,10 @@ class NoteController {
     }
   }
 
-  pickMenu(index: number): void {
+  /** `typed` is what was written in the phone's sheet, whose rows it narrowed. */
+  pickMenu(index: number, typed?: string): void {
     if (!this.menu) return;
-    this.menu = { ...this.menu, selected: index };
+    this.menu = { ...this.menu, selected: index, ...(typed ? { query: typed } : {}) };
     this.chooseFromMenu();
   }
 
@@ -6792,7 +6825,7 @@ export default function RichEditor(props: PreviewProps) {
         onRemove={() => { setVariableChip(null); later(() => controller.writeVariable("", variableChip)); }} />}
       {canWrite && controller.menu && (
         <SlashMenuView state={controller.menu} onHover={(index) => controller.hoverMenu(index)}
-          onPick={(index) => controller.pickMenu(index)} onClose={() => controller.closeMenu()} />
+          onPick={(index, typed) => controller.pickMenu(index, typed)} onClose={() => controller.closeMenu()} />
       )}
       {boxMenu && <PopMenu start at={boxMenu.at} label={t("tasks.field.status", "Status")} onClose={() => setBoxMenu(null)}
         items={checkboxChoices(boxMenu.mark, boxMenu.set)} />}

@@ -68,6 +68,7 @@ export const tauriVaults: VaultHost = {
   showWelcome,
   forgetVault: (location) => invoke("forget_vault", { folder: location }),
   trashVault: (location) => invoke("trash_vault", { folder: location }),
+  renameVault: (location, name) => invoke<string>("rename_vault", { folder: location, name }),
   canTrash: () => invoke<boolean>("can_trash_vault"),
   join(parent, name) {
     const separator = parent.includes("\\") && !parent.includes("/") ? "\\" : "/";
@@ -96,6 +97,7 @@ export const mobileVaults: VaultHost = {
   // Deletes for good: a phone has no trash for folders.
   forgetVault: (location) => shared(location) ? tauriVaults.forgetVault(location) : tauriVaults.trashVault!(location),
   forgetDeletes: (location) => !shared(location),
+  renameVault: tauriVaults.renameVault,
   join: tauriVaults.join,
 };
 

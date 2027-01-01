@@ -185,7 +185,7 @@ async function desktop(mode) {
     ["status", async () => { await pop(page).locator(".bv-item", { hasText: "Waiting" }).click(); }, ["status: In progress", "status: Waiting"]],
     ["Due", async () => { await pop(page).getByRole("button", { name: "Tomorrow" }).click(); }, [`due: ${iso(0)}`, `due: ${(() => { const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, 12); return day.toISOString().slice(0, 10); })()}`]],
     ["budget", async () => { await pop(page).locator("input").fill("52000"); await page.keyboard.press("Enter"); }, ["budget: 48000", "budget: 52000"]],
-    ["owner", async () => { await pop(page).locator("input").fill("petr"); await pop(page).getByRole("button", { name: /Petr Novák/ }).first().click(); }, ["[[Jana Malá]]", "[[Petr Novák]]"]],
+    ["owner", async () => { await pop(page).locator("input").fill("petr"); await pop(page).getByRole("option", { name: /Petr Novák/ }).first().click(); }, ["[[Jana Malá]]", "[[Petr Novák]]"]],
   ];
   for (const [column, act, [from, to]] of edits) {
     await check(page, `editing ${column} changes only its value, and Undo restores the exact bytes`, async () => {

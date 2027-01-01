@@ -90,7 +90,7 @@ function rememberWorking(host: NoteHost, vaultKey: string | undefined, note: Sna
 import { AgentWorkspace, type AgentProps } from "./agent-dock";
 import { onOpenAi, openAi, openAiBeside } from "./ai-open";
 import { loadSkills, withReady } from "./ai-skills";
-import { runSkill, useAiVault, useAiVisible } from "./ai-view";
+import { askAssistant, runSkill, useAiVault, useAiVisible } from "./ai-view";
 import { sendToHearth } from "./hearth-pending";
 import { DeepSearch } from "./deep-search";
 import { VaultSheet, VaultSwitcher } from "./vault-switcher";
@@ -1800,6 +1800,11 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   };
   const openAiPage = useRef<Parameters<typeof onOpenAi>[0]>(() => {});
   openAiPage.current = (target) => {
+    if (target.ask) {
+      openAiBeside();
+      void askAssistant(host, target.ask, { notePath: note?.path, changed: agentProps.onChanged }).catch((error) => setStatus((error as Error)?.message ?? String(error)));
+      return;
+    }
     if (!target.skill) { if (!mobile) selectView(AI); return; }
     void loadSkills(host).then((skills) => {
       const skill = withReady(skills).find((item) => item.name === target.skill);
@@ -2413,19 +2418,19 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
                       const options = event.currentTarget.closest("details");
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
                       setOrganising({ what: "rename", path: note.path });
-                    }}>{t("note.renameMove", "Rename or move…")}</button>}
+                    }}><Icon name="type" />{t("note.renameMove", "Rename or move…")}</button>}
                   {canWrite && objectShell && !isTemplate && host.previewTypeChange && /\.md$/i.test(note.path) && <button type="button" className="secondary"
                     data-change-type onClick={(event) => {
                       const options = event.currentTarget.closest("details");
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
                       setChangingType(true);
-                    }}>{t("objects.changeTypeCommand", "Change type…")}</button>}
+                    }}><Icon name="objects" />{t("objects.changeTypeCommand", "Change type…")}</button>}
                   {canWrite && objectShell && !isTemplate && host.previewBulkChange && /\.md$/i.test(note.path) && <button type="button" className="secondary"
                     data-merge-object onClick={(event) => {
                       const options = event.currentTarget.closest("details");
                       if (options) { options.open = false; options.querySelector("summary")?.focus(); }
                       setMerging(true);
-                    }}>{t("bulk.mergeCommand", "Merge with another object…")}</button>}
+                    }}><Icon name="link" />{t("bulk.mergeCommand", "Merge with another object…")}</button>}
                   {canDelete && <button type="button" className="secondary danger" data-delete-note
                     onClick={(event) => {
                       const options = event.currentTarget.closest("details");
@@ -2712,7 +2717,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           <button type="button" className="secondary" onClick={() => selectView(SEARCH)}><Icon name="search" />{SEARCH.label}</button>
         </div>} />}
 
-      {historyPath && <Suspense><NoteHistory key={historyPath} host={host} path={historyPath}
+      {historyPath && historyPath === note?.path && <Suspense><NoteHistory key={historyPath} host={host} path={historyPath}
         canWrite={canWrite} unfinished={!!blockDrafts[historyPath]?.length}
         onClose={() => setHistoryPath(null)} onRestore={(saved, before, when) => {
           const adopt = (next: Snapshot) => {

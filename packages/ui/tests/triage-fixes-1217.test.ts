@@ -120,12 +120,13 @@ test("R7-1: the phone artifact-library sheet is tidy, content-sized and left-ali
   assert.match(phone, /\.hearth-library__search \{[^}]*border-color:/, "calmer at-rest outline");
 });
 
-test("R7-2: the card actions menu is left-aligned, legible and separated", () => {
-  const css = source("hearth-library.css");
-  const rule = between(css, ".hearth-card-actions__menu button,", "}");
-  assert.match(rule, /justify-content: flex-start/, "rows line up on the left");
-  const planned = between(css, "\n.hearth-card-actions__planned {", "}");
+test("R7-2: the card actions menu is one of the app's menus: left-aligned, legible and with what deletes set apart", () => {
+  const css = source("workspace.css");
+  const row = css.slice(css.indexOf("\n.app-context-menu button, "));
+  assert.match(row.slice(0, row.indexOf("{")), /\.hearth-card-actions__menu button/);
+  assert.match(row.slice(0, row.indexOf("\n}")), /justify-content: flex-start/, "rows line up on the left");
+  assert.match(row, /\.danger \.icon \{ color: var\(--color-danger\)/, "its words and its icon are red");
+  assert.match(row, /\+ \.danger::before \{[^}]*border-block-start: 1px solid var\(--color-border\)/, "a divider precedes the destructive row");
+  const planned = between(source("hearth-library.css"), "\n.hearth-card-actions__planned {", "}");
   assert.match(planned, /color: var\(--text-secondary/, "the planned row is readable in dark");
-  const danger = between(css, ".hearth-card-actions__danger {", "}");
-  assert.match(danger, /border-top:/, "a divider precedes the destructive row");
 });
