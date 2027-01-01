@@ -515,6 +515,7 @@ export interface RecordingStore {
   /** `microphone_missing`, `microphone_refused`, or `microphone_failed` when it cannot start. */
   record?(request: { started: number; note: string | null }): Promise<DeviceRecording>;
   begin(request: { started: number; note: string | null; extension: "ogg" | "m4a" }): Promise<string>;
+  /** `recording_long` for the piece with which the vault would not take the file any more: what came before can be saved. */
   add(id: string, piece: Uint8Array): Promise<void>;
   /** Brings it into the vault, where attachments go, and only then lets go of it here. `name` has no extension. */
   keep(id: string, request: { name: string; notePath?: string }): Promise<ImportedAttachment>;

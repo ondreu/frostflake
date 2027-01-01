@@ -1,0 +1,114 @@
+name: recording
+
+# Recording sound on a real Android (docs/attachments.md): in a note and in
+# quick capture, refused, paused, in the background and killed in the middle.
+# Not a required check: it builds the whole app, so it runs only when something
+# changes that this uses.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/recording.yml
+      - apps/desktop/src-tauri/src/recordings.rs
+      - apps/desktop/src-tauri/android/kotlin/Recording.kt
+      - apps/desktop/src-tauri/android/kotlin/Capture*.kt
+      - packages/ui/src/microphone.ts
+      - packages/ui/src/ogg-opus.ts
+      - packages/ui/src/record*
+      - scripts/android_recording.*
+  workflow_dispatch:
+
+concurrency:
+  group: recording-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  android-recording:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;27.0.12077973' 'cmake;3.22.1' \
+            emulator 'system-images;android-35;google_apis;x86_64'
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          workspaces: |
+            .
+            apps/desktop/src-tauri
+      - name: Generate the Android project with the app helpers
+        run: |
+          set -euo pipefail
+          npm --prefix apps/desktop ci --no-audit --no-fund
+          (cd apps/desktop && npx tauri android init --ci)
+          cp -R apps/desktop/src-tauri/icons/android/. apps/desktop/src-tauri/gen/android/app/src/main/res/
+          scripts/android_capture.sh
+          scripts/android_open_intent.sh
+          scripts/android_secret_store.sh
+          scripts/android_updates.sh
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('apps/desktop/src-tauri/gen/android/**/*.gradle*', 'apps/desktop/src-tauri/gen/android/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+      - name: Build the app
+        run: |
+          set -euo pipefail
+          # APK only, for the emulator; no key, so it updates nothing.
+          (cd apps/desktop && npx tauri android build --debug --target x86_64 --apk)
+          cp "$(find apps/desktop/src-tauri/gen/android/app/build/outputs/apk -name '*-debug.apk' | head -n 1)" "$RUNNER_TEMP/Frostflake.apk"
+      - name: Start an emulator
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          # Both tools have to look for the device in one place.
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          trap 'tail -40 "$RUNNER_TEMP/emulator.log"' ERR
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n recording -k 'system-images;android-35;google_apis;x86_64' -d pixel_6 --force
+          nohup "$ANDROID_HOME/emulator/emulator" -avd recording -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -memory 3072 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 180 "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          for _ in $(seq 150); do
+            [ "$("$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && exit 0
+            sleep 2
+          done
+          false
+      - name: Record sound
+        timeout-minutes: 20
+        run: scripts/android_recording.sh "$RUNNER_TEMP/Frostflake.apk" "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-recording
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 7

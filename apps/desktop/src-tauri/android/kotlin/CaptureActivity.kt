@@ -557,7 +557,9 @@ class CaptureActivity : Activity() {
             alpha = if (open == null) 1f else 0.5f
         }
         if (open == null) return
-        findViewById<TextView>(R.id.recording_time).text = DateUtils.formatElapsedTime(open.seconds)
+        // Ten times a second, but a screen reader hears of it only when it changed.
+        val time = DateUtils.formatElapsedTime(open.seconds)
+        findViewById<TextView>(R.id.recording_time).apply { if (!text.contentEquals(time)) text = time }
         findViewById<ProgressBar>(R.id.recording_level).progress = open.level()
         val button = findViewById<ImageButton>(R.id.recording_pause)
         button.setImageResource(if (open.paused) R.drawable.frostflake_ic_record else R.drawable.frostflake_ic_pause)

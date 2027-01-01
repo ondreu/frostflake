@@ -146,7 +146,8 @@ in `.m4a` only where a browser records no Opus or cannot play it from Ogg, and
   the microphone to an app behind others only with a microphone service and its
   lasting notification. The screen stays on while it records.
 - A full disk or browser ends the recording and keeps what there is. A browser that
-  keeps the vault in IndexedDB takes attachments up to 64 MiB, about 3 hours.
+  keeps the vault in IndexedDB takes attachments up to 64 MiB, about 3 hours: the
+  recording ends by itself there, says why and is saved.
 
 **Images the webview cannot decode.** `AttachmentImage` first gives the
 webview the original bytes. On the `<img>` error event it asks the host once

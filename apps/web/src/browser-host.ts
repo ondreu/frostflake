@@ -1322,7 +1322,8 @@ export function browserHost(
   let recorded: Promise<RecordingStore> | undefined;
   const recordings = () => recorded ??= import("./recordings.ts").then(({ diskRecordings, memoryRecordings }) => {
     const save = (request: ImportAttachmentRequest) => host.importAttachment!(request);
-    return draftVaultId === null ? memoryRecordings(save) : diskRecordings(draftVaultId, save);
+    const largest = store.createFile ? MAX_LONG_FILE : MAX_IMPORT_BYTES;
+    return draftVaultId === null ? memoryRecordings(save, largest) : diskRecordings(draftVaultId, save, largest);
   });
   const host: NoteHost = {
     ...(readOnly ? {} : { ...folders, ...objectNotebookMethods(core, store, onWrite, () => sessions.clear()) }),

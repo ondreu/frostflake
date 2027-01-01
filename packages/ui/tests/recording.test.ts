@@ -203,3 +203,14 @@ test("a recording that went to its place in the open note needs no notice", asyn
   await recorder.stop();
   assert.deepEqual(said, []);
 });
+
+test("a recording as long as the vault takes ends by itself, says why and is saved", async () => {
+  const { recorder, host, place, log, said, sound } = device({ add: (count) => { if (count === 3) throw { kind: "failed", code: "recording_long", message: "It ended there." }; } });
+  await recorder.start(host, place);
+  for (const value of [1, 2, 3, 4]) sound(value);
+  await settled();
+  // Nothing after the refused piece: a hole would be in the sound.
+  assert.deepEqual(log.slice(2), ["add 1", "add 2", "stop", "keep"]);
+  assert.deepEqual(said, ["It ended there. here"]);
+  assert.equal(recorder.read().phase, "none");
+});

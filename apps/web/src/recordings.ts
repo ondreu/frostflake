@@ -67,6 +67,11 @@ function hold(id: string): Promise<void> {
   });
 }
 
+/** Refuses the piece with which the vault would refuse the whole file, so that what there is can be saved. */
+function fits(size: number, piece: Uint8Array, largest: number): void {
+  if (size + piece.length > largest) throw failed("recording_long", `This browser keeps files of up to ${Math.floor(largest / 2 ** 20)} MB, so the recording ended there.`);
+}
+
 const letGo = (id: string) => { held.get(id)?.(); held.delete(id); };
 
 const free = async (id: string): Promise<boolean> =>
@@ -78,9 +83,9 @@ async function bring(row: Pick<Row, "extension">, parts: Uint8Array[], request: 
   return save({ name: `${request.name}.${row.extension}`, bytes, ...(request.notePath ? { notePath: request.notePath } : {}) });
 }
 
-/** The recordings of one vault, on the disk of this browser. */
-export function diskRecordings(vault: string, save: Import): RecordingStore {
-  const counts = new Map<string, number>();
+/** The recordings of one vault, on the disk of this browser; `largest` is the largest file, in bytes, that the vault takes. */
+export function diskRecordings(vault: string, save: Import, largest: number): RecordingStore {
+  const written = new Map<string, { count: number; size: number }>();
   const drop = async (id: string) => {
     await run("readwrite", (rows, pieces) => { rows.delete(id); pieces.delete(piecesOf(id)); });
     letGo(id);
@@ -95,9 +100,10 @@ export function diskRecordings(vault: string, save: Import): RecordingStore {
       return id;
     },
     async add(id, piece) {
-      const count = counts.get(id) ?? 0;
+      const { count, size } = written.get(id) ?? { count: 0, size: 0 };
+      fits(size, piece, largest);
       await run("readwrite", (_, pieces) => { pieces.add(piece, [id, count]); });
-      counts.set(id, count + 1);
+      written.set(id, { count: count + 1, size: size + piece.length });
     },
     async keep(id, request) {
       const row = await run<Row | undefined>("readonly", (rows) => rows.get(id));
@@ -121,7 +127,7 @@ export function diskRecordings(vault: string, save: Import): RecordingStore {
 }
 
 /** For a session that may leave nothing in the browser. */
-export function memoryRecordings(save: Import): RecordingStore {
+export function memoryRecordings(save: Import, largest: number): RecordingStore {
   const all = new Map<string, { extension: "ogg" | "m4a"; parts: Uint8Array[] }>();
   return {
     lasting: false,
@@ -130,7 +136,11 @@ export function memoryRecordings(save: Import): RecordingStore {
       all.set(id, { extension, parts: [] });
       return id;
     },
-    async add(id, piece) { all.get(id)?.parts.push(piece); },
+    async add(id, piece) {
+      const parts = all.get(id)?.parts ?? [];
+      fits(parts.reduce((sum, part) => sum + part.length, 0), piece, largest);
+      parts.push(piece);
+    },
     async keep(id, request) {
       const one = all.get(id);
       if (!one) throw failed("not_found", "This recording is no longer on this device.");

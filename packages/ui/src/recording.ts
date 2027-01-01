@@ -147,10 +147,12 @@ export class Recorder {
   private async byPage(host: NoteHost, place: RecordingPlace, started: number, turn: number): Promise<Running> {
     const store = host.recordings!;
     const open = await this.open();
-    let id = "", writes: Promise<void> = Promise.resolve(), refused: unknown;
+    let id = "", writes: Promise<void> = Promise.resolve(), refused: unknown, long = false;
     const early: Uint8Array[] = [];
     const write = (piece: Uint8Array) => {
-      writes = writes.then(() => { if (refused) throw refused; return store.add(id, piece); }).catch((error) => {
+      writes = writes.then(() => { if (refused) throw refused; return long ? undefined : store.add(id, piece); }).catch((error) => {
+        // As much as the vault takes in one file: that much is saved.
+        if ((error as { code?: string } | null)?.code === "recording_long") { long = true; if (turn === this.turn) void this.end("", errorMessage(error)); return; }
         refused = error;
         if (turn === this.turn) void this.end(errorMessage(error));
       });
