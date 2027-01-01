@@ -122,7 +122,7 @@ test("R7-1: the phone artifact-library sheet is tidy, content-sized and left-ali
 
 test("R7-2: the card actions menu is one of the app's menus: left-aligned, legible and with what deletes set apart", () => {
   const css = source("workspace.css");
-  const row = css.slice(css.indexOf(":is(.app-context-menu button,"));
+  const row = css.slice(css.indexOf("\n.app-context-menu button, "));
   assert.match(row.slice(0, row.indexOf("{")), /\.hearth-card-actions__menu button/);
   assert.match(row.slice(0, row.indexOf("\n}")), /justify-content: flex-start/, "rows line up on the left");
   assert.match(row, /\.danger \.icon \{ color: var\(--color-danger\)/, "its words and its icon are red");
