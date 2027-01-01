@@ -3,7 +3,12 @@ import { readProperties, type UndoStep, undoWrite, writeProperty } from "./base-
 import { withDrawingSaved } from "./drawing-model";
 import { errorMessage, type NoteHost, type ObjectType, type PathAsk, type Properties, type PropertyEdit } from "./host";
 import { t } from "./i18n";
+import { useNotebook } from "./notebook-kind";
+import { ObjectProperties } from "./object-page";
+import { fileKindOf } from "./object-shell-model.ts";
 import { PropertiesCard } from "./properties";
+import { Toast, type Said } from "./said";
+import { useKindType } from "./use-kind-type.ts";
 import { useSettings } from "./settings";
 import { findPaths } from "./vault-paths";
 
@@ -31,6 +36,10 @@ export default function FileProperties({ host, path, revision, refresh, canWrite
   const [registry, setRegistry] = useState<{ types: Record<string, string>; revision: string | null }>({ types: {}, revision: null });
   const [last, setLast] = useState<UndoStep | null>(null);
   const [written, setWritten] = useState(0);
+  const [said, setSaid] = useState<Said | null>(null);
+  const found = fileKindOf(path);
+  const kind = found === "tables" || found === "drawings" || found === "canvases" ? found : null;
+  const asObject = useKindType(host, kind, refresh + written);
   const saving = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => {
     let live = true;
@@ -77,10 +86,16 @@ export default function FileProperties({ host, path, revision, refresh, canWrite
   const own = properties?.properties?.filter(([key]) => !/^excalidraw-/.test(key));
   const typeName = own?.find(([key]) => key === "type")?.[1];
   const declared = typeof typeName === "string" ? types.find((type) => type.name === typeName) : undefined;
+  const canEdit = canWrite && !host.cardOnly && !!(host.createCompanion || /\.md$/i.test(path));
+  // In an object notebook a table or a canvas is an object like any other: the same rows, and the same window to change them.
+  const objects = useNotebook() === "objects" && !declared && kind && !/^Templates\//.test(path) ? asObject : null;
   return <div className="properties-target file-properties">
     {problem && <p role="alert" className="notice">{problem}</p>}
-    {properties && <div className="unit k-frontmatter">
-      <PropertiesCard key={path} free={!declared} pictures={false} host={host} properties={{ ...properties, properties: own ?? null }} stored={own} media={media} canWrite={canWrite && !host.cardOnly && !!(host.createCompanion || /\.md$/i.test(path))}
+    {properties && objects && <ObjectProperties key={path} host={objects.host} bare pictures={false} type={objects.type} types={[objects.type, ...types]} properties={{ ...properties, properties: own ?? [] }} media={{ ...media, host: objects.host }} canWrite={canEdit}
+      propertyTypes={registry.types} relativeDates={settings.relativeDates} onEdit={edit} onOpen={onOpen} onTypeChanged={(next) => { setSaid(next); setWritten((count) => count + 1); onChanged(); }} />}
+    {said && <Toast said={said} onClose={() => setSaid(null)} onUndone={(next) => { setSaid(next); setWritten((count) => count + 1); onChanged(); }} />}
+    {properties && !objects && <div className="unit k-frontmatter">
+      <PropertiesCard key={path} free={!declared} pictures={false} host={host} properties={{ ...properties, properties: own ?? null }} stored={own} media={media} canWrite={canEdit}
         relativeDates={settings.relativeDates} declaredType={declared} types={types} loadPaths={loadPaths}
         unknownType={typeof typeName === "string" && types.length > 0 && !declared ? typeName : null}
         propertyTypes={registry.types} onOpen={onOpen} onUrl={(url) => void host.openUrl(url)} onEdit={edit}

@@ -77,7 +77,7 @@ try {
         card.open = true;
         card.innerHTML = `<summary>&#8943;</summary><nav class="hearth-card-actions__menu">
           <button type="button">Export artifact</button>
-          <button type="button" class="hearth-card-actions__danger">Remove card</button></nav>`;
+          <button type="button" class="danger">Remove card</button></nav>`;
         shell.appendChild(card);
         return {
           title: row.getAttribute("title"),
@@ -93,11 +93,11 @@ try {
           sideRight: box(side).right,
           rowScroll: row.scrollWidth,
           rowClient: row.clientWidth,
-          divider: getComputedStyle(card.querySelector(".hearth-card-actions__danger")).borderTopColor,
+          danger: getComputedStyle(card.querySelector(".danger")).color,
           surface: getComputedStyle(card.querySelector(".hearth-card-actions__menu")).backgroundColor,
         };
       }, width <= 500 ? width - 16 : 248);
-      const ratio = contrast(measured.divider, measured.surface);
+      const ratio = contrast(measured.danger, measured.surface);
       check(`run8 #3: ${label} ${theme} ellipsizes the long title inside the sidebar`, () => {
         assert.equal(measured.title, measured.longTitle, "the full title must stay in the tooltip");
         assert.equal(measured.textOverflow, "ellipsis", "the label must paint an ellipsis");
@@ -112,12 +112,12 @@ try {
         assert.ok(measured.rowScroll <= measured.rowClient + 1,
           `the row scrolls horizontally: ${measured.rowScroll} > ${measured.rowClient}`);
       });
-      check(`run9 #1: ${label} ${theme} divider contrast is at least 3:1`, () => {
-        assert.ok(ratio >= 3, `divider ${measured.divider} on ${measured.surface} is ${ratio.toFixed(2)}:1`);
+      check(`run9 #1: ${label} ${theme} what deletes, contrast is at least 4.5:1`, () => {
+        assert.ok(ratio >= 4.5, `red ${measured.danger} on ${measured.surface} is ${ratio.toFixed(2)}:1`);
       });
       await page.screenshot({ path: join(evidence, `explorer-${label}-${theme}.png`), animations: "disabled" });
       await page.locator(".hearth-card-actions__menu").screenshot({ path: join(evidence, `card-menu-${label}-${theme}.png`), animations: "disabled" });
-      console.log(`      divider contrast ${ratio.toFixed(2)}:1, label ${measured.spanWidth}/${measured.spanScroll}px, row right ${measured.rowRight.toFixed(1)} vs sidebar ${measured.sideRight.toFixed(1)}`);
+      console.log(`      what deletes, contrast ${ratio.toFixed(2)}:1, label ${measured.spanWidth}/${measured.spanScroll}px, row right ${measured.rowRight.toFixed(1)} vs sidebar ${measured.sideRight.toFixed(1)}`);
       await page.close();
     }
   }

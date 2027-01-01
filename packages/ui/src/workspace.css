@@ -100,6 +100,11 @@
   box-shadow: var(--elevation-dialog);
 }
 .vault-choices p { overflow-wrap: anywhere; }
+.vault-rename { display: grid; gap: var(--space-3); flex: 1 1 16em; min-width: 0; }
+.vault-rename input { width: 100%; min-width: 0; }
+.vault-rename p { margin: 0; color: var(--color-text-muted); font-size: .8125rem; }
+.vault-rename [role="alert"] { color: var(--color-danger); }
+.vault-rename-do { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .side-top, .side-bottom, .side-foot { flex: none; }
 .side-foot { justify-content: space-between; width: 100%; }
 .create-row { flex-wrap: wrap; }
@@ -127,7 +132,10 @@
 .side-pinned { flex: none; max-height: 42dvh; overflow: auto; padding: var(--space-1); }
 .side-pinned:empty { display: none; }
 /* The list fades out above Graph instead of being cut through a line. */
-.side-scroll { min-height: 0; flex: 1; overflow: auto; padding: var(--space-1) var(--space-1) var(--space-5); }
+.side-scroll { min-height: 0; flex: 1; overflow: auto; padding: 0 var(--space-1); }
+/* Room that is part of the list: a padding would hold the headings at its edges away from them. */
+.side-scroll::before, .side-scroll::after { content: ""; display: block; height: var(--space-1); }
+.side-scroll::after { height: var(--space-5); }
 /* Laid over the list and not a mask of it: with a mask WebKit drew the whole panel anew whenever the note beside it scrolled. */
 .side-bottom { position: relative; }
 .side-bottom::before { content: ""; position: absolute; inset: auto 0 calc(100% + var(--space-2)); height: 16px; background: linear-gradient(to bottom, transparent, var(--color-surface)); pointer-events: none; }
@@ -225,8 +233,6 @@
 .editor-options-menu > button > .option-state { margin-inline-start: auto; padding-inline-start: var(--space-5); color: var(--color-text-muted); }
 .editor-options-menu > button[aria-pressed="true"] > .option-state { color: var(--color-accent-ink); font-weight: 600; }
 .editor-options-menu > button[aria-pressed="true"] > .icon { color: var(--color-accent-ink); }
-.editor-options-menu > button.danger { color: var(--color-danger); }
-.editor-options-menu > button { justify-content: flex-start; padding: var(--pad-item); border-radius: var(--radius-control); }
 .doc .editor > label textarea { background: var(--color-canvas); font-family: var(--mono); color: var(--color-text); border-color: var(--color-border); }
 .glacier-shell .doc-scroll { --room-top: clamp(var(--space-5), 3vw, var(--space-9)); padding: var(--room-top) clamp(var(--space-5), 4vw, var(--space-10)) var(--space-11); }
 .glacier-shell .doc-inner { max-width: min(100%, var(--line-width)); }
@@ -666,19 +672,6 @@ summary.tag-row { list-style: none; cursor: pointer; }
   background: var(--color-surface);
   box-shadow: var(--elevation-popover);
 }
-.format-menu button {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--space-3);
-  width: 100%;
-  min-height: var(--control-height);
-  padding: var(--pad-item);
-  border-radius: var(--radius-control);
-  text-align: start;
-  font-size: var(--type-ui);
-}
-.format-menu button:hover:not(:disabled) { background: var(--color-surface-2); }
 .heading-sample { width: 26px; flex: none; color: var(--color-text-muted); font-weight: 650; }
 .heading-sample.h1 { font-size: 17px; }
 .heading-sample.h2 { font-size: 15px; }
@@ -691,6 +684,8 @@ summary.tag-row { list-style: none; cursor: pointer; }
 .phone-shell .format-bar > * { flex: 0 0 auto; }
 .fullscreen { margin: 0; width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; border: 0;
   color: var(--color-text); background: var(--color-canvas); }
+.doc:has(> .fullscreen-pane) { position: relative; overflow: hidden; }
+.fullscreen.fullscreen-pane { position: absolute; z-index: 6; inset: 0; width: auto; height: auto; outline: none; }
 .fullscreen-grid .fullscreen-body { padding: 0; overflow: hidden; }
 .fullscreen-grid .fullscreen-bar { background: var(--color-surface); border-color: var(--color-border); }
 .markdown-grid { display: flex; flex-direction: column; min-width: 0; height: 100%; }
@@ -816,7 +811,7 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
 .markdown-grid .sheet-grid tr td[data-editing] { z-index: 4; }
 .cell-bar:has(.grid-popout-open) { grid-template-columns: minmax(3em, auto) minmax(0, 1fr) auto; }
 .cell-bar:has(.grid-formula-open) { grid-template-columns: minmax(3em, auto) minmax(0, 1fr) auto auto; }
-:is(.grid-popout-open, .grid-formula-open) { min-width: var(--control-height); min-height: var(--control-height); }
+.grid-popout-open, .grid-formula-open { min-width: var(--control-height); min-height: var(--control-height); }
 .grid-cf-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4);
   background: var(--color-surface-2); border-block-end: 1px solid var(--color-border); color: var(--color-text); }
 .grid-cf-form strong { font-size: var(--type-meta); }
@@ -893,27 +888,8 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
   border-radius: var(--radius-card);
   box-shadow: var(--elevation-popover);
 }
-.block-menu-item {
-  justify-content: flex-start;
-  gap: var(--space-3);
-  min-height: var(--control-height);
-  height: auto;
-  padding: var(--pad-item);
-  border: 0;
-  border-radius: var(--radius-subtle);
-  background: transparent;
-  color: var(--color-text);
-  font-weight: 400;
-  text-align: start;
-}
 .block-menu-item > span { flex: 1; }
-.block-menu-item .icon { flex: none; width: 16px; height: 16px; color: var(--color-text-muted); }
-.block-menu-item.danger .icon { color: inherit; }
 .block-menu-item .block-menu-back { transform: rotate(180deg); }
-.block-menu-item:hover:not(:disabled), .block-menu-item:focus-visible { background: var(--color-surface-2); }
-.block-menu-item:disabled { color: var(--color-text-muted); opacity: .6; }
-.block-menu-item.danger { color: var(--color-danger, #b42318); background: transparent; box-shadow: none; border-top: 1px solid var(--color-border); border-radius: 0 0 var(--radius-subtle) var(--radius-subtle); margin-top: 2px; }
-.block-menu-item.danger:hover:not(:disabled), .block-menu-item.danger:focus-visible { background: var(--color-danger-soft); }
 @media (pointer: coarse) {
   .block-menu-item { min-height: 44px; }
   .block-grip { width: 22px; height: 32px; }
@@ -1125,17 +1101,6 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
   background: var(--color-surface); border: 1px solid var(--color-border);
   border-radius: var(--radius-card); box-shadow: var(--elevation-dialog);
 }
-.app-context-menu button {
-  /* Block-level rows: inline-flex buttons concatenate their text in innerText
-     and assistive tech reads "UndoRedo" as one control. */
-  display: flex; justify-content: flex-start; width: 100%; min-width: 0; box-sizing: border-box;
-  min-height: var(--control-height); padding: var(--pad-item);
-  border-radius: var(--radius-control); background: transparent; color: var(--color-text);
-  box-shadow: none; font-size: var(--type-ui); font-weight: 450;
-}
-.app-context-menu button:hover:not(:disabled) { background: var(--color-surface-2); filter: none; }
-.app-context-menu button.danger { color: var(--color-danger); }
-.app-context-menu button.danger:hover:not(:disabled) { background: var(--color-danger-soft); }
 .app-context-menu .menu-entry-label { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-width: 0; }
 .app-context-menu .menu-words { flex: 1; text-align: start; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-context-menu .menu-shortcut {
@@ -1143,7 +1108,6 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
   border-radius: var(--radius-control); background: var(--color-surface-2);
   color: var(--color-text-muted, var(--color-text)); font: inherit; font-size: 11px; line-height: 1.4;
 }
-.app-context-menu .menu-divider { display: block; height: 1px; margin: var(--space-1) var(--space-2); background: var(--color-border); }
 
 .u-table td, .u-table th { min-width: 0; }
 
@@ -1675,7 +1639,12 @@ button.document-title:hover:not(:disabled) { background: var(--color-surface-2);
 
 /* A part of the sidebar folds to its heading. */
 .side-scroll .side-section > .cap, .side-pinned .side-section > .cap { margin: 0; padding: 0 var(--row-pad); }
-.explorer .side-section + .side-section { margin-top: var(--space-3); }
+.side-pinned .side-start, .phone-shell .side-start { display: none; }
+/* The parts share one box, the list itself, so that each heading can stop at its edge. */
+.side-scroll :is(.explorer.object-shell, .objects-panel, .side-section):not([hidden]) { display: contents; }
+.side-scroll .side-section > .cap { position: sticky; z-index: 2; top: calc(var(--over, 0) * var(--row-height)); bottom: calc(var(--under, 0) * var(--row-height)); background: var(--color-surface); }
+.side-scroll .side-section[data-later] > .side-start { height: var(--space-5); }
+.side-scroll:has(.objects-panel.dropping) { outline: 2px dashed var(--color-accent-ink); outline-offset: -4px; border-radius: var(--radius-card); }
 .side-section-head { border-radius: var(--radius-control); }
 .side-section-head { width: 100%; height: auto; min-height: var(--row-height); display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: start; }
 .side-section-head:hover { background: none; color: var(--color-text); filter: none; }
@@ -1719,3 +1688,27 @@ svg.icon[data-type-color][data-type-color], [data-type-color]:is(.bv-tile, .type
 .vault-sheet { display: grid; gap: var(--space-1); padding: 0 var(--space-3) var(--space-4); }
 .vault-sheet .row { width: 100%; min-height: 48px; }
 .vault-sheet .row[aria-current="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); opacity: 1; }
+
+/* Every menu of the app: one box and one row, and one way to show what deletes. A menu's own rules say only where it stands and what is special in it. A rule for the rows themselves names each menu: one that ends in :is() is tried on every element of the page, and scrolling pays for it. */
+.app-context-menu, .pop-menu, .block-menu, .ai-menu, .editor-options-menu, .hearth-card-actions__menu, .explorer-new-menu, .format-menu, .new-object-menu { border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--elevation-dialog); }
+.app-context-menu button, .pop-menu button, button.block-menu-item, .ai-menu button, button.bv-item, .editor-options-menu > button, .hearth-card-actions__menu button, .explorer-new-menu button, .format-menu button, .new-object-menu button {
+  /* Block-level rows: inline-flex buttons concatenate their text, and assistive tech reads "UndoRedo" as one control. */
+  display: flex; align-items: center; justify-content: flex-start; gap: var(--space-3); box-sizing: border-box; width: 100%; min-width: 0; height: auto; min-height: var(--control-height);
+  padding: var(--pad-item); border: 0; border-radius: var(--radius-control); background: none; box-shadow: none; color: var(--color-text); font-size: var(--type-ui); font-weight: 450; text-align: start;
+}
+.app-context-menu button:is(:hover, :focus-visible, [aria-pressed="true"], [aria-checked="true"]):not(:disabled), .pop-menu button:is(:hover, :focus-visible, [aria-pressed="true"], [aria-checked="true"]):not(:disabled), button.block-menu-item:is(:hover, :focus-visible, [aria-pressed="true"], [aria-checked="true"]):not(:disabled), .ai-menu button:is(:hover, :focus-visible, [aria-pressed="true"], [aria-checked="true"]):not(:disabled), button.bv-item:is(:hover, :focus-visible, [aria-pressed="true"], [aria-checked="true"]):not(:disabled), .editor-options-menu > button:is(:hover, :focus-visible, [aria-pressed="true"], [aria-checked="true"]):not(:disabled), .hearth-card-actions__menu button:is(:hover, :focus-visible, [aria-pressed="true"], [aria-checked="true"]):not(:disabled), .explorer-new-menu button:is(:hover, :focus-visible, [aria-pressed="true"], [aria-checked="true"]):not(:disabled), .format-menu button:is(:hover, :focus-visible, [aria-pressed="true"], [aria-checked="true"]):not(:disabled), .new-object-menu button:is(:hover, :focus-visible, [aria-pressed="true"], [aria-checked="true"]):not(:disabled) { background: var(--color-surface-2); filter: none; }
+.app-context-menu button:disabled, .pop-menu button:disabled, button.block-menu-item:disabled, .ai-menu button:disabled, button.bv-item:disabled, .editor-options-menu > button:disabled, .hearth-card-actions__menu button:disabled, .explorer-new-menu button:disabled, .format-menu button:disabled, .new-object-menu button:disabled { opacity: .45; }
+:is(.app-context-menu button, .pop-menu button, .block-menu-item, .ai-menu button, .bv-item, .editor-options-menu > button, .hearth-card-actions__menu button, .explorer-new-menu button, .format-menu button, .new-object-menu button) .icon:not([style*="color"]) { flex: none; width: 16px; height: 16px; color: var(--color-text-muted); }
+:is(.app-context-menu button, .pop-menu button, .block-menu-item, .ai-menu button, .bv-item, .editor-options-menu > button, .hearth-card-actions__menu button, .explorer-new-menu button, .format-menu button, .new-object-menu button).danger, :is(.app-context-menu button, .pop-menu button, .block-menu-item, .ai-menu button, .bv-item, .editor-options-menu > button, .hearth-card-actions__menu button, .explorer-new-menu button, .format-menu button, .new-object-menu button).danger .icon { color: var(--color-danger); }
+:is(.app-context-menu button, .pop-menu button, .block-menu-item, .ai-menu button, .bv-item, .editor-options-menu > button, .hearth-card-actions__menu button, .explorer-new-menu button, .format-menu button, .new-object-menu button).danger:is(:hover, :focus-visible):not(:disabled) { background: var(--color-danger-soft); }
+/* A line sets it apart, also where the list has none of its own. */
+:is(.app-context-menu button, .pop-menu button, .block-menu-item, .ai-menu button, .bv-item, .editor-options-menu > button, .hearth-card-actions__menu button, .explorer-new-menu button, .format-menu button, .new-object-menu button):not(.danger) + .danger { position: relative; margin-block-start: calc(2 * var(--space-2) + 1px); }
+:is(.app-context-menu button, .pop-menu button, .block-menu-item, .ai-menu button, .bv-item, .editor-options-menu > button, .hearth-card-actions__menu button, .explorer-new-menu button, .format-menu button, .new-object-menu button):not(.danger) + .danger::before { content: ""; position: absolute; inset: calc(-1 * var(--space-2) - 1px) var(--space-3) auto; border-block-start: 1px solid var(--color-border); }
+.pop-menu hr, .app-context-menu .menu-divider { display: block; width: auto; height: 1px; margin: var(--space-2) var(--space-3); border: 0; background: var(--color-border); }
+
+/* The language of a code block is written on the block itself. */
+.code-language { width: 16ch; height: auto; min-height: 0; padding: 0; border: 0; border-radius: var(--radius-subtle); background: none; box-shadow: none; color: inherit; font: inherit; }
+.code-language:placeholder-shown:not(:focus) { opacity: 0; }
+.u-code:hover .code-language, .u-code:focus-within .code-language { opacity: 1; }
+@media (hover: none) { .code-language:placeholder-shown:not(:focus) { opacity: .7; } }
+.sheet-field { width: 100%; min-height: var(--target-touch); margin-block-end: var(--space-3); }

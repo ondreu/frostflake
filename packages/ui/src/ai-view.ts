@@ -189,6 +189,14 @@ export function useSkills(host: NoteHost): Skill[] {
 
 export const modelReady = (host: NoteHost) => agentReady(answering(host));
 
+/** Gives one of the app's own agents a piece of work from a note, in a new conversation. */
+export async function askAssistant(host: NoteHost, { assistant, text }: { assistant: string; text: string }, { notePath, changed }: { notePath?: string | null; changed?: (path: string) => void }) {
+  if (chatState().running) throw new Error(t("skills.busy", "Wait until the current answer is finished."));
+  const note = notePath && /\.md$/i.test(notePath) ? await host.readNote(notePath).then(({ path, source }) => ({ path, source })) : null;
+  startChat(assistant);
+  await sendMessage({ host, agent: assistant, text, note, changed, attachments: [] });
+}
+
 /** Runs a skill in a new conversation, with the model, or with the chosen agent. */
 export async function runSkill(host: NoteHost, skill: Pick<Skill, "name" | "instruction">, options: {
   notePath?: string | null; selection?: PickedText; changed?: (path: string) => void;

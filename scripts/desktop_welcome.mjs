@@ -224,6 +224,49 @@ try {
   await window.click(await window.find("xpath", "//li[.//small[text()=$1]]//button[contains(@class,'welcome-vault')]".replace("$1", `'${target}'`)));
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Field notes'");
 
+  // 3b. The open vault gets another name, and its folder too; a name that is
+  // taken changes nothing. Then it gets its old name from the welcome screen.
+  {
+    const notes = await files(target);
+    const id = known[0].id;
+    const meadow = join(places, "Meadow");
+    await mkdir(join(places, "Taken"));
+    await window.click(await window.css(".vault-trigger"));
+    await window.click(await window.find("xpath", "//button[normalize-space()='Rename this vault…']"));
+    let field = await window.css(".vault-rename input");
+    await snap(window, "desktop-rename-first");
+    await window.clear(field);
+    await window.type(field, "Taken");
+    await window.click(await window.button("Rename"));
+    await window.until("return document.querySelector('.vault-rename [role=alert]')?.textContent.includes('already a file or folder')");
+    assert.deepEqual(await files(target), notes, "a taken name changes nothing");
+    await snap(window, "desktop-rename-refused");
+    await window.clear(field);
+    await window.type(field, "Meadow");
+    await snap(window, "desktop-rename-open");
+    await window.click(await window.button("Rename"));
+    await window.until("return document.querySelector('header .subtitle')?.textContent === 'Meadow'");
+    assert.deepEqual(await files(meadow), notes, "every file is as it was");
+    assert.equal(await stat(target).then(() => true, () => false), false, "the folder has the new name");
+    let now = JSON.parse(await readFile(join(workspace, "config", "vaults.json"), "utf8"));
+    assert.deepEqual(now.map((vault) => [vault.id, vault.name, vault.writable, vault.location]), [[id, "Meadow", true, meadow]]);
+    assert.equal((await window.invoke("can_write")).ok, true, "it can still be written");
+    await window.click(await window.css(".side-foot button[aria-label='Settings']"));
+    await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
+    await window.click(await window.button("Switch vault…"));
+    await window.click(await window.css("button[aria-label='More for Meadow']"));
+    await window.click(await window.find("xpath", "//*[@role='menuitem'][normalize-space()='Rename…']"));
+    field = await window.css(".vault-rename input");
+    await window.clear(field);
+    await window.type(field, "Field notes");
+    await snap(window, "desktop-rename-welcome");
+    await window.click(await window.button("Rename"));
+    await window.until("return document.querySelector('.welcome-vaults')?.textContent.includes('Field notes')");
+    assert.deepEqual(await files(target), notes);
+    now = JSON.parse(await readFile(join(workspace, "config", "vaults.json"), "utf8"));
+    assert.deepEqual(now.map((vault) => [vault.id, vault.name, vault.location]), [[id, "Field notes", target]]);
+  }
+
   // 4. A folder from another app opens read-only and stays as it was.
   window = await launch(obsidian);
   await window.until("return document.querySelector('header .subtitle')?.textContent === 'Field notes'");

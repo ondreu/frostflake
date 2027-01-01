@@ -73,9 +73,9 @@ try {
     const divider = await page.evaluate(() => {
       const nav = document.createElement("nav");
       nav.className = "hearth-card-actions__menu";
-      nav.innerHTML = '<button>Export artifact</button><button class="hearth-card-actions__danger">Remove card</button>';
+      nav.innerHTML = '<button>Export artifact</button><button class="danger">Remove card</button>';
       document.body.appendChild(nav);
-      const style = getComputedStyle(nav.querySelector(".hearth-card-actions__danger"));
+      const style = getComputedStyle(nav.querySelector(".danger"), "::before");
       return { width: style.borderTopWidth, line: style.borderTopStyle, color: style.borderTopColor };
     });
     check(`R7-2: card-menu divider paints in ${theme}`, () => {
@@ -96,9 +96,9 @@ try {
   const hostileDivider = await hostile.evaluate(() => {
     const nav = document.createElement("nav");
     nav.className = "hearth-card-actions__menu";
-    nav.innerHTML = '<button class="hearth-card-actions__danger">Remove card</button>';
+    nav.innerHTML = '<button>Export artifact</button><button class="danger">Remove card</button>';
     document.body.appendChild(nav);
-    const style = getComputedStyle(nav.querySelector(".hearth-card-actions__danger"));
+    const style = getComputedStyle(nav.querySelector(".danger"), "::before");
     return { width: style.borderTopWidth, line: style.borderTopStyle };
   });
   check("R7-2: divider paints even when --border resolves to a non-colour", () => {

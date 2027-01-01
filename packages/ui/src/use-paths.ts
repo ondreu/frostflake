@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { errorMessage, type NoteHost, type PathAsk, type PathsFound } from "./host";
 import { findPaths, listAt, newList, PathFinder } from "./vault-paths.ts";
 
-export type Paths = { paths: string[] | null; /** These are all there are. */ all: boolean; total: number; error: string };
+export type Paths = { paths: string[] | null; /** These are all there are. */ all: boolean; total: number; error: string; /** The words these are the answer to. */ words?: string };
 const NOTHING: Paths = { paths: null, all: false, total: 0, error: "" };
 
 /**
@@ -19,7 +19,7 @@ export function usePaths(host: NoteHost, ask: PathAsk | null, words = "", { keep
   useEffect(() => {
     if (!finder) return;
     let live = true;
-    finder.find(words).then(() => { if (live && finder.paths) setFound({ paths: finder.paths, all: finder.all, total: finder.total, error: "" }); },
+    finder.find(words).then(() => { if (live && finder.paths) setFound({ paths: finder.paths, all: finder.all, total: finder.total, error: "", words }); },
       (problem) => { if (live) setFound((now) => ({ paths: now.paths ?? [], all: false, total: 0, error: errorMessage(problem) })); });
     return () => { live = false; };
   }, [finder, words]);

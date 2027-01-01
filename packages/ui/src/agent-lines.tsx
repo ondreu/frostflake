@@ -1,7 +1,7 @@
 // `/claude do this` on a line of a note: the button that sends it, and then
 // how the work stands. The text alone never starts anything, so a note that
 // came by sync or an import cannot give an agent work.
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { agentLine } from "./ai-files";
 import { NO_AGENTS, agentsView, agentTitle, askAgent, cutOff, holdOf, jobFor, latestWord, seenText, stopAgent, subscribeAgents, type AgentChat } from "./ai-agents";
@@ -10,6 +10,10 @@ import { Icon } from "./icons";
 import { t } from "./i18n";
 import { openAi } from "./ai-open";
 import { STATE_TEXT } from "./agent-states";
+import { agentChoices, choicesNow, ownAgents } from "./agent-choices";
+import { assistantsOf } from "./ai-assistants";
+import { agentReady, subscribeAiConfig } from "./ai-config";
+import { useAssistants } from "./ai-view";
 
 const noHost = () => () => {};
 export function useAgents(host: NoteHost | undefined) {
@@ -34,7 +38,12 @@ export default function AgentLines({ host, path, blocks, flush, onStatus }: {
 }) {
   const { cards, chats, me } = useAgents(host);
   const [busy, setBusy] = useState("");
-  const names = cards.map((card) => card.name);
+  // Read again when an agent or its key comes.
+  useAssistants(host);
+  useSyncExternalStore(subscribeAiConfig, () => ownAgents(assistantsOf(host), []).map(({ id }) => agentReady(id)).join(), () => "");
+  useEffect(() => { void agentChoices(host).catch(() => undefined); }, [host]);
+  const { own } = choicesNow(host);
+  const names = [...own.map(({ handle }) => handle), ...cards.map((card) => card.name)];
   if (!names.length) return null;
   async function send(name: string, job: string, key: string) {
     setBusy(key);
@@ -45,9 +54,23 @@ export default function AgentLines({ host, path, blocks, flush, onStatus }: {
     } catch (error) { onStatus((error as Error)?.message ?? t("agents.notSent", "The message could not be sent.")); }
     finally { setBusy(""); }
   }
+  async function sendOwn(assistant: string, text: string, key: string) {
+    setBusy(key);
+    try { await flush(); openAi({ ask: { assistant, text } }); }
+    catch (error) { onStatus((error as Error)?.message ?? t("agents.notSent", "The message could not be sent.")); }
+    finally { setBusy(""); }
+  }
   return <>{blocks.flatMap(({ element, key, text }) => {
     const line = agentLine(text, names);
     if (!line) return [];
+    const mine = own.find(({ handle }) => handle === line.name);
+    if (mine) return [createPortal(<div className="agent-line block-controls-static" contentEditable={false}>
+      {line.job ? <>
+        <button type="button" className="secondary" disabled={busy === key} onClick={() => void sendOwn(mine.id, line.job, key)}>
+          <Icon name="arrowUp" />{t("agents.sendTo", "Send to {name}", { name: mine.name })}</button>
+        <small>{t("agents.sendOwnHint", "Sends this line and the whole note. The answer comes in the chat.")}</small>
+      </> : <small>{t("agents.writeJob", "Write what {name} should do.", { name: mine.name })}</small>}
+    </div>, element, `agent:${key}`)];
     const card = cards.find((item) => item.name === line.name);
     const no = card ? cutOff(card) : null;
     const chat = line.job ? jobFor(chats, path, line.name, line.job) : null;

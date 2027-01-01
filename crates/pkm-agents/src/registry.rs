@@ -247,6 +247,44 @@ impl Registry {
         &self.path
     }
 
+    /// The vault's folder was renamed: its agents, which are kept by where the
+    /// vault is, go with it. `old` is the folder before, resolved.
+    pub fn follow(data: &Path, old: &Path, new: &Path) -> Result<(), Error> {
+        let at = |vault: &Path| data.join("agents").join(pkm_vault_fs::vault_id(vault));
+        let (from, to) = (at(old), at(new));
+        if from == to || !from.is_dir() {
+            return Ok(());
+        }
+        // Left by a vault that was once at the new place and is gone from there.
+        if to.exists() {
+            let aside = (1..)
+                .map(|count| to.with_extension(format!("old{count}")))
+                .find(|aside| !aside.exists())
+                .expect("numbers do not run out");
+            fs::rename(&to, aside)?;
+        }
+        fs::rename(&from, &to)?;
+        let registry = Self::of_vault(data, new);
+        if !registry.path.is_file() {
+            return Ok(());
+        }
+        registry.change(|settings| {
+            for agent in &mut settings.agents {
+                for (before, after) in [(&from, to.as_path()), (&old.to_path_buf(), new)] {
+                    if let Ok(rest) = agent.folder.strip_prefix(before) {
+                        agent.folder = if rest.as_os_str().is_empty() {
+                            after.to_path_buf()
+                        } else {
+                            after.join(rest)
+                        };
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// A private folder for an agent that was given none.
     pub fn work_folder(&self, name: &str) -> PathBuf {
         self.path.with_file_name("work").join(name)
@@ -807,5 +845,54 @@ mod tests {
             assert_eq!(name_from(said), name);
         }
         assert!(ai_files::is_agent_name(&name_from(&"long name ".repeat(9))));
+    }
+
+    #[test]
+    fn agents_follow_a_renamed_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (data, old, new) = (root.join("data"), root.join("Old"), root.join("New"));
+        fs::create_dir(&old).unwrap();
+        let before = Registry::of_vault(&data, &old);
+        let work = before.work_folder("one");
+        fs::create_dir_all(&work).unwrap();
+        fs::write(work.join("kept"), "x").unwrap();
+        before
+            .change(|settings| {
+                for (name, folder) in [
+                    ("one", work.clone()),
+                    ("two", old.join("Code")),
+                    ("three", old.clone()),
+                    ("four", root.join("Older")),
+                ] {
+                    let mut agent: Agent =
+                        serde_json::from_value(serde_json::json!({ "name": name })).unwrap();
+                    agent.folder = folder;
+                    settings.agents.push(agent);
+                }
+                Ok(())
+            })
+            .unwrap();
+        fs::rename(&old, &new).unwrap();
+        Registry::follow(&data, &old, &new).unwrap();
+        let now = Registry::of_vault(&data, &new);
+        let folders: Vec<PathBuf> = now
+            .read()
+            .unwrap()
+            .agents
+            .into_iter()
+            .map(|agent| agent.folder)
+            .collect();
+        assert_eq!(
+            folders,
+            [
+                now.work_folder("one"),
+                new.join("Code"),
+                new.clone(),
+                root.join("Older")
+            ]
+        );
+        assert!(now.work_folder("one").join("kept").is_file());
+        assert!(!before.path().exists());
     }
 }

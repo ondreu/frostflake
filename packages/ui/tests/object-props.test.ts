@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { NoteHost, ObjectType, SchemaChangePlan } from "../src/host.ts";
 import {
-  changedObjects, countOf, draftOf, incoming, lostValues, propertyChoice, propertyDetail, withMany, linkQueries, linksTo, moreLinks, presetValue, propertyChanges, withPreset, type PropertyDraft, propertyKey, propertyLabel, shownPair, shownValue, typedChoices,
+  changedObjects, countOf, draftOf, withOwnDay, incoming, lostValues, propertyChoice, propertyDetail, withMany, linkQueries, linksTo, moreLinks, presetValue, propertyChanges, withPreset, type PropertyDraft, propertyKey, propertyLabel, shownPair, shownValue, typedChoices,
 } from "../src/object-props.ts";
 
 const type = (name: string, plural: string, properties: ObjectType["properties"] = [], extra: Partial<ObjectType> = {}): ObjectType => ({
@@ -166,4 +166,15 @@ test("a link may lead to anything, and to one type later", () => {
   assert.deepEqual(propertyChanges({ ...context, target: "Person" }, draft), [{ action: "define", key: "context", kind: "link" }]);
   // What points at a person in such a property is shown on the person's page.
   assert.deepEqual(incoming(person, [person, type("Idea", "Ideas", [context])]).map(({ type: from, property }) => `${from.name}.${property.key}`), ["Idea.context"]);
+});
+
+test("the day of a daily note stands among its type's properties, as the app writes it", () => {
+  const daily = { name: "Daily", properties: [{ key: "created", kind: "date", auto: true }] } as unknown as Parameters<typeof withOwnDay>[0];
+  assert.deepEqual(withOwnDay(daily).properties.map(({ key }) => key), ["date", "created"]);
+  assert.equal(propertyDetail(withOwnDay(daily).properties[0], daily), propertyDetail(daily.properties[0]), "the same words as created");
+  const named = { ...daily, properties: [...daily.properties, { key: "date", kind: "date" }] } as typeof daily;
+  assert.equal(withOwnDay(named), named, "a template that names it keeps its place");
+  const person = { ...daily, name: "Person", properties: [{ key: "date", kind: "date" }] } as typeof daily;
+  assert.equal(withOwnDay(person), person);
+  assert.equal(propertyDetail(person.properties[0], person), "Date");
 });

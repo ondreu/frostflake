@@ -54,7 +54,7 @@ async function run(name, settings, { phone = false, objects = false }) {
     const rows = page.locator("[data-object-type], [data-file-kind]");
     if (phone) await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: /Objects|Explorer/ }).click();
     await rows.first().waitFor();
-    await until("a new notebook has no fold", async () => await page.locator('.objects-fold[data-fold="empty"]').count() === 0);
+    await until("nothing waits in a fold", async () => await page.locator('nav[aria-label="Objects"] details').count() === 0 && await page.locator('[data-object-row="tables"]').count() === 1);
     await shot("new-notebook");
     // A folder of its own is taken as is; the types have theirs.
     await put([{ path: "Notes/Start.md", source: `---\ntype: Note\n---\n# Start\n\n${TEXT}` }, { path: "Notes/Dune.md", source: "---\ntype: Note\n---\n# Dune\n" }]);
@@ -107,7 +107,7 @@ async function run(name, settings, { phone = false, objects = false }) {
     const field = page.locator('.prop-input[aria-label="about"]');
     await field.fill("Snow with ");
     await field.pressSequentially("@Dun");
-    await page.locator("[data-link-offers] button", { hasText: "Dune" }).first().waitFor();
+    await page.locator('.slash-menu[data-slash-kind="mentions"] button', { hasText: "Dune" }).first().waitFor();
     await shot("at");
     await page.keyboard.press("Enter");
     await until("the link is in the field", async () => await field.inputValue() === "Snow with [[Dune]]");
@@ -163,7 +163,6 @@ async function run(name, settings, { phone = false, objects = false }) {
   }
   if (objects && !phone) {
     // The kind is chosen in the type: "Anything" is the first to link to.
-    await page.locator('.objects-fold[data-fold="empty"] > summary').click();
     await page.locator('[data-object-type="Project"]').first().click();
     await page.getByRole("button", { name: "Edit type" }).first().click();
     await page.locator('[data-property="context"] > button').click();

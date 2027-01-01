@@ -347,6 +347,32 @@ const places = [
       assert.equal(log.at(-1).path, "/main/v1/chat/completions");
       return "asked first, kept apart";
     });
+    await attempt("desktop the app's own agents are in the / menu, and a line of a note goes to one", async () => {
+      await openNote(page, "Winter trip.md");
+      const before = await filesIn(page, "Winter trip.md");
+      await page.locator(".ProseMirror p").first().click();
+      await page.keyboard.press("End");
+      await page.keyboard.press("Enter");
+      await page.keyboard.type("/fro");
+      const row = page.locator('[data-slash-id="agent:frosty"]');
+      await row.waitFor();
+      assert.equal(await page.locator('[data-slash-id^="agent:"]').count(), 1);
+      await shot(page, "slash-frosty");
+      await page.keyboard.press("Enter");
+      await page.keyboard.type("Hello from the note");
+      const asked = log.length;
+      await page.getByRole("button", { name: "Send to Frosty" }).click();
+      // The note is asked about, as with any other message.
+      await page.locator(".ai-share.pending").getByRole("button", { name: "Send", exact: true }).click();
+      for (let left = 100; log.length === asked; left -= 1) { assert.ok(left, "the line was sent"); await page.waitForTimeout(100); }
+      assert.match(JSON.stringify(log.at(-1).body), /Hello from the note/);
+      assert.match(system(), /You are Frosty/);
+      await page.getByText("Here you are.").last().waitFor();
+      await shot(page, "line-to-frosty");
+      await page.evaluate(async (files) => { for (const [path, text] of Object.entries(files)) await window.pkmSpike.store.put(path, new TextEncoder().encode(text)); }, before);
+      await workspace(page);
+      return "sent by one press, answered beside the note";
+    });
     await attempt("desktop a rule for every AI is asked about, kept in AGENTS.md and known to every agent", async () => {
       await send(ws, "From now on name meetings by date");
       const card = ws.locator(".ai-change:not(.done)").last();

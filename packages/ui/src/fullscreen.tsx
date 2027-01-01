@@ -1,4 +1,5 @@
-import { useEffect, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { t } from "./i18n";
 
 // A full-screen view over the app: an artefact frame or a Markdown table.
@@ -15,14 +16,55 @@ function beside(event: PointerEvent<HTMLDialogElement>) {
   return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
 }
 
-export function FullScreen({ title, onClose, children, edgeToEdge = false, window: windowed = false }: {
+type Props = {
   title: string;
   onClose: () => void;
   children: ReactNode;
   edgeToEdge?: boolean;
   /** A window over the app, which stays in sight around it; a press beside it closes it. */
   window?: boolean;
-}) {
+  /** In the middle panel, in the note's place; the panels beside it stay. On the phone it is the whole screen. */
+  pane?: boolean;
+};
+
+export function FullScreen(props: Props) {
+  const [into] = useState(() => props.pane ? document.querySelector<HTMLElement>("main.doc.panel") : null);
+  return into ? createPortal(<Pane {...props} into={into} />, into) : <Cover {...props} />;
+}
+
+const shownTab = (into: HTMLElement) => into.querySelector('.doc-head [role="tab"][aria-selected="true"]')?.id ?? "";
+
+function Pane({ title, onClose, children, into }: Props & { into: HTMLElement }) {
+  const close = useRef<HTMLButtonElement>(null);
+  const [top, setTop] = useState(0);
+  const leave = useRef(onClose);
+  leave.current = onClose;
+  useLayoutEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const under = into.querySelector<HTMLElement>(":scope > .doc-scroll");
+    setTop(under?.offsetTop ?? 0);
+    if (under) under.inert = true;
+    close.current?.focus();
+    // Another tab takes the place of this one's history.
+    const tab = shownTab(into);
+    const watch = new MutationObserver(() => { if (shownTab(into) !== tab) leave.current(); });
+    const head = into.querySelector(".doc-head");
+    if (head) watch.observe(head, { subtree: true, childList: true, attributeFilter: ["aria-selected"] });
+    return () => {
+      watch.disconnect();
+      if (under) under.inert = false;
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [into]);
+  return <section role="dialog" aria-label={title} tabIndex={-1} className="fullscreen fullscreen-pane" style={{ top }} onClick={(event) => event.stopPropagation()}
+    onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Escape") { event.preventDefault(); onClose(); } }}>
+    <header className="fullscreen-bar"><h2>{title}</h2>
+      <button ref={close} type="button" className="secondary" onClick={onClose}>{t("common.close", "Close")}</button></header>
+    <div className="fullscreen-body">{children}</div>
+  </section>;
+}
+
+function Cover({ title, onClose, children, edgeToEdge = false, window: windowed = false }: Props) {
   const close = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
 

@@ -10,14 +10,6 @@
   border: 1px solid var(--color-border); border-radius: var(--radius-card);
   box-shadow: var(--elevation-dialog);
 }
-.explorer-new-menu button {
-  display: flex; align-items: center; justify-content: flex-start; gap: var(--space-3); width: 100%;
-  min-height: var(--control-height); padding: var(--pad-item);
-  border-radius: var(--radius-control); background: transparent;
-  color: var(--color-text); font: inherit; text-align: start; cursor: pointer;
-}
-.explorer-new-menu button:hover:not(:disabled) { background: var(--color-surface-2); }
-.explorer-new-menu button:disabled { opacity: .45; cursor: default; }
 
 .tree-row.is-selected { background: var(--color-surface-2); }
 .tree-row[data-picked] { background: var(--color-accent-soft); color: var(--color-accent-ink); }

@@ -9,7 +9,7 @@ import { chartFrom, type Chart } from "./ai-chart-model.ts";
 import type { NoteHost } from "./host.ts";
 import type { SearchAnswer } from "./ai-research.ts";
 import { ARTIFACT_RULES, checkArtifact, REPAIRS, reportText } from "./ai-artifact-rules.ts";
-import { around, bytes, changeId, needs, patchChange, planReplace, problem, removeCreated, resolvePath, str, type ProposedChange } from "./ai-change.ts";
+import { around, bytes, changeId, needs, patchChange, planReplace, problem, readPart, removeCreated, resolvePath, str, type ProposedChange } from "./ai-change.ts";
 import type { AreaContext, AreaModule, InboxDevice, LastChange } from "./ai-tool-kit.ts";
 import { askedGroups, GROUPS, groupOf, MORE_TOOLS, type Area, type GroupName } from "./ai-tool-specs.ts";
 import { json, proposeVaultWrite, runVaultRead, taskRows, VAULT_READS, VAULT_WRITES } from "./ai-vault-tools.ts";
@@ -66,12 +66,11 @@ export type ToolContext = {
   web?: { search(query: string): Promise<SearchAnswer | null>; read(url: string): Promise<{ url: string; title: string; text: string }> };
 };
 
-const READ_LIMIT = 20_000;
 const READ_TOOLS: ToolSpec[] = [
   { name: "search_notes", description: "Search the vault by words in names, text, tags (#tag) and properties (key:value). Returns the best notes with their paths, titles and matching passages.",
     parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
-  { name: "read_note", description: "Read one note (Markdown) by its vault path or name.",
-    parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
+  { name: "read_note", description: "Read one note (Markdown) by its vault path or name. A long note comes in parts, which say their lines: read on with from_line, or give find to see only the lines with those words and what is around them.",
+    parameters: { type: "object", properties: { path: { type: "string" }, from_line: { type: "integer", description: "The first line to read, from 1." }, find: { type: "string", description: "Words to look up in the note." } }, required: ["path"] } },
   { name: "list_folder", description: "List the notes and folders in a folder (\"\" is the vault root).",
     parameters: { type: "object", properties: { folder: { type: "string" } } } },
   { name: "note_links", description: "The notes that link to a note (backlinks) and the notes it links to.",
@@ -98,9 +97,9 @@ const WRITE_TOOLS: ToolSpec[] = [
     }, required: ["title", "body"] } },
   { name: "undo_last_change", description: "Take back the latest change you made in this chat. The user sees it first.",
     parameters: { type: "object", properties: {} } },
-  { name: "replace_in_note", description: "Replace one exact passage of a note. `find` must occur exactly once; keep it short but unique. The user sees the change first.",
+  { name: "replace_in_note", description: "Replace one exact passage of a note. Quote `find` from read_note, short but unique. Where it occurs more often, `line` says which one (the line it begins on) and `all` changes every one. The user sees the change first.",
     parameters: { type: "object", properties: {
-      path: { type: "string" }, find: { type: "string" }, replace: { type: "string" },
+      path: { type: "string" }, find: { type: "string" }, replace: { type: "string" }, line: { type: "integer" }, all: { type: "boolean" },
     }, required: ["path", "find", "replace"] } },
   { name: "append_to_note", description: "Add Markdown at the end of a note. The user sees it first.",
     parameters: { type: "object", properties: { path: { type: "string" }, text: { type: "string" } }, required: ["path", "text"] } },
@@ -270,15 +269,16 @@ export async function proposeWrite(call: ToolCall, context: ToolContext): Promis
         context.selection.set({ ...context.selection.get(), at });
       }
       const within = at ? sliceBytes(note.source, at.start, at.end)! : note.source;
-      const found = planReplace(within, find, replace);
+      const found = planReplace(within, find, replace, { line: typeof args.line === "number" ? args.line : undefined, all: args.all === true,
+        before: at ? sliceBytes(note.source, 0, at.start)!.split("\n").length - 1 : 0 });
       if (at && !found.ok && find && !within.includes(find) && note.source.includes(find)) throw new OutsideSelection(ONLY_SELECTION);
       needs(found.ok, found.ok ? "" : found.reason);
       const skipped = at ? sliceBytes(note.source, 0, at.start)!.length : 0;
       const plan = { index: skipped + found.index, startByte: (at?.start ?? 0) + found.startByte, endByte: (at?.start ?? 0) + found.endByte };
-      const before = around(note.source, plan.index, plan.index + find.length);
-      const after = note.source.slice(0, plan.index) + replace + note.source.slice(plan.index + find.length);
-      const change = patchChange(host, path, note.revision, note.source, plan.startByte, plan.endByte, replace, `Edit ${path}`,
-        { path, before, after: around(after, plan.index, plan.index + replace.length) });
+      const before = around(note.source, plan.index, plan.index + found.length);
+      const after = note.source.slice(0, plan.index) + found.text + note.source.slice(plan.index + found.length);
+      const change = patchChange(host, path, note.revision, note.source, plan.startByte, plan.endByte, found.text, `Edit ${path}`,
+        { path, before, after: around(after, plan.index, plan.index + found.text.length) });
       await checkDiagrams(host, note.source, after);
       // Taking a passage out altogether is a deletion.
       return replace === "" ? { ...change, ask: true } : change;
@@ -446,8 +446,7 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<str
         if (!path) return `No note matches “${str(args.path)}”. Use search_notes or list_folder to find it.`;
         const note = await host.readNote(path);
         context.report?.({ kind: "read", label: "Read", paths: [path] });
-        const cut = note.source.length > READ_LIMIT;
-        return `${path}\n\n${cut ? `${note.source.slice(0, READ_LIMIT)}\n\n[…cut: the note is longer]` : note.source}`;
+        return `${path}\n\n${readPart(note.source, args)}`;
       }
       case "list_folder": {
         const folder = str(args.folder).replace(/^\/+|\/+$/g, "");

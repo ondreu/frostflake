@@ -46,6 +46,7 @@ mod task_widget;
 mod updates;
 mod uploads;
 mod vault_export;
+mod vault_rename;
 mod vault_trash;
 mod vaults;
 mod video;
@@ -2881,6 +2882,10 @@ async fn open_imported(
 /// and releases its state, so another vault (or another process) can sync.
 #[tauri::command]
 async fn close_vault(session: tauri::State<'_, Session>) -> Result<(), CommandError> {
+    close_open(&session).await
+}
+
+async fn close_open(session: &Session) -> Result<(), CommandError> {
     let previous = session
         .open
         .write()
@@ -5626,6 +5631,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         forget_vault,
         vault_trash::can_trash_vault,
         vault_trash::trash_vault,
+        vault_rename::rename_vault,
         close_vault,
         sync_setup::sync_setup_state,
         sync_setup::sync_use,

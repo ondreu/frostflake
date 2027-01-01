@@ -27,6 +27,9 @@ pub struct BackupSettings {
     pub since: i64,
     /// The user does not want to be told that there is none.
     pub quiet: bool,
+    /// Which notebook the files say they are of, once its folder was renamed:
+    /// still the first name, so the older ones go on being counted and tidied.
+    pub files_of: String,
 }
 
 impl Default for BackupSettings {
@@ -42,6 +45,7 @@ impl Default for BackupSettings {
             last_try: 0,
             since: 0,
             quiet: false,
+            files_of: String::new(),
         }
     }
 }
@@ -94,6 +98,33 @@ pub fn save(dir: &Path, notebook: &str, settings: &BackupSettings) -> io::Result
     saved.notebooks.insert(notebook.to_owned(), settings);
     let bytes = serde_json::to_vec_pretty(&saved).map_err(io::Error::other)?;
     crate::durable_file::write_file_durably(&config_path(dir), &bytes, None)
+}
+
+/// The notebook's folder was renamed, and with it what it is kept under here.
+pub fn follow(dir: &Path, old: &str, new: &str) -> io::Result<()> {
+    if old == new || !read(dir)?.notebooks.contains_key(old) {
+        return Ok(());
+    }
+    let mut settings = load(dir, old);
+    if settings.files_of.is_empty() {
+        settings.files_of = old.to_owned();
+    }
+    save(dir, new, &settings)?;
+    let mut saved = read(dir)?;
+    saved.notebooks.remove(old);
+    let bytes = serde_json::to_vec_pretty(&saved).map_err(io::Error::other)?;
+    crate::durable_file::write_file_durably(&config_path(dir), &bytes, None)
+}
+
+impl BackupSettings {
+    /// The id in the names of the notebook's backups.
+    pub fn mark<'a>(&'a self, notebook: &'a str) -> &'a str {
+        if self.files_of.is_empty() {
+            notebook
+        } else {
+            &self.files_of
+        }
+    }
 }
 
 /// A backup folder must be a real destination outside the open vault.
