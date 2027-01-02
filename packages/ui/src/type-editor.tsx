@@ -302,7 +302,7 @@ export function PropertyWindow({ host, types, type, propertyKey: key, at, onClos
   if (removing) return <RemoveProperty host={host} type={type} property={property!} onClose={onClose} onRemoved={onChanged} />;
   const run = (changes: SchemaChange[]) => changeProperty(host, type, changes, onChanged);
   return <Popover label={title} title={title} anchor={at} sheet={mobile} onClose={onClose}>
-    <PropertyForm host={host} types={types} type={type} property={property} usage={usage} onSave={run} onRemove={() => setRemoving(true)}
+    <PropertyForm host={host} types={types} type={type} property={property} usage={usage} onSave={run} onRemove={named ? () => setRemoving(true) : undefined}
       onMove={named ? (before) => void run([{ action: "move", key: property!.key, ...(before ? { before } : {}) }]) : undefined} />
   </Popover>;
 }
@@ -389,7 +389,9 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
   /** The Files row has the look, and its name and its place are the app's. */
   const builtIn = type.name === "File" || isKindType(type);
   const shown = withOwnDay(type);
-  const added = shown.properties.length - type.properties.length;
+  /** The dates the app keeps of a file stand after its own properties, the day of a daily note before them. */
+  const own = (index: number) => index >= 0 && index < type.properties.length;
+  const added = Math.max(0, shown.properties.indexOf(type.properties[0]));
   const templates = templatesOf(type);
   const sample = sampleNow(type.name, placeholderTitle(type));
   return <section className="type-panel" aria-label={t("objects.editType", "Edit type")} data-type-panel={type.name}>
@@ -418,8 +420,8 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
       {shown.properties.map((property, at) => {
         const index = at - added;
         const target = property.target ? types.find((item) => item.name === property.target) : undefined;
-        return <li key={property.key} data-property={property.key} {...(usable && !mobile && index >= 0 ? rows(index) : {})}>
-          {usable && !mobile && (index >= 0 ? <Grip /> : <span className="type-grip" data-fixed aria-hidden="true" />)}
+        return <li key={property.key} data-property={property.key} {...(usable && !mobile && own(index) ? rows(index) : {})}>
+          {usable && !mobile && (own(index) ? <Grip /> : <span className="type-grip" data-fixed aria-hidden="true" />)}
           <button type="button" disabled={!usable || busy} title={mobile ? undefined : t("objects.reorderHint", "Drag, or press Alt and an arrow, to move it")}
             onClick={(event) => setEditing({ key: property.key, at: boxOf(event.currentTarget) })}>
             <Icon name={target ? iconFor(target.icon) : LOOK_ICONS[lookOf(property)]} color={target && typeColor(target)} /><span>{propertyLabel(property.key)}</span><small>{propertyDetail(property, type)}</small><Icon name="chevron" /></button></li>;

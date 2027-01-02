@@ -1,3 +1,4 @@
+import { fileEdited } from "./file-dates.ts";
 import { focusLater } from "./focus-later";
 import { RecorderPlace } from "./recorder-place";
 import { useTidyVersions } from "./storage-settings";
@@ -812,6 +813,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const template = objectShell ? from ?? templatesFor("drawings")[0] : undefined;
     try {
       const path = template ? await fileFromTemplate(host, "drawings", template) : (await createDrawing(host, folder)).path;
+      fileEdited(host, path, true);
       setFilesVersion((version) => version + 1);
       await objectCreated(path, "Drawing created.");
     } catch (error) {
@@ -831,6 +833,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       const seed = newFileSeed(kind);
       const path = template ? await fileFromTemplate(host, listed, template)
         : (await host.importAttachment({ bytes: new TextEncoder().encode(seed.text), name: seed.name, ...(objectShell ? {} : { folder: "" }) })).path;
+      fileEdited(host, path, true);
       await objectCreated(path, kind === "table" ? t("objects.tableCreated", "Table created.") : kind === "artifact" ? t("objects.artifactCreated", "Artifact created.") : t("objects.canvasCreated", "Canvas created."));
     } catch (error) {
       setStatus(errorMessage(error));

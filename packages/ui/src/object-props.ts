@@ -2,6 +2,8 @@
 // kinds (a choice is text with options, stars are a number), the control
 // each one gets, and the words of a warning before one is removed. Pure.
 
+import { FILE_DATES } from "./file-dates.ts";
+import { isKindType } from "./file-kind-type.ts";
 import type { BaseRow, Json, NoteHost, ObjectProperty, ObjectType, SchemaChange, SchemaChangePlan } from "./host";
 import { linkTarget } from "./link-name.ts";
 import { columnId, columnProperty, dateLabel, isBlank, plainLink, type PropertyChoice, type ValueKind } from "./base-model.ts";
@@ -45,7 +47,10 @@ export function propertyKey(label: string): string {
 /** The day a daily note is about: the app writes it, as it does `created` and `updated`. */
 export const isDayOf = (type: Pick<ObjectType, "name">, key: string): boolean => type.name === "Daily" && key === "date";
 /** The properties of a type as its settings show them: the day is one of a daily note's own, also where the template does not name it. */
-export const withOwnDay = (type: ObjectType): ObjectType => type.name !== "Daily" || type.properties.some((property) => property.key === "date") ? type
+export const withOwnDay = (type: ObjectType): ObjectType => isKindType(type)
+  // A table, drawing or canvas has its dates like any object; they are no part of what a person set up for the kind.
+  ? type.files === "artifacts" ? type : { ...type, properties: [...type.properties, ...FILE_DATES.filter(({ key }) => !type.properties.some((property) => property.key === key))] }
+  : type.name !== "Daily" || type.properties.some((property) => property.key === "date") ? type
   : { ...type, properties: [{ key: "date", kind: "date" } as ObjectProperty, ...type.properties] };
 
 /** What a property is, in a few words: "Choice · 3", "Link to Person". */

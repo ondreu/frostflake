@@ -1,3 +1,4 @@
+import { fileEdited } from "./file-dates.ts";
 import { OfferNote } from "./follow-link.ts";
 import { createContext, memo, startTransition, useCallback, useContext, useDeferredValue, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, lazy, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { BASES } from "./object-shell-model.ts";
@@ -6179,6 +6180,7 @@ export default function RichEditor(props: PreviewProps) {
       if (kind === "drawing") {
         if (!host.createDrawing) throw { kind: "failed", code: "read_only", message: t("insert.drawingUnavailable", "This app cannot create drawings.") };
         const made = await createDrawing(host, settings.excalidrawFolder, drawingNameFor(note.path));
+        fileEdited(host, made.path, true);
         onFilesImported?.();
         return made.path;
       }
