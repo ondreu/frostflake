@@ -23,36 +23,35 @@ const isPlain = (path: string) => !movesAsNote(path) && !/\.(tsv|artifact\.html)
 
 /** The host where a File object and its file go to the trash, and come back, together. */
 export function pairedHost(host: NoteHost): NoteHost {
-  const { findFileWrapper, deleteNote, planFolder, deleteFolder, undoFolder, restoreFromTrash, listTrash } = host;
-  if (!findFileWrapper || !deleteNote || !planFolder || !deleteFolder || !restoreFromTrash || !listTrash || !host.fileInfo) return host;
+  if (!host.findFileWrapper || !host.deleteNote || !host.planFolder || !host.deleteFolder || !host.restoreFromTrash || !host.listTrash || !host.fileInfo) return host;
   /** Objects that went with their file, by the number of its deletion. */
   const went = new Map<string, string>();
   const sourceOf = (path: string) => /\.md$/i.test(path) ? host.readNote(path).then((note) => note.source, () => null) : Promise.resolve(null);
   const fileAt = async (path: string) => { const source = await sourceOf(path); return source === null ? null : fileOfObject(source); };
-  const otherObject = (file: string) => findFileWrapper.call(host, file).catch(() => null);
+  const otherObject = (file: string) => host.findFileWrapper!(file).catch(() => null);
   /** The file of an object that has just gone. */
   const takeFile = async (file: string) => {
     if (!isPlain(file) || !await isThere(host, file) || await otherObject(file)) return;
-    const plan = await planFolder.call(host, { kind: "delete", path: file });
-    if (!plan.problems.length && !plan.collisions.length) await deleteFolder.call(host, plan);
+    const plan = await host.planFolder!({ kind: "delete", path: file });
+    if (!plan.problems.length && !plan.collisions.length) await host.deleteFolder!(plan);
   };
   const newest = async (fits: (original: string) => boolean) =>
-    (await listTrash.call(host)).filter((entry) => fits(entry.originalPath)).sort((a, b) => b.deletedAtMs - a.deletedAtMs)[0]?.trashPath;
+    (await host.listTrash!()).filter((entry) => fits(entry.originalPath)).sort((a, b) => b.deletedAtMs - a.deletedAtMs)[0]?.trashPath;
   /** What belongs to a file or an object that has just come back. */
   const bringBack = async (path: string) => {
     const file = await fileAt(path);
     if (file) {
       if (await isThere(host, file)) return;
       const waits = await newest((original) => original === file);
-      if (waits) await restoreFromTrash.call(host, waits);
+      if (waits) await host.restoreFromTrash!(waits);
     } else if (isPlain(path) && !(await otherObject(path))) {
       const name = `${baseName(path)}.md`;
       const waits = await newest((original) => baseName(original) === name);
       if (!waits) return;
-      const back = await restoreFromTrash.call(host, waits);
+      const back = await host.restoreFromTrash!(waits);
       // Another file of this name had it: it goes where it was.
       const now = back.path && await host.readNote(back.path).catch(() => null);
-      if (now && fileOfObject(now.source) !== path) await deleteNote.call(host, { path: back.path, expectedRevision: now.revision });
+      if (now && fileOfObject(now.source) !== path) await host.deleteNote!({ path: back.path, expectedRevision: now.revision });
     }
   };
   /** The deletion itself is done: what follows it may fail without undoing that. */
@@ -62,7 +61,7 @@ export function pairedHost(host: NoteHost): NoteHost {
     async deleteNote(request) {
       const file = await fileAt(request.path);
       const broken = file && host.planDelete ? await host.planDelete(file).catch(() => []) : [];
-      const gone = await deleteNote.call(host, request);
+      const gone = await host.deleteNote!(request);
       if (!file) return gone;
       await after(takeFile(file));
       // A link from the object itself went with it.
@@ -71,24 +70,24 @@ export function pairedHost(host: NoteHost): NoteHost {
     async deleteFolder(plan: FolderPlan) {
       const file = plan.action.kind === "delete" && plan.entries.length === 1 && plan.entries[0].path === plan.from && isPlain(plan.from) ? plan.from : null;
       const object = file && await otherObject(file);
-      const receipt = await deleteFolder.call(host, plan);
+      const receipt = await host.deleteFolder!(plan);
       if (object) await after(host.readNote(object).then(async ({ revision }) => {
-        const { trashPath } = await deleteNote.call(host, { path: object, expectedRevision: revision });
+        const { trashPath } = await host.deleteNote!({ path: object, expectedRevision: revision });
         if (trashPath) went.set(receipt.id, trashPath);
       }));
       return receipt;
     },
     async restoreFromTrash(trashPath) {
-      const back = await restoreFromTrash.call(host, trashPath);
+      const back = await host.restoreFromTrash!(trashPath);
       if (back.path) await after(bringBack(back.path));
       return back;
     },
   };
-  if (undoFolder) paired.undoFolder = async (id) => {
-    const back = await undoFolder.call(host, id);
+  if (host.undoFolder) paired.undoFolder = async (id) => {
+    const back = await host.undoFolder!(id);
     const object = went.get(id);
     went.delete(id);
-    if (object) await after(restoreFromTrash.call(host, object));
+    if (object) await after(host.restoreFromTrash!(object));
     return back;
   };
   if (host.trashMany) paired.trashMany = async (paths) => {
@@ -99,7 +98,7 @@ export function pairedHost(host: NoteHost): NoteHost {
     return answers;
   };
   if (host.restoreMany) paired.restoreMany = async (trashPaths) => {
-    const entries = new Map((await listTrash.call(host)).map((entry) => [entry.trashPath, entry.originalPath]));
+    const entries = new Map((await host.listTrash!()).map((entry) => [entry.trashPath, entry.originalPath]));
     const answers = await host.restoreMany!(trashPaths);
     for (const [at, path] of trashPaths.entries()) {
       const original = entries.get(path);
@@ -107,8 +106,8 @@ export function pairedHost(host: NoteHost): NoteHost {
     }
     return answers;
   };
-  // Some of what a host offers depends on the device and is asked anew each time.
-  return Object.defineProperties(Object.defineProperties({}, Object.getOwnPropertyDescriptors(host)), Object.getOwnPropertyDescriptors(paired)) as NoteHost;
+  // The host itself is asked each time: some of what it offers depends on the device, or comes later.
+  return new Proxy(host, { get: (_, key) => Reflect.get(key in paired ? paired : host, key) as unknown });
 }
 
 const MANY = 0xffffffff;
