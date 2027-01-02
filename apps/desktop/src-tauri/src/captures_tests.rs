@@ -742,6 +742,28 @@ fn a_capture_for_the_day_is_added_to_its_note() {
 }
 
 #[test]
+fn a_notebook_with_daily_notes_elsewhere_gets_none_made_unasked() {
+    let phone = Phone::new();
+    let vault = phone.vault("Notes");
+    fs::create_dir_all(vault.join(".obsidian")).unwrap();
+    fs::write(
+        vault.join(".obsidian/daily-notes.json"),
+        r#"{"folder":"Journal","format":"YYYY-MM-DD"}"#,
+    )
+    .unwrap();
+    for_the_day(&phone, 1, "Snow.");
+    let result = phone.collect();
+    assert!(result.no_day && result.saved.len() == 1, "{result:?}");
+    assert!(result.saved[0].starts_with("Inbox/"), "{result:?}");
+    assert!(!vault.join(DAY).exists() && phone.queue_is_empty());
+    // With the day's note there, the user has chosen.
+    fs::create_dir_all(vault.join("Daily")).unwrap();
+    fs::write(vault.join(DAY), "Mine.\n").unwrap();
+    for_the_day(&phone, 2, "More snow.");
+    assert_eq!(phone.collect().saved, [DAY]);
+}
+
+#[test]
 fn the_day_s_note_is_where_the_app_keeps_it() {
     let phone = Phone::new();
     let vault = phone.vault("Notes");

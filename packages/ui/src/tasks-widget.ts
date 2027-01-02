@@ -1,16 +1,18 @@
 import type { VaultTask } from "./host.ts";
 import { sameTask } from "./task-actions.ts";
 
-// The page's half of the tasks widget on the phone's home screen. The widget
-// itself is native and works without the page (apps/desktop/src-tauri/src/task_widget.rs).
+// The page's half of the widgets on the phone's home screen. They are native
+// themselves and work without the page (apps/desktop/src-tauri/src/task_widget.rs).
 
-/** What a tap on the widget opens: one task, the form for a new one, or the list. */
+/** What a tap on the widget opens: one task, the form for a new one, the list, a note, or the day's note. */
 export type WidgetOpening = {
-  kind: "task" | "add" | "list";
+  kind: "task" | "add" | "list" | "note" | "daily";
   /** The id of the notebook the widget shows. */
   vault: string;
   /** The task as the widget's list saw it. */
   task: { revision: string; task: Omit<VaultTask, "revision"> } | null;
+  /** The note to open. */
+  path?: string | null;
 };
 
 export type WidgetNews = {

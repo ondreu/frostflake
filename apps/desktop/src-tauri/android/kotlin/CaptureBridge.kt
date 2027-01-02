@@ -22,18 +22,29 @@ import org.json.JSONObject
 object CaptureBridge {
     /** Where the photo being taken is awaited; gone when the process was killed under the camera. */
     private var waiting: JavaScriptReplyProxy? = null
+    /** The widgets there were when the home screen was asked for another one. */
+    private var before: Pair<WidgetKind, Set<Int>>? = null
 
     @JvmStatic
     fun attach(activity: Activity, webView: WebView) {
-        // What was done in the app shows on the tasks widget once the app is out of sight.
+        // What was done in the app shows on the widgets once the app is out of sight.
         (activity as? LifecycleOwner)?.lifecycle?.addObserver(LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) TaskWidgetJob.soon(activity.applicationContext, 0)
+            if (event == Lifecycle.Event.ON_RESUME) setUpNew(activity)
         })
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
         val origins = setOf("http://tauri.localhost", "https://tauri.localhost")
         WebViewCompat.addWebMessageListener(webView, "FrostflakeCapture", origins) { _, message, _, mainFrame, reply ->
             if (mainFrame) answer(activity, JSONObject(message.data ?: "{}"), reply)
         }
+    }
+
+    /** The home screen opens the setup of a widget placed from its own list, but not of one the app asked for. */
+    private fun setUpNew(activity: Activity) {
+        val (kind, known) = before ?: return
+        val id = kind.placed(activity).firstOrNull { it !in known } ?: return
+        before = null
+        activity.startActivity(WidgetSetup.intent(activity, id))
     }
 
     private fun answer(activity: Activity, message: JSONObject, reply: JavaScriptReplyProxy) {
@@ -49,10 +60,11 @@ object CaptureBridge {
                 reply.postMessage("""{"type":"capture"}""")
             }
             "widget" -> {
-                val widget = if (message.optString("kind") == "tasks") TaskWidget::class.java else CaptureWidget::class.java
+                val kind = WidgetKind.entries.firstOrNull { it.name.equals(message.optString("kind"), true) } ?: WidgetKind.CAPTURE
+                before = kind to kind.placed(activity).toSet()
                 val manager = activity.getSystemService(AppWidgetManager::class.java)
                 val asked = Build.VERSION.SDK_INT >= 26 && manager.isRequestPinAppWidgetSupported &&
-                    manager.requestPinAppWidget(ComponentName(activity, widget), null, null)
+                    manager.requestPinAppWidget(ComponentName(activity, kind.provider), null, null)
                 reply.postMessage(JSONObject().put("type", "widget").put("asked", asked).toString())
             }
         }

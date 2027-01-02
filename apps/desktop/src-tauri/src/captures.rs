@@ -740,8 +740,9 @@ fn add_to_day(
     };
     // Something else may be writing the same note: sync, or the app itself.
     for _ in 0..8 {
-        let path = match vault.daily_note(&day, settings, Some(created), true) {
-            Ok(note) => note.path,
+        let path = match vault.daily_note_unasked(&day, settings, Some(created)) {
+            Ok(Some(note)) => note.path,
+            Ok(None) => return Ok(None),
             Err(VaultError::Daily(_) | VaultError::Rule(_)) => return Ok(None),
             Err(error) => return Err(error.to_string()),
         };

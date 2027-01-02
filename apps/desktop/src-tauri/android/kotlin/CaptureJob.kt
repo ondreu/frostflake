@@ -13,6 +13,7 @@ class CaptureJob : JobService() {
         CaptureActivity.saveForgotten()
         CaptureEntry.work.execute {
             val result = try { FrostflakeCore.collect(applicationContext) } catch (error: Exception) { null }
+            if (result != null && result.saved > 0) TaskWidgetJob.soon(applicationContext, 0)
             // Without a notebook, opening one saves them; trying again would not.
             val retry = result == null || result.onScreen > 0 || (result.waiting > 0 && result.problem?.startsWith("no_vault") != true)
             jobFinished(parameters, retry)

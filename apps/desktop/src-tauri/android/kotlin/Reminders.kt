@@ -112,7 +112,7 @@ object Reminders {
         .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
         .setContentIntent(
             PendingIntent.getActivity(
-                context, 0, TaskOpenActivity.intent(context, "reminder", id),
+                context, 0, TaskOpenActivity.intent(context, Placed.SHARED, "reminder", id),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             ),
         )

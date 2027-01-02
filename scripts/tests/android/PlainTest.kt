@@ -97,23 +97,61 @@ fun main() {
         same(momentOf("2026-12-31 08:05"), day(2026, 12, 31, 8, 5).timeInMillis)
         same(momentOf("tomorrow"), null)
     }
+    java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Europe/Prague"))
     test("how a task's day reads") {
         same(dueOn("2026-12-25", "2026-12-25"), Due.Today)
         same(dueOn("2026-12-31", "2027-01-01"), Due.Yesterday)
-        same((dueOn("2026-12-05", "2026-12-25") as Due.Before).label, "Dec 5")
-        same((dueOn("2025-12-05", "2026-12-25") as Due.Before).label, "Dec 5, 2025")
-        same((dueOn("", "2026-12-25") as Due.Before).label, "")
+        same(dueOn("2027-01-02", "2027-01-01"), Due.Tomorrow)
+        same(dueOn("", "2026-12-25"), Due.None)
+        fun of(day: String) = (dueOn(day, "2026-12-25") as Due.Day).let { it.label to it.late }
+        same(of("2026-12-05"), "Dec 5" to true)
+        same(of("2025-12-05"), "Dec 5, 2025" to true)
+        same(of("2026-12-27"), "Sun 27" to false)
+        same(of("2026-12-31"), "Thu 31" to false)
+        same(of("2027-01-01"), "Jan 1, 2027" to false)
+        same(of("soon"), "soon" to false)
+        // The clocks change in between.
+        same(dueOn("2026-03-29", "2026-03-28"), Due.Tomorrow)
+        same(dueOn("2026-10-24", "2026-10-25"), Due.Yesterday)
+        same(dayTitle("2026-12-25"), "Friday, Dec 25")
+        same(dayTitle("2026-13-45"), "2026-13-45")
     }
-    test("the widget shows what has room and counts the rest") {
-        fun of(height: Int, listed: Int, total: Int, message: Boolean = false) = fit(height, listed, total, message).let { it.rows to it.more }
-        same(of(200, 3, 3), 3 to 0)
-        same(of(200, 4, 4), 2 to 2)
-        same(of(200, 3, 3, message = true), 1 to 2)
-        same(of(900, 50, 57), 16 to 41)
-        same(of(5000, 50, 57), 50 to 7)
-        // Launchers that do not say how high it is.
-        same(of(0, 1, 1), 1 to 0)
-        same(of(0, 5, 5), 1 to 4)
+    test("a widget shows what has room and counts the rest") {
+        fun tasks(count: Int) = List(count) { RowSize(ROW_DP) }
+        fun of(height: Int, rows: List<RowSize>, total: Int) = fit(height - BAR_DP - EDGE_DP, rows, total, ROW_DP).let { it.rows to it.more }
+        same(of(200, tasks(3), 3), 3 to 0)
+        same(of(200, tasks(4), 4), 2 to 2)
+        same(of(200 - ROW_DP, tasks(3), 3), 1 to 2)
+        same(of(900, tasks(50), 57), 16 to 41)
+        same(of(5000, tasks(50), 57), 50 to 7)
+        same(of(20, tasks(1), 1), 1 to 0)
+        same(of(20, tasks(5), 5), 1 to 4)
+    }
+    test("a group's title never stands without a row of it") {
+        val group = RowSize(GROUP_DP, false)
+        val row = RowSize(ROW_DP)
+        fun of(room: Int, vararg rows: RowSize) = fit(room, rows.toList(), rows.count { it.counts }, ROW_DP).let { it.rows to it.more }
+        same(of(160, group, row, group, row), 4 to 0)
+        // The second title alone would fit above the last line.
+        same(of(159, group, row, group, row), 2 to 1)
+        same(of(10, group, row, group, row), 2 to 1)
+        // Words of a note are as high as they are.
+        same(of(150, RowSize(100), RowSize(40), RowSize(40)), 1 to 2)
+    }
+    test("a widget one row high is a bar with room around it") {
+        same(isLow(0) to isLow(60), false to true)
+        same(isLow(103) to isLow(104), true to false)
+        same(around(102), 23)
+        same(around(58), 4)
+        same(isCaptureLow(102, true) to isCaptureLow(220, true), true to false)
+        same(isCaptureLow(58, false) to isCaptureLow(130, false), true to false)
+        same(isCaptureLow(0, true), false)
+    }
+    test("large letters take one line") {
+        same(linesInRow(15, 1f), 2)
+        same(linesInRow(20, 1f), 1)
+        same(linesInRow(15, 1.5f), 1)
+        same(listOf(40, 72, 300).map { tiles(it) }, listOf(1, 1, 4))
     }
     test("a chosen folder has a path only on the phone itself") {
         val files = "com.android.externalstorage.documents"

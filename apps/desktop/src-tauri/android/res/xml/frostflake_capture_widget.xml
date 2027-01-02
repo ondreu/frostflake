@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:configure="dev.frostflake.Frostflake.WidgetSetup"
     android:description="@string/frostflake_capture_widget_hint"
     android:initialLayout="@layout/frostflake_capture_widget"
     android:minWidth="40dp"
@@ -11,4 +12,5 @@
     android:targetCellWidth="1"
     android:targetCellHeight="2"
     android:updatePeriodMillis="0"
-    android:widgetCategory="home_screen" />
+    android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable" />

@@ -176,7 +176,7 @@ class CaptureActivity : Activity() {
                     showFiles()
                 } else if (failed) {
                     // Saved without the last words, which only this screen has.
-                    this.entry = CaptureEntry.create(this)
+                    this.entry = CaptureEntry.create(this).follow(entry)
                     photo = null
                     keep()
                     showFiles()
@@ -332,6 +332,12 @@ class CaptureActivity : Activity() {
         if (isShare(intent)) {
             receive(intent)
             return
+        }
+        // A capture already begun stays where its screen said.
+        if (isEmpty()) {
+            val known = entry.aim(intent.getStringExtra(EXTRA_PLACE).orEmpty(), intent.getStringExtra(EXTRA_VAULT).orEmpty())
+            if (!known) say(R.string.frostflake_capture_vault_gone)
+            showNotebook()
         }
         intent.getStringExtra(EXTRA_TEXT)?.takeIf { it.isNotEmpty() }?.let { add(it) }
         if (intent.action == ACTION_PHOTO) takePhoto() else showKeyboard()
@@ -705,6 +711,8 @@ class CaptureActivity : Activity() {
                 entry.release()
                 val result = attempt { FrostflakeCore.collect(app) }
                 if (result != null && result.waiting == 0) CaptureJob.cancel(app)
+                // It may be in a note that a widget shows.
+                if (result != null && result.saved > 0) TaskWidgetJob.soon(app, 0)
                 val message = entry.outcome(result)
                 main.post {
                     Toast.makeText(app, message, Toast.LENGTH_LONG).show()
@@ -775,7 +783,8 @@ class CaptureActivity : Activity() {
     private fun showNotebook() {
         val name = entry.notebook()?.name
         val where = findViewById<TextView>(R.id.capture_where)
-        where.text = if (name == null) getString(R.string.frostflake_capture_no_notebook) else getString(R.string.frostflake_capture_where, name)
+        where.text = if (name == null) getString(R.string.frostflake_capture_no_notebook) else getString(if (entry.isDaily) R.string.frostflake_capture_where_daily else R.string.frostflake_capture_where, name)
+        save.setText(if (entry.isDaily) R.string.frostflake_capture_save_daily else R.string.frostflake_capture_save)
         // Not a button while there is nothing else to choose.
         where.isClickable = choices().any { it.id != entry.notebook()?.id }
         where.isFocusable = where.isClickable
@@ -790,7 +799,7 @@ class CaptureActivity : Activity() {
         val notebooks = choices()
         val names = notebooks.map { if (it.here) it.name else getString(R.string.frostflake_capture_choice_away, it.name) }
         AlertDialog.Builder(this)
-            .setTitle(R.string.frostflake_capture_choose)
+            .setTitle(if (entry.isDaily) R.string.frostflake_capture_choose_daily else R.string.frostflake_capture_choose)
             .setSingleChoiceItems(names.toTypedArray(), notebooks.indexOfFirst { it.id == entry.notebook()?.id }) { dialog, at ->
                 dialog.dismiss()
                 // Another capture may have taken this one's place under the question.
@@ -926,6 +935,9 @@ class CaptureActivity : Activity() {
         const val ACTION_PHOTO = "dev.frostflake.Frostflake.CAPTURE_PHOTO"
         /** Text the app's own add sheet hands over. */
         const val EXTRA_TEXT = "text"
+        /** From a widget: `daily` for today's note, and a notebook by its id. */
+        const val EXTRA_PLACE = "place"
+        const val EXTRA_VAULT = "vault"
         private const val KEY_ID = "id"
         private const val KEY_PHOTO = "photo"
         private const val KEY_TEXT = "text"
