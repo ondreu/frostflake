@@ -28,7 +28,6 @@ import "katex/dist/katex.min.css";
 
 performance.mark("ff:boot:main");
 
-void openChatDisk();
 const root: Root = createRoot(document.getElementById("root")!);
 let corePromise: Promise<Core> | null = null;
 function loadCoreOnce(): Promise<Core> {
@@ -52,6 +51,8 @@ async function mountVault(): Promise<void> {
   if (mountedVault) return;
   mountedVault = true;
   registerAppServiceWorker();
+  // Not before: the way to a private session goes over the welcome screen and leaves nothing.
+  void openChatDisk();
   // Keep the step shown by the create flow ("Almost ready") instead of
   // replacing it with the generic loading label.
   if (document.getElementById("boot-shell")?.dataset.stage !== "ready") bootStage("loading");
