@@ -214,15 +214,16 @@ impl MeshHost {
                     return Some(list.into_bytes());
                 }
                 // Not one written while the note was to stay here.
-                let all: Vec<serde_json::Value> = serde_json::from_str(&list).ok()?;
-                let mut told = Vec::new();
-                for version in all {
-                    let revision = version["revision"].as_str().unwrap_or_default();
-                    if self.may_tell(&rules, path, revision).await.is_some() {
-                        told.push(version);
+                let told = Array::new();
+                for version in Array::from(&js_sys::JSON::parse(&list).ok()?) {
+                    let revision = js_sys::Reflect::get(&version, &"revision".into()).ok()?;
+                    let revision = revision.as_string().unwrap_or_default();
+                    if self.may_tell(&rules, path, &revision).await.is_some() {
+                        told.push(&version);
                     }
                 }
-                serde_json::to_vec(&told).ok()
+                let told = js_sys::JSON::stringify(&told).ok()?;
+                Some(String::from(told).into_bytes())
             }
             Question::Version { revision, .. } => {
                 let rules = disk.rules().await.ok()?;

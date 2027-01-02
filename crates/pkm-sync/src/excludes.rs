@@ -255,14 +255,9 @@ pub fn decided_by(path: &str) -> Option<String> {
 /// A note's text for the patterns that look inside. Windows also writes UTF-16.
 pub fn text_from(bytes: &[u8]) -> Cow<'_, str> {
     let wide = |read: fn([u8; 2]) -> u16| {
-        let units = bytes[2..]
-            .chunks_exact(2)
-            .map(|pair| read([pair[0], pair[1]]));
-        Cow::Owned(
-            char::decode_utf16(units)
-                .map(|letter| letter.unwrap_or(char::REPLACEMENT_CHARACTER))
-                .collect(),
-        )
+        let pairs = bytes[2..].as_chunks().0;
+        let units: Vec<u16> = pairs.iter().map(|pair| read(*pair)).collect();
+        Cow::Owned(String::from_utf16_lossy(&units))
     };
     match bytes {
         [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
