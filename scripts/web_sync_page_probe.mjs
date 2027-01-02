@@ -649,7 +649,7 @@ try {
     await wishes.fill("Medical/\n\n #medical ");
     await wishes.blur();
     await own.waitForFunction(() => window.kept[".frostflake/this-device.json"]);
-    assert.deepEqual(JSON.parse(await own.evaluate(() => window.kept[".frostflake/this-device.json"])), { hide: ["Medical/", "#medical"] });
+    assert.deepEqual(JSON.parse(await own.evaluate(() => window.kept[".frostflake/this-device.json"])), { away: true, hide: ["Medical/", "#medical"] });
     assert.equal(await own.evaluate(() => ".frostflake/sync.json" in window.kept), false, "the rule of the vault is not touched");
     await look(own, "mesh-not-here");
     await own.close();
