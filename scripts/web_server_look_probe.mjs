@@ -297,7 +297,10 @@ const parts = {
     await page.getByRole("button", { name: "Keep working" }).click();
     assert.equal(await kind(page), "ready", "Keep working keeps the session");
     await sync.start(sync.address);
-    await page.getByRole("button", { name: values.before ? "Retry now" : "Try again" }).click();
+    // The app also tries by itself, about a second after the server is back: then the button is gone, and only then may the press miss.
+    await page.getByRole("button", { name: values.before ? "Retry now" : "Try again" }).click({ timeout: 5_000 }).catch(async (error) => {
+      if (await page.evaluate(() => window.frostflakeServer.state().connection) !== "online") throw error;
+    });
     await until("everything sent", () => page.evaluate(() => window.frostflakeServer.pending().length === 0), 30_000);
     await page.evaluate(() => window.frostflakeServer.logout(false)).catch(() => {});
     await page.waitForURL(/signed-out\.html$/);
