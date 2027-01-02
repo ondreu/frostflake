@@ -31,7 +31,7 @@
     <string name="frostflake_capture_no_camera">This phone has no camera app.</string>
     <string name="frostflake_capture_camera_locked">Allow the camera for Frostflake in the system settings to take photos.</string>
     <string name="frostflake_capture_photo_failed">The camera did not hand over a photo.</string>
-    <string name="frostflake_capture_widget_hint">Write, say or photograph something straight into your Inbox.</string>
+    <string name="frostflake_capture_widget_hint">Write or photograph something straight into your Inbox.</string>
     <string name="frostflake_dictate">Dictate</string>
     <string name="frostflake_dictate_stop">Stop dictating</string>
     <string name="frostflake_dictate_here">Listening. Your speech stays on this phone.</string>
@@ -92,6 +92,115 @@
     <string name="frostflake_tasks_changed">That task had changed, so it was not ticked. This is the list now.</string>
     <string name="frostflake_tasks_not_ticked">Not ticked: the notebook could not be written. Tap to open Frostflake.</string>
 
+    <string name="frostflake_capture_where_daily">To today’s note of %1$s</string>
+    <string name="frostflake_capture_choose_daily">Save to today’s note of</string>
+    <string name="frostflake_capture_save_daily">Save to today’s note</string>
+    <string name="frostflake_capture_saved_daily">Added to today’s note</string>
+    <string name="frostflake_capture_saved_daily_without">Added to today’s note without %1$s. Open Quick capture to decide about it.</string>
+    <string name="frostflake_capture_no_day">Saved to your Inbox: a daily note could not be made in this notebook.</string>
+    <string name="frostflake_capture_vault_gone">The notebook of this widget is no longer in Frostflake. See below where this goes.</string>
+
+    <string name="frostflake_daily_name">Today’s note</string>
+    <string name="frostflake_daily_hint">Today’s daily note. Read it, tick things off, add a line.</string>
+    <string name="frostflake_daily_add">Add to today’s note</string>
+    <string name="frostflake_daily_none">Nothing written today yet.</string>
+    <string name="frostflake_note_name">Note</string>
+    <string name="frostflake_note_hint">A note of your choice, for example a shopping list. Tick its boxes here.</string>
+    <string name="frostflake_notes_name">Shortcuts</string>
+    <string name="frostflake_notes_hint">Opens the notes you choose with one tap.</string>
+
+    <string name="frostflake_widget_note_empty">This note is empty.</string>
+    <string name="frostflake_widget_no_notebook">Open a notebook in Frostflake to see its notes here.</string>
+    <string name="frostflake_widget_vault_gone">Its notebook is no longer in Frostflake. Tap to choose another.</string>
+    <string name="frostflake_widget_vault_away">Its notebook cannot be reached right now.</string>
+    <string name="frostflake_widget_note_gone">This note was moved or deleted. Tap to choose it again.</string>
+    <string name="frostflake_widget_note_not_read">This note could not be read just now. Tap to open Frostflake.</string>
+    <string name="frostflake_widget_not_set">Tap to choose what is shown here.</string>
+    <string name="frostflake_tasks_none_week">Nothing due in the next 7 days.</string>
+    <string name="frostflake_tasks_none_open">No open tasks.</string>
+    <string name="frostflake_tasks_tomorrow">Tomorrow</string>
+
+    <!-- The app’s own words (tasks-model.ts, settings.tsx), held to them by packages/ui/tests/widget-words.test.ts. -->
+    <string name="frostflake_show_today">Today &amp; overdue</string>
+    <string name="frostflake_show_week">Upcoming</string>
+    <string name="frostflake_show_open">Open</string>
+    <string name="frostflake_show_tag">Tag</string>
+    <string name="frostflake_show_folder">Folder</string>
+    <string name="frostflake_by">Group by</string>
+    <string name="frostflake_by_due">Due date</string>
+    <string name="frostflake_by_priority">Priority</string>
+    <string name="frostflake_by_status">Status</string>
+    <string name="frostflake_by_tag">Tag</string>
+    <string name="frostflake_by_note">Note</string>
+    <string name="frostflake_by_folder">Folder</string>
+    <string name="frostflake_by_none">Nothing</string>
+    <string name="frostflake_group_overdue">Overdue</string>
+    <string name="frostflake_group_today">Today</string>
+    <string name="frostflake_group_week">Next 7 days</string>
+    <string name="frostflake_group_later">Later</string>
+    <string name="frostflake_group_none">No date</string>
+    <string name="frostflake_group_done">Done</string>
+    <string name="frostflake_group_highest">Highest</string>
+    <string name="frostflake_group_high">High</string>
+    <string name="frostflake_group_medium">Medium</string>
+    <string name="frostflake_group_low">Low</string>
+    <string name="frostflake_group_lowest">Lowest</string>
+    <string name="frostflake_group_no_priority">No priority</string>
+    <string name="frostflake_group_open">To do</string>
+    <string name="frostflake_group_in_progress">In progress</string>
+    <string name="frostflake_group_no_tag">No tag</string>
+    <string name="frostflake_group_vault">Vault</string>
+    <string name="frostflake_theme">Theme</string>
+    <string name="frostflake_theme_system">System</string>
+    <string name="frostflake_theme_light">Light</string>
+    <string name="frostflake_theme_dark">Dark</string>
+
+    <string name="frostflake_theme_you">Phone’s colors</string>
+    <string name="frostflake_setup_shown">What it shows</string>
+    <string name="frostflake_setup_look">Look</string>
+    <string name="frostflake_setup_preview">Preview</string>
+    <string name="frostflake_setup_save">Save</string>
+    <string name="frostflake_setup_cancel">Cancel</string>
+    <string name="frostflake_setup_notebook">Notebook</string>
+    <string name="frostflake_setup_last">The one opened last</string>
+    <string name="frostflake_setup_last_named">The one opened last (now %1$s)</string>
+    <string name="frostflake_setup_away">%1$s (not available now)</string>
+    <string name="frostflake_setup_gone">No longer in Frostflake</string>
+    <string name="frostflake_setup_tasks">Tasks</string>
+    <string name="frostflake_setup_week_hint">Overdue, today and the next 7 days</string>
+    <string name="frostflake_setup_done">Done tasks</string>
+    <string name="frostflake_setup_done_hint">What you completed today, at the end</string>
+    <string name="frostflake_setup_ticked">Ticked boxes</string>
+    <string name="frostflake_setup_ticked_hint">Off: only what is still to do</string>
+    <string name="frostflake_setup_place">Save to</string>
+    <string name="frostflake_setup_inbox">Inbox</string>
+    <string name="frostflake_setup_daily">Today’s note</string>
+    <string name="frostflake_setup_note">Note</string>
+    <string name="frostflake_setup_choose_note">Choose a note</string>
+    <string name="frostflake_setup_title">Set up widget</string>
+    <string name="frostflake_setup_add_note">Add a note</string>
+    <string name="frostflake_setup_find">Find a note</string>
+    <string name="frostflake_setup_nothing">Nothing found.</string>
+    <string name="frostflake_setup_no_tags">No task in this notebook has a tag.</string>
+    <string name="frostflake_setup_no_folders">No task in this notebook is in a folder.</string>
+    <string name="frostflake_setup_up">Move up: %1$s</string>
+    <string name="frostflake_setup_remove">Remove: %1$s</string>
+    <string name="frostflake_setup_opacity">Background</string>
+    <string name="frostflake_setup_percent">%1$d%%</string>
+    <string name="frostflake_setup_text">Text size</string>
+    <string name="frostflake_setup_seen">Anyone who sees the home screen can read it.</string>
+
+    <string name="frostflake_preview_task_1">Water the plants</string>
+    <string name="frostflake_preview_task_2">Call the library</string>
+    <string name="frostflake_preview_task_3">Book the train</string>
+    <string name="frostflake_preview_daily">Slept well. Walk before breakfast.</string>
+    <string name="frostflake_preview_list">Shopping list</string>
+    <string name="frostflake_preview_item_1">Bread</string>
+    <string name="frostflake_preview_item_2">Apples</string>
+    <string name="frostflake_preview_item_3">Coffee</string>
+    <string name="frostflake_preview_note_2">Reading list</string>
+    <string name="frostflake_preview_note_3">Garden plan</string>
+
     <!-- Glacier Light (packages/ui/src/themes/glacier-light.css) -->
     <color name="frostflake_surface">#F7FBFD</color>
     <color name="frostflake_surface_2">#EDF4F7</color>
@@ -111,6 +220,15 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:colorAccent">@color/frostflake_accent_ink</item>
+    </style>
+    <style name="Theme.Frostflake.Setup" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/frostflake_surface</item>
+        <item name="android:colorAccent">@color/frostflake_accent_ink</item>
+        <item name="android:textColorPrimary">@color/frostflake_text</item>
+        <item name="android:textColorSecondary">@color/frostflake_text_muted</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
     <style name="Theme.Frostflake.Photo" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>

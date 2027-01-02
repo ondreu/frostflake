@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The phone’s own colours, from its wallpaper. -->
+    <color name="frostflake_you_surface">@android:color/system_neutral1_10</color>
+    <color name="frostflake_you_text">@android:color/system_neutral1_900</color>
+    <color name="frostflake_you_text_muted">@android:color/system_neutral2_700</color>
+    <color name="frostflake_you_accent_ink">@android:color/system_accent1_600</color>
+    <color name="frostflake_you_danger">#993D4D</color>
+</resources>

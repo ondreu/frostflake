@@ -20,4 +20,12 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:colorAccent">@color/frostflake_accent_ink</item>
     </style>
+    <style name="Theme.Frostflake.Setup" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/frostflake_surface</item>
+        <item name="android:colorAccent">@color/frostflake_accent_ink</item>
+        <item name="android:textColorPrimary">@color/frostflake_text</item>
+        <item name="android:textColorSecondary">@color/frostflake_text_muted</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
 </resources>

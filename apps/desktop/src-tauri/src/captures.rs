@@ -29,7 +29,7 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
-use pkm_vault_fs::Vault;
+use pkm_vault_fs::{DailySettings, Vault, VaultError};
 use serde::{Deserialize, Serialize};
 
 use crate::vaults::{KnownVault, Registry};
@@ -72,6 +72,8 @@ struct Entry {
     vault: String,
     /// The user picked that vault, instead of taking the one opened last.
     chosen: bool,
+    /// `daily`: into the note of the day it was written, instead of the Inbox.
+    place: String,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -93,6 +95,18 @@ struct State {
     placed: BTreeSet<String>,
     /// The user asked to try a refused file again.
     retry: bool,
+    /// The daily note it is being added to, as it was before.
+    adding: Option<Adding>,
+}
+
+/// Says after a save that was cut short whether the words are in the note.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+struct Adding {
+    path: String,
+    revision: String,
+    /// How often the note had these very words already.
+    times: usize,
 }
 
 /// A file still on the phone although the note of its capture is saved.
@@ -112,6 +126,15 @@ pub struct Refused {
 #[serde(default, rename_all = "camelCase")]
 pub struct CaptureSettings {
     pub attachment_folder: Option<String>,
+    /// How the daily notes of each notebook are named and made, by its id.
+    pub daily: BTreeMap<String, DailySettings>,
+}
+
+impl CaptureSettings {
+    /// `None` until the app has had this notebook open.
+    pub fn daily_of(&self, vault: &str) -> Option<DailySettings> {
+        self.daily.get(vault).cloned()
+    }
 }
 
 /// What one pass over the queue did.
@@ -128,6 +151,9 @@ pub struct Collected {
     pub problem: Option<String>,
     /// Files no vault took so far; the user decides about them.
     pub refused: Vec<Refused>,
+    /// One was meant for a daily note that cannot be made, and went to the Inbox.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_day: bool,
 }
 
 pub fn root(data: &Path) -> PathBuf {
@@ -177,11 +203,25 @@ pub fn read_settings(data: &Path) -> CaptureSettings {
     read_json(&data.join(SETTINGS)).unwrap_or_default()
 }
 
-pub fn write_settings(data: &Path, settings: &CaptureSettings) -> io::Result<()> {
-    if read_settings(data) == *settings {
+/// What the page says of its settings: `daily` is of the vault it has open.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PageSettings {
+    pub attachment_folder: Option<String>,
+    pub daily: Option<DailySettings>,
+}
+
+pub fn keep_settings(data: &Path, vault: Option<String>, page: PageSettings) -> io::Result<()> {
+    let before = read_settings(data);
+    let mut settings = before.clone();
+    settings.attachment_folder = page.attachment_folder;
+    if let (Some(vault), Some(daily)) = (vault, page.daily) {
+        settings.daily.insert(vault, daily);
+    }
+    if settings == before {
         return Ok(());
     }
-    write_json(&data.join(SETTINGS), settings)
+    write_json(&data.join(SETTINGS), &settings)
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
@@ -366,7 +406,15 @@ pub fn collect(config: &Path, data: &Path) -> Collected {
     let settings = read_settings(data);
     let mut open: Option<(String, Vault)> = None;
     for (path, entry) in entries {
-        match save(&path, &entry, config, data, &settings, &mut open) {
+        match save(
+            &path,
+            &entry,
+            config,
+            data,
+            &settings,
+            &mut open,
+            &mut result.no_day,
+        ) {
             Ok((note, refused)) => {
                 if let Some(note) = note {
                     UNSEEN
@@ -512,6 +560,7 @@ fn save(
     data: &Path,
     settings: &CaptureSettings,
     open: &mut Option<(String, Vault)>,
+    no_day: &mut bool,
 ) -> Result<(Option<String>, Vec<Refused>), String> {
     let mut state: State = read_json(&path.join(STATE)).unwrap_or_default();
     // Trying refused files again: the text and the rest are in this note.
@@ -630,28 +679,108 @@ fn save(
         .chain(cut_short)
         .collect::<Vec<_>>()
         .join("\n\n");
-    let write = |now: Option<&str>| vault.capture_note(None, &title, &body, "mobile", now, &[]);
-    let receipt = match write(Some(&entry.created)) {
-        // A clock Rust cannot read must not keep the capture out.
-        Err(error) if error.code() == "invalid_now" => write(None),
-        other => other,
-    }
-    .map_err(|error| error.to_string())?;
+    let daily = entry.place == "daily" && earlier.is_none();
+    let added = if daily {
+        let settings = settings
+            .daily_of(&known.id)
+            .unwrap_or_else(|| vault.daily_settings());
+        let added = add_to_day(vault, path, &entry.created, &settings, &mut state, &body)?;
+        *no_day |= added.is_none();
+        added
+    } else {
+        None
+    };
+    let note = match added {
+        Some(note) => note,
+        None => {
+            let write =
+                |now: Option<&str>| vault.capture_note(None, &title, &body, "mobile", now, &[]);
+            match write(Some(&entry.created)) {
+                // A clock Rust cannot read must not keep the capture out.
+                Err(error) if error.code() == "invalid_now" => write(None),
+                other => other,
+            }
+            .map_err(|error| error.to_string())?
+            .path
+        }
+    };
     if state.refused.is_empty() {
         remove(path).map_err(|error| error.to_string())?;
-        return Ok((Some(receipt.path), Vec::new()));
+        return Ok((Some(note), Vec::new()));
     }
     state
         .placed
         .extend(std::mem::take(&mut state.embeds).into_keys());
     if earlier.is_none() {
-        state.note = Some(receipt.path.clone());
+        state.note = Some(note.clone());
         state.title = title;
     }
     state.retry = false;
     write_state(path, &state)?;
     let refused = tidy(path, &state).map_err(|error| error.to_string())?;
-    Ok((Some(receipt.path), refused))
+    Ok((Some(note), refused))
+}
+
+/// Adds the words at the end of the note of the day they were written on, as a
+/// paragraph of their own, and makes that note when there is none. `None` when
+/// this notebook cannot have one, by its settings; then the Inbox takes them.
+fn add_to_day(
+    vault: &Vault,
+    entry: &Path,
+    created: &str,
+    settings: &DailySettings,
+    state: &mut State,
+    body: &str,
+) -> Result<Option<String>, String> {
+    let Some(day) = created
+        .get(..10)
+        .and_then(|day| pkm_core::task_dates::parse_natural_date(day, day))
+    else {
+        return Ok(None);
+    };
+    // Something else may be writing the same note: sync, or the app itself.
+    for _ in 0..8 {
+        let path = match vault.daily_note_unasked(&day, settings, Some(created)) {
+            Ok(Some(note)) => note.path,
+            Ok(None) => return Ok(None),
+            Err(VaultError::Daily(_) | VaultError::Rule(_)) => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        };
+        let note = vault.read_note(&path).map_err(|error| error.to_string())?;
+        let revision = note.revision().to_string();
+        let times = times_in(note.source(), body);
+        if let Some(before) = &state.adding
+            && before.path == path
+            && before.revision != revision
+            && times > before.times
+        {
+            // The save that was cut short did write them.
+            return Ok(Some(path));
+        }
+        state.adding = Some(Adding {
+            path: path.clone(),
+            revision,
+            times,
+        });
+        write_state(entry, state)?;
+        let patch = pkm_core::artifact::plan_append(note.source(), body);
+        match vault.edit_note_patches(&path, note.revision(), &[patch], None) {
+            Ok(_) => return Ok(Some(path)),
+            Err(error) if error.code() == "conflict" => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Err("Today’s note is being changed. This will be tried again.".into())
+}
+
+/// How often these lines are in the note, as whole lines.
+fn times_in(source: &str, body: &str) -> usize {
+    let wanted: Vec<&str> = body.lines().collect();
+    let lines: Vec<&str> = source.lines().collect();
+    lines
+        .windows(wanted.len().max(1))
+        .filter(|lines| *lines == wanted)
+        .count()
 }
 
 fn write_state(entry: &Path, state: &State) -> Result<(), String> {

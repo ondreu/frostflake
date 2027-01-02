@@ -1,0 +1,35 @@
+{
+  "today": "2026-12-25",
+  "tasks": [
+    { "path": "Plans/Trip.md", "line": 1, "status": "open", "text": "Tickets", "due": "2026-12-20", "priority": "high", "tags": ["#travel"] },
+    { "path": "Plans/Trip.md", "line": 2, "status": "in_progress", "text": "Map", "due": "2026-12-25", "tags": ["#travel/maps", "#work"] },
+    { "path": "Plans/Deep/Site.md", "line": 1, "status": "open", "text": "Site", "due": "2027-01-01", "priority": "lowest", "tags": ["#Work"] },
+    { "path": "Home.md", "line": 1, "status": "open", "text": "Paint", "due": "2027-01-02", "tags": [] },
+    { "path": "Home.md", "line": 2, "status": "open", "text": "Someday", "priority": "highest", "tags": [] }
+  ],
+  "groups": {
+    "due": [["overdue", "", ["Tickets"]], ["today", "", ["Map"]], ["week", "", ["Site"]], ["later", "", ["Paint"]], ["none", "", ["Someday"]]],
+    "priority": [["highest", "", ["Someday"]], ["high", "", ["Tickets"]], ["lowest", "", ["Site"]], ["no_priority", "", ["Map", "Paint"]]],
+    "status": [["open", "", ["Tickets", "Site", "Paint", "Someday"]], ["in_progress", "", ["Map"]]],
+    "tag": [["", "travel", ["Tickets"]], ["", "travel/maps", ["Map"]], ["", "work", ["Map"]], ["", "Work", ["Site"]], ["no_tag", "", ["Paint", "Someday"]]],
+    "note": [["", "Home", ["Paint", "Someday"]], ["", "Site", ["Site"]], ["", "Trip", ["Tickets", "Map"]]],
+    "folder": [["", "Plans", ["Tickets", "Map"]], ["", "Plans/Deep", ["Site"]], ["vault", "", ["Paint", "Someday"]]],
+    "none": [["", "", ["Tickets", "Map", "Site", "Paint", "Someday"]]]
+  },
+  "shows": {
+    "today": ["Map", "Tickets"],
+    "week": ["Map", "Site", "Tickets"],
+    "open": ["Map", "Paint", "Site", "Someday", "Tickets"],
+    "tag travel": ["Map", "Tickets"],
+    "tag work": ["Map", "Site"],
+    "folder Plans": ["Map", "Site", "Tickets"]
+  },
+  "colors": [
+    ["Daily", "calendar", null, "teal"],
+    ["Meeting", "calendar", null, "rose"],
+    ["Person", "user", null, "violet"],
+    ["Recipe", "star", null, "rose"],
+    ["Recipe", "star", "green", "green"],
+    ["Cesta", "map", null, "green"]
+  ]
+}

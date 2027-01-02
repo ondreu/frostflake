@@ -1806,23 +1806,26 @@ export function Editor({ host: given, subtitle, vaultKey, vaultLocation, vaultSw
 
   // Captures made outside the page (the phone's capture screen, a share) landed in the Inbox.
   useEffect(() => onCaptures?.((problem) => { refreshFiles(); if (problem) setStatus(problem); }), [onCaptures, refreshFiles]);
-  // The tasks widget on the phone's home screen ticked tasks, or was tapped.
+  // A widget on the phone's home screen ticked tasks, or was tapped.
   const [tapped, setTapped] = useState<{ opening: WidgetOpening } | null>(null);
   useEffect(() => onTasksWidget?.(({ ticked, open }) => {
     if (ticked) refreshFiles();
     if (open) setTapped({ opening: open });
   }), [onTasksWidget, refreshFiles]);
+  const noteTap = tapped?.opening.kind === "note" || tapped?.opening.kind === "daily";
   const tasksReady = tasks.enabled && tasks.tasks !== null && !busy;
   useEffect(() => {
     // The window for a task needs the list, which is still loading when the tap started the app.
-    if (!tapped || !tasksReady) return;
+    if (!tapped || (noteTap ? busy : !tasksReady)) return;
     setTapped(null);
     void showTapped(tapped.opening);
-  }, [tapped, tasksReady]);
+  }, [tapped, noteTap, busy, tasksReady]);
   async function showTapped(opening: WidgetOpening) {
     // What is being written in an open window must not make way for the tap.
     if (document.querySelector("dialog[open], .phone-sheet")) { taskNotice({ text: t("tasks.widgetWaits", "Finish what is open here first, then tap the widget again."), problem: true }); return; }
     if (opening.kind === "add") { openTaskDialog(); return; }
+    if (opening.kind === "daily") { openDaily(); return; }
+    if (opening.kind === "note") { if (opening.path) await openPath(opening.path); return; }
     selectView(TASKS);
     if (opening.kind !== "task") return;
     try {

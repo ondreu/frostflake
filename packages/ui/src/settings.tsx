@@ -3,7 +3,7 @@ import { useNotebook } from "./notebook-kind";
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { t } from "./i18n";
 import { Icon, type IconName } from "./icons";
-import { phoneNative } from "./phone-native.ts";
+import { phoneNative, type PhoneWidget } from "./phone-native.ts";
 import { AiSettings, AiWorkspaceSettings } from "./ai-settings";
 import { getImportHost } from "./import-host";
 import { ImportWizard } from "./import-wizard";
@@ -557,6 +557,10 @@ function WorkspacePage({ children }: { children?: ReactNode }) {
         <Toggle label={snowfall} on={settings.welcomeSnow} onChange={(welcomeSnow) => update({ welcomeSnow })} />
       </Row>
     </SetCard>
+    {phoneNative() && <SetCard title={t("settings.card.widgets", "Widgets on the home screen")}>
+      <WidgetRow kind="note" />
+      <WidgetRow kind="notes" />
+    </SetCard>}
     <SetCard title={t("settings.sidePanel", "Side panel")}>
       <Row wide title={t("settings.sidePanelSections", "Side panel sections")}
         hint={t("settings.sidePanelHint", "Which sections a note shows in the side panel, and in what order.")}>
@@ -757,31 +761,22 @@ function FilesPage() {
 }
 
 /** On the phone app: puts one of its widgets on the home screen. */
-export function WidgetRow({ kind }: { kind: "capture" | "tasks" }) {
+export function WidgetRow({ kind }: { kind: PhoneWidget }) {
   const [manual, setManual] = useState(false);
   const native = phoneNative();
   if (!native) return null;
-  const label = kind === "capture" ? t("settings.inbox.widget", "Quick capture on the home screen") : t("settings.tasks.widget", "Tasks on the home screen");
-  const hint = kind === "capture" ? t("settings.inbox.widgetHint", "One tap to write or photograph something into the Inbox, also with the app closed.")
-    : t("settings.tasks.widgetHint", "What is due today and overdue, to tick off also with the app closed. Anyone who sees the home screen can read it.");
+  const [label, hint] = {
+    capture: [t("settings.inbox.widget", "Quick capture on the home screen"), t("settings.inbox.widgetHint", "One tap to write or photograph something into the Inbox, also with the app closed.")],
+    tasks: [t("settings.tasks.widget", "Tasks on the home screen"), t("settings.tasks.widgetHint", "What is due today and overdue, to tick off also with the app closed. Anyone who sees the home screen can read it.")],
+    daily: [t("settings.widgets.daily", "Today’s note on the home screen"), t("settings.widgets.dailyHint", "What is in it, and a + to add a line.")],
+    note: [t("settings.widgets.note", "A note on the home screen"), t("settings.widgets.noteHint", "One note or list; its boxes can be ticked there.")],
+    notes: [t("settings.widgets.notes", "Shortcuts to notes"), t("settings.widgets.notesHint", "Opens the notes you choose with one tap.")],
+  }[kind];
   return <Row title={label} hint={manual
     ? t("settings.inbox.widgetManual", "This home screen cannot be asked. Touch and hold an empty place on it, choose Widgets, then Frostflake.")
     : hint}>
     <button type="button" className="secondary" aria-label={`${t("common.add", "Add")}: ${label}`}
       onClick={() => void native.addWidget(kind).then((asked) => setManual(!asked), () => setManual(true))}>{t("common.add", "Add")}</button>
-  </Row>;
-}
-
-/** On the phone app: what the widget's microphone does. */
-function WidgetVoiceRow() {
-  const native = phoneNative();
-  const [records, setRecords] = useState<boolean | null>(null);
-  useEffect(() => { void native?.widgetRecords().then(setRecords, () => {}); }, [native]);
-  if (!native || records === null) return null;
-  const title = t("settings.inbox.widgetVoice", "Microphone on the widget");
-  return <Row title={title} hint={records ? t("settings.inbox.widgetRecords", "Records sound and keeps the recording.") : t("settings.inbox.widgetDictates", "Writes down what you say.")}>
-    <Choice label={title} value={records ? "record" : "dictate"} onChange={(next) => void native.widgetRecords(next === "record").then(setRecords, () => {})}
-      options={[{ value: "dictate", label: t("settings.inbox.dictate", "Dictate") }, { value: "record", label: t("settings.inbox.record", "Record") }]} />
   </Row>;
 }
 
@@ -794,7 +789,6 @@ function InboxPage() {
       <Toggle label={inbox} on={settings.inboxEnabled} onChange={(inboxEnabled) => update({ inboxEnabled })} />
     </Row>
     <WidgetRow kind="capture" />
-    <WidgetVoiceRow />
   </SetCard>;
 }
 

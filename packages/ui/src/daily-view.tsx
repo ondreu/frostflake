@@ -10,7 +10,7 @@ import { DateStrip } from "./date-strip.tsx";
 import { useIsMobile } from "./mobile";
 import { openTaskDialog } from "./task-dialog.tsx";
 import { Preview, type Anchor, type PreviewProps } from "./preview";
-import { Row, SetCard, Toggle, useSettings } from "./settings";
+import { Row, SetCard, Toggle, WidgetRow, useSettings } from "./settings";
 import { t } from "./i18n";
 import { useDailySettings } from "./ai-daily";
 import { useNotebook } from "./notebook-kind";
@@ -459,6 +459,7 @@ export function DailySettingsSection({ host, canWrite, onSaved }: { host: NoteHo
           onChange={(dailyCarryOver) => update({ dailyCarryOver })} />
       </Row>
       {problem && <p className="daily-settings-problem" role="alert">{problem}</p>}
+      <WidgetRow kind="daily" />
     </SetCard>
     </>
   );

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { keepAwake } from "./phone-shell";
-import { attachmentFolder } from "../../../packages/ui/src/settings-store.ts";
+import { dailySettings } from "../../../packages/ui/src/daily-model.ts";
+import { attachmentFolder, readSettings } from "../../../packages/ui/src/settings-store.ts";
 import { setPhoneNative, stillOnPhone, type Collected, type TakenPhoto } from "../../../packages/ui/src/phone-native";
 
 // The Android app's half of quick capture that runs in the page. The capture
@@ -10,12 +11,19 @@ import { setPhoneNative, stillOnPhone, type Collected, type TakenPhoto } from ".
 // refreshes when something landed.
 
 type Bridge = { postMessage: (message: string) => void; onmessage: ((event: { data: string }) => void) | null };
-type Answer = { type: "photo"; id: string | null } | { type: "capture" } | { type: "widget"; asked: boolean } | { type: "voice"; records: boolean };
+type Answer = { type: "photo"; id: string | null } | { type: "capture" } | { type: "widget"; asked: boolean };
 
 const bridge = () => (window as { FrostflakeCapture?: Bridge }).FrostflakeCapture;
 
-/** A save without the page needs the attachment folder, too. */
-export const collectCaptures = () => invoke<Collected>("collect_captures", { settings: { attachmentFolder: attachmentFolder() } });
+/** A save without the page needs the attachment folder, too, and the widgets where the day's note is. */
+const settingsNow = () => ({ attachmentFolder: attachmentFolder(), daily: dailySettings(readSettings()) });
+let told = "";
+
+export const collectCaptures = () => {
+  const settings = settingsNow();
+  told = JSON.stringify(settings);
+  return invoke<Collected>("collect_captures", { settings });
+};
 
 /** Offers the native controls to the shared UI. Without the bridge (an old WebView) they are not shown. */
 export function startPhoneNative() {
@@ -37,7 +45,6 @@ export function startPhoneNative() {
     capture: async (text, photo) => { await ask("capture", { text, photo }); },
     awake: keepAwake,
     addWidget: async (kind) => (await ask("widget", { kind })).asked,
-    widgetRecords: async (choice) => (await ask("voice", choice === undefined ? {} : { records: choice })).records,
     async takePhoto(notePath): Promise<TakenPhoto | null> {
       const { id } = await ask("photo", {});
       if (!id) return null;
@@ -74,7 +81,11 @@ export function watchCaptures(changed: (problem: string | null) => void): () => 
       if (result.onScreen && again) timer = window.setTimeout(() => void look(again - 1), 1000);
     } catch { /* they stay on the phone; the next look tries again */ }
   }
-  const front = () => void look();
+  // Settings changed in the app hold for what is captured while it is away.
+  const front = () => {
+    if (document.visibilityState === "hidden" && told !== JSON.stringify(settingsNow())) void collectCaptures().catch(() => undefined);
+    void look();
+  };
   document.addEventListener("visibilitychange", front);
   window.addEventListener("focus", front);
   void look();
