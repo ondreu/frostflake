@@ -66,7 +66,7 @@ svg.icon {
   }
   .phone-shell .phone-icon:hover { background: var(--panel-2); filter: none; }
   .phone-icon .back-icon { transform: rotate(180deg); }
-  .phone-shell .pill-status { min-height: 44px; }
+  .phone-shell :is(.pill-status, .sync-state) { min-height: 44px; }
   .phone-main { flex: 1; min-height: 0; display: flex; }
   /* The dock floats over the shell; reserve its height once so a scrolled
      control can never end up behind it, including the safe-area inset. */
@@ -355,8 +355,11 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
 .search-context, .search-ranking { color: var(--muted); font-size: 11px; }
 .search-results p { white-space: pre-wrap; }
 .batch-items code { display: block; }
-.sync-state { font-weight: 600; color: var(--green); }
-.sync-state.trouble { color: var(--clay); }
+.sync-state { --tone: var(--green); display: inline-flex; flex: none; align-items: center; gap: var(--space-2); height: 28px; min-height: 0; padding: 0 var(--space-3); border: 0; border-radius: var(--pill); background: none; color: var(--muted); font-size: var(--type-meta); font-weight: 500; white-space: nowrap; }
+.sync-state[data-tone="busy"] { --tone: var(--sand); }
+.sync-state[data-tone="trouble"] { --tone: var(--clay); color: var(--clay); }
+.sync-state .icon { width: 15px; height: 15px; color: var(--tone); }
+.sync-state:hover:not(:disabled) { background: var(--panel-3); filter: none; }
 .sync-warning { padding: var(--pad-notice); border-radius: var(--r-ctrl); background: var(--sand-soft); color: var(--ink-2); }
 .sync-conflicts { list-style: none; padding: 0; margin: var(--space-3) 0 0; display: grid; gap: var(--space-3); }
 .sync-conflicts button { height: auto; min-height: 30px; padding: var(--space-2) var(--space-4); text-align: left; overflow-wrap: anywhere; }

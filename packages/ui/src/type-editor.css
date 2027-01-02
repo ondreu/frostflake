@@ -8,9 +8,6 @@
 .type-new .type-head { grid-template-columns: auto minmax(0, 1fr); }
 .type-head label, .type-form > label, .type-more label { display: grid; gap: var(--space-2); min-width: 0; color: var(--color-text-secondary); font-size: var(--type-meta); }
 .type-head input, .type-form input, .type-more input:not([data-part]), .type-new input { width: 100%; min-width: 0; }
-.type-icon { display: inline-flex; gap: var(--space-2); height: var(--control-height); padding: 0 var(--space-3); border-radius: var(--radius-pill); background: var(--color-accent-soft); color: var(--color-accent-ink); }
-.type-icons { display: grid; grid-template-columns: repeat(6, var(--control-height)); gap: var(--space-2); }
-.type-icons [aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
 .type-rename { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-3); }
 .type-rename span { flex: 1 1 160px; font-size: var(--type-meta); }
 .type-rows, .type-options ul, .type-lost ul, .type-new-rows { list-style: none; margin: 0; padding: 0; min-width: 0; }
@@ -69,9 +66,8 @@ button.danger { height: var(--control-height); padding: 0 var(--space-4); border
 .type-new-options { grid-column: 1 / -1; }
 .type-said { justify-self: stretch; align-self: end; }
 @media (pointer: coarse) {
-  .type-rows li > button, .type-add, .type-back, .type-remove, .type-preset, button.danger, .type-icon, .type-options li input, .type-line { min-height: var(--target-touch); }
+  .type-rows li > button, .type-add, .type-back, .type-remove, .type-preset, button.danger, .type-options li input, .type-line { min-height: var(--target-touch); }
   .type-options li :is(.icobtn, .type-dot) { width: var(--target-touch); height: var(--target-touch); }
-  .type-icons { grid-template-columns: repeat(6, 44px); }
 }
 .type-change p { margin: 0; }
 .type-change label.type-line { justify-content: flex-start; font-size: var(--type-ui); }
@@ -89,12 +85,6 @@ button.danger { height: var(--control-height); padding: 0 var(--space-4); border
 .type-dates li > button { flex: none; justify-content: center; min-height: 0; padding: 0; }
 @media (pointer: coarse) { .type-dates li > button { min-height: var(--target-touch); } }
 
-.type-colors { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-4); }
-.type-colors .ghost { min-height: 0; height: 28px; padding: 0 var(--space-3); font-size: var(--type-meta); }
-.type-colors .ghost[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent-ink); }
-.type-color { flex: none; width: 22px; height: 22px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: var(--type-color); }
-.type-color:hover:not(:disabled) { background: var(--type-color); }
-.type-color[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-text); }
 @media (pointer: coarse) { .type-colors { flex-wrap: wrap; } .type-color { width: 36px; height: 36px; } .type-colors .ghost { height: 44px; } }
 
 /* Ready-made types. */

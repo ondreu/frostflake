@@ -1,3 +1,4 @@
+import { useVaultLook } from "./use-vault-look.ts";
 import { InNotices, Notice } from "./notice";
 import { fileEdited } from "./file-dates.ts";
 import { focusLater } from "./focus-later";
@@ -226,6 +227,7 @@ function useAsked(share: NoteHost["share"]): boolean {
 const NEVER = () => () => {};
 /** The text Ctrl+F looks through, when the open view has one (see `findRoot` in find-bar). */
 const hasFindText = () => Array.from(document.querySelectorAll(".doc-scroll:not([hidden]) :is(.source-layer, .preview .ProseMirror)")).some((node) => node.getClientRects().length > 0);
+const VaultIdentity = lazy(() => import("./vault-identity"));
 // The object notebook's dialogs (schema, type change, its Inbox) load on demand.
 const TypePanel = lazy(() => import("./type-editor").then((module) => ({ default: module.TypePanel })));
 const TypeSettings = lazy(() => import("./type-editor").then((module) => ({ default: module.TypeSettings })));
@@ -597,6 +599,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** Object notebook (Objects only, typed New, schema in Settings) or folder notebook (Explorer). */
   const notebook = useNotebookKind(host, filesVersion);
   const objectShell = notebook === "objects";
+  const vaultLook = useVaultLook(host, vaultSwitcher && vaultLocation, filesVersion);
   /** The switcher names an object's type in an object notebook (and leaves templates out). */
   const arranging = useArrangement(host, objectShell, filesVersion, (problem) => setStatus(problem));
   const fileTemplates = useFound(host, objectShell ? [FILE_TEMPLATES] : [], filesVersion);
@@ -1868,7 +1871,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   };
   const vaultTop = <VaultSwitcher name={subtitle ?? t("vault.local", "Local vault")}
     kind={capabilityHost !== host ? t("vault.opening", "Opening…") : !canWrite ? t("vault.readOnly", "Read-only") : syncedVault ? t("vault.synced", "Synced vault") : t("vault.local", "Local vault")}
-    current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} canOfferEditing={externalVault && !canWrite} />;
+    current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} canOfferEditing={externalVault && !canWrite} look={vaultLook.look} />;
   const pinnedNotes = host.listPinned && (!!pins?.length || pinError) && <SideSection id="pinned" title={t("workspace.pinned", "Pinned")}>
       {pins?.map((pin, index) => <div className="pin-row" key={pin.path}>
         <button type="button" className="row" title={shownPath(pin.path)} disabled={working || pin.missing}
@@ -2560,6 +2563,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       topRight={statusSlot?.(context)}
       commandMenu={{ shortcut: shortcutLabel, open: () => setSwitching(true) }}
       settingsSections={[
+        ...(vaultSwitcher ? [{
+          id: "vault-look", name: t("vault.title", "Vault"), icon: "folder" as const,
+          render: () => <Suspense fallback={null}><VaultIdentity name={subtitle ?? t("vault.local", "Local vault")} current={vaultLocation} host={vaultSwitcher} look={vaultLook.look} onLook={vaultLook.change} canWrite={canWrite} onOpened={onVaultOpened} /></Suspense>,
+        }] : []),
         ...(vaultKey ? [{
           id: "artifact-permissions", name: t("artifactPermissions.title", "Artifact permissions"), icon: "objects" as const,
           render: () => <ArtifactPermissionsSettingsSection vaultKey={vaultKey} host={host} canWrite={canMake} />,

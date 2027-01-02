@@ -5,10 +5,12 @@ import { t } from "./i18n";
 import { mayLeave } from "./open-files";
 import { PhoneSheet } from "./phone-sheet";
 import { useSettings } from "./settings";
-import { VaultRename } from "./vault-rename";
+import { rememberedLook, type VaultLook } from "./vault-look.ts";
+import { VaultMark } from "./vault-mark";
 import { FolderQuestion, knownFolder, type KnownVault, type VaultHost } from "./welcome";
 
-export function VaultSwitcher({ name, kind, current, host, onOpened, canOfferEditing }: {
+export function VaultSwitcher({ name, kind, current, host, look, onOpened, canOfferEditing }: {
+  look: VaultLook;
   name: string; kind: string; current?: string; host?: VaultHost; onOpened?: () => void; canOfferEditing?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -17,7 +19,7 @@ export function VaultSwitcher({ name, kind, current, host, onOpened, canOfferEdi
   const id = useId();
   const label = t("vault.switch", "Switch vault");
   const badge = <>
-    <span className="vault-mark" aria-hidden="true">{(name.trim()[0] ?? "F").toUpperCase()}</span>
+    <VaultMark name={name} look={look} />
     <span className="who"><b className="subtitle" title={name}>{name}</b><small>{kind}</small></span>
   </>;
 
@@ -67,7 +69,6 @@ function VaultChoices({ current, host, onOpened, canOfferEditing, onClose }: Cho
   const [busy, setBusy] = useState(false);
   /** A folder picked for the first time. */
   const [asked, setAsked] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState(false);
   useEffect(() => {
     let live = true;
     host.listVaults().then((items) => { if (live) setVaults(items); }, (problem) => { if (live) setError(errorMessage(problem)); });
@@ -99,27 +100,11 @@ function VaultChoices({ current, host, onOpened, canOfferEditing, onClose }: Cho
     try { await host.showWelcome?.(); } catch (problem) { setError(errorMessage(problem)); setBusy(false); }
   }
 
-  const here = vaults?.find((vault) => vault.location === current);
-  /** The app closes the vault for it, so the page starts over with it, also when the name was refused. */
-  async function rename(name: string) {
-    if (!here || !await mayLeave()) { onClose(); return; }
-    let now = here.location;
-    let refused: unknown;
-    try { now = await host.renameVault!(here.location, name); } catch (problem) { refused = problem; }
-    await host.openFolder(now);
-    if (refused) throw refused;
-    onOpened?.();
-  }
-
-  if (renaming && here) return <VaultRename vault={here} vaults={vaults!} host={host} rename={rename} onClose={() => setRenaming(false)} />;
   return <>
     {asked !== null && <FolderQuestion folder={asked} busy={busy} onAnswer={(edit) => void choose(asked, { edit }).finally(() => setAsked(null))} onCancel={() => setAsked(null)} />}
     {!vaults && !error && <p role="status">{t("vault.loading", "Loading vaults…")}</p>}
     {vaults?.map((vault) => <button key={vault.location} type="button" className="row" disabled={busy || vault.location === current}
-      aria-current={vault.location === current} onClick={() => void choose(vault.location)}><Icon name="folder" /><span>{vault.name}</span></button>)}
-    {here && host.renameVault && <button type="button" className="row" disabled={busy} onClick={() => setRenaming(true)}>
-      <Icon name="type" /><span>{t("vault.renameThis", "Rename this vault…")}</span>
-    </button>}
+      aria-current={vault.location === current} onClick={() => void choose(vault.location)}><VaultMark small name={vault.name} look={rememberedLook(vault.location)} /><span>{vault.name}</span></button>)}
     {host.pickFolder && <button type="button" className="row" disabled={busy} onClick={() => void choose()}>
       <Icon name="plus" /><span>{t("vault.openAnother", "Open another vault…")}</span>
     </button>}

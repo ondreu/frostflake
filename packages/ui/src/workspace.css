@@ -79,6 +79,13 @@
   color: var(--color-accent-ink);
   font-weight: 750;
 }
+.vault-mark[data-type-color] { background: color-mix(in oklab, var(--type-color) 16%, transparent); color: var(--type-color); }
+.vault-mark .icon { width: 18px; height: 18px; }
+.vault-mark[data-small] { width: 22px; height: 22px; font-size: var(--type-meta); }
+.vault-mark[data-small] .icon { width: 14px; height: 14px; }
+.vault-identity { display: grid; gap: var(--space-4); padding: var(--pad-card); }
+.vault-identity-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.vault-identity-row h3 { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .brand .who { display: grid; flex: 1; line-height: 1.25; min-width: 0; }
 .brand .who > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .brand .who small { color: var(--color-text-muted); }
@@ -153,7 +160,7 @@
 }
 .side.rail .vault-row, .side.rail .side-foot, .side-rail-actions { flex-direction: column; }
 .side.rail .vault-trigger { min-height: 36px; justify-content: center; }
-.side.rail .brand .who, .side.rail .vault-trigger > .icon, .side.rail .side-foot .grow, .side.rail .pill-status { display: none; }
+.side.rail .brand .who, .side.rail .vault-trigger > .icon, .side.rail .side-foot .grow, .side.rail .sync-state > span { display: none; }
 .side-rail-actions { display: flex; align-items: center; gap: var(--space-2); }
 .glacier-shell .rail-space { width: 100%; flex: 1; min-height: 24px; border: 0; background: transparent; }
 .glacier-shell .rail-space:hover { background: var(--color-surface-2); }

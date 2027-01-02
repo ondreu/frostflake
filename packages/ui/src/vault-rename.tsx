@@ -1,5 +1,5 @@
 // The one form that gives a vault another name: in its row on the welcome
-// screen, and for the open vault in the vault switcher.
+// screen, and for the open vault in Settings → Vault.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "./host";
 import { t } from "./i18n";

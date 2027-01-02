@@ -98,7 +98,6 @@ function VaultSettings({ vault }: { vault: VaultInfo }) {
   return (
     <section className="vault-settings-view" aria-label={t("vault.title", "Vault")}>
       <section className="vault-about">
-        <h3>{vault.name}</h3>
         <p className="instruction"><code>{vault.path}</code></p>
         <p className="instruction">{vault.writable ? t("vault.editable", "Notes in this vault can be edited here.")
           : t("vault.opensReadOnly", "This folder comes from another app, so it opens read-only.")}</p>
