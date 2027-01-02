@@ -73,7 +73,7 @@ class WidgetDraw(private val context: Context, private val id: Int, private val 
         if (low) {
             // The first of them, and how many more there are.
             val at = rows.indexOfFirst { it.kind != "group" }
-            views.addView(R.id.tasks_rows, row(rows[at], list.today, 1))
+            views.addView(R.id.tasks_rows, row(rows[at], list.today, 1, true))
             if (list.total > 1) {
                 views.setViewVisibility(R.id.tasks_more, View.VISIBLE)
                 views.setTextViewText(R.id.tasks_more, context.getString(R.string.frostflake_tasks_more, list.total - 1))
@@ -82,8 +82,11 @@ class WidgetDraw(private val context: Context, private val id: Int, private val 
             return views
         }
         val room = height - BAR_DP - EDGE_DP - if (message != null) ROW_DP else 0
-        val fit = fit(room, rows.map { RowSize(high(it, width), it.kind != "group") }, list.total, ROW_DP)
-        for (row in rows.take(fit.rows)) views.addView(R.id.tasks_rows, row(row, list.today, linesInRow(look.text, scale)))
+        val short = isShort(room)
+        val fitting = if (short) rows.filter { it.kind != "group" } else rows
+        val lines = if (short) 1 else linesInRow(look.text, scale)
+        val fit = fit(room, fitting.map { RowSize(high(it, width, short), it.kind != "group") }, list.total, ROW_DP)
+        for (row in fitting.take(fit.rows)) views.addView(R.id.tasks_rows, row(row, list.today, lines, short))
         if (fit.more > 0) views.addView(R.id.tasks_rows, line(context.getString(R.string.frostflake_tasks_more, fit.more), null))
         return views
     }
@@ -137,7 +140,7 @@ class WidgetDraw(private val context: Context, private val id: Int, private val 
     private fun notRead(tasks: Boolean) = if (tasks) R.string.frostflake_tasks_not_read else R.string.frostflake_widget_note_not_read
 
     /** How high a row will be, in dp. The words of a note take the lines they need. */
-    private fun high(row: WidgetList.Row, width: Int): Int = when (row.kind) {
+    private fun high(row: WidgetList.Row, width: Int, short: Boolean): Int = when (row.kind) {
         "group" -> GROUP_DP
         "task", "check" -> ROW_DP
         else -> {
@@ -145,16 +148,17 @@ class WidgetDraw(private val context: Context, private val id: Int, private val 
                 textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, look.text.toFloat(), context.resources.displayMetrics)
                 isFakeBoldText = row.kind == "heading"
             }
+            val most = if (short) 1 else if (row.kind == "heading") 2 else 4
             val words = StaticLayout.Builder.obtain(row.title, 0, row.title.length, paint, maxOf(1, px(width - 32 - indent(row))))
-                .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY).setMaxLines(if (row.kind == "heading") 2 else 4).build()
-            val lines = minOf(words.lineCount, if (row.kind == "heading") 2 else 4)
+                .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY).setMaxLines(most).build()
+            val lines = minOf(words.lineCount, most)
             Math.ceil((words.getLineBottom(lines - 1) / density).toDouble()).toInt() + 8
         }
     }
 
     private fun indent(row: WidgetList.Row) = if (row.kind == "heading") 0 else 16 * minOf(row.level, 4)
 
-    private fun row(row: WidgetList.Row, today: String, lines: Int): RemoteViews {
+    private fun row(row: WidgetList.Row, today: String, lines: Int, short: Boolean): RemoteViews {
         when (row.kind) {
             "task", "check" -> Unit
             "group" -> return of(R.layout.frostflake_widget_group).also {
@@ -165,7 +169,7 @@ class WidgetDraw(private val context: Context, private val id: Int, private val 
                 it.setTextViewText(R.id.note_words, said(row))
                 look.words(it, R.id.note_words, look.text, if (row.done) Role.MUTED else Role.TEXT, Role.TEXT)
                 it.setViewPadding(R.id.note_words, px(16 + indent(row)), px(4), px(16), px(4))
-                if (lines == 1) it.setInt(R.id.note_words, "setMaxLines", 1)
+                if (short) it.setInt(R.id.note_words, "setMaxLines", 1)
                 it.setOnClickPendingIntent(R.id.note_words, open("note", 0))
             }
         }

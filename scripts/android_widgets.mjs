@@ -73,6 +73,8 @@ async function home() {
   // The first one can only close what is open there; this one goes to the first page.
   shell("input keyevent KEYCODE_HOME");
   await pause(1000);
+  // Only the first page has the date on top.
+  for (let i = 0; i < 4 && !nodes().some(says(/^At a glance$/)); i += 1) { shell(`input swipe ${WIDTH * 0.15} ${HEIGHT * 0.62} ${WIDTH * 0.9} ${HEIGHT * 0.62} 250`); await pause(1200); }
 }
 /** An empty home screen: every widget of before is gone with it. */
 async function empty() {
@@ -111,7 +113,8 @@ const settingUp = () => focus().includes("WidgetSetup");
 async function row(pattern) {
   for (let i = 0; i < 7; i += 1) {
     const all = nodes(), top = box(all.find((one) => attribute(one, "content-desc") === "Preview"))[3];
-    const node = all.find((one) => says(pattern)(one) && box(one)[1] > top && box(one)[3] - box(one)[1] > 8 && box(one)[3] < HEIGHT - 40);
+    // What was chosen in the row before can say the same as this row.
+    const node = all.findLast((one) => says(pattern)(one) && box(one)[1] > top && box(one)[3] - box(one)[1] > 8 && box(one)[3] < HEIGHT - 40);
     if (node) return node;
     const down = i < 4 ? [0.85, 0.6] : [0.55, 0.85];
     shell(`input swipe ${WIDTH / 2} ${Math.round(HEIGHT * down[0])} ${WIDTH / 2} ${Math.round(HEIGHT * down[1])} 500`);
@@ -193,9 +196,9 @@ async function step(name, work) {
 // Without the tag a box is no task in a new notebook, as in the app.
 const TASKS = `# Home
 
-- [ ] Buy milk #task #home 📅 ${today}
-- [ ] Pay the rent #task ⏫ 📅 ${day(-1)}
-- [ ] Plan the trip #task #trip 📅 ${day(3)}
+- [ ] Buy milk #task #home [due:: ${today}]
+- [ ] Pay the rent #task ⏫ [due:: ${day(-1)}]
+- [ ] Plan the trip #task #trip [due:: ${day(3)}]
 - [ ] Read a book #task
 - [x] Old thing #task ✅ ${day(-1)}
 `;

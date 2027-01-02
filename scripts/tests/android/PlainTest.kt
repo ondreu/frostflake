@@ -140,7 +140,14 @@ fun main() {
     }
     test("a widget one row high is a bar with room around it") {
         same(isLow(0) to isLow(60), false to true)
-        same(isLow(103) to isLow(104), true to false)
+        same(isLow(104) to isLow(152), true to false)
+        // From there on a row and the line for the rest always have room, whatever comes first.
+        for (height in 152..400) {
+            val room = height - BAR_DP - EDGE_DP
+            val rows = listOf(RowSize(GROUP_DP, false), RowSize(ROW_DP), RowSize(ROW_DP), RowSize(ROW_DP), RowSize(ROW_DP), RowSize(ROW_DP), RowSize(ROW_DP)).filter { it.counts || !isShort(room) }
+            val fit = fit(room, rows, 6, ROW_DP)
+            same(rows.take(fit.rows).sumOf { it.height } + (if (fit.more > 0) ROW_DP else 0) <= room, true)
+        }
         same(around(102), 23)
         same(around(58), 4)
         same(isCaptureLow(102, true) to isCaptureLow(220, true), true to false)

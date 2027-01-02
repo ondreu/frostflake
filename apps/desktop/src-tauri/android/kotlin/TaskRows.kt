@@ -102,8 +102,11 @@ fun fit(room: Int, rows: List<RowSize>, total: Int, line: Int): Fit {
     return Fit(shown, total - rows.take(shown).count { it.counts })
 }
 
-/** A widget this low is one row high and draws one row, with room around it. */
-fun isLow(height: Int): Boolean = height in 1 until BAR_DP + ROW_DP + EDGE_DP
+/** A widget without room for its bar, one row and the line for the rest draws one row, with room around it. */
+fun isLow(height: Int): Boolean = height in 1 until BAR_DP + 2 * ROW_DP + EDGE_DP
+
+/** With less than this under the bar, titles of groups and long words would push out the line that counts the rest. */
+fun isShort(room: Int): Boolean = room < GROUP_DP + 2 * ROW_DP
 
 /** The space above and below a bar of [BAR_MAX_DP] in a widget of this height. */
 fun around(height: Int): Int = maxOf(4, (height - BAR_MAX_DP + 1) / 2)
