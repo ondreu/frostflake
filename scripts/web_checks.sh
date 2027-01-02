@@ -106,6 +106,7 @@ rest4() {
   strict node scripts/web_formula_safety_probe.mjs
   probe node scripts/web_focus_rings.mjs
   probe node scripts/web_note_editor_probe.mjs
+  probe node scripts/web_spelling_probe.mjs
   probe node scripts/web_daily_probe.mjs
   probe node scripts/web_drawings_probe.mjs "$@"
   probe node scripts/web_drawings_probe.mjs --store indexeddb "$@"
