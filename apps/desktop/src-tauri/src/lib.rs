@@ -42,6 +42,7 @@ mod search_model;
 mod secret_store;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod shared_files;
+mod spelling;
 mod sync_setup;
 #[cfg(not(mobile))]
 mod system_trash;
@@ -5598,6 +5599,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
     let builder = video::register(builder)
         .manage(imports::Imports::default())
         .manage(Questions::default())
+        .manage(spelling::Languages::default())
         .manage(uploads::Uploads::default())
         .manage(recordings::Recordings::default())
         .manage(pairing::Joining::default());
@@ -5764,6 +5766,10 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         notebook_kind,
         find_file_wrapper,
         give_file_object,
+        spelling::spell_load,
+        spelling::spell_forget,
+        spelling::spell_check,
+        spelling::spell_suggest,
         undo_type_change,
         preview_bulk_change,
         apply_bulk_change,

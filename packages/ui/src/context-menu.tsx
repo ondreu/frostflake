@@ -9,6 +9,7 @@ import { openAi } from "./ai-open";
 import { useAiVisible, useSkills } from "./ai-view";
 import { canPaste, copyPicture, pasteInto } from "./menu-clipboard";
 import type { SelectedBytes } from "./ai-selection";
+import { misspelledAt, type Misspelled } from "./spell-check.ts";
 import { appMenu, EDIT_LINK_EVENT, embedMenus, linkShapes, openMenu, rowMenus, spokenFor, textMenus, thingMenus } from "./menu-targets";
 import { Icon, type IconName } from "./icons";
 import type { PopItem } from "./pop-menu";
@@ -381,10 +382,23 @@ export function AppContextMenu({ agent }: { agent?: AgentProps } = {}) {
       openedAt.current = performance.now();
       let { clientX: x, clientY: y } = event;
       if (!x && !y) { const at = target.getBoundingClientRect(); [x, y] = [at.left + 8, Math.min(at.bottom, window.innerHeight - 8)]; }
+      const wrong = event.clientX || event.clientY ? misspelledAt(x, y) : null;
+      if (wrong) void spelled(wrong, found.groups);
       const into = target.closest("dialog[open], [popover]:popover-open") ?? document.body;
       const active = document.activeElement;
       setMenu({ ...found, sheet: found.sheet && into === document.body, x, y, into,
         focus: active instanceof HTMLElement && active !== document.body ? active : null });
+    };
+    /** What the word under the pointer may have been meant to be: first in the menu, as soon as it is known. */
+    const spelled = async (wrong: Misspelled, rest: Entry[][]) => {
+      const teach: Entry = { id: "teach", icon: "plus", label: t("spelling.teach", "Add “{word}” to the words of this vault", { word: wrong.word }), run: wrong.teach };
+      const waits: Entry[] = [{ id: "spelling", icon: "type", label: t("spelling.looking", "Looking for the right word…"), disabled: true, run: () => {} }, teach];
+      rest.unshift(waits);
+      const words = await wrong.suggest().catch(() => []);
+      const ready: Entry[] = [...words.length ? words.map((word): Entry => ({ id: `spell-${word}`, icon: "type", label: word, run: () => wrong.replace(word) }))
+        : [{ id: "spelling", icon: "type", label: t("spelling.none", "No word like this is known"), disabled: true, run: () => {} } satisfies Entry], teach];
+      setMenu((now) => now?.groups.includes(waits) ? { ...now, groups: now.groups.map((group) => group === waits ? ready : group) } : now);
+      setGrown((count) => count + 1);
     };
     const away = (event: Event) => {
       const target = event.target;

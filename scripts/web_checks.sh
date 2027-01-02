@@ -42,6 +42,7 @@ build() {
   node scripts/web_hearth_abi.mjs apps/web/public/pkm_hearth.wasm
   node scripts/web_attachments_abi.mjs apps/web/public/pkm_attachments.wasm
   node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_import.wasm
+  node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_spell.wasm
   node scripts/web_import_abi.mjs apps/web/public/pkm_import.wasm
   node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_sheets.wasm
   node scripts/web_sheets_abi.mjs apps/web/public/pkm_sheets.wasm

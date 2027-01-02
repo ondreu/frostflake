@@ -147,6 +147,8 @@ const TEMPLATE_BROTLI_CAP = 120_000;
 // / 54,561 Brotli bytes with zero imports. The cap is that plus ~5%,
 // mirroring the other modules.
 const HEARTH_BROTLI_CAP = 57_500;
+/** Spelling: Hunspell's rules without a dictionary, loaded when a language is chosen. */
+const SPELL_BROTLI_CAP = 72_000;
 // The attachments module is lazily loaded like Mermaid and Sheets: the two
 // import planners moved here (December 13) rather than raising the main
 // module's cap, which the folder merge had pushed 757 bytes over 570,000.
@@ -209,6 +211,8 @@ const CAPS = {
   "pkm_workflows_web.wasm": WORKFLOWS_BROTLI_CAP,
   "pkm_workflows.wasm": WORKFLOWS_BROTLI_CAP,
   "pkm_hearth_web.wasm": HEARTH_BROTLI_CAP,
+  "pkm_spell_web.wasm": SPELL_BROTLI_CAP,
+  "pkm_spell.wasm": SPELL_BROTLI_CAP,
   "pkm_template_web.wasm": TEMPLATE_BROTLI_CAP,
   "pkm_template.wasm": TEMPLATE_BROTLI_CAP,
   "pkm_attachments_web.wasm": ATTACHMENTS_BROTLI_CAP,
