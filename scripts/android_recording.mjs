@@ -63,7 +63,12 @@ function tapNode(node) {
   const [left, top, right, bottom] = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node).slice(1).map(Number);
   shell(`input tap ${(left + right) >> 1} ${(top + bottom) >> 1}`);
 }
-const answer = async (button) => tapNode(await find((node) => attribute(node, "resource-id").endsWith(`:id/${button}`), button));
+/** Android's question is in the tree before it takes touches: a tap that early goes to the screen behind it, and closes quick capture. */
+const answer = async (button) => {
+  const node = await find((one) => attribute(one, "resource-id").endsWith(`:id/${button}`), button);
+  await until(() => /mCurrentFocus=.*permissioncontroller/i.test(attempt(() => shell("dumpsys window"))), "the question in front");
+  tapNode(node);
+};
 const allow = () => answer("permission_allow_foreground_only_button");
 
 // --- in a note, with the web view's recorder ---------------------------------
