@@ -561,12 +561,17 @@ pub async fn reconcile_async<D: AsyncDisk>(
     // What is not wanted on this device and is not in the folder left it: that
     // is no deletion, also when the pass that took it out was cut off.
     let hides = disk.hides_any().await.map_err(ReconcileError::Disk)?;
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    let mut unwanted: BTreeSet<String> = BTreeSet::new();
     if hides {
         let view = device.replica.view();
         let hidden = disk.hidden(&view).await.map_err(ReconcileError::Disk)?;
         let there: BTreeSet<String> = listed.iter().map(|(path, _)| path_key(path)).collect();
-        let hidden = hidden.iter().map(|path| path_key(path));
-        apart.extend(hidden.filter(|key| !there.contains(key)));
+        unwanted.extend(hidden.iter().map(|path| path_key(path)));
+        let gone = unwanted.iter().filter(|key| !there.contains(*key));
+        // One that is kept here for what is in it is there all the same.
+        out.extend(gone.filter(|key| !apart.contains(*key)).cloned());
+        apart.extend(out.iter().cloned());
     }
     for (path, revision) in listed {
         if stays_here(&path) {
@@ -622,6 +627,23 @@ pub async fn reconcile_async<D: AsyncDisk>(
                 continue;
             }
             Some(known) if !known.is_out() => known.shows.clone(),
+            // Wanted again and begun here, but not filled before the tab
+            // closed (see `finish_begun`): the rest of this pass does that.
+            Some(known)
+                if !unwanted.contains(key)
+                    && *revision == disk.revision(&[])
+                    && !device.replica.shows(path).is_empty() =>
+            {
+                let known = Known {
+                    path: path.clone(),
+                    revision: revision.clone(),
+                    shows: device.replica.shows(path),
+                    apart: false,
+                    ..known.clone()
+                };
+                scanned.0.insert(key.clone(), known);
+                continue;
+            }
             Some(_) => Vec::new(),
             None => {
                 let gone = gone.get(revision.as_str()).map_or(&[][..], Vec::as_slice);
@@ -667,10 +689,14 @@ pub async fn reconcile_async<D: AsyncDisk>(
         }
         if apart.contains(key) {
             // What it last agreed with stays the base for when it syncs again.
-            let known = Known {
+            let mut known = Known {
                 apart: true,
                 ..known.clone()
             };
+            // Out of the folder, also when nothing noted that it went.
+            if out.contains(key) {
+                known.revision.clear();
+            }
             scanned.0.insert(key.clone(), known);
             continue;
         }
@@ -765,8 +791,6 @@ pub async fn reconcile_async<D: AsyncDisk>(
                 report.written.push(at);
                 known.revision.clear();
             }
-        } else {
-            known.revision.clear();
         }
         next.0.insert(key.clone(), known);
     }

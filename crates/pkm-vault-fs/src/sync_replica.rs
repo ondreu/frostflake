@@ -412,20 +412,24 @@ impl Vault {
             || !rules.excluded_with(path, Some(&text_from(bytes)))
     }
 
-    /// Forgets what is to stay off this device, once it is all back.
-    pub fn sync_stop_hiding(&self) -> Result<(), VaultError> {
-        let Some(text) = self.read_config(DEVICE_PATH)? else {
+    /// Whether the sync between devices took files out of this folder that are
+    /// not all back yet; an error when that cannot be told.
+    pub fn sync_took_away(&self) -> Result<bool, String> {
+        let device = self.read_config(DEVICE_PATH);
+        let device = device.map_err(|error| format!("{DEVICE_PATH}: {error}"))?;
+        DeviceSettings::took_away(device.as_ref().map(String::as_bytes))
+    }
+
+    /// Notes in [`DEVICE_PATH`] that files are taken out, or that all are back
+    /// and none is hidden any more.
+    pub fn sync_mark_away(&self, away: bool) -> Result<(), VaultError> {
+        let device = self.read_config(DEVICE_PATH)?;
+        let bytes = device.as_ref().map(String::as_bytes);
+        if DeviceSettings::took_away(bytes) == Ok(away) {
             return Ok(());
-        };
-        let Ok(mut kept) = serde_json::from_str::<serde_json::Value>(&text) else {
-            return Ok(());
-        };
-        kept["hide"] = serde_json::json!([]);
-        self.write_config(
-            DEVICE_PATH,
-            Some(Revision::of(text.as_bytes())),
-            &format!("{kept:#}\n"),
-        )
+        }
+        let marked = DeviceSettings::marked(bytes, away).ok_or(VaultError::NotText)?;
+        self.write_config(DEVICE_PATH, bytes.map(Revision::of), &marked)
     }
 
     /// Whether anything is to stay off this device.
@@ -450,6 +454,7 @@ impl Vault {
     /// as recently deleted, and the other devices keep the file. Folders that
     /// are not wanted as a whole go when they are empty.
     pub fn sync_hide(&self, path: &str, expected: Revision) -> Result<(), VaultError> {
+        self.sync_mark_away(true)?;
         self.remove_synced(path, expected, Some("kept off this device"), false)?;
         let hashes = self.sync_hashes.0.lock();
         let mut hashes = hashes.unwrap_or_else(std::sync::PoisonError::into_inner);

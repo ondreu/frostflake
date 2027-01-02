@@ -125,6 +125,7 @@ export function syncHost(
   return {
     list: () => files.list(),
     oversized: async () => files.oversized(),
+    deviceSettings: () => vault.readBytes(".frostflake/this-device.json"),
     /** Files read for their revision since the last call. */
     takeReads: () => files.takeReads(),
     async read(path) {

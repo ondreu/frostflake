@@ -89,9 +89,37 @@ impl SyncSettings {
 pub struct DeviceSettings {
     /// Patterns, as in [`SyncSettings::exclude`], of what stays off this device.
     pub hide: Vec<String>,
+    /// The sync between devices took files out of this folder. Set before the
+    /// first one goes; the sync through a server brings them back first.
+    pub away: bool,
 }
 
 impl DeviceSettings {
+    /// [`Self::away`]. A file that cannot be read says nothing about it, which
+    /// must not pass for a no.
+    pub fn took_away(bytes: Option<&[u8]>) -> Result<bool, String> {
+        bytes.map_or(Ok(false), |bytes| {
+            serde_json::from_slice::<Self>(bytes)
+                .map(|device| device.away)
+                .map_err(|_| format!("{DEVICE_PATH} is damaged; correct or delete it"))
+        })
+    }
+
+    /// The same file with files taken out (`true`), or all back and nothing
+    /// hidden any more; what this app does not know in it stays.
+    pub fn marked(bytes: Option<&[u8]>, away: bool) -> Option<String> {
+        let mut kept: serde_json::Value = match bytes {
+            Some(bytes) => serde_json::from_slice(bytes).ok()?,
+            None => serde_json::json!({}),
+        };
+        let fields = kept.as_object_mut()?;
+        fields.insert("away".into(), away.into());
+        if !away {
+            fields.insert("hide".into(), serde_json::json!([]));
+        }
+        Some(format!("{kept:#}\n"))
+    }
+
     /// A missing or damaged file hides nothing: what is hidden by mistake
     /// would be gone from the folder, what is shown by mistake is only there.
     pub fn parse(bytes: Option<&[u8]>) -> Self {

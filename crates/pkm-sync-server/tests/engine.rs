@@ -475,12 +475,15 @@ fn settle(devices: &[&Device]) {
     }
 }
 
+const RULE: &str = ".frostflake/sync.json";
+
 /// Home and work with the same notes; at work `#private` does not sync.
 fn home_and_work(world: &World) -> [Device<'_>; 2] {
     let (home, work) = (world.device("Home"), world.device("Work"));
     work.replica.private.set(true);
     home.replica.put("A.md", "one\ntwo\nthree\n");
     home.replica.put("B.md", "other\n");
+    home.replica.put(RULE, r##"{"exclude":["#private"]}"##);
     settle(&[&home, &work]);
     assert_eq!(home.replica.snapshot(), work.replica.snapshot());
     [home, work]
@@ -555,6 +558,81 @@ fn a_private_note_that_is_renamed_stays_with_the_others() {
     rounds(&[&home, &work]);
     assert_eq!(home.replica.text("B.md").as_deref(), Some("other\n"));
     assert_eq!(home.replica.text("C.md"), None);
+}
+
+#[test]
+fn a_note_waits_for_a_name_that_a_private_one_has() {
+    let world = World::new();
+    let [home, work] = home_and_work(&world);
+    work.replica.put("Own.md", "mine #private\n");
+    rounds(&[&home, &work]);
+    let text = home.replica.files.borrow_mut().remove("A.md").unwrap();
+    home.replica
+        .files
+        .borrow_mut()
+        .insert("Own.md".into(), text);
+    rounds(&[&home, &work]);
+    assert_eq!(
+        work.replica.text("Own.md").as_deref(),
+        Some("mine #private\n")
+    );
+    // Written here meanwhile: it waits, and every round still ends well.
+    work.replica.put("A.md", "one\ntwo\nthree\nfour\n");
+    rounds(&[&home, &work]);
+    assert_eq!(
+        home.replica.text("Own.md").as_deref(),
+        Some("one\ntwo\nthree\n")
+    );
+    work.replica.put("Own.md", "mine\n");
+    settle(&[&work, &home]);
+    let files = home.replica.snapshot();
+    let texts: Vec<&[u8]> = files.values().map(Vec::as_slice).collect();
+    assert!(
+        texts.contains(&&b"one\ntwo\nthree\nfour\n"[..]),
+        "{files:?}"
+    );
+    assert!(texts.contains(&&b"mine\n"[..]), "{files:?}");
+}
+
+#[test]
+fn without_the_rule_a_private_note_that_is_gone_here_comes_back() {
+    let world = World::new();
+    let [home, work] = home_and_work(&world);
+    work.replica.put("B.md", "other #private\n");
+    rounds(&[&home, &work]);
+    work.replica.files.borrow_mut().remove("B.md");
+    home.replica.put("B.md", "other, and more\n");
+    rounds(&[&home, &work]);
+    assert_eq!(work.replica.text("B.md"), None);
+    assert!(home.replica.text("B.md").is_some());
+    home.replica.put(RULE, "{}");
+    work.replica.private.set(false);
+    settle(&[&home, &work]);
+    assert_eq!(
+        work.replica.text("B.md").as_deref(),
+        Some("other, and more\n")
+    );
+}
+
+#[test]
+fn a_server_restored_from_a_backup_takes_nothing_from_a_private_note() {
+    for after in ["newer, two\n", "newer, two\nand here\n"] {
+        let world = World::new();
+        let [home, work] = home_and_work(&world);
+        let saved = tempfile::tempdir().unwrap();
+        backup(world._root.path(), saved.path());
+        work.replica.put("A.md", "newer, two\n");
+        settle(&[&work, &home]);
+        work.replica.put("A.md", "newer, two #private\n");
+        rounds(&[&work, &home]);
+        let restored = Store::open(saved.path()).unwrap();
+        work.transport.store.set(&restored);
+        home.transport.store.set(&restored);
+        work.sync();
+        work.replica.put("A.md", after);
+        settle(&[&work, &home]);
+        assert_eq!(home.replica.text("A.md").as_deref(), Some(after));
+    }
 }
 
 #[test]

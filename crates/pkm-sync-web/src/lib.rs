@@ -45,6 +45,8 @@ export interface SyncHost {
   list(): Promise<[string, string][]>;
   /** Files the last list() left out for their size. */
   oversized(): Promise<string[]>;
+  /** What is not wanted in this browser; null when nothing was ever said. */
+  deviceSettings(): Promise<Uint8Array | null>;
   read(path: string): Promise<Uint8Array>;
   write(path: string, bytes: Uint8Array, expected: string | null): Promise<void>;
   rename(from: string, to: string, expected: string): Promise<void>;
@@ -82,6 +84,8 @@ extern "C" {
     async fn list(this: &SyncHost) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch)]
     async fn oversized(this: &SyncHost) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = deviceSettings)]
+    async fn device_settings(this: &SyncHost) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch)]
     async fn read(this: &SyncHost, path: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch)]
@@ -1356,15 +1360,27 @@ fn strings(value: &JsValue) -> Option<Vec<String>> {
     })
 }
 
+/// Per file: the revision of the text that decided, and whether it stays.
+type Known = HashMap<String, (Option<String>, bool)>;
+
 struct HostReplica<'a>(&'a SyncHost);
 
 thread_local! {
     /// What the patterns that look into a note said: the patterns, and by
     /// path the revision of the text that decides with the answer.
-    static INSIDES: RefCell<(String, HashMap<String, (Option<String>, bool)>)> = RefCell::default();
+    static INSIDES: RefCell<(String, Known)> = RefCell::default();
 }
 
 impl HostReplica<'_> {
+    async fn device(&self) -> Result<Option<Vec<u8>>, SyncError> {
+        let value = self.0.device_settings().await;
+        let value = value.map_err(|error| SyncError::Replica(message(error)))?;
+        Ok(value
+            .dyn_into::<Uint8Array>()
+            .ok()
+            .map(|bytes| bytes.to_vec()))
+    }
+
     /// Leaves out the files that are kept here for what is in them.
     async fn look_inside(&self, files: &mut Vec<(String, String)>) {
         let settings = self.read(SETTINGS_PATH).await.ok();
@@ -1451,20 +1467,17 @@ impl Replica for HostReplica<'_> {
     }
 
     async fn hides(&self) -> Result<bool, SyncError> {
-        let device = self.read(DEVICE_PATH).await.ok();
-        Ok(!DeviceSettings::parse(device.as_deref()).hide.is_empty())
+        let device = self.device().await?;
+        DeviceSettings::took_away(device.as_deref()).map_err(SyncError::Replica)
     }
 
     async fn stop_hiding(&self) -> Result<(), SyncError> {
-        let Ok(bytes) = self.read(DEVICE_PATH).await else {
+        let device = self.device().await?;
+        let Some(text) = DeviceSettings::marked(device.as_deref(), false) else {
             return Ok(());
         };
-        let Ok(mut kept) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-            return Ok(());
-        };
-        kept["hide"] = serde_json::json!([]);
-        let text = format!("{kept:#}\n");
-        self.write(DEVICE_PATH, text.as_bytes(), Some(&revision_of(&bytes)))
+        let expected = device.as_deref().map(revision_of);
+        self.write(DEVICE_PATH, text.as_bytes(), expected.as_deref())
             .await
     }
 

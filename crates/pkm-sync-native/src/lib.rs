@@ -695,11 +695,11 @@ impl Replica for VaultReplica<'_> {
     }
 
     async fn hides(&self) -> Result<bool, SyncError> {
-        Ok(self.vault.sync_hides_any())
+        self.vault.sync_took_away().map_err(SyncError::Replica)
     }
 
     async fn stop_hiding(&self) -> Result<(), SyncError> {
-        self.vault.sync_stop_hiding().map_err(vault_error)
+        self.vault.sync_mark_away(false).map_err(vault_error)
     }
 
     async fn read(&self, path: &str) -> Result<Vec<u8>, SyncError> {

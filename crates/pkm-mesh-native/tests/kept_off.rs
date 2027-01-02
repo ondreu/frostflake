@@ -390,14 +390,60 @@ fn a_disk_that_kept_nothing_of_two_passes_deletes_nothing_elsewhere() {
 }
 
 #[test]
+fn a_new_note_after_a_pass_that_was_cut_off_replaces_nothing_either() {
+    let mut nodes = home_and_work();
+    nodes[0].put("Medical/Teeth.md", "one\n");
+    sync(&mut nodes);
+    nodes[1].hide(&["Medical/"]);
+    nodes[1].reconcile();
+    meet(&mut nodes);
+    // It goes, and the app ends before that is saved.
+    nodes[1].cut_off();
+    assert!(nodes[1].files().is_empty());
+    assert!(nodes[1].get(DEVICE).unwrap().contains("away"));
+    nodes[1].reconcile();
+    nodes[1].put("Medical/Teeth.md", "a template\n");
+    sync(&mut nodes);
+    let home = &nodes[0].device.replica;
+    assert!(home.pending_conflict("Medical/Teeth.md").is_some());
+}
+
+#[test]
+fn a_note_that_comes_back_and_was_only_begun_is_finished() {
+    let mut nodes = home_and_work();
+    nodes[0].put("Medical/Teeth.md", "one\n");
+    sync(&mut nodes);
+    nodes[1].hide(&["Medical/"]);
+    sync(&mut nodes);
+    nodes[1].hide(&[]);
+    // As a browser leaves it when its tab closes while it writes.
+    nodes[1].put("Medical/Teeth.md", "");
+    sync(&mut nodes);
+    for node in &nodes {
+        assert_eq!(node.get("Medical/Teeth.md").as_deref(), Some("one\n"));
+        let replica = &node.device.replica;
+        assert!(replica.pending_conflict("Medical/Teeth.md").is_none());
+    }
+}
+
+#[test]
+fn a_damaged_file_of_this_device_does_not_pass_for_nothing_hidden() {
+    let nodes = home_and_work();
+    let vault = Vault::open(nodes[1].folder.path()).unwrap();
+    assert_eq!(vault.sync_took_away(), Ok(false));
+    nodes[1].put(DEVICE, r##"{"hide":["#x"],"away":tr"##);
+    assert!(vault.sync_took_away().is_err());
+}
+
+#[test]
 fn the_older_sync_brings_everything_back_and_forgets_the_rule() {
     let nodes = home_and_work();
     let vault = Vault::open(nodes[0].folder.path()).unwrap();
-    vault.sync_stop_hiding().unwrap();
+    vault.sync_mark_away(false).unwrap();
     assert!(!vault.sync_hides_any());
-    nodes[0].put(DEVICE, r##"{"hide":["#x"],"later":1}"##);
+    nodes[0].put(DEVICE, r##"{"hide":["#x"],"away":true,"later":1}"##);
     assert!(vault.sync_hides_any());
-    vault.sync_stop_hiding().unwrap();
+    vault.sync_mark_away(false).unwrap();
     assert!(!vault.sync_hides_any());
     assert!(nodes[0].get(DEVICE).unwrap().contains("later"));
 }

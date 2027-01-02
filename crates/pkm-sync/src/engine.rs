@@ -1063,16 +1063,29 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 .partition(|key| {
                     !left_out.contains(key) && (there.contains(key) || !known.contains(key))
                 });
+        // No rule keeps any of them here now: those that are not in the folder
+        // either come back.
+        let released = if rules.looks_inside() {
+            BTreeSet::new()
+        } else {
+            waiting.clone()
+        };
         state.left_out = waiting;
+        state.left_out.retain(|key| !released.contains(key));
         let hides = self.replica.hides().await?;
-        if hides {
+        if hides || !released.is_empty() {
             let left_out = &state.left_out;
+            let oversized = self.replica.oversized().await?;
+            let oversized: BTreeSet<String> = oversized.iter().map(|p| path_key(p)).collect();
             state.files.retain(|_, file| {
                 let key = path_key(&file.path);
                 let stays = file.deleted
                     || !file.materialized
                     || there.contains(&key)
-                    || left_out.contains(&key);
+                    || left_out.contains(&key)
+                    || oversized.contains(&key)
+                    || !syncable(&file.path, rules)
+                    || !(hides || released.contains(&key));
                 if !stays {
                     back.insert(key);
                 }
@@ -1180,12 +1193,12 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         let applied = state.applied;
         for head in heads.heads.iter().filter(|head| head.seq <= applied) {
             let known = state.files.get(&head.version.file_id);
-            let waited = match known.map(|file| path_key(&file.path)) {
-                Some(key) if back.contains(&key) => true,
-                _ => {
-                    let metadata = open_metadata(self.keys, self.vault, &head.version)?;
-                    known.is_none() && back.contains(&path_key(&metadata.path))
-                }
+            if known.is_some_and(|file| file.version == head.version.version_id) {
+                continue;
+            }
+            let waited = known.is_some_and(|file| back.contains(&path_key(&file.path))) || {
+                let metadata = open_metadata(self.keys, self.vault, &head.version)?;
+                back.contains(&path_key(&metadata.path))
             };
             if waited {
                 self.apply(state, head, report, local, rules).await?;
@@ -1220,9 +1233,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 continue;
             };
             kept.insert(version.file_id);
-            if state.left_out.contains(&path_key(&file.path)) {
-                continue;
-            }
+            let left_out = state.left_out.contains(&path_key(&file.path));
             if file.version == version.version_id {
                 continue;
             }
@@ -1234,7 +1245,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             let seen =
                 version.content != Content::Tombstone && self.had(&metadata.revision).await?;
             if !seen {
-                remote.push(head);
+                // One that is left out here takes it once it syncs again.
+                if !left_out {
+                    remote.push(head);
+                }
                 continue;
             }
             // It is the base of the next merge again.
@@ -1246,7 +1260,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             // carries the path); take the server's path when they match, so
             // a later local rename is found as a rename.
             let local_revision = local.get(&file.path);
-            let path = if local_revision.is_some() && local_revision != Some(&metadata.revision) {
+            let differs = local_revision.is_some_and(|ours| *ours != metadata.revision);
+            let path = if left_out || differs {
                 file.path.clone()
             } else {
                 metadata.path.clone()
@@ -1575,9 +1590,14 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         // Left out here: it stays as it last synced, and when it syncs again
         // the heads are gone through anew (`pull`).
         let here = known.as_ref().map(|file| path_key(&file.path));
-        if here.is_some_and(|key| state.left_out.contains(&key))
-            || state.left_out.contains(&path_key(&metadata.path))
+        if let Some(key) = &here
+            && state.left_out.contains(key)
         {
+            return Ok(());
+        }
+        if state.left_out.contains(&path_key(&metadata.path)) {
+            // The file it would take the name from waits with it.
+            state.left_out.extend(here);
             return Ok(());
         }
         let deleted = version.content == Content::Tombstone;
@@ -3260,9 +3280,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 // delete or rename; it is simply still on the server.
                 continue;
             }
-            if left_out.contains(&path_key(&file.path)) && !local.contains_key(&file.path) {
-                // Left out for what is in it, or moved away since: the others
-                // keep what they have.
+            if left_out.contains(&path_key(&file.path)) {
+                // Left out for what is in it, moved away since, or waiting for
+                // a name that such a file has: the others keep what they have.
+                claimed.insert(&file.path);
                 continue;
             }
             if oversized.contains(&file.path) {

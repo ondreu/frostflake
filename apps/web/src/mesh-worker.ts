@@ -9,7 +9,7 @@ import { Damaged, hasMesh, MeshState, NotOwner, readKey, readRelay, saveRelay, t
 import type { DeviceVersion, MeshEvent, MeshRequest, MeshStatus, MeshVault } from "./mesh-types.ts";
 import { noCore } from "./no-core.ts";
 import { openWebSnapshots, withSnapshots } from "./snapshots.ts";
-import { IndexedDbStore, OpfsStore } from "./storage.ts";
+import { IndexedDbStore, OpfsStore, sha256 } from "./storage.ts";
 import { DEFAULT_MAX_FILE_BYTES, revisions } from "./vault-revisions.ts";
 
 const STATUS_EVERY_MS = 2000;
@@ -88,7 +88,16 @@ async function meshHost(vault: MeshVault, files: OpfsStore | IndexedDbStore, sta
     rename: (from, to, expected) => store.renameIf(from, to, expected),
     remove: (path, expected) => store.removeIf(path, expected),
     // Past the history: it would be listed as deleted.
-    hide: (path, expected) => files.removeIf(path, expected),
+    async hide(path, expected) {
+      // Noted first, for the sync through a server: it brings them back.
+      const device = await files.readBytes(DEVICE_FILE);
+      const marked = JSON.parse(device ? new TextDecoder().decode(device) : "{}") as { away?: boolean };
+      if (!marked.away) {
+        const text = `${JSON.stringify({ ...marked, away: true }, null, 2)}\n`;
+        await files.writeIf(DEVICE_FILE, new TextEncoder().encode(text), device && await sha256(device));
+      }
+      await files.removeIf(path, expected);
+    },
     append: (offset, bytes) => saving(state.append(offset, bytes)),
     rewrite: (bytes) => saving(state.rewrite(bytes)),
     saveApplied: (applied, unsettled) => saving(state.saveApplied(applied, unsettled)),
