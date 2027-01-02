@@ -156,7 +156,7 @@ Synthetic notes, Chromium unless it says otherwise, desktop and phone.
   a label of two lines in a diagram (`any_operation.rs`), a search in a table row of
   one cell. A fault in a command now ends that command only.
 - A chat whose last answer was cut off in a tool call was refused with "400" from then
-  on (`wholeTurns`). Chats are kept in IndexedDB: 300 MB of them instead of 5.
+  on (`wholeTurns`). Chats are kept in IndexedDB, no longer in the 5 MB of localStorage.
 - Flake on the graphics card shows the picture the page paints
   (`web_graph_card_probe.mjs`: 1 of 255 apart), and the page takes over when the card
   goes away. Canvas in the real app, a window of 2880x1768 on an AMD card: no pause

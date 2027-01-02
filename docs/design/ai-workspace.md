@@ -72,7 +72,7 @@ is not possible** (the no-trace server mode), never in plain text.
 | `packages/ui/src/ai-providers.ts` | Streaming adapters for `/chat/completions` (OpenAI-compatible) and `/v1/messages` (Anthropic, with the browser-access header); one event stream of text, tool calls, done; errors as sentences without the key |
 | `packages/ui/src/ai-tools.ts`, `ai-tool-specs.ts`, `ai-tools-*.ts`, `ai-vault-tools.ts` | Tools over `NoteHost`, the host calls the app's own views use; a short everyday set goes with each message and the rest comes by group ([below](#tools-by-group-december-23)) |
 | `packages/ui/src/ai-agent.ts` | The loop: stream, run tools, hold results that carry vault content until the user consents, feed them back (or a "withheld" note), until an answer (step limit 12); the system prompt |
-| `packages/ui/src/ai-chat-store.ts` | Conversations on this device, one list per vault (`pkm-ai-chats:<vault>`), shared by dock and workspace; approvals; Undo |
+| `packages/ui/src/ai-chat-store.ts` | Conversations on this device, one list per vault in IndexedDB (`pkm-ai-chats`, `ai-chat-disk.ts`), shared by dock and workspace; approvals; Undo |
 | `packages/ui/src/agent-dock.tsx` | Workspace, dock, change cards |
 | `packages/ui/src/ai-settings.tsx` | Settings → AI |
 
@@ -357,7 +357,7 @@ The app and MCP differ in these, for these reasons:
   on with the address in use. An agent with an address of its own sends nothing
   until it is answered. A new model at an accepted address is taken as it is.
 - **What syncs.** Skills, agents, memory, chats with outside agents and
-  connections. The app's own chats are kept on the device (`pkm-ai-chats:`)
+  connections. The app's own chats are kept on the device (IndexedDB `pkm-ai-chats`)
   and go to the user's own devices only.
 - **A finished turn folds** (`ai-fold.ts`): its interim messages, reads and
   applied changes become one line, "3 steps, 1 change". Errors, changes that
