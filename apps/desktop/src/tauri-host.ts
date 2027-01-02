@@ -103,6 +103,7 @@ async function question<T>(signal: AbortSignal | undefined, ask: (id: string) =>
 export const tauriHost: NoteHost = {
   notebookKind: () => invoke("notebook_kind"),
   findFileWrapper: (path) => invoke("find_file_wrapper", { path }),
+  giveFileObject: (path) => invoke("give_file_object", { path }),
   previewSchemaChange: (typeName, change) => invoke("preview_schema_change", { typeName, change }),
   applySchemaChange: (typeName, change, id) => invoke("apply_schema_change", { typeName, change, id }),
   undoSchemaChange: (id) => invoke("undo_schema_change", { id }),

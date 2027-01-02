@@ -586,6 +586,15 @@ async fn find_file_wrapper(
 }
 
 #[tauri::command]
+async fn give_file_object(
+    session: tauri::State<'_, Session>,
+    path: String,
+) -> Result<Option<String>, CommandError> {
+    let vault = Arc::clone(&session.current()?.vault);
+    vault_task(move || vault.give_file_object(&path)).await
+}
+
+#[tauri::command]
 async fn preview_schema_change(
     session: tauri::State<'_, Session>,
     type_name: String,
@@ -5754,6 +5763,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         undo_folder,
         notebook_kind,
         find_file_wrapper,
+        give_file_object,
         undo_type_change,
         preview_bulk_change,
         apply_bulk_change,

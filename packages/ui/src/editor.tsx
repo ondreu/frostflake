@@ -1,3 +1,4 @@
+import { keepPaired, pairedHost } from "./file-pairs.ts";
 import { useReorder } from "./reorder.ts";
 import { useVaultLook } from "./use-vault-look.ts";
 import { InNotices, Notice } from "./notice";
@@ -413,8 +414,10 @@ function OnGone({ run }: { run: () => void }) {
   return null;
 }
 
-export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, titleBarSaysSaved, nativeDesktop, syncedVault, initialSettings, externalVault,
+export function Editor({ host: given, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, titleBarSaysSaved, nativeDesktop, syncedVault, initialSettings, externalVault,
   sidebar, panels, attention, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onCaptures, onTasksWidget, onFileDrop, syncChanges }: EditorProps) {
+  // A file and its File object go to the trash, and come back, together.
+  const host = useMemo(() => pairedHost(given), [given]);
   useAiVault(vaultKey ?? vaultLocation, nativeDesktop ? vaultLocation : null, host.mcpProgram, host);
   const mobile = useIsMobile();
   const panelId = useId();
@@ -716,6 +719,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     return () => { live = false; };
   }, [host]);
   const canWrite = capabilities.write;
+  // A file that came by sync or from another program gets its object by itself.
+  useEffect(() => objectShell && canWrite && host.giveFileObject && !host.cardOnly ? keepPaired(host, () => setFilesVersion((version) => version + 1)) : undefined, [host, objectShell, canWrite]);
   /** Also makes, moves and deletes files; the guest of a shared note only changes its text. */
   const canMake = canWrite && !capabilities.textOnly;
   const taskStore = useTaskStoreValue({ host, canWrite, state: tasks, onChanged: noteWritten,

@@ -1357,6 +1357,78 @@ impl Vault {
         Ok(None)
     }
 
+    /// The file a File object is about; `None` for any other note.
+    pub fn file_of_object(&self, path: &str) -> Option<String> {
+        if self.notebook_kind().ok()? != NotebookKind::Objects {
+            return None;
+        }
+        let note = self.read_note(path).ok()?;
+        let values = pkm_retrieval::metadata::frontmatter(note.source())?.value?;
+        if values["type"].as_str() != Some("File") {
+            return None;
+        }
+        let file = values["file"]
+            .as_str()?
+            .strip_prefix("[[")?
+            .strip_suffix("]]")?;
+        Some(file.to_owned())
+    }
+
+    /// Moves the file of a File object that has just been deleted to the trash
+    /// too, and says where it is now. It stays when another object shows it.
+    pub fn trash_file_of_object(&self, file: &str) -> Result<Option<String>, VaultError> {
+        let is_note = Path::new(file)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
+        if is_note || self.file_info(file).is_err() || self.find_file_wrapper(file)?.is_some() {
+            return Ok(None);
+        }
+        let plan = self.plan_folder(crate::FolderAction::Delete { path: file.into() })?;
+        if !plan.problems.is_empty() || !plan.collisions.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(self.apply_folder(&plan)?.to))
+    }
+
+    /// Makes the File object of a file that came without one, from sync or
+    /// from another program. `None` when its path cannot be linked. Two devices
+    /// that do it at once write the same bytes, so it says nothing of when.
+    pub fn give_file_object(&self, file: &str) -> Result<Option<String>, VaultError> {
+        self.require_object_notebook()?;
+        validate_path(file)?;
+        self.check_read(Path::new(file))?;
+        let Some((wanted, source)) = pkm_objects::notebook::object_of_file(file) else {
+            return Ok(None);
+        };
+        let _guard = save_lock()?;
+        let (directory, name) = self.file_location(file)?;
+        if !directory.symlink_metadata(name)?.is_file() {
+            return Err(VaultError::InvalidNotePath);
+        }
+        let stem = wanted.strip_suffix(".md").unwrap_or(&wanted);
+        for number in 1..1_000 {
+            let path = if number == 1 {
+                wanted.clone()
+            } else {
+                format!("{stem} {number}.md")
+            };
+            validate_path(&path)?;
+            if let Some(there) = self.read_change(&path)? {
+                if pkm_objects::notebook::is_object_of(&there, file) {
+                    return Ok(Some(path));
+                }
+                continue;
+            }
+            if self.case_collision(Path::new(&path), None)?.is_some() {
+                continue;
+            }
+            self.check_write(Path::new(&path))?;
+            self.create_file_bytes(&path, source.as_bytes())?;
+            return Ok(Some(path));
+        }
+        Err(VaultError::InvalidNotePath)
+    }
+
     fn object_store(&self) -> Result<&BatchStore, VaultError> {
         self.batch_store
             .as_ref()

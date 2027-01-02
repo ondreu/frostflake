@@ -1342,6 +1342,29 @@ export function browserHost(
       }
       return null;
     },
+    ...(readOnly ? {} : { async giveFileObject(path: string) {
+      if (await notebookKind(core, store) !== "objects" || /[[\]|#\\\r\n]/.test(path)) return null;
+      if (await store.readBytes(path) === null) throw failed("not_found", `${path} is gone.`);
+      // The same bytes as the desktop app writes (object_of_file in notebook.rs).
+      const link = `[[${path}]]`;
+      const bytes = new TextEncoder().encode(`---\ntype: File\nfile: ${JSON.stringify(link)}\n---\n`);
+      const name = `Files/${path.slice(path.lastIndexOf("/") + 1)}`;
+      const taken = new Map((await store.list()).map((other) => [other.toLowerCase(), other]));
+      for (let number = 1; number < 1000; number += 1) {
+        const wanted = `${name}${number === 1 ? "" : ` ${number}`}.md`;
+        const there = taken.get(wanted.toLowerCase());
+        if (there) {
+          const source = new TextDecoder().decode(await store.readBytes(there) ?? new Uint8Array());
+          const values = new Map(core.properties(source).properties ?? []);
+          if (values.get("type") === "File" && values.get("file") === link) return there;
+          continue;
+        }
+        await store.writeIf(wanted, bytes, null);
+        onWrite();
+        return wanted;
+      }
+      return null;
+    } }),
     async capabilities() {
       return { write: !readOnly, batch: false, recover: false, search: true };
     },

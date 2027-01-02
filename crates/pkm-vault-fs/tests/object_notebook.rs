@@ -260,6 +260,51 @@ fn type_change_maps_properties_and_updates_links_in_both_directions() {
 }
 
 #[test]
+fn a_file_that_came_without_an_object_gets_one_that_is_the_same_everywhere() {
+    let (root, _state, vault) = fixture();
+    for (path, bytes) in [
+        ("Pictures/a.png", "one"),
+        ("Attachments/a.png", "two"),
+        ("Pictures/b [1].png", "no link can hold this name"),
+    ] {
+        let file = root.path().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, bytes).unwrap();
+    }
+    let give = |path: &str| vault.give_file_object(path).unwrap();
+    assert_eq!(give("Pictures/a.png").as_deref(), Some("Files/a.png.md"));
+    assert_eq!(
+        fs::read_to_string(root.path().join("Files/a.png.md")).unwrap(),
+        "---\ntype: File\nfile: \"[[Pictures/a.png]]\"\n---\n"
+    );
+    assert_eq!(
+        give("Attachments/a.png").as_deref(),
+        Some("Files/a.png 2.md")
+    );
+    // Asked again, it is the same one.
+    assert_eq!(give("Pictures/a.png").as_deref(), Some("Files/a.png.md"));
+    assert_eq!(
+        give("Attachments/a.png").as_deref(),
+        Some("Files/a.png 2.md")
+    );
+    assert_eq!(give("Pictures/b [1].png"), None);
+    assert!(vault.give_file_object("Pictures/gone.png").is_err());
+    assert!(vault.give_file_object("../a.png").is_err());
+    assert_eq!(fs::read_dir(root.path().join("Files")).unwrap().count(), 2);
+
+    // The file goes where its object went, unless another one shows it.
+    let file = vault.file_of_object("Files/a.png.md").unwrap();
+    assert_eq!(file, "Pictures/a.png");
+    assert_eq!(vault.trash_file_of_object(&file).unwrap(), None);
+    fs::remove_file(root.path().join("Files/a.png.md")).unwrap();
+    let trash = vault.trash_file_of_object(&file).unwrap().unwrap();
+    assert!(!root.path().join("Pictures/a.png").exists());
+    assert_eq!(fs::read(root.path().join(&trash)).unwrap(), b"one");
+    assert_eq!(vault.trash_file_of_object(&file).unwrap(), None);
+    assert_eq!(vault.file_of_object("Notes/A.md"), None);
+}
+
+#[test]
 fn attachment_import_creates_and_finds_a_file_wrapper_only_in_object_notebooks() {
     let (root, _state, vault) = fixture();
     let bytes = b"%PDF-1.0\n\xff\0";
