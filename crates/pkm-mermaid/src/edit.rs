@@ -331,12 +331,20 @@ pub enum Operation {
 /// Plans `operations` against one fence body: the byte patches in body
 /// coordinates, or the first failure. An empty result changed nothing.
 pub fn plan_edits(body: &str, operations: &[Operation]) -> Result<Vec<Patch>, EditError> {
+    let mut value = serde_json::to_value(operations).map_err(|_| EditError::invalid_op())?;
+    on_one_line("", &mut value);
+    let operations = serde_json::from_value(value).map_err(|_| EditError::invalid_op())?;
+    plan(body, operations)
+}
+
+/// As [`plan_edits`], for operations that are on one line each.
+fn plan(body: &str, operations: Vec<Operation>) -> Result<Vec<Patch>, EditError> {
     // Nothing is written here, so a fault in the planning is only a refusal.
     // Left alone it would take the whole desktop app down with it.
     std::panic::catch_unwind(|| {
         let mut working = Working::new(body);
-        for operation in operations {
-            working.apply(&on_one_line(operation)?)?;
+        for operation in &operations {
+            working.apply(operation)?;
         }
         working.finish()
     })
@@ -346,22 +354,22 @@ pub fn plan_edits(body: &str, operations: &[Operation]) -> Result<Vec<Patch>, Ed
 /// Every statement is one line. A line break in a name or a label would make
 /// two of it, and every place counted after it would be wrong: what is read
 /// gets Mermaid's own break, the rest a space.
-fn on_one_line(operation: &Operation) -> Result<Operation, EditError> {
-    fn clean(key: &str, value: &mut Value) {
-        match value {
-            Value::String(text) if text.contains(['\n', '\r']) => {
-                let read = matches!(key, "label" | "text" | "description" | "alias");
-                let lines: Vec<&str> = text.trim().lines().map(str::trim).collect();
-                *text = lines.join(if read { "<br/>" } else { " " });
-            }
-            Value::Array(list) => list.iter_mut().for_each(|item| clean(key, item)),
-            Value::Object(map) => map.iter_mut().for_each(|(key, item)| clean(key, item)),
-            _ => {}
+fn on_one_line(key: &str, value: &mut Value) {
+    match value {
+        Value::String(text) if text.contains(['\n', '\r']) => {
+            let read = matches!(key, "label" | "text" | "description" | "alias");
+            let mark = if read { "<br/>" } else { " " };
+            *text = text
+                .trim()
+                .replace("\r\n", mark)
+                .replace(['\n', '\r'], mark);
         }
+        Value::Array(list) => list.iter_mut().for_each(|item| on_one_line(key, item)),
+        Value::Object(map) => map
+            .iter_mut()
+            .for_each(|(key, item)| on_one_line(key, item)),
+        _ => {}
     }
-    let mut value = serde_json::to_value(operation).map_err(|_| EditError::invalid_op())?;
-    clean("", &mut value);
-    serde_json::from_value(value).map_err(|_| EditError::invalid_op())
 }
 
 /// The working document: the body's lines as texts (endings excluded),
@@ -2943,22 +2951,24 @@ fn is_seq_arrow(arrow: &str) -> bool {
 /// Applies operations to a fence body and returns the JSON reply:
 /// `{"changed", "patches"}` or `{"error", "message"}`.
 pub fn edit_json(body: &str, request_json: &str) -> String {
-    let value: Value = match serde_json::from_str(request_json) {
+    let mut value: Value = match serde_json::from_str(request_json) {
         Ok(value) => value,
         Err(_) => {
             return json!({"error": "invalid_request", "message": "invalid JSON"}).to_string();
         }
     };
-    let Some(operations) = value.get("operations") else {
+    // The browser's module has little room: cleaned as it came, and read once.
+    on_one_line("", &mut value);
+    let Some(operations) = value.get_mut("operations") else {
         return json!({"error": "invalid_request", "message": "give operations"}).to_string();
     };
-    let operations: Vec<Operation> = match serde_json::from_value(operations.clone()) {
+    let operations: Vec<Operation> = match serde_json::from_value(operations.take()) {
         Ok(operations) => operations,
         Err(_) => {
             return json!({"error": "invalid_operation", "message": "bad operation"}).to_string();
         }
     };
-    match plan_edits(body, &operations) {
+    match plan(body, operations) {
         Ok(patches) => {
             let list: Vec<Value> = patches
                 .iter()

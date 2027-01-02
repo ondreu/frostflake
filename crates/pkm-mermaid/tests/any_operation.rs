@@ -10,9 +10,10 @@ use serde_json::{Value, json};
 
 static FAULTS: AtomicUsize = AtomicUsize::new(0);
 
-#[test]
 /// Its type, its text and its fields with their kinds.
 type Operation = (String, String, Vec<(String, String)>);
+
+#[test]
 
 fn a_label_of_two_lines_stays_one_line() {
     let body =
