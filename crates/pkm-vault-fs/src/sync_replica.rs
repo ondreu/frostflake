@@ -18,7 +18,7 @@ use pkm_core::paths::path_key;
 use pkm_core::{EditError, Revision};
 use pkm_sync::excludes::{
     DEVICE_PATH, DeviceSettings, MAX_SETTINGS_BYTES, SETTINGS_PATH, SyncRules, SyncSettings,
-    decided_by, syncable,
+    decided_by, syncable, text_from,
 };
 
 use crate::{
@@ -276,7 +276,7 @@ fn text_of<'a>(
     path: &str,
 ) -> Option<std::borrow::Cow<'a, str>> {
     let bytes = view.get(&decided_by(path)?)?;
-    Some(String::from_utf8_lossy(bytes))
+    Some(text_from(bytes))
 }
 
 /// Revisions from the last scan, so a scan reads only files whose stamp
@@ -351,12 +351,15 @@ impl Vault {
                 return *kept;
             }
         }
-        let text = stamp
-            .as_ref()
-            .and_then(|_| load_bytes(directory, OsStr::new(name)).ok());
-        let text = text
-            .as_ref()
-            .map(|(bytes, _)| String::from_utf8_lossy(bytes));
+        let text = match stamp.as_ref() {
+            None => None,
+            Some(_) => match load_bytes(directory, OsStr::new(name)) {
+                Ok((bytes, _)) => Some(bytes),
+                // What it says is not known: it stays until it can be read.
+                Err(_) => return true,
+            },
+        };
+        let text = text.as_deref().map(text_from);
         let kept = rules.excluded_with(path, text.as_deref());
         // Changed while it was read: looked at again the next time.
         let settled = Stamp::read(directory, name).ok() == stamp;
@@ -398,6 +401,31 @@ impl Vault {
                 .map(str::to_owned),
         );
         apart
+    }
+
+    /// Whether these bytes of an earlier version of a note may go to another
+    /// device: one written while a rule kept the note here may not.
+    pub fn sync_may_tell(&self, path: &str, bytes: &[u8]) -> bool {
+        let rules = self.sync_rules();
+        !rules.looks_inside()
+            || decided_by(path).as_deref() != Some(path)
+            || !rules.excluded_with(path, Some(&text_from(bytes)))
+    }
+
+    /// Forgets what is to stay off this device, once it is all back.
+    pub fn sync_stop_hiding(&self) -> Result<(), VaultError> {
+        let Some(text) = self.read_config(DEVICE_PATH)? else {
+            return Ok(());
+        };
+        let Ok(mut kept) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return Ok(());
+        };
+        kept["hide"] = serde_json::json!([]);
+        self.write_config(
+            DEVICE_PATH,
+            Some(Revision::of(text.as_bytes())),
+            &format!("{kept:#}\n"),
+        )
     }
 
     /// Whether anything is to stay off this device.
@@ -593,9 +621,7 @@ impl Vault {
                         // that would go out.
                         if walk.rules.looks_inside()
                             && decided_by(&path).as_deref() == Some(path.as_str())
-                            && walk
-                                .rules
-                                .excluded_with(&path, Some(&String::from_utf8_lossy(&bytes)))
+                            && walk.rules.excluded_with(&path, Some(&text_from(&bytes)))
                         {
                             walk.left_out.push(path);
                             continue;

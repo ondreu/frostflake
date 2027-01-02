@@ -176,6 +176,14 @@ struct Known {
     since: Option<u64>,
 }
 
+impl Known {
+    /// It was taken out of the folder because it is not wanted here. A file
+    /// that appears there is another one, and no edit of it.
+    fn is_out(&self) -> bool {
+        self.apart && self.revision.is_empty()
+    }
+}
+
 /// What one [`reconcile`] did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
@@ -613,7 +621,8 @@ pub async fn reconcile_async<D: AsyncDisk>(
                 scanned.0.insert(key.clone(), known);
                 continue;
             }
-            Some(known) => known.shows.clone(),
+            Some(known) if !known.is_out() => known.shows.clone(),
+            Some(_) => Vec::new(),
             None => {
                 let gone = gone.get(revision.as_str()).map_or(&[][..], Vec::as_slice);
                 let mut from = match new.get(revision.as_str()) {
@@ -747,11 +756,17 @@ pub async fn reconcile_async<D: AsyncDisk>(
             let elsewhere =
                 from_others.contains(key) || known.since.is_some_and(|at| at < applied.1.ended);
             if set_apart.is_some() && elsewhere && device.replica.pending_conflict(path).is_none() {
+                // Set apart whatever becomes of it: a folder that could not be
+                // settled afterwards may have lost the file all the same.
+                next.0.insert(key.clone(), known.clone());
                 disk.hide(&at, &revision)
                     .await
                     .map_err(|error| stop(applied, &next, error))?;
                 report.written.push(at);
+                known.revision.clear();
             }
+        } else {
+            known.revision.clear();
         }
         next.0.insert(key.clone(), known);
     }

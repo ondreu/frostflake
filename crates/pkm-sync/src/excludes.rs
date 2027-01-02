@@ -18,6 +18,8 @@
 //! [`DEVICE_PATH`] is the one rule that is this device's own: what is not
 //! wanted here. Such files leave this device and stay on all the others.
 
+use std::borrow::Cow;
+
 use pkm_core::paths::path_key;
 use serde::Deserialize;
 
@@ -250,6 +252,25 @@ pub fn decided_by(path: &str) -> Option<String> {
     }
 }
 
+/// A note's text for the patterns that look inside. Windows also writes UTF-16.
+pub fn text_from(bytes: &[u8]) -> Cow<'_, str> {
+    let wide = |read: fn([u8; 2]) -> u16| {
+        let units = bytes[2..]
+            .chunks_exact(2)
+            .map(|pair| read([pair[0], pair[1]]));
+        Cow::Owned(
+            char::decode_utf16(units)
+                .map(|letter| letter.unwrap_or(char::REPLACEMENT_CHARACTER))
+                .collect(),
+        )
+    };
+    match bytes {
+        [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
+        [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
+        _ => String::from_utf8_lossy(bytes),
+    }
+}
+
 fn default_excluded(path: &str) -> bool {
     DEFAULT_EXCLUDES.iter().any(|p| glob(p, path))
 }
@@ -330,6 +351,11 @@ fn parts(text: &str) -> (&str, &str) {
     ("", text)
 }
 
+/// Whether a list has its last bracket; those of a link in it do not count.
+fn closes(list: &str) -> bool {
+    list.matches(']').count() > list.matches('[').count()
+}
+
 fn unquoted(value: &str) -> String {
     let value = value.trim();
     for quote in ['"', '\''] {
@@ -365,17 +391,24 @@ fn values(front: &str, key: &str) -> Vec<String> {
             continue;
         }
         let value = value.trim();
-        let list = value
-            .strip_prefix('[')
-            .filter(|_| !value.starts_with("[["))
-            .and_then(|v| {
-                v.split_once(']')
-                    .map(|_| v.rsplit_once(']').map_or(v, |(v, _)| v))
-            });
-        if let Some(list) = list {
-            found.extend(list.split(',').map(unquoted));
-        } else if value.is_empty() {
+        if let Some(list) = value.strip_prefix('[').filter(|_| !value.starts_with("[[")) {
+            // It may go on over the next lines, up to its bracket.
+            let mut list = list.to_owned();
+            while !closes(&list)
+                && let Some(more) = lines.next()
+            {
+                list.push('\n');
+                list.push_str(more);
+            }
+            let list = list.rsplit_once(']').map_or(&*list, |(list, _)| list);
+            let items = list.lines().flat_map(|line| line.split(','));
+            found.extend(items.map(unquoted));
+        } else if value.is_empty() || value.starts_with('#') {
             while let Some(item) = lines.peek().map(|line| line.trim_start()) {
+                if item.is_empty() || item.starts_with('#') {
+                    lines.next();
+                    continue;
+                }
                 let Some(item) = item.strip_prefix('-') else {
                     break;
                 };
@@ -398,7 +431,10 @@ fn tags_in(body: &str) -> impl Iterator<Item = &str> {
     body.lines()
         .filter(move |line| {
             let start = line.trim_start();
-            let mark = ["```", "~~~"].into_iter().find(|m| start.starts_with(m));
+            // Code within a line may begin one, and is no fence.
+            let mark = ["```", "~~~"]
+                .into_iter()
+                .find(|m| start.starts_with(m) && !start.trim_start_matches('`').contains('`'));
             match (fence, mark) {
                 (None, Some(mark)) => {
                     fence = Some(mark);
@@ -572,6 +608,31 @@ mod tests {
                 assert_eq!(found, matches, "{pattern}");
             }
         }
+        // However a list is written, and in the text beside code in its line.
+        for (text, tag) in [
+            ("---\ntags: [a,\n  private]\n---\n", "#private"),
+            (
+                "---\ntags: [ # mine\n  a,\n  private,\n]\nb: c\n---\n",
+                "#private",
+            ),
+            (
+                "---\ntags: # mine\n\n  # more\n  - private\n---\n",
+                "#private",
+            ),
+            (
+                "---\nlinks: [\"[[A]]\", \"[[B]]\"]\nx: y\n---\n",
+                "links: B",
+            ),
+            ("```x``` #private\n", "#private"),
+            ("```\ncode\n```\n#private\n", "#private"),
+        ] {
+            assert!(inside(tag).unwrap().matches(text), "{text}");
+        }
+        let wide: Vec<u8> = [0xff, 0xfe]
+            .into_iter()
+            .chain("a #private".encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        assert!(inside("#private").unwrap().matches(&text_from(&wide)));
         for path in ["#notes.md", "#", "#a/", "Plans/a: b.md", "*.md", "Private/"] {
             assert!(inside(path).is_none(), "{path} is a path");
         }

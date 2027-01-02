@@ -11,7 +11,9 @@ use pkm_mesh::{
     ask::Question,
     disk::{AsyncDisk, View, stays_here},
 };
-use pkm_sync::excludes::{DeviceSettings, SyncRules, SyncSettings, decided_by, syncable};
+use pkm_sync::excludes::{
+    DeviceSettings, SyncRules, SyncSettings, decided_by, syncable, text_from,
+};
 use sha2::{Digest, Sha256};
 use wasm_bindgen::prelude::*;
 
@@ -206,15 +208,38 @@ impl MeshHost {
         }
         match question {
             Question::Versions { .. } => {
-                let list = self.local_versions(path).await.ok()?;
-                list.as_string().map(String::into_bytes)
+                let list = self.local_versions(path).await.ok()?.as_string()?;
+                let rules = disk.rules().await.ok()?;
+                if !rules.looks_inside() {
+                    return Some(list.into_bytes());
+                }
+                // Not one written while the note was to stay here.
+                let all: Vec<serde_json::Value> = serde_json::from_str(&list).ok()?;
+                let mut told = Vec::new();
+                for version in all {
+                    let revision = version["revision"].as_str().unwrap_or_default();
+                    if self.may_tell(&rules, path, revision).await.is_some() {
+                        told.push(version);
+                    }
+                }
+                serde_json::to_vec(&told).ok()
             }
             Question::Version { revision, .. } => {
-                let bytes = self.local_version(path, revision).await.ok()?;
-                (!bytes.is_null() && !bytes.is_undefined())
-                    .then(|| Uint8Array::unchecked_from_js(bytes).to_vec())
+                let rules = disk.rules().await.ok()?;
+                self.may_tell(&rules, path, revision).await
             }
         }
+    }
+    /// The bytes of an earlier version kept here, unless a rule kept the note
+    /// on this device when it was written.
+    async fn may_tell(&self, rules: &SyncRules, path: &str, revision: &str) -> Option<Vec<u8>> {
+        let bytes = self.local_version(path, revision).await.ok()?;
+        let bytes = (!bytes.is_null() && !bytes.is_undefined())
+            .then(|| Uint8Array::unchecked_from_js(bytes).to_vec())?;
+        let kept = rules.looks_inside()
+            && decided_by(path).as_deref() == Some(path)
+            && rules.excluded_with(path, Some(&text_from(&bytes)));
+        (!kept).then_some(bytes)
     }
     pub async fn keep_guests(&self, bytes: &[u8]) -> Result<(), String> {
         done(self.save_guests(bytes.into()).await)
@@ -263,9 +288,16 @@ impl WebDisk<'_> {
             .on_device(DeviceSettings::parse(device.as_deref())))
     }
 
-    async fn text(&self, path: &str) -> Option<String> {
-        let bytes = self.read(path).await.ok()?;
-        Some(String::from_utf8_lossy(&bytes).into_owned())
+    /// Whether a file is kept here, by the text that decides for it as it is
+    /// now, and the revision of that text. Kept too while it cannot be read.
+    async fn asked_now(&self, rules: &SyncRules, path: &str, decides: &str) -> (bool, String) {
+        match self.read(decides).await {
+            Ok(bytes) => (
+                rules.excluded_with(path, Some(&text_from(&bytes))),
+                revision(&bytes),
+            ),
+            Err(_) => (true, String::new()),
+        }
     }
 
     /// Leaves out what is kept here for what is in it.
@@ -287,21 +319,25 @@ impl WebDisk<'_> {
                 }
                 continue;
             };
-            let revision = revisions.get(&decides).cloned();
-            let kept = match known.remove(path) {
-                Some((was, kept)) if was == revision => kept,
-                _ => {
-                    let text = match &revision {
-                        Some(_) => self.text(&decides).await,
-                        None => None,
-                    };
-                    rules.excluded_with(path, text.as_deref())
+            let listed = revisions.get(&decides).cloned();
+            let kept = match (known.remove(path), &listed) {
+                (Some((was, kept)), _) if was == listed => kept,
+                (_, None) => rules.excluded_with(path, None),
+                (_, Some(revision)) => {
+                    let (kept, now) = self.asked_now(rules, path, &decides).await;
+                    if now != *revision {
+                        // Another text than the one that was listed: nothing
+                        // is known of that one, and it stays this time.
+                        left_out.insert(path.clone());
+                        continue;
+                    }
+                    kept
                 }
             };
             if kept {
                 left_out.insert(path.clone());
             }
-            next.insert(path.clone(), (revision, kept));
+            next.insert(path.clone(), (listed, kept));
         }
         files.retain(|(path, _)| !left_out.contains(path));
         INSIDES.set(Insides {
@@ -327,7 +363,7 @@ impl WebDisk<'_> {
 /// The text that decides for a file of the mesh where a pattern looks inside.
 fn text_of<'a>(view: &'a View, path: &str) -> Option<Cow<'a, str>> {
     let bytes = view.get(&decided_by(path)?)?;
-    Some(String::from_utf8_lossy(bytes))
+    Some(text_from(bytes))
 }
 
 pub fn revision(bytes: &[u8]) -> String {
@@ -424,11 +460,13 @@ impl AsyncDisk for WebDisk<'_> {
                     // One file asked for is looked at as it is now; what the
                     // last list left out was not deleted in any case.
                     Some(false) if paths.len() < 3 => {
-                        let text = match decided_by(path) {
-                            Some(decides) => self.text(&decides).await,
-                            None => None,
-                        };
-                        rules.excluded_with(path, text.as_deref())
+                        let decides = decided_by(path).unwrap_or_default();
+                        let there = INSIDES.with_borrow(|insides| insides.here.contains(&decides));
+                        if there {
+                            self.asked_now(&rules, path, &decides).await.0
+                        } else {
+                            rules.excluded_with(path, None)
+                        }
                     }
                     Some(kept) => kept,
                     None => !syncable(path, &rules),

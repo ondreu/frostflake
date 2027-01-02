@@ -220,6 +220,51 @@ fn a_pass_that_is_cut_off_deletes_nothing_elsewhere() {
 }
 
 #[test]
+fn a_new_note_where_a_hidden_one_was_replaces_it_nowhere() {
+    let mut nodes = home_and_work();
+    nodes[0].put("Medical/Teeth.md", "one\n");
+    nodes[0].put("Tagged.md", "years of notes #medical\n");
+    sync(&mut nodes);
+    nodes[1].hide(&["Medical/", "#medical"]);
+    sync(&mut nodes);
+    assert!(nodes[1].files().is_empty());
+    // At work nobody can see that there is one already.
+    nodes[1].put("Medical/Teeth.md", "a template\n");
+    nodes[1].put("Tagged.md", "begun anew\n");
+    sync(&mut nodes);
+    for path in ["Medical/Teeth.md", "Tagged.md"] {
+        // Both are kept as the two sides of a question.
+        let home = &nodes[0].device.replica;
+        let open = home.pending_conflict(path).expect(path);
+        let sides = format!("{open:?}");
+        assert!(!sides.is_empty());
+        let texts: Vec<String> = home
+            .note_versions(path)
+            .iter()
+            .filter_map(|version| home.read_note_version(path, &version.revision))
+            .map(|bytes| String::from_utf8(bytes).unwrap())
+            .collect();
+        assert_eq!(texts.len(), 2, "{path}: {texts:?}");
+    }
+    // An empty one, as a browser begins it, empties nothing.
+    let mut nodes = home_and_work();
+    nodes[0].put("Medical/Teeth.md", "one\n");
+    sync(&mut nodes);
+    nodes[1].hide(&["Medical/"]);
+    sync(&mut nodes);
+    nodes[1].put("Medical/Teeth.md", "");
+    sync(&mut nodes);
+    assert!(
+        nodes[0]
+            .device
+            .replica
+            .pending_conflict("Medical/Teeth.md")
+            .is_some()
+            || nodes[0].get("Medical/Teeth.md").as_deref() == Some("one\n")
+    );
+}
+
+#[test]
 fn a_private_tag_keeps_a_note_from_leaving() {
     let mut nodes = home_and_work();
     nodes[0].put(
@@ -344,6 +389,19 @@ fn a_disk_that_kept_nothing_of_two_passes_deletes_nothing_elsewhere() {
     assert!(nodes[1].files().is_empty());
 }
 
+#[test]
+fn the_older_sync_brings_everything_back_and_forgets_the_rule() {
+    let nodes = home_and_work();
+    let vault = Vault::open(nodes[0].folder.path()).unwrap();
+    vault.sync_stop_hiding().unwrap();
+    assert!(!vault.sync_hides_any());
+    nodes[0].put(DEVICE, r##"{"hide":["#x"],"later":1}"##);
+    assert!(vault.sync_hides_any());
+    vault.sync_stop_hiding().unwrap();
+    assert!(!vault.sync_hides_any());
+    assert!(nodes[0].get(DEVICE).unwrap().contains("later"));
+}
+
 /// A small generator, so that a failure can be run again.
 struct Dice(u64);
 impl Dice {
@@ -373,9 +431,18 @@ fn whatever_is_ruled_written_and_cut_off_no_note_is_lost() {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut nodes = home_and_work();
         let mut made: Vec<(String, String)> = Vec::new();
+        let mut clashes: Vec<String> = Vec::new();
         for step in 0..40 {
             let at = dice.roll(2) as usize;
-            match dice.roll(12) {
+            match dice.roll(13) {
+                // Another note where one may be hidden.
+                12 if !made.is_empty() => {
+                    let (path, _) = made[dice.roll(made.len() as u64) as usize].clone();
+                    if !nodes[1].path(&path).exists() && !clashes.contains(&path) {
+                        nodes[1].put(&path, &format!("another, {step}\n"));
+                        clashes.push(path);
+                    }
+                }
                 0..=2 => {
                     let folder = ["", "Medical/", "Work/"][dice.roll(3) as usize];
                     let path = format!("{folder}N{step}.md");
@@ -414,6 +481,19 @@ fn whatever_is_ruled_written_and_cut_off_no_note_is_lost() {
         for node in &nodes {
             let files = node.files();
             for (path, id) in &made {
+                if clashes.contains(path) {
+                    // Nowhere replaced: the first one is shown, or kept as a
+                    // side of a question or as a version.
+                    let replica = &node.device.replica;
+                    let mut versions = replica.note_versions(path).into_iter();
+                    assert!(
+                        versions.any(|version| replica
+                            .read_note_version(path, &version.revision)
+                            .is_some_and(|bytes| String::from_utf8_lossy(&bytes).contains(id))),
+                        "seed {seed}: {path} lost its first text"
+                    );
+                    continue;
+                }
                 let text = files.get(path);
                 assert!(
                     text.is_some_and(|text| text.contains(id)),

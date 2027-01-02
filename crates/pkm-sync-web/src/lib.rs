@@ -19,8 +19,10 @@ use js_sys::{Array, Reflect, Uint8Array};
 use pkm_sync::{
     BlobId, KeyRing, VaultId, VaultKey,
     api::{ApiTransport, Http},
-    engine::{Engine, Replica, StateStore, SyncError, SyncState},
-    excludes::{SETTINGS_PATH, SyncRules, SyncSettings, decided_by},
+    engine::{Engine, Replica, StateStore, SyncError, SyncState, revision_of},
+    excludes::{
+        DEVICE_PATH, DeviceSettings, SETTINGS_PATH, SyncRules, SyncSettings, decided_by, text_from,
+    },
 };
 use pkm_sync_keys::{
     chain_trust::PinnedTrust,
@@ -1378,22 +1380,33 @@ impl HostReplica<'_> {
         }
         let revisions: HashMap<String, String> = files.iter().cloned().collect();
         let mut next = HashMap::new();
+        let mut unsure = Vec::new();
         for path in revisions.keys() {
             let decides = decided_by(path);
             let revision = decides.as_ref().and_then(|path| revisions.get(path));
-            let kept = match known.remove(path) {
-                Some((was, kept)) if was.as_ref() == revision => kept,
-                _ => {
-                    let text = match (&decides, revision) {
-                        (Some(path), Some(_)) => self.read(path).await.ok(),
-                        _ => None,
-                    };
-                    let text = text.as_ref().map(|bytes| String::from_utf8_lossy(bytes));
-                    rules.excluded_with(path, text.as_deref())
-                }
+            let kept = match (known.remove(path), &decides, revision) {
+                (Some((was, kept)), ..) if was.as_ref() == revision => kept,
+                (_, Some(decides), Some(revision)) => match self.read(decides).await {
+                    Ok(bytes) if revision_of(&bytes) == *revision => {
+                        rules.excluded_with(path, Some(&text_from(&bytes)))
+                    }
+                    // Nothing is known of the text that was listed: the file
+                    // stays here this time, and is asked about again.
+                    _ => {
+                        unsure.push(path.clone());
+                        continue;
+                    }
+                },
+                _ => rules.excluded_with(path, None),
             };
             next.insert(path.clone(), (revision.cloned(), kept));
         }
+        // Kept under no revision, so that the next listing looks again.
+        next.extend(
+            unsure
+                .into_iter()
+                .map(|path| (path, (Some(String::new()), true))),
+        );
         files.retain(|(path, _)| !next.get(path).is_some_and(|(_, kept)| *kept));
         INSIDES.set((asked, next));
     }
@@ -1427,15 +1440,32 @@ impl Replica for HostReplica<'_> {
             .oversized()
             .await
             .map_err(|e| SyncError::Replica(message(e)))?;
-        let mut large = strings(&value)
-            .ok_or_else(|| SyncError::Replica("oversized() must return paths".into()))?;
-        // Kept here for what is in them: as one that is too large, they are
-        // neither sent nor taken for deleted.
-        INSIDES.with_borrow(|(_, known)| {
+        strings(&value).ok_or_else(|| SyncError::Replica("oversized() must return paths".into()))
+    }
+
+    async fn left_out(&self) -> Result<Vec<String>, SyncError> {
+        Ok(INSIDES.with_borrow(|(_, known)| {
             let kept = known.iter().filter(|(_, (_, kept))| *kept);
-            large.extend(kept.map(|(path, _)| path.clone()));
-        });
-        Ok(large)
+            kept.map(|(path, _)| path.clone()).collect()
+        }))
+    }
+
+    async fn hides(&self) -> Result<bool, SyncError> {
+        let device = self.read(DEVICE_PATH).await.ok();
+        Ok(!DeviceSettings::parse(device.as_deref()).hide.is_empty())
+    }
+
+    async fn stop_hiding(&self) -> Result<(), SyncError> {
+        let Ok(bytes) = self.read(DEVICE_PATH).await else {
+            return Ok(());
+        };
+        let Ok(mut kept) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            return Ok(());
+        };
+        kept["hide"] = serde_json::json!([]);
+        let text = format!("{kept:#}\n");
+        self.write(DEVICE_PATH, text.as_bytes(), Some(&revision_of(&bytes)))
+            .await
     }
 
     async fn read(&self, path: &str) -> Result<Vec<u8>, SyncError> {
