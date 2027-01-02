@@ -92,7 +92,8 @@ class WidgetDraw(private val context: Context, private val id: Int, private val 
         val title = when (kind) {
             WidgetKind.DAILY -> list?.today?.takeIf { it.isNotEmpty() }?.let { dayTitle(it) } ?: context.getString(R.string.frostflake_daily_name)
             WidgetKind.NOTE -> list?.title?.takeIf { it.isNotEmpty() } ?: context.getString(R.string.frostflake_note_name)
-            else -> when (settings.show) {
+            // A tag and a folder are the notebook's own words, and go with it.
+            else -> if (list?.problem in AWAY) context.getString(R.string.frostflake_tasks_name) else when (settings.show) {
                 "week" -> context.getString(R.string.frostflake_show_week)
                 "open" -> context.getString(R.string.frostflake_show_open)
                 "tag" -> "#${settings.of}"
@@ -277,6 +278,8 @@ class WidgetDraw(private val context: Context, private val id: Int, private val 
         PendingIntent.getActivity(context, request, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
     private companion object {
+        /** The notebook cannot be read: nothing of it stays on the home screen. */
+        val AWAY = setOf("no_vault", "vault_gone", "vault_away", "not_read")
         /** What only the setup can put right. */
         val SETUP = setOf("vault_gone", "note_gone", "not_set")
         /** The layouts a whole widget is made of, with the background in them. */
