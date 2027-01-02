@@ -1400,7 +1400,8 @@ impl Vault {
         let Some((wanted, source)) = pkm_objects::notebook::object_of_file(file) else {
             return Ok(None);
         };
-        let _guard = save_lock()?;
+        // No lock is held: writing the object takes it, and never replaces a
+        // file that came meanwhile.
         let (directory, name) = self.file_location(file)?;
         if !directory.symlink_metadata(name)?.is_file() {
             return Err(VaultError::InvalidNotePath);
