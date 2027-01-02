@@ -1,3 +1,4 @@
+import { useReorder } from "./reorder.ts";
 import { useVaultLook } from "./use-vault-look.ts";
 import { InNotices, Notice } from "./notice";
 import { fileEdited } from "./file-dates.ts";
@@ -1872,8 +1873,9 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   const vaultTop = <VaultSwitcher name={subtitle ?? t("vault.local", "Local vault")}
     kind={capabilityHost !== host ? t("vault.opening", "Opening…") : !canWrite ? t("vault.readOnly", "Read-only") : syncedVault ? t("vault.synced", "Synced vault") : t("vault.local", "Local vault")}
     current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} canOfferEditing={externalVault && !canWrite} look={vaultLook.look} />;
+  const pinDrag = useReorder(pins?.length ?? 0, (from, to) => void changePins(() => host.movePinned!(pins![from].path, to)));
   const pinnedNotes = host.listPinned && (!!pins?.length || pinError) && <SideSection id="pinned" title={t("workspace.pinned", "Pinned")}>
-      {pins?.map((pin, index) => <div className="pin-row" key={pin.path}>
+      {pins?.map((pin, index) => <div className="pin-row" key={pin.path} {...(canPin && host.movePinned && !pinBusy && !mobile ? pinDrag(index) : {})}>
         <button type="button" className="row" title={shownPath(pin.path)} disabled={working || pin.missing}
           aria-current={pin.path === note?.path} onClick={(event) => chooseFile(pin.path, event.ctrlKey)}>
           <FileIcon path={pin.path} name={isArtifactPath(pin.path) ? "artifact" : undefined} /><span>{noteName(pin.path)}</span>

@@ -16,12 +16,9 @@
 .type-rows li > button:hover:not(:disabled) { background: var(--color-surface-2); }
 .type-rows li > button.type-side { flex: none; padding: 0 var(--space-3); color: var(--color-accent-ink); font-size: var(--type-meta); font-weight: 500; }
 .type-rows li span { flex: 1; min-width: 0; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.type-rows li .type-grip { flex: none; }
-.type-rows .type-grip[data-fixed] { visibility: hidden; }
+.type-rows li .type-rows .type-grip[data-fixed] { visibility: hidden; }
 .type-rows small { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); font-size: var(--type-meta); font-weight: 400; }
 .type-rows .icon { flex: none; width: 14px; height: 14px; color: var(--color-text-muted); }
-[data-over="before"] { box-shadow: inset 0 2px 0 var(--color-accent-strong); }
-[data-over="after"] { box-shadow: inset 0 -2px 0 var(--color-accent-strong); }
 .type-grip { flex: none; width: 6px; height: 12px; margin-inline: var(--space-1) var(--space-2); cursor: grab; opacity: .6;
   background-image: radial-gradient(circle, var(--color-text-muted) 1px, transparent 1.2px); background-size: 4px 4px; }
 .type-add, .type-back, .type-remove { justify-self: start; height: 28px; padding: 0 var(--space-3) 0 var(--space-2); gap: var(--space-2); font-size: var(--type-meta); }

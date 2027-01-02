@@ -38,6 +38,22 @@ type Props = {
   onTouch: (event: PointerEvent) => void;
 };
 
+const toolsOf = (unit: Element): HTMLElement | null => unit.querySelector<HTMLElement>(":scope > .block-controls > .block-tools");
+/** How far from the text, and how far above or under a line, a handle is still meant. */
+const REACH = 64;
+
+/** The handle meant by a pointer beside the blocks or between two of them. */
+function besideNote(note: HTMLElement, x: number, y: number, now: HTMLElement | null): HTMLElement | null {
+  const text = note.querySelector(".ProseMirror")?.getBoundingClientRect();
+  if (!text || x < text.left - REACH || x > text.right) return null;
+  for (const line of [y, y - 8, y + 8]) {
+    const unit = document.elementFromPoint(text.left + 4, line)?.closest(".unit");
+    const tools = unit && note.contains(unit) && toolsOf(unit);
+    if (tools) return tools;
+  }
+  return now?.isConnected && note.contains(now) && Math.abs(now.getBoundingClientRect().top - y) < 40 ? now : null;
+}
+
 // The handles are hidden until they are needed (workspace.css), and a hidden one cannot take the focus:
 // Tab brings them back before the focus moves, the pointer puts them away again.
 if (typeof document !== "undefined") {
@@ -56,7 +72,34 @@ if (typeof document !== "undefined") {
   }, true);
   for (const end of ["pointerup", "dragend", "drop"]) document.addEventListener(end, letGo, true);
   document.addEventListener("keydown", (event) => { if (event.key === "Tab") root.dataset.tabbing = ""; }, true);
-  document.addEventListener("pointermove", () => { if (root.dataset.tabbing !== undefined) delete root.dataset.tabbing; }, { capture: true, passive: true });
+  // A hand on its way to a handle crosses the gap beside the block, the space between two blocks or the
+  // margin of the page. The handle of the line it is on is there all that time, and comes from the left too.
+  let near: HTMLElement | null = null;
+  let asked = 0;
+  const show = (tools: HTMLElement | null) => {
+    if (tools === near) return;
+    delete near?.dataset.near;
+    near = tools;
+    if (near) near.dataset.near = "";
+  };
+  document.addEventListener("pointermove", (event) => {
+    if (root.dataset.tabbing !== undefined) delete root.dataset.tabbing;
+    if (event.pointerType !== "mouse" || event.buttons || asked) return;
+    const { target, clientX, clientY } = event;
+    asked = requestAnimationFrame(() => {
+      asked = 0;
+      const at = target instanceof Element ? target : null;
+      if (at?.closest(".block-tools")) return;
+      if (!at?.closest(".preview, .doc-scroll")) { show(null); return; }
+      // The margin of the page is beside the note, not in it.
+      const note = [0, REACH / 2, REACH].map((step) => document.elementFromPoint(clientX + step, clientY)?.closest<HTMLElement>(".preview")).find(Boolean);
+      if (!note) { show(null); return; }
+      const unit = at.closest(".unit");
+      const own = unit && toolsOf(unit);
+      if (own) { show(own); return; }
+      show(besideNote(note, clientX, clientY, near));
+    });
+  }, { capture: true, passive: true });
 }
 
 /**

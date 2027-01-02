@@ -1,3 +1,4 @@
+import { reordered, useReorder } from "./reorder.ts";
 import { hasProperties } from "./companion.ts";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { isImageName } from "./attachment-paths.ts";
@@ -62,6 +63,10 @@ export type LayoutProps = {
   onSet: (row: Row, column: string, value: Json) => void;
   onColumn: (column: string, event: MouseEvent<HTMLButtonElement>) => void;
   onResize: (column: string, width: number) => void;
+  /** Every shown column, in its new order. */
+  onColumns: (columns: string[]) => void;
+  /** Every shown group, in its new order. */
+  onGroups: (groups: Json[]) => void;
   onSummary: (column: string, event: MouseEvent<HTMLButtonElement>) => void;
   onNew?: (preset: Record<string, Json>, event: MouseEvent<HTMLButtonElement>) => void;
   onSettings: (event: MouseEvent<HTMLButtonElement>) => void;
@@ -212,6 +217,7 @@ export function TableLayout(props: LayoutProps) {
     : Object.entries(result.definition.columnSize).find(([key]) => sameColumn(key, id))?.[1] ?? (mobile ? NARROW[kind] : undefined) ?? WIDTHS[kind];
   const widths = result.columns.map((column, index) => width(column.id, kinds[index]));
   const nameAt = result.columns.findIndex((column) => isName(column.id));
+  const reorder = useReorder(result.columns.length, (from, to) => props.onColumns(reordered(result.columns.map((column) => column.id), from, to)), "across");
   const summary = (id: string) => result.summaries.find((item) => sameColumn(item.column, id));
   // The rows as they stand on the screen, one under another over all open groups:
   // `starts` is the line each group begins on.
@@ -314,7 +320,7 @@ export function TableLayout(props: LayoutProps) {
       }} style={{ minWidth: widths.reduce((sum, item) => sum + item, 0) }}>
         <colgroup>{result.columns.map((column, index) => <col key={column.id} style={{ width: widths[index] }} />)}<col /></colgroup>
         <thead><tr>{result.columns.map((column, index) => (
-          <th key={column.id} scope="col" data-column={column.id} className={kinds[index] === "number" && !starsOf(choices, column.id) ? "bv-right" : undefined}>
+          <th key={column.id} {...(canArrange && !mobile ? reorder(index) : {})} onDragStart={canArrange && !mobile ? (event) => { if (dragging.current) event.preventDefault(); else reorder(index).onDragStart(event); } : undefined} scope="col" data-column={column.id} className={kinds[index] === "number" && !starsOf(choices, column.id) ? "bv-right" : undefined}>
             <button type="button" className="bv-head" disabled={!canArrange} title={column.name} onClick={(event) => props.onColumn(column.id, event)}>
               <Icon name={isName(column.id) ? "file" : iconOf(choices, column.id, kinds[index])} /><span>{column.name}</span></button>
             {canArrange && !mobile && <span className="bv-resize" aria-hidden="true"
@@ -517,6 +523,8 @@ const dragRow = (row: Row, group?: number) => (event: DragEvent) => { event.data
 export function BoardLayout(props: LayoutProps) {
   const { result, rows, choices } = props;
   const by = result.groupBy;
+  const shown = useRef<Json[]>([]);
+  const reorder = useReorder(rows.groups.length, (from, to) => props.onGroups(reordered(shown.current, from, to)), "across");
   if (!by) return <NeedsSetting text={t("bases.boardNeedsGroup", "A board needs a property for its columns, like Status.")} action={t("bases.chooseColumns", "Choose the columns")} props={props} />;
   const choice = choices.find((item) => sameColumn(item.id, by));
   const groups: Group[] = [...rows.groups];
@@ -531,10 +539,13 @@ export function BoardLayout(props: LayoutProps) {
     }
   }
   const writable = props.canWrite && columnProperty(by) !== null;
-  return <div className="bv-board">{groups.map((group, at) => <BoardColumn key={keyOf(group.key)} group={group} at={at} columns={groups.length} by={by} writable={writable} props={props} />)}</div>;
+  shown.current = groups.map((group) => group.key);
+  // An order names every column it shows: one made of a part would hide the rest.
+  const arranges = props.canArrange && !props.mobile && groups.length >= result.groupCount;
+  return <div className="bv-board">{groups.map((group, at) => <BoardColumn key={keyOf(group.key)} group={group} at={at} columns={groups.length} by={by} writable={writable} props={props} order={arranges ? reorder(at) : undefined} />)}</div>;
 }
 
-function BoardColumn({ group, at, columns, by, writable, props }: { group: Group; at: number; columns: number; by: string; writable: boolean; props: LayoutProps }) {
+function BoardColumn({ group, at, columns, by, writable, props, order }: { order?: ReturnType<ReturnType<typeof useReorder>>; group: Group; at: number; columns: number; by: string; writable: boolean; props: LayoutProps }) {
   const drop = useDrop((path, dragged) => void rowOf(props, path).then((found) => {
     const from = dragged ?? found?.group;
     if (!found || from === undefined || from === at) return;
@@ -542,8 +553,9 @@ function BoardColumn({ group, at, columns, by, writable, props }: { group: Group
     props.onSet(found.row, by, movedValue(cellOf(props.result, found.row, by), props.rows.groups[from]?.key ?? null, group.key, many));
   }), writable);
   const preset = presetFor(props, group.key);
-  return <section className="bv-col" aria-label={cellText(group.key) || t("bases.noValue", "No value")} data-key={cellText(group.key)} {...drop}>
-    <h3><GroupKey value={group.key} props={props} /><span className="bv-count">{group.count}</span></h3>
+  return <section className="bv-col" aria-label={cellText(group.key) || t("bases.noValue", "No value")} data-key={cellText(group.key)} {...drop} data-over={order?.["data-over"] ?? drop["data-over"]}
+    onDragOver={(event) => { drop.onDragOver?.(event); order?.onDragOver(event); }} onDrop={(event) => { drop.onDrop?.(event); order?.onDrop(event); }}>
+    <h3 draggable={!!order} onDragStart={order?.onDragStart} onDragEnd={order?.onDragEnd}><GroupKey value={group.key} props={props} /><span className="bv-count">{group.count}</span></h3>
     {group.count > 0 && <Rows props={props} list={at} height={110} lists={columns}>{(drawn) => <>{drawn.bar}<div className="bv-col-cards" ref={drawn.ref}><Space of={drawn.before} />
     {drawn.items.map(({ at: line, row }) => !row ? <div key={line} className="bv-card bv-wait" aria-busy="true" /> : <Card key={row.path} row={row} props={props} drag={canDragRow(row, writable, props.mobile) ? dragRow(row, at) : undefined}
       tools={writable && /\.md$/i.test(row.path) ? <button type="button" className="icobtn bv-move" aria-label={t("bases.moveCard", "Move {name} to another column", { name: rowTitle(row) })}

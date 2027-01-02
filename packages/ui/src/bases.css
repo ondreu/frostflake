@@ -182,7 +182,7 @@ label.bv-check { display: inline-flex; gap: var(--space-3); font-size: inherit; 
 .bv-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(240px, 300px); align-items: start; gap: var(--space-3); min-width: 0; overflow-x: auto; padding-bottom: var(--space-3); scroll-snap-type: x proximity; }
 .bv-col { display: grid; align-content: start; gap: var(--space-3); min-height: 120px; padding: var(--space-3); border-radius: var(--radius-card); background: var(--color-surface-2); scroll-snap-align: start; }
 .bv-col-cards { display: grid; gap: var(--space-3); min-width: 0; }
-.bv-col[data-over] { box-shadow: inset 0 0 0 2px var(--color-accent-strong); }
+.bv-col[data-over="true"] { box-shadow: inset 0 0 0 2px var(--color-accent-strong); }
 .bv-col h3 { display: flex; align-items: center; gap: var(--space-3); margin: 0; padding: var(--space-2); font-size: var(--type-ui); font-weight: 600; min-width: 0; }
 .bv-card[draggable="true"] { cursor: grab; }
 .bv-card .bv-move { width: 24px; height: 24px; min-height: 24px; margin: -2px; opacity: 0; }

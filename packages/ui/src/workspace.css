@@ -867,16 +867,19 @@ dialog.grid-dialog { width: fit-content; min-width: min(360px, calc(100vw - 24px
   opacity: 1;
 }
 .block-grip .icon { width: 16px; height: 16px; }
+/* A mouse may miss the dots: up to the text, and as much on the other side. */
+.block-grip { position: relative; }
+.block-grip::after { content: ""; position: absolute; inset: -4px -8px -4px -14px; }
 @media (hover: hover) and (pointer: fine) {
   /* Not there at all until needed: WebKit goes through everything with a place of its own whenever the note
      moves, and with hundreds of handles a long note scrolled and slid beside a panel at half the speed. */
   .block-tools { display: none; }
-  .unit:is(:hover, :focus-within) > .block-controls > .block-tools, .block-tools:is([data-open], :has(> [data-pressed])), :root[data-tabbing] .block-tools { display: flex; }
+  .unit:is(:hover, :focus-within) > .block-controls > .block-tools, .block-tools:is([data-open], [data-near], :has(> [data-pressed])), :root[data-tabbing] .block-tools { display: flex; }
   .unit:hover > .block-controls > .block-tools { animation: fade-in .12s ease; }
   /* Nor while the note scrolls under a resting pointer (movement.ts). */
   [data-scrolling] .unit:hover:not(:focus-within) > .block-controls > .block-tools:not([data-open]) { display: none; }
   .block-grip { opacity: 0; }
-  .unit:is(:hover, :focus-within) > .block-controls > .block-tools > .block-grip,
+  .unit:is(:hover, :focus-within) > .block-controls > .block-tools > .block-grip, .block-tools[data-near] > .block-grip,
   .block-grip:focus-visible, .block-grip[aria-expanded="true"] { opacity: 1; }
 }
 .preview .unit:has(> .block-controls .block-menu) { z-index: 3; }

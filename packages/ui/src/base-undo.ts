@@ -8,7 +8,8 @@ import type { UndoStep } from "./base-write.ts";
 export type Reverted = { problem?: unknown; doubt?: string };
 /** One change as the person made it, however many files it wrote. */
 export type Act = { undo?: UndoStep[]; /** An undo of more than values. */ revert?: () => Promise<Reverted | void>;
-  /** It changed only a draft of the view. */ draft?: true };
+  /** It changed only a draft of the view. */ draft?: true;
+  /** What the screen does once it is taken back: shows the view that was open. */ back?: () => void };
 
 /** Changes that are kept for one base. */
 export const MOST_ACTS = 200;
@@ -25,9 +26,9 @@ export function actsOf(host: object, opened: string): Act[] {
 }
 
 /** Adds a change that can be taken back; the oldest goes when there are too many. */
-export function addAct(acts: Act[], { undo, revert, draft }: Act): void {
+export function addAct(acts: Act[], { undo, revert, draft, back }: Act): void {
   if (!undo?.length && !revert) return;
-  acts.push({ ...(undo ? { undo } : {}), ...(revert ? { revert } : {}), ...(draft ? { draft } : {}) });
+  acts.push({ ...(undo ? { undo } : {}), ...(revert ? { revert } : {}), ...(draft ? { draft } : {}), ...(back ? { back } : {}) });
   if (acts.length > MOST_ACTS) acts.splice(0, acts.length - MOST_ACTS);
 }
 

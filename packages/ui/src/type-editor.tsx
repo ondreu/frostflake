@@ -1,4 +1,5 @@
 import { Colors, IconPicker } from "./icon-picker";
+import { Grip } from "./grip";
 import { reordered, useReorder } from "./reorder.ts";
 import { KnownObjects } from "./file-icon";
 import { FILE_KINDS, inOrder, kindLook, PLAIN, renamedRow, toneKey, typeId, withLook, withTone } from "./object-look.ts";
@@ -69,8 +70,6 @@ function OptionColor({ name, disabled }: { name: string; disabled?: boolean }) {
       <Colors value={arrangement?.tones?.[toneKey(name)]} onPick={(color) => { setAt(null); arrange!((now) => withTone(now, name, color)); }} />
       <p className="bv-faint">{t("objects.optionColorHint", "An option of this name has the same colour everywhere.")}</p></Popover>}</>;
 }
-
-const Grip = () => <span className="type-grip" aria-hidden="true" />;
 
 function LookSelect({ value, types, target, disabled, onChange }: {
   value: PropertyLook; target: string; types: readonly ObjectType[]; disabled?: boolean; onChange: (look: PropertyLook, target: string) => void;

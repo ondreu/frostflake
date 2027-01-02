@@ -268,6 +268,34 @@ async function desktop(mode) {
     await page.keyboard.press("Escape");
   });
 
+  await check(page, "columns, views and the board's columns are dragged into another order", async () => {
+    const text = await store.text(page, BASE);
+    const ids = (selector, name) => page.locator(selector).evaluateAll((all, name) => all.map((each) => name ? each.getAttribute(name) : each.textContent.trim()), name);
+    const head = (id) => page.locator(`.bv-table th[data-column$="${id}"]`);
+    const columns = await ids(".bv-table thead th", "data-column");
+    await head("due").locator("button").dragTo(head("status"), { targetPosition: { x: 5, y: 10 } });
+    const wanted = columns.filter((id) => !id.endsWith("due"));
+    wanted.splice(columns.findIndex((id) => id.endsWith("status")), 0, columns.find((id) => id.endsWith("due")));
+    await until("the column moved", async () => String(await ids(".bv-table thead th", "data-column")) === String(wanted));
+    assert.match(await store.text(page, BASE), /- file\.name\r\n\s*- due\r\n\s*- status/);
+    await undo(page);
+    await until("the column back", async () => await store.text(page, BASE) === text);
+    const tabs = await ids(".bv-tablist [role=tab]");
+    await tab(page, "By status").dragTo(tab(page, "All projects"), { targetPosition: { x: 5, y: 10 } });
+    await until("the view moved", async () => (await ids(".bv-tablist [role=tab]"))[0] === "By status");
+    assert.match(await page.locator('.bv-tablist [aria-selected="true"]').innerText(), /All projects/, "the same view stays open");
+    await undo(page);
+    await until("the view back", async () => String(await ids(".bv-tablist [role=tab]")) === String(tabs) && await store.text(page, BASE) === text);
+    await tab(page, "By status").click();
+    await page.locator(".bv-board").waitFor();
+    const groups = await ids(".bv-col", "data-key");
+    await page.locator(`.bv-col[data-key="${groups[1]}"] h3`).dragTo(page.locator(`.bv-col[data-key="${groups[0]}"] h3`), { targetPosition: { x: 8, y: 8 } });
+    await until("the board's column moved", async () => String(await ids(".bv-col", "data-key")) === String([groups[1], groups[0], ...groups.slice(2)]));
+    await undo(page);
+    await until("the board's column back", async () => await store.text(page, BASE) === text);
+    await tab(page, "All projects").click();
+  });
+
   await check(page, "board: dragging a card writes the property; + New starts in that column", async () => {
     await tab(page, "By status").click();
     await page.locator(".bv-board").waitFor();

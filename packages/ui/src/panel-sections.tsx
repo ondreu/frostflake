@@ -6,6 +6,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "./i18n";
 import { Icon } from "./icons";
+import { Grip } from "./grip";
+import { reordered, useReorder } from "./reorder.ts";
 import {
   ALL_SECTIONS, LAYOUT_KEY, loadSections, moveSection, resolveSections, saveSections, withHidden,
   type SectionId, type SectionState,
@@ -57,6 +59,7 @@ export function CustomiseSections() {
   const order = resolveSections(saved, ALL_SECTIONS);
   const [moved, setMoved] = useState<{ id: SectionId; by: -1 | 1 } | null>(null);
   const list = useRef<HTMLOListElement>(null);
+  const drag = useReorder(order.length, (from, to) => storeSections(reordered(order, from, to)));
   // Keep the focus on the moved section's button, or on its other button at an end.
   useEffect(() => {
     if (!moved) return;
@@ -71,7 +74,8 @@ export function CustomiseSections() {
       {order.map((entry, index) => {
         const name = sectionName(entry.id);
         return (
-          <li key={entry.id} data-section-row={entry.id}>
+          <li key={entry.id} data-section-row={entry.id} {...drag(index)}>
+            <Grip />
             <label>
               <input type="checkbox" checked={!entry.hidden}
                 onChange={(event) => storeSections(withHidden(saved, entry.id, !event.currentTarget.checked))} />
