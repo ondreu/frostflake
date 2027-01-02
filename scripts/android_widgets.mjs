@@ -67,6 +67,7 @@ const DENSITY = Number(/(\d+)/.exec(shell("wm density"))[1]) / 160;
 // --- the home screen ----------------------------------------------------------
 
 async function home() {
+  attempt(() => shell("cmd statusbar collapse"));
   shell("input keyevent KEYCODE_HOME");
   await until(() => /launcher/i.test(focus()), "the home screen");
   await pause(1000);
@@ -136,13 +137,25 @@ async function save() {
   await pause(2500);
 }
 
+/** The button for the setup, there as long as a widget is held for a change. */
+const setupButton = (node) => /reconfigure/.test(attribute(node, "resource-id")) || /settings|set up/i.test(attribute(node, "content-desc"));
+/** Holds the widget with this in it until the home screen takes it: a pull without that opens the notifications. */
+async function grasp(test) {
+  for (let i = 0; i < 3; i += 1) {
+    const [left, top, right, bottom] = box(around(await find(test, "the widget")));
+    await hold((left + right) >> 1, (top + bottom) >> 1);
+    if (await find(setupButton, "the button for the setup", 4).catch(() => null)) return;
+    await home();
+  }
+  throw new Error("the home screen did not take hold of the widget");
+}
 const frames = () => nodes().filter((node) => attribute(node, "resource-id") === "android:id/background");
 const around = (node) => { const [x, y] = middle(node); return frames().find((frame) => { const [l, t, r, b] = box(frame); return x >= l && x <= r && y >= t && y <= b; }); };
 /** Pulls the lower or right edge of the widget with this in it, by cells. */
 async function resize(test, across, down) {
   const before = box(around(await find(test, "the widget")));
-  const [left, top, right, bottom] = before;
-  await hold((left + right) >> 1, (top + bottom) >> 1);
+  const [left, , right, bottom] = before;
+  await grasp(test);
   const cell = [(WIDTH - 40) / 4, HEIGHT * 0.13];
   if (down) shell(`input swipe ${(left + right) >> 1} ${bottom} ${(left + right) >> 1} ${Math.round(bottom + down * cell[1])} 900`);
   await pause(900);
@@ -294,10 +307,10 @@ await step("resized", async () => {
 });
 
 await step("set up again with a long press", async () => {
-  const [left, top, right, bottom] = box(around(await find(says(/Pay the rent/), "the widget")));
-  await hold((left + right) >> 1, (top + bottom) >> 1);
+  await home();
+  await grasp(says(/Pay the rent/));
   shot("long-press");
-  await tapOn((node) => /reconfigure/.test(attribute(node, "resource-id")) || /settings|set up/i.test(attribute(node, "content-desc")), "the button for the setup");
+  await tapOn(setupButton, "the button for the setup");
   await until(settingUp, "the setup");
   await pause(1500);
   await choose(/^Group by$/, /^Due date$/);
