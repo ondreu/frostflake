@@ -334,12 +334,7 @@ class CaptureActivity : Activity() {
             return
         }
         intent.getStringExtra(EXTRA_TEXT)?.takeIf { it.isNotEmpty() }?.let { add(it) }
-        when (intent.action) {
-            ACTION_PHOTO -> takePhoto()
-            // Once the screen is in front: Android gives the microphone to nothing behind it.
-            ACTION_VOICE -> field.post { if (CaptureWidget.records(this)) record() else if (dictating == null) dictate() }
-            else -> showKeyboard()
-        }
+        if (intent.action == ACTION_PHOTO) takePhoto() else showKeyboard()
     }
 
     /** Puts text at the end of what is there. */
@@ -929,8 +924,6 @@ class CaptureActivity : Activity() {
         private const val LONGEST_LEAVE = 4_000L
         const val ACTION_CAPTURE = "dev.frostflake.Frostflake.CAPTURE"
         const val ACTION_PHOTO = "dev.frostflake.Frostflake.CAPTURE_PHOTO"
-        /** The microphone of the widget: dictates or records, as chosen in the app's settings. */
-        const val ACTION_VOICE = "dev.frostflake.Frostflake.CAPTURE_VOICE"
         /** Text the app's own add sheet hands over. */
         const val EXTRA_TEXT = "text"
         private const val KEY_ID = "id"

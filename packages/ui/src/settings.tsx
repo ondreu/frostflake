@@ -772,19 +772,6 @@ export function WidgetRow({ kind }: { kind: "capture" | "tasks" }) {
   </Row>;
 }
 
-/** On the phone app: what the widget's microphone does. */
-function WidgetVoiceRow() {
-  const native = phoneNative();
-  const [records, setRecords] = useState<boolean | null>(null);
-  useEffect(() => { void native?.widgetRecords().then(setRecords, () => {}); }, [native]);
-  if (!native || records === null) return null;
-  const title = t("settings.inbox.widgetVoice", "Microphone on the widget");
-  return <Row title={title} hint={records ? t("settings.inbox.widgetRecords", "Records sound and keeps the recording.") : t("settings.inbox.widgetDictates", "Writes down what you say.")}>
-    <Choice label={title} value={records ? "record" : "dictate"} onChange={(next) => void native.widgetRecords(next === "record").then(setRecords, () => {})}
-      options={[{ value: "dictate", label: t("settings.inbox.dictate", "Dictate") }, { value: "record", label: t("settings.inbox.record", "Record") }]} />
-  </Row>;
-}
-
 function InboxPage() {
   const { settings, update } = useSettings();
   const inbox = t("settings.inbox.show", "Show the inbox");
@@ -794,7 +781,6 @@ function InboxPage() {
       <Toggle label={inbox} on={settings.inboxEnabled} onChange={(inboxEnabled) => update({ inboxEnabled })} />
     </Row>
     <WidgetRow kind="capture" />
-    <WidgetVoiceRow />
   </SetCard>;
 }
 
