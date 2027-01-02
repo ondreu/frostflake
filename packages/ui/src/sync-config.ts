@@ -83,6 +83,24 @@ export function withForm(config: SyncConfig, change: Partial<SyncForm>): SyncCon
 }
 
 /** One pattern per line, trimmed; blank lines are dropped on save. */
+/** What is not wanted on this device. Sync never takes the file along (`DEVICE_PATH` in pkm-sync). */
+export const DEVICE_CONFIG_PATH = ".frostflake/this-device.json";
+
+/** The patterns in the text of that file; nothing when it is missing or damaged. */
+export function parseHidden(text: string | null | undefined): string[] {
+  try {
+    const { hide } = JSON.parse(text ?? "null") as { hide?: unknown };
+    return Array.isArray(hide) ? hide.filter((item): item is string => typeof item === "string") : [];
+  } catch { return []; }
+}
+
+/** The file with other patterns; what a newer app keeps there stays. */
+export function formatHidden(text: string | null | undefined, hide: string[]): string {
+  let others: Record<string, unknown> = {};
+  try { const parsed: unknown = JSON.parse(text ?? "null"); if (isObject(parsed)) others = parsed; } catch { /* written anew */ }
+  return `${JSON.stringify({ ...others, hide }, null, 2)}\n`;
+}
+
 export function linesOf(patterns: string[]): string {
   return patterns.join("\n");
 }

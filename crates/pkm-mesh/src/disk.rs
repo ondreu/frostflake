@@ -47,7 +47,31 @@ pub trait Disk {
         let _ = paths;
         Vec::new()
     }
+    /// Those of the mesh's files that are kept apart, where a rule may look
+    /// into one that is not in the folder yet.
+    fn kept_apart_of(&self, view: &View) -> Vec<String> {
+        let paths: Vec<&str> = view.keys().map(String::as_str).collect();
+        let apart = self.kept_apart(&paths);
+        apart.into_iter().map(str::to_owned).collect()
+    }
+    /// Whether the user wants any file of the mesh off this device.
+    fn hides_any(&self) -> bool {
+        false
+    }
+    /// Those of the mesh's files that are not wanted on this device. They
+    /// leave the folder, and the other devices keep them.
+    fn hidden(&self, view: &View) -> Vec<String> {
+        let _ = view;
+        Vec::new()
+    }
+    /// Takes one of them out of the folder, if it still has this revision.
+    fn hide(&self, path: &str, expected: &str) -> Result<(), Self::Error> {
+        self.delete(path, expected)
+    }
 }
+
+/// Every file as the mesh shows it, by its path.
+pub type View = BTreeMap<String, Vec<u8>>;
 
 /// The same folder where nobody may wait on the thread (a browser's storage
 /// answers later). See [`Disk`] for what each call promises.
@@ -66,6 +90,10 @@ pub trait AsyncDisk {
     async fn delete(&self, path: &str, expected: &str) -> Result<(), Self::Error>;
     fn revision(&self, bytes: &[u8]) -> String;
     async fn kept_apart<'a>(&self, paths: &[&'a str]) -> Result<Vec<&'a str>, Self::Error>;
+    async fn kept_apart_of(&self, view: &View) -> Result<Vec<String>, Self::Error>;
+    async fn hides_any(&self) -> Result<bool, Self::Error>;
+    async fn hidden(&self, view: &View) -> Result<Vec<String>, Self::Error>;
+    async fn hide(&self, path: &str, expected: &str) -> Result<(), Self::Error>;
 }
 
 /// A folder that answers at once, in the form the shared code is written
@@ -100,13 +128,39 @@ impl<D: Disk> AsyncDisk for Direct<'_, D> {
     async fn kept_apart<'a>(&self, paths: &[&'a str]) -> Result<Vec<&'a str>, D::Error> {
         Ok(self.0.kept_apart(paths))
     }
+    async fn kept_apart_of(&self, view: &View) -> Result<Vec<String>, D::Error> {
+        Ok(self.0.kept_apart_of(view))
+    }
+    async fn hides_any(&self) -> Result<bool, D::Error> {
+        Ok(self.0.hides_any())
+    }
+    async fn hidden(&self, view: &View) -> Result<Vec<String>, D::Error> {
+        Ok(self.0.hidden(view))
+    }
+    async fn hide(&self, path: &str, expected: &str) -> Result<(), D::Error> {
+        self.0.hide(path, expected)
+    }
 }
 
 /// What the disk held when the mesh last agreed with it: per path
 /// identity, the path as spelled on disk, its revision, and the versions
 /// its bytes show (the base of an edit made on disk).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Applied(BTreeMap<String, Known>);
+pub struct Applied(BTreeMap<String, Known>, Met);
+
+/// The sessions with other devices since the start, counted as they begin.
+/// What only this device holds stays in the folder until one that began later
+/// has ended well.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Met {
+    begun: u64,
+    /// The latest one that ended well.
+    ended: u64,
+}
+
+/// One session, from [`Applied::meets`].
+#[derive(Clone, Copy, Debug)]
+pub struct Meeting(u64);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Known {
@@ -117,6 +171,9 @@ struct Known {
     /// there is not known: gone once it syncs again, it was not deleted for
     /// the others.
     apart: bool,
+    /// The sessions begun when it was set apart to leave this device; not
+    /// kept over a restart.
+    since: Option<u64>,
 }
 
 /// What one [`reconcile`] did.
@@ -188,10 +245,23 @@ impl Applied {
                     revision,
                     shows,
                     apart,
+                    since: None,
                 },
             );
         }
-        Some(Self(map))
+        Some(Self(map, Met::default()))
+    }
+
+    /// A session with another device of the group begins, with what the mesh
+    /// holds now.
+    pub fn meets(&mut self) -> Meeting {
+        self.1.begun += 1;
+        Meeting(self.1.begun)
+    }
+
+    /// It ended well: the other device has all that this one had then.
+    pub fn met(&mut self, Meeting(session): Meeting) {
+        self.1.ended = self.1.ended.max(session);
     }
 }
 
@@ -225,6 +295,7 @@ impl Applied {
                     revision: empty.to_owned(),
                     shows: device.replica.shows(path),
                     apart: false,
+                    since: None,
                 };
                 self.0.insert(key, known);
             }
@@ -479,6 +550,16 @@ pub async fn reconcile_async<D: AsyncDisk>(
             .into_iter()
             .map(path_key),
     );
+    // What is not wanted on this device and is not in the folder left it: that
+    // is no deletion, also when the pass that took it out was cut off.
+    let hides = disk.hides_any().await.map_err(ReconcileError::Disk)?;
+    if hides {
+        let view = device.replica.view();
+        let hidden = disk.hidden(&view).await.map_err(ReconcileError::Disk)?;
+        let there: BTreeSet<String> = listed.iter().map(|(path, _)| path_key(path)).collect();
+        let hidden = hidden.iter().map(|path| path_key(path));
+        apart.extend(hidden.filter(|key| !there.contains(key)));
+    }
     for (path, revision) in listed {
         if stays_here(&path) {
             continue;
@@ -506,7 +587,9 @@ pub async fn reconcile_async<D: AsyncDisk>(
     }
     // What each file on disk shows once its changes are taken: kept if a
     // later disk change is refused.
-    let mut scanned = Applied::default();
+    let before = std::mem::take(&mut applied.0);
+    let mut scanned = Applied(BTreeMap::new(), applied.1);
+    applied.0.clone_from(&before);
     // By their bytes: the files gone from where they were, and the new ones.
     let mut gone: BTreeMap<&str, Vec<&Known>> = BTreeMap::new();
     for (key, known) in &applied.0 {
@@ -564,6 +647,7 @@ pub async fn reconcile_async<D: AsyncDisk>(
                 revision: revision.clone(),
                 shows,
                 apart: false,
+                since: None,
             },
         );
         report.taken.push(path.clone());
@@ -602,11 +686,22 @@ pub async fn reconcile_async<D: AsyncDisk>(
     let mut waiting = device.replica.waiting();
     let view = device.replica.view();
     let shown: Vec<&str> = view.keys().map(String::as_str).collect();
-    let more = disk.kept_apart(&shown).await;
+    // One that is not wanted here goes when all of it is in the mesh.
+    let mut leaving: BTreeMap<String, String> = BTreeMap::new();
+    if hides {
+        let hidden = disk.hidden(&view).await.map_err(ReconcileError::Disk)?;
+        for path in hidden {
+            let key = path_key(&path);
+            if !waiting.contains(&key) {
+                leaving.insert(key, path);
+            }
+        }
+    }
+    let more = disk.kept_apart_of(&view).await;
     waiting.extend(
         more.map_err(ReconcileError::Disk)?
-            .into_iter()
-            .map(path_key),
+            .iter()
+            .map(|path| path_key(path)),
     );
     waiting.extend(
         shown
@@ -626,9 +721,40 @@ pub async fn reconcile_async<D: AsyncDisk>(
     let wanted: BTreeMap<String, (&String, &Vec<u8>)> = view
         .iter()
         .map(|(path, bytes)| (path_key(path), (path, bytes)))
-        .filter(|(key, _)| !waiting.contains(key))
+        .filter(|(key, _)| !waiting.contains(key) && !leaving.contains_key(key))
         .collect();
-    let mut next = Applied::default();
+    let mut next = Applied(BTreeMap::new(), applied.1);
+    leaving.retain(|key, _| !waiting.contains(key));
+    let from_others = from_others(device, applied, &leaving);
+    for (key, path) in &leaving {
+        let Some(known) = applied.0.get(key) else {
+            continue;
+        };
+        let mut known = Known {
+            apart: true,
+            ..known.clone()
+        };
+        if let Some((at, revision)) = current.remove(key) {
+            let was = before.get(key);
+            let set_apart = was.filter(|was| was.apart && was.revision == revision);
+            known.since = set_apart
+                .and_then(|was| was.since)
+                .or(Some(applied.1.begun));
+            // First it is set apart, and that is saved with what the folder
+            // agrees with; only the next pass takes it out. However that pass
+            // ends, the file being gone is then no deletion. And what only
+            // this device had waits until another one has it too.
+            let elsewhere =
+                from_others.contains(key) || known.since.is_some_and(|at| at < applied.1.ended);
+            if set_apart.is_some() && elsewhere && device.replica.pending_conflict(path).is_none() {
+                disk.hide(&at, &revision)
+                    .await
+                    .map_err(|error| stop(applied, &next, error))?;
+                report.written.push(at);
+            }
+        }
+        next.0.insert(key.clone(), known);
+    }
     for key in &waiting {
         current.remove(key);
         if let Some(known) = applied.0.get(key) {
@@ -677,6 +803,7 @@ pub async fn reconcile_async<D: AsyncDisk>(
                 revision,
                 shows,
                 apart: false,
+                since: None,
             },
         );
     }
@@ -688,6 +815,36 @@ pub async fn reconcile_async<D: AsyncDisk>(
     }
     *applied = next;
     Ok(report)
+}
+
+/// Of the files that leave this device, those whose every version came from
+/// another one: it has them.
+fn from_others(
+    device: &Device,
+    applied: &Applied,
+    leaving: &BTreeMap<String, String>,
+) -> BTreeSet<String> {
+    let shows = |key: &String| applied.0.get(key).map(|known| &known.shows);
+    let ids: Vec<VersionId> = leaving
+        .keys()
+        .filter_map(shows)
+        .flatten()
+        .copied()
+        .collect();
+    if ids.is_empty() {
+        return BTreeSet::new();
+    }
+    let me = &device.replica.author().device;
+    let entries = device.replica.entries_for_versions(&ids);
+    let others: BTreeSet<VersionId> = entries
+        .iter()
+        .filter(|entry| entry.author.device != *me)
+        .map(|entry| entry.version.id())
+        .collect();
+    let keys = leaving.keys().filter(|key| {
+        shows(key).is_some_and(|ids| !ids.is_empty() && ids.iter().all(|id| others.contains(id)))
+    });
+    keys.cloned().collect()
 }
 
 /// What a file that is new on disk goes on from: the versions of the one file

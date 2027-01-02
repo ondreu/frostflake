@@ -14,6 +14,8 @@ import { DEFAULT_MAX_FILE_BYTES, revisions } from "./vault-revisions.ts";
 
 const STATUS_EVERY_MS = 2000;
 const SETTINGS_FILE = ".frostflake/sync.json";
+/** What is not wanted in this browser; it never leaves it. */
+const DEVICE_FILE = ".frostflake/this-device.json";
 
 const tell = (event: MeshEvent) => self.postMessage(event);
 
@@ -69,6 +71,7 @@ async function meshHost(vault: MeshVault, files: OpfsStore | IndexedDbStore, sta
     },
     leftOut: async () => [...listing.oversized(), ...refused],
     settings: () => files.readBytes(SETTINGS_FILE),
+    deviceSettings: () => files.readBytes(DEVICE_FILE),
     async read(path) {
       const bytes = await files.readBytes(path);
       if (bytes === null) throw new Error("The file was not found in this vault.");
@@ -84,6 +87,8 @@ async function meshHost(vault: MeshVault, files: OpfsStore | IndexedDbStore, sta
     },
     rename: (from, to, expected) => store.renameIf(from, to, expected),
     remove: (path, expected) => store.removeIf(path, expected),
+    // Past the history: it would be listed as deleted.
+    hide: (path, expected) => files.removeIf(path, expected),
     append: (offset, bytes) => saving(state.append(offset, bytes)),
     rewrite: (bytes) => saving(state.rewrite(bytes)),
     saveApplied: (applied, unsettled) => saving(state.saveApplied(applied, unsettled)),

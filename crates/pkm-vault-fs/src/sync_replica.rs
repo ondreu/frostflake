@@ -14,8 +14,12 @@ use std::{
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, File, OpenOptions};
+use pkm_core::paths::path_key;
 use pkm_core::{EditError, Revision};
-use pkm_sync::excludes::{MAX_SETTINGS_BYTES, SETTINGS_PATH, SyncRules, SyncSettings, syncable};
+use pkm_sync::excludes::{
+    DEVICE_PATH, DeviceSettings, MAX_SETTINGS_BYTES, SETTINGS_PATH, SyncRules, SyncSettings,
+    decided_by, syncable,
+};
 
 use crate::{
     SAVE_LOCK, Vault, VaultError, audit, batch, durable, rename::rename_no_replace,
@@ -262,12 +266,39 @@ pub struct SyncListing {
     pub files: Vec<(String, Revision)>,
     /// Files over the size limit, never read, with their sizes, sorted.
     pub oversized: Vec<(String, u64)>,
+    /// Files kept on this device, where a rule about what is in a note is set.
+    pub left_out: Vec<String>,
+}
+
+/// The text that decides for a file of the mesh where a pattern looks inside.
+fn text_of<'a>(
+    view: &'a std::collections::BTreeMap<String, Vec<u8>>,
+    path: &str,
+) -> Option<std::borrow::Cow<'a, str>> {
+    let bytes = view.get(&decided_by(path)?)?;
+    Some(String::from_utf8_lossy(bytes))
 }
 
 /// Revisions from the last scan, so a scan reads only files whose stamp
 /// changed. Shared by every handle of a vault.
 #[derive(Default)]
-pub(crate) struct HashCache(std::sync::Mutex<std::collections::HashMap<String, (Stamp, Revision)>>);
+pub(crate) struct HashCache(
+    std::sync::Mutex<std::collections::HashMap<String, (Stamp, Revision)>>,
+    std::sync::Mutex<Insides>,
+);
+
+/// What the patterns that look into a note said, so that a note is read for
+/// them only when it changed.
+#[derive(Default)]
+struct Insides {
+    /// The patterns this is the answer of.
+    rules: String,
+    /// By path: the stamp of the text that decides, and whether the file is
+    /// kept here.
+    known: std::collections::HashMap<String, (Option<Stamp>, bool)>,
+    /// The files the last scan left out for what is in them, by their key.
+    left_out: std::collections::BTreeSet<String>,
+}
 
 /// One scan's shared state, so the walk stays a small function.
 struct WalkState<'a> {
@@ -276,16 +307,142 @@ struct WalkState<'a> {
     limit: u64,
     oversized: &'a mut Vec<(String, u64)>,
     rules: &'a SyncRules,
+    /// Kept here for what is in them.
+    left_out: &'a mut Vec<String>,
 }
 
 impl Vault {
-    /// This vault's one sync rule, read from `.frostflake/sync.json`.
+    /// This vault's one sync rule, read from `.frostflake/sync.json`, with
+    /// what is not wanted on this device.
     fn sync_rules(&self) -> SyncRules {
-        let bytes = self
-            .read_vault_file(SETTINGS_PATH, MAX_SETTINGS_BYTES)
-            .ok()
-            .flatten();
-        SyncRules::new(SyncSettings::parse(bytes.as_deref()))
+        let read = |path| {
+            let bytes = self.read_vault_file(path, MAX_SETTINGS_BYTES);
+            bytes.ok().flatten()
+        };
+        SyncRules::new(SyncSettings::parse(read(SETTINGS_PATH).as_deref()))
+            .on_device(DeviceSettings::parse(read(DEVICE_PATH).as_deref()))
+    }
+
+    fn insides(&self) -> std::sync::MutexGuard<'_, Insides> {
+        let insides = self.sync_hashes.1.lock();
+        insides.unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether the file `path` in `directory` is kept here, for its path or
+    /// for what is in it.
+    fn kept_here(&self, directory: &Dir, path: &str, rules: &SyncRules) -> bool {
+        let decides = rules.looks_inside().then(|| decided_by(path)).flatten();
+        let Some(decides) = decides else {
+            return rules.excluded(path);
+        };
+        let name = decides.rsplit('/').next().unwrap_or(&decides);
+        let stamp = Stamp::read(directory, name).ok();
+        let asked = format!("{:?}", rules.settings());
+        {
+            let mut insides = self.insides();
+            if insides.rules != asked {
+                insides.rules.clone_from(&asked);
+                insides.known.clear();
+            }
+            if let Some((was, kept)) = insides.known.get(path)
+                && *was == stamp
+                && stamp != Some(Stamp::NEVER)
+            {
+                return *kept;
+            }
+        }
+        let text = stamp
+            .as_ref()
+            .and_then(|_| load_bytes(directory, OsStr::new(name)).ok());
+        let text = text
+            .as_ref()
+            .map(|(bytes, _)| String::from_utf8_lossy(bytes));
+        let kept = rules.excluded_with(path, text.as_deref());
+        // Changed while it was read: looked at again the next time.
+        let settled = Stamp::read(directory, name).ok() == stamp;
+        let mut insides = self.insides();
+        if settled && insides.rules == asked {
+            insides.known.insert(path.to_owned(), (stamp, kept));
+        }
+        kept
+    }
+
+    /// The mesh's files that are not for this folder: as [`Self::sync_kept_apart`],
+    /// and one that is not here yet goes by the text it comes with.
+    pub fn sync_kept_apart_of(
+        &self,
+        view: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Vec<String> {
+        let rules = self.sync_rules();
+        let paths: Vec<&str> = view.keys().map(String::as_str).collect();
+        if !rules.looks_inside() {
+            let apart = self.sync_kept_apart(&paths);
+            return apart.into_iter().map(str::to_owned).collect();
+        }
+        let (here, coming): (Vec<&str>, Vec<&str>) = paths
+            .into_iter()
+            .partition(|path| self.file_location(path).is_ok_and(|(d, n)| d.exists(n)));
+        let mut apart: Vec<String> = self
+            .sync_kept_apart(&here)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        apart.extend(
+            coming
+                .into_iter()
+                .filter(|path| {
+                    !syncable(path, &SyncRules::default()) && rules.excluded(path)
+                        || !self.access.can_read(path)
+                        || rules.excluded_with(path, text_of(view, path).as_deref())
+                })
+                .map(str::to_owned),
+        );
+        apart
+    }
+
+    /// Whether anything is to stay off this device.
+    pub fn sync_hides_any(&self) -> bool {
+        self.sync_rules().hides_any()
+    }
+
+    /// Those of the mesh's files that are not wanted on this device.
+    pub fn sync_hidden(&self, view: &std::collections::BTreeMap<String, Vec<u8>>) -> Vec<String> {
+        let rules = self.sync_rules();
+        if !rules.hides_any() {
+            return Vec::new();
+        }
+        view.keys()
+            .filter(|path| rules.hidden(path, text_of(view, path).as_deref()))
+            .cloned()
+            .collect()
+    }
+
+    /// Takes a file that is not wanted on this device out of the folder while
+    /// its revision is still `expected`. It is no deletion: nothing is listed
+    /// as recently deleted, and the other devices keep the file. Folders that
+    /// are not wanted as a whole go when they are empty.
+    pub fn sync_hide(&self, path: &str, expected: Revision) -> Result<(), VaultError> {
+        self.remove_synced(path, expected, Some("kept off this device"), false)?;
+        let hashes = self.sync_hashes.0.lock();
+        let mut hashes = hashes.unwrap_or_else(std::sync::PoisonError::into_inner);
+        hashes.remove(path);
+        drop(hashes);
+        let rules = self.sync_rules();
+        let mut folder = path;
+        while let Some((above, _)) = folder.rsplit_once('/') {
+            folder = above;
+            if !rules.hides_folder(folder) {
+                break;
+            }
+            let Ok((directory, name)) = self.file_location(folder) else {
+                break;
+            };
+            // Refused while anything is in it.
+            if directory.remove_dir(name).is_err() {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// Every file the client may read, with its revision, sorted by path.
@@ -300,7 +457,32 @@ impl Vault {
     /// file is there: excluded by the rule, or not for this client to read.
     pub fn sync_kept_apart<'a>(&self, paths: &[&'a str]) -> Vec<&'a str> {
         let rules = self.sync_rules();
-        let apart = |path: &&&str| !syncable(path, &rules) || !self.access.can_read(path);
+        let inside = rules.looks_inside();
+        let left_out = if inside {
+            self.insides().left_out.clone()
+        } else {
+            std::collections::BTreeSet::new()
+        };
+        let apart = |path: &&&str| {
+            if !self.access.can_read(path) {
+                return true;
+            }
+            if !inside {
+                return !syncable(path, &rules);
+            }
+            // What the last scan left out was not deleted, whatever the note
+            // says by now.
+            if left_out.contains(&path_key(path)) {
+                return true;
+            }
+            match self.file_location(path) {
+                Ok((directory, name)) if directory.exists(name) => {
+                    self.kept_here(&directory, path, &rules)
+                }
+                // It cannot be asked: the path alone tells.
+                _ => !syncable(path, &rules),
+            }
+        };
         paths.iter().filter(apart).copied().collect()
     }
 
@@ -318,6 +500,7 @@ impl Vault {
         let mut oversized = Vec::new();
         let limit = max_len.unwrap_or(u64::MAX);
         let rules = self.sync_rules();
+        let mut left_out = Vec::new();
         {
             let mut walk = WalkState {
                 previous: &previous,
@@ -325,14 +508,18 @@ impl Vault {
                 limit,
                 oversized: &mut oversized,
                 rules: &rules,
+                left_out: &mut left_out,
             };
             self.sync_walk(&self.root, "", &mut walk)?;
         }
+        self.insides().left_out = left_out.iter().map(|path| path_key(path)).collect();
         // A path the previous scan knew but this one did not was deleted
         // outside the app. Its last retained bytes become a tombstone, which
         // is what Recently deleted restores. App deletes already wrote one.
         for path in previous.keys() {
-            if seen.contains_key(path) {
+            // One that only stopped syncing is still there.
+            let there = |(directory, name): (Dir, &OsStr)| directory.exists(name);
+            if seen.contains_key(path) || self.file_location(path).is_ok_and(there) {
                 continue;
             }
             let Some(last) = self.note_snapshots(path).into_iter().next() else {
@@ -359,6 +546,7 @@ impl Vault {
         Ok(SyncListing {
             files: found,
             oversized,
+            left_out,
         })
     }
 
@@ -377,15 +565,21 @@ impl Vault {
             } else {
                 format!("{prefix}/{name}")
             };
-            if !syncable(&path, walk.rules) {
-                continue;
-            }
             let kind = entry.file_type()?;
             if kind.is_dir() {
+                if walk.rules.excluded_folder(&path) {
+                    continue;
+                }
                 if self.access.may_enter(&path) {
                     self.sync_walk(&entry.open_dir()?, &path, walk)?;
                 }
             } else if kind.is_file() && self.access.can_read(&path) {
+                if self.kept_here(directory, &path, walk.rules) {
+                    if walk.rules.looks_inside() {
+                        walk.left_out.push(path);
+                    }
+                    continue;
+                }
                 let stamp = Stamp::read(directory, name)?;
                 if stamp.len > walk.limit {
                     walk.oversized.push((path, stamp.len));
@@ -395,6 +589,17 @@ impl Vault {
                     Some((known, revision)) if *known == stamp => *revision,
                     _ => {
                         let (bytes, file) = load_bytes(directory, OsStr::new(name))?;
+                        // Written since it was asked: these are the bytes
+                        // that would go out.
+                        if walk.rules.looks_inside()
+                            && decided_by(&path).as_deref() == Some(path.as_str())
+                            && walk
+                                .rules
+                                .excluded_with(&path, Some(&String::from_utf8_lossy(&bytes)))
+                        {
+                            walk.left_out.push(path);
+                            continue;
+                        }
                         // A changed stamp means someone outside the app wrote
                         // these bytes; keep them so the note still has a
                         // timeline even though no app write touched it.
@@ -623,6 +828,16 @@ impl Vault {
 
     /// Deletes a note whose revision is still `expected`.
     pub fn sync_delete(&self, path: &str, expected: Revision) -> Result<(), VaultError> {
+        self.remove_synced(path, expected, REASON, true)
+    }
+
+    fn remove_synced(
+        &self,
+        path: &str,
+        expected: Revision,
+        reason: Option<&str>,
+        keep: bool,
+    ) -> Result<(), VaultError> {
         self.check_write(Path::new(path))?;
         #[cfg(any(target_os = "linux", windows))]
         if self.recovery.is_some() {
@@ -648,7 +863,7 @@ impl Vault {
                 start: 0,
                 end: 0,
                 inserted: 0,
-                reason: REASON,
+                reason,
             },
             || {
                 let (directory, name) = self.file_location(path)?;
@@ -656,8 +871,10 @@ impl Vault {
                 if actual != expected {
                     return Err(EditError::StaleRevision { actual }.into());
                 }
-                let (old, _) = load_bytes(&directory, name)?;
-                self.snapshot_before_write(path, &old, "sync", true);
+                if keep {
+                    let (old, _) = load_bytes(&directory, name)?;
+                    self.snapshot_before_write(path, &old, "sync", true);
+                }
                 directory.remove_file(name)?;
                 durable::sync_directory_after(&directory, "note_directory")?;
                 Ok(())
@@ -719,7 +936,12 @@ impl Vault {
         if pkm_core::portable::check_relative_path(path).is_err() {
             return Err(VaultError::InvalidNotePath);
         }
-        let valid = syncable(path, &self.sync_rules())
+        // Where a rule looks into notes, whoever asks has looked; what never
+        // syncs is refused all the same.
+        let rules = self.sync_rules();
+        let allowed =
+            syncable(path, &rules) || rules.looks_inside() && syncable(path, &SyncRules::default());
+        let valid = allowed
             && Path::new(path).components().all(
                 |component| matches!(component, Component::Normal(part) if part.to_str().is_some()),
             );

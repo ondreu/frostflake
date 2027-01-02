@@ -9,9 +9,12 @@ import { Row, SetCard, Toggle } from "./settings";
 import { SCOPE } from "./settings-catalog";
 import { SyncFold } from "./sync-page";
 import {
+  DEVICE_CONFIG_PATH,
   SYNC_CONFIG_PATH,
+  formatHidden,
   formatSyncConfig,
   linesOf,
+  parseHidden,
   parseSyncConfig,
   patternsOf,
   withForm,
@@ -19,9 +22,12 @@ import {
 } from "./sync-config";
 
 /** The vault file's toggles and extra patterns; shared by every app. */
-export function SyncRules({ host, canWrite = true, onSaved }: {
+export function SyncRules({ host, canWrite = true, onSaved, between = false }: {
   host: NoteHost; canWrite?: boolean; onSaved?: () => void;
+  /** The devices sync with each other, and each may leave something out for itself. */
+  between?: boolean;
 }) {
+  const [hidden, setHidden] = useState<string | null>(null);
   const [config, setConfig] = useState<SyncConfig | null>(null);
   const [exclude, setExclude] = useState("");
   const [include, setInclude] = useState("");
@@ -57,6 +63,23 @@ export function SyncRules({ host, canWrite = true, onSaved }: {
     );
     return () => { live = false; };
   }, [host]);
+
+  const readHidden = () => host.readText(DEVICE_CONFIG_PATH).catch(() => null);
+  useEffect(() => {
+    let live = true;
+    if (between) void readHidden().then((text) => { if (live) setHidden(linesOf(parseHidden(text))); });
+    return () => { live = false; };
+  }, [host, between]);
+  async function hide(text: string) {
+    const before = await readHidden();
+    const values = patternsOf(text);
+    if (values.join("\n") === parseHidden(before).join("\n")) return;
+    try {
+      await host.writeConfig(DEVICE_CONFIG_PATH, formatHidden(before, values));
+      setMessage("");
+      onSaved?.();
+    } catch (error) { setMessage(errorMessage(error)); }
+  }
 
   async function save(next: SyncConfig) {
     setConfig(next);
@@ -105,18 +128,23 @@ export function SyncRules({ host, canWrite = true, onSaved }: {
           onChange={() => toggle("sync_trash")} />
       </Row>
       <SyncFold title={t("sync.rules.own", "Your own file rules")}>
-      <Row title={t("sync.rules.exclude", "Extra exclude patterns")} hint="One vault path or pattern per line. These files stay on this device.">
+      <Row title={t("sync.rules.exclude", "Extra exclude patterns")} hint={t("sync.rules.excludeHint", "These stay on the device they are on. One in each line: a folder (Private/), a pattern (*.pdf), a tag (#private) or a property (status: private).")}>
         <textarea aria-label="Extra exclude patterns" rows={3} value={exclude} placeholder="Private/*.md"
           disabled={!canWrite || !config}
           onChange={(event) => setExclude(event.currentTarget.value)}
           onBlur={(event) => patterns("exclude", event.currentTarget.value)} />
       </Row>
-      <Row title={t("sync.rules.include", "Extra include patterns")} hint="One vault path or pattern per line. An include wins over an exclusion.">
+      <Row title={t("sync.rules.include", "Extra include patterns")} hint={t("sync.rules.includeHint", "These sync although something above leaves them out. Written the same way.")}>
         <textarea aria-label="Extra include patterns" rows={3} value={include} placeholder="Notes/keep.md"
           disabled={!canWrite || !config}
           onChange={(event) => setInclude(event.currentTarget.value)}
           onBlur={(event) => patterns("include", event.currentTarget.value)} />
       </Row>
+      {between && hidden !== null && <Row title={t("sync.rules.hidden", "Not on this device")}
+        hint={t("sync.rules.hiddenHint", "These leave this device and no longer come here. Your other devices keep them and sync them. Written the same way; only for this device. Pictures in a note go by their own folder.")}>
+        <textarea aria-label={t("sync.rules.hidden", "Not on this device")} rows={3} value={hidden} placeholder={"Medical/\n#medical"} disabled={!canWrite}
+          onChange={(event) => setHidden(event.currentTarget.value)} onBlur={(event) => void hide(event.currentTarget.value)} />
+      </Row>}
       </SyncFold>
       {message && <p className="sync-warning set-note" role="alert">{message}</p>}
       </SetCard>

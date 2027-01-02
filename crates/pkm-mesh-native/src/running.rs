@@ -87,11 +87,16 @@ pub fn session(
     let result = (|| {
         // Brief lock: reconcile (edits made since the last pass go out in
         // this session) and snapshot the device for the session.
-        let (mut snapshot, members) = {
+        let (mut snapshot, members, meeting) = {
             let mut state = wait_briefly(state).ok_or("busy with another session; try again")?;
             reports.push(report(&mut state, vault, "before a session", log)?);
             state.members.set(&state.device.roster);
-            (state.device.session_snapshot(), Arc::clone(&state.members))
+            let meeting = state.applied.meets();
+            (
+                state.device.session_snapshot(),
+                Arc::clone(&state.members),
+                meeting,
+            )
         };
         let known = snapshot.roster.ids();
         // Unlocked: the session proper. `NoSave` only frames in memory;
@@ -145,6 +150,7 @@ pub fn session(
             } else {
                 via
             };
+            state.applied.met(meeting);
             if let Err(error) = state.record_contact(outcome.peer, via, &outcome) {
                 log(&format!("contacts not saved: {error}"));
             }

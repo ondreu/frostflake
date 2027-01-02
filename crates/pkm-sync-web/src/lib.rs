@@ -8,15 +8,19 @@
 //!
 //! Each call takes the settings and the host and runs one step, so the page
 //! keeps the schedule (debounce after edits, long polls, backoff) and no
-//! Rust state outlives a call.
+//! Rust state outlives a call, but for what rules that look into a note said.
 
-use std::cell::Cell;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+};
 
 use js_sys::{Array, Reflect, Uint8Array};
 use pkm_sync::{
     BlobId, KeyRing, VaultId, VaultKey,
     api::{ApiTransport, Http},
     engine::{Engine, Replica, StateStore, SyncError, SyncState},
+    excludes::{SETTINGS_PATH, SyncRules, SyncSettings, decided_by},
 };
 use pkm_sync_keys::{
     chain_trust::PinnedTrust,
@@ -1352,6 +1356,49 @@ fn strings(value: &JsValue) -> Option<Vec<String>> {
 
 struct HostReplica<'a>(&'a SyncHost);
 
+thread_local! {
+    /// What the patterns that look into a note said: the patterns, and by
+    /// path the revision of the text that decides with the answer.
+    static INSIDES: RefCell<(String, HashMap<String, (Option<String>, bool)>)> = RefCell::default();
+}
+
+impl HostReplica<'_> {
+    /// Leaves out the files that are kept here for what is in them.
+    async fn look_inside(&self, files: &mut Vec<(String, String)>) {
+        let settings = self.read(SETTINGS_PATH).await.ok();
+        let rules = SyncRules::new(SyncSettings::parse(settings.as_deref()));
+        if !rules.looks_inside() {
+            INSIDES.set(Default::default());
+            return;
+        }
+        let asked = format!("{:?}", rules.settings());
+        let (was, mut known) = INSIDES.take();
+        if was != asked {
+            known.clear();
+        }
+        let revisions: HashMap<String, String> = files.iter().cloned().collect();
+        let mut next = HashMap::new();
+        for path in revisions.keys() {
+            let decides = decided_by(path);
+            let revision = decides.as_ref().and_then(|path| revisions.get(path));
+            let kept = match known.remove(path) {
+                Some((was, kept)) if was.as_ref() == revision => kept,
+                _ => {
+                    let text = match (&decides, revision) {
+                        (Some(path), Some(_)) => self.read(path).await.ok(),
+                        _ => None,
+                    };
+                    let text = text.as_ref().map(|bytes| String::from_utf8_lossy(bytes));
+                    rules.excluded_with(path, text.as_deref())
+                }
+            };
+            next.insert(path.clone(), (revision.cloned(), kept));
+        }
+        files.retain(|(path, _)| !next.get(path).is_some_and(|(_, kept)| *kept));
+        INSIDES.set((asked, next));
+    }
+}
+
 impl Replica for HostReplica<'_> {
     async fn list(&self) -> Result<Vec<(String, String)>, SyncError> {
         let bad = || SyncError::Replica("list() must return [path, revision] pairs".into());
@@ -1363,13 +1410,15 @@ impl Replica for HostReplica<'_> {
         if !Array::is_array(&value) {
             return Err(bad());
         }
-        Array::from(&value)
+        let mut files: Vec<(String, String)> = Array::from(&value)
             .iter()
             .map(|pair| match strings(&pair).as_deref() {
                 Some([path, revision]) => Ok((path.clone(), revision.clone())),
                 _ => Err(bad()),
             })
-            .collect()
+            .collect::<Result<_, _>>()?;
+        self.look_inside(&mut files).await;
+        Ok(files)
     }
 
     async fn oversized(&self) -> Result<Vec<String>, SyncError> {
@@ -1378,7 +1427,15 @@ impl Replica for HostReplica<'_> {
             .oversized()
             .await
             .map_err(|e| SyncError::Replica(message(e)))?;
-        strings(&value).ok_or_else(|| SyncError::Replica("oversized() must return paths".into()))
+        let mut large = strings(&value)
+            .ok_or_else(|| SyncError::Replica("oversized() must return paths".into()))?;
+        // Kept here for what is in them: as one that is too large, they are
+        // neither sent nor taken for deleted.
+        INSIDES.with_borrow(|(_, known)| {
+            let kept = known.iter().filter(|(_, (_, kept))| *kept);
+            large.extend(kept.map(|(path, _)| path.clone()));
+        });
+        Ok(large)
     }
 
     async fn read(&self, path: &str) -> Result<Vec<u8>, SyncError> {

@@ -4,7 +4,7 @@ import {
   DEFAULT_SYNC_FORM,
   SYNC_CONFIG_PATH,
   formatSyncConfig,
-  parseSyncConfig,
+  parseHidden, formatHidden, parseSyncConfig,
   withForm,
 } from "../src/sync-config.ts";
 
@@ -51,4 +51,11 @@ test("bad values fall back to defaults without losing unknown keys", () => {
   );
   assert.deepEqual(parseSyncConfig("{oops").form, DEFAULT_SYNC_FORM);
   assert.deepEqual(parseSyncConfig("[]").form, DEFAULT_SYNC_FORM);
+});
+
+test("what is not wanted on this device is kept apart from the rule of the vault", () => {
+  assert.deepEqual(parseHidden('{"hide":["Medical/","#medical",5]}'), ["Medical/", "#medical"]);
+  for (const nothing of [null, "", "{oops", "[]", '{"hide":"x"}']) assert.deepEqual(parseHidden(nothing), [], String(nothing));
+  assert.equal(formatHidden('{"later":1,"hide":["a"]}', ["#b"]), '{\n  "later": 1,\n  "hide": [\n    "#b"\n  ]\n}\n');
+  assert.equal(formatHidden("{oops", []), '{\n  "hide": []\n}\n');
 });

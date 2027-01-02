@@ -227,7 +227,7 @@ export function SyncSettings({ open: openNote, busy, canWrite, refreshFiles, set
   const isSetUp = (way: "mesh" | "server") => off.state?.set_up?.includes(way) ?? false;
   const change = (way: "mesh" | "server") => <SwitchSync host={setupHost} way={way} now={now} setUp={isSetUp(way)} onChanged={started} />;
   const pause = <PauseSync host={setupHost} onChanged={started} />;
-  const rules = <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} />;
+  const rules = <SyncRules host={tauriHost} canWrite={canWrite} onSaved={refreshFiles} between={now === "mesh"} />;
   const serverPage = <>
     {server && (
       <SetCard title={t("sync.devices", "Devices")}>

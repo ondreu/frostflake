@@ -1,13 +1,17 @@
 //! What the page gives: the vault's files and the device's private storage.
 
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    borrow::Cow,
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
 
 use js_sys::{Array, Uint8Array};
 use pkm_mesh::{
     ask::Question,
-    disk::{AsyncDisk, stays_here},
+    disk::{AsyncDisk, View, stays_here},
 };
-use pkm_sync::excludes::{SyncRules, SyncSettings, syncable};
+use pkm_sync::excludes::{DeviceSettings, SyncRules, SyncSettings, decided_by, syncable};
 use sha2::{Digest, Sha256};
 use wasm_bindgen::prelude::*;
 
@@ -25,11 +29,16 @@ export interface MeshHost {
   leftOut(): Promise<string[]>;
   /** The vault's sync settings file, or null. */
   settings(): Promise<Uint8Array | null>;
+  /** What is not wanted in this browser, or null. */
+  deviceSettings(): Promise<Uint8Array | null>;
   read(path: string): Promise<Uint8Array>;
   /** `expected` is the revision to replace, null for a new file. */
   write(path: string, bytes: Uint8Array, expected: string | null): Promise<void>;
   rename(from: string, to: string, expected: string): Promise<void>;
   remove(path: string, expected: string): Promise<void>;
+  /** Takes a file out of this browser that the other devices keep: nothing of
+   * it stays in the history here, and it is not listed as deleted. */
+  hide(path: string, expected: string): Promise<void>;
   /** Puts `bytes` at `offset` of the device's log, dropping what is there
    * and after it; resolves once they survive a power cut. */
   append(offset: number, bytes: Uint8Array): Promise<void>;
@@ -77,6 +86,10 @@ extern "C" {
 
     #[wasm_bindgen(method, catch)]
     async fn list(this: &MeshHost) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = deviceSettings)]
+    async fn device_settings(this: &MeshHost) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch)]
+    async fn hide(this: &MeshHost, path: &str, expected: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch, js_name = leftOut)]
     async fn left_out(this: &MeshHost) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch)]
@@ -219,17 +232,102 @@ pub struct WebDisk<'a> {
     pub written: RefCell<HashMap<String, u64>>,
 }
 
+/// What the patterns that look into a note said of the files of the last
+/// list, so that a note is read for them only when it changed. One vault runs
+/// in a worker.
+#[derive(Default)]
+struct Insides {
+    /// The patterns this is the answer of.
+    rules: String,
+    /// By path: the revision of the text that decides, and whether the file
+    /// is kept here.
+    known: HashMap<String, (Option<String>, bool)>,
+    /// The files that were there, and those kept here for what is in them.
+    here: HashSet<String>,
+    left_out: HashSet<String>,
+}
+thread_local! {
+    static INSIDES: RefCell<Insides> = RefCell::default();
+}
+
 impl WebDisk<'_> {
     async fn rules(&self) -> Result<SyncRules, String> {
-        let bytes = self
-            .host
-            .settings()
-            .await
-            .map_err(|error| message(&error))?;
-        let bytes = (!bytes.is_null() && !bytes.is_undefined())
-            .then(|| Uint8Array::unchecked_from_js(bytes).to_vec());
-        Ok(SyncRules::new(SyncSettings::parse(bytes.as_deref())))
+        let bytes = |read: Result<JsValue, JsValue>| -> Result<Option<Vec<u8>>, String> {
+            let bytes = read.map_err(|error| message(&error))?;
+            Ok((!bytes.is_null() && !bytes.is_undefined())
+                .then(|| Uint8Array::unchecked_from_js(bytes).to_vec()))
+        };
+        let vault = bytes(self.host.settings().await)?;
+        let device = bytes(self.host.device_settings().await)?;
+        Ok(SyncRules::new(SyncSettings::parse(vault.as_deref()))
+            .on_device(DeviceSettings::parse(device.as_deref())))
     }
+
+    async fn text(&self, path: &str) -> Option<String> {
+        let bytes = self.read(path).await.ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Leaves out what is kept here for what is in it.
+    async fn look_inside(&self, files: &mut Vec<(String, String)>, rules: &SyncRules) {
+        let asked = format!("{:?}", rules.settings());
+        let revisions: HashMap<String, String> = files.iter().cloned().collect();
+        let mut known = INSIDES.with_borrow_mut(|insides| {
+            if insides.rules != asked {
+                insides.known.clear();
+            }
+            std::mem::take(&mut insides.known)
+        });
+        let mut next = HashMap::new();
+        let mut left_out = HashSet::new();
+        for path in revisions.keys() {
+            let Some(decides) = decided_by(path) else {
+                if rules.excluded(path) {
+                    left_out.insert(path.clone());
+                }
+                continue;
+            };
+            let revision = revisions.get(&decides).cloned();
+            let kept = match known.remove(path) {
+                Some((was, kept)) if was == revision => kept,
+                _ => {
+                    let text = match &revision {
+                        Some(_) => self.text(&decides).await,
+                        None => None,
+                    };
+                    rules.excluded_with(path, text.as_deref())
+                }
+            };
+            if kept {
+                left_out.insert(path.clone());
+            }
+            next.insert(path.clone(), (revision, kept));
+        }
+        files.retain(|(path, _)| !left_out.contains(path));
+        INSIDES.set(Insides {
+            rules: asked,
+            known: next,
+            here: revisions.into_keys().collect(),
+            left_out,
+        });
+    }
+
+    /// Whether a file is kept here, where patterns look inside; `None` when it
+    /// is not in this browser.
+    fn said(path: &str) -> Option<bool> {
+        INSIDES.with_borrow(|insides| {
+            insides
+                .here
+                .contains(path)
+                .then(|| insides.left_out.contains(path))
+        })
+    }
+}
+
+/// The text that decides for a file of the mesh where a pattern looks inside.
+fn text_of<'a>(view: &'a View, path: &str) -> Option<Cow<'a, str>> {
+    let bytes = view.get(&decided_by(path)?)?;
+    Some(String::from_utf8_lossy(bytes))
 }
 
 pub fn revision(bytes: &[u8]) -> String {
@@ -260,7 +358,13 @@ impl AsyncDisk for WebDisk<'_> {
         }
         *self.written.borrow_mut() = written;
         let rules = self.rules().await?;
-        files.retain(|(path, _)| syncable(path, &rules));
+        if rules.looks_inside() {
+            files
+                .retain(|(path, _)| syncable(path, &SyncRules::default()) || !rules.excluded(path));
+            self.look_inside(&mut files, &rules).await;
+        } else {
+            files.retain(|(path, _)| syncable(path, &rules));
+        }
         Ok(files)
     }
 
@@ -304,8 +408,74 @@ impl AsyncDisk for WebDisk<'_> {
             .iter()
             .filter_map(|path| path.as_string())
             .collect();
-        let apart =
-            |path: &&&str| !syncable(path, &rules) || left_out.iter().any(|other| other == **path);
-        Ok(paths.iter().filter(apart).copied().collect())
+        let inside = rules.looks_inside();
+        let asked = format!("{:?}", rules.settings());
+        if inside && INSIDES.with_borrow(|insides| insides.rules != asked) {
+            self.list().await?;
+        }
+        let mut apart = Vec::new();
+        for path in paths {
+            let kept = if left_out.iter().any(|other| other == path) {
+                true
+            } else if !inside {
+                !syncable(path, &rules)
+            } else {
+                match Self::said(path) {
+                    // One file asked for is looked at as it is now; what the
+                    // last list left out was not deleted in any case.
+                    Some(false) if paths.len() < 3 => {
+                        let text = match decided_by(path) {
+                            Some(decides) => self.text(&decides).await,
+                            None => None,
+                        };
+                        rules.excluded_with(path, text.as_deref())
+                    }
+                    Some(kept) => kept,
+                    None => !syncable(path, &rules),
+                }
+            };
+            if kept {
+                apart.push(*path);
+            }
+        }
+        Ok(apart)
+    }
+
+    async fn kept_apart_of(&self, view: &View) -> Result<Vec<String>, String> {
+        let rules = self.rules().await?;
+        let paths: Vec<&str> = view.keys().map(String::as_str).collect();
+        let apart = self.kept_apart(&paths).await?;
+        if !rules.looks_inside() {
+            return Ok(apart.into_iter().map(str::to_owned).collect());
+        }
+        let refused = self.host.left_out().await;
+        let refused: HashSet<String> = Array::from(&refused.map_err(|error| message(&error))?)
+            .iter()
+            .filter_map(|path| path.as_string())
+            .collect();
+        let apart: HashSet<&str> = apart.into_iter().collect();
+        let kept = |path: &&str| {
+            if Self::said(path).is_some() || refused.contains(*path) {
+                apart.contains(path)
+            } else {
+                rules.excluded_with(path, text_of(view, path).as_deref())
+            }
+        };
+        Ok(paths.into_iter().filter(kept).map(str::to_owned).collect())
+    }
+
+    async fn hides_any(&self) -> Result<bool, String> {
+        Ok(self.rules().await?.hides_any())
+    }
+
+    async fn hidden(&self, view: &View) -> Result<Vec<String>, String> {
+        let rules = self.rules().await?;
+        let hidden = |path: &&String| rules.hidden(path, text_of(view, path).as_deref());
+        Ok(view.keys().filter(hidden).cloned().collect())
+    }
+
+    async fn hide(&self, path: &str, expected: &str) -> Result<(), String> {
+        let gone = self.host.hide(path, expected).await;
+        gone.map(|_| ()).map_err(|error| message(&error))
     }
 }

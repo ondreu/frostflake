@@ -663,6 +663,9 @@ impl Replica for VaultReplica<'_> {
             .oversized
             .into_iter()
             .map(|(path, _)| path)
+            // Kept here for what is in them: as one that is too large, they
+            // are neither sent nor taken for deleted.
+            .chain(listing.left_out)
             .collect();
         Ok(listing
             .files
