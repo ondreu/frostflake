@@ -17,6 +17,20 @@ type VaultApiModule = typeof import("./artifact-vault-api.ts");
 /** Limits are deliberately small: bridge replies are delivered into a live frame. */
 export const ARTIFACT_BRIDGE_LIMITS = { requestBytes: 16_384, replyBytes: 64_000, rows: 50, linkedNotes: 50, noteLinks: 200, excerpt: 240 } as const;
 
+/** Pieces of one task's words at most. */
+const LINKED_WORDS = 20;
+/** Leaves out the words of the last rows where they would make the answer too long; their text is there still. */
+function fitting<Row extends { words?: unknown }>(rows: Row[]): Row[] {
+  let size = new TextEncoder().encode(JSON.stringify(rows.map(({ words: _, ...row }) => row))).length + 1_000;
+  return rows.map((row) => {
+    if (!row.words) return row;
+    size += new TextEncoder().encode(JSON.stringify(row.words)).length + 10;
+    if (size <= ARTIFACT_BRIDGE_LIMITS.replyBytes) return row;
+    const { words: _, ...rest } = row;
+    return rest as Row;
+  });
+}
+
 /** Supplied by ArtifactView only after the trusted source declares a valid manifest. */
 export type VaultBridgeBinding = { manifest: VaultManifest; module: VaultApiModule };
 
@@ -150,11 +164,13 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
   async function wordsIn(task: Pick<VaultTask, "path" | "text" | "title">, source: ArtifactCapability): Promise<{ words?: { text: string; token?: string }[] }> {
     if (task.title === undefined || task.title === task.text) return {};
     const { taskPieces } = await import("./task-words.ts");
-    const pieces = (await taskPieces(options.host, task.path, clip(task.text, 500))).slice(0, 20);
+    const all = await taskPieces(options.host, task.path, clip(task.text, 500));
+    // Of a line full of links the first lead somewhere; the rest stays words.
+    const pieces = all.length <= LINKED_WORDS ? all : [...all.slice(0, LINKED_WORDS - 1), { text: all.slice(LINKED_WORDS - 1).map(({ text }) => text).join("") }];
     return pieces.length ? { words: pieces.map(({ text, target }) => {
       if (!target) return { text };
       const token = randomToken(); linkTokens.set(token, { from: task.path, target, source });
-      if (linkTokens.size > ARTIFACT_BRIDGE_LIMITS.rows * 8) linkTokens.delete(linkTokens.keys().next().value!);
+      if (linkTokens.size > ARTIFACT_BRIDGE_LIMITS.rows * LINKED_WORDS) linkTokens.delete(linkTokens.keys().next().value!);
       return { text, token };
     }) } : {};
   }
@@ -255,8 +271,8 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       if (!source) throw new Error("A task query is required.");
       if (!await allowed(capability, "Allow this artifact to query tasks?")) throw new Error(NOT_ALLOWED);
       const result = await options.host.queryTasks(source, options.today?.());
-      return Promise.all(result.tasks.slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map(async (task) => safeTask(task, rememberTask(task),
-        isNotePath(task.path) ? { token: rememberNote(task.path, capability), title: safeNoteTitle(task.path) } : null, await wordsIn(task, capability))));
+      return fitting(await Promise.all(result.tasks.slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map(async (task) => safeTask(task, rememberTask(task),
+        isNotePath(task.path) ? { token: rememberNote(task.path, capability), title: safeNoteTitle(task.path) } : null, await wordsIn(task, capability)) as ReturnType<typeof safeTask> & { words?: unknown })));
     }
     if (name === "search") {
       const text = boundedString(args.text, 300);
@@ -365,8 +381,8 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const open = boxes.filter(({ done }) => !done), ticked = boxes.filter(({ done }) => done);
       const shown = [...open, ...ticked].slice(0, ARTIFACT_BRIDGE_LIMITS.rows);
       return { token: rememberNote(path, capability), title: safeNoteTitle(path), open: open.length, done: ticked.length,
-        items: await Promise.all(shown.map(async ({ task, done }) => ({ token: rememberTask(task, capability, tasks !== null && !tasks.has(task.start_byte)), text: clip((tasks?.get(task.start_byte) ?? task).text, 500), done,
-          ...await wordsIn(tasks?.get(task.start_byte) ?? task, capability) }))) };
+        items: fitting(await Promise.all(shown.map(async ({ task, done }) => ({ token: rememberTask(task, capability, tasks !== null && !tasks.has(task.start_byte)), text: clip((tasks?.get(task.start_byte) ?? task).text, 500), done,
+          ...await wordsIn(tasks?.get(task.start_byte) ?? task, capability) })))) };
     }
     if (name === "note-preview") {
       const token = boundedString(args.token, 64);

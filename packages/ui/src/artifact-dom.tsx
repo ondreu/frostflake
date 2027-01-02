@@ -238,7 +238,7 @@ function safeStyle(value: string): CSSProperties {
     const text = entry.slice(stop + 1).trim().replace(/\s*!important$/i, "");
     if (name === "position" && !POSITIONS.has(text.toLowerCase())) continue;
     // A name of this artifact's own; the app's names stay the app's.
-    if (/^--(?!color-|space-|radius-|type-|font-|ui-|pad-)[\w-]{1,40}$/.test(name) && /^[a-z0-9\s.,#%()+/*_-]+$/i.test(text) && !/(?:url|expression)\s*\(/i.test(text)) { output[name] = text; continue; }
+    if (/^--(?!moves$|color-|space-|radius-|type-|font-|ui-|pad-)[\w-]{1,40}$/.test(name) && /^[a-z0-9\s.,#%()+/*_-]+$/i.test(text) && !/(?:url|expression)\s*\(/i.test(text)) { output[name] = text; continue; }
     if (STYLES.has(name) && /^[a-z0-9\s.,#%()+/*_"'-]+$/i.test(text) && !/(?:url|image|image-set|expression|element|src)\s*\(/i.test(text)) {
       output[name.replace(/-([a-z])/g, (_, next: string) => next.toUpperCase())] = text;
     }

@@ -36,3 +36,17 @@ test("a task shows its links by name, and a press opens the note", async () => {
   assert.equal((await ask("action", "open-note", { token: links[1]!.token }, true)).ok, false, "it ends with the permission it came from");
   assert.equal(opened.length, 3);
 });
+
+test("tasks full of links still come, and the links of the first ones all work", async () => {
+  const line = (at: number) => `- [ ] ${at} ${Array.from({ length: 30 }, (_, link) => `[[N${link}|${"ž".repeat(8)}]]`).join(" ").slice(0, 490)} #task\n`;
+  const { host } = await realVault({ "Plan.md": Array.from({ length: 50 }, (_, at) => line(at)).join(""), "N0.md": "# N0\n" });
+  const opened: string[] = [];
+  const bridge = createArtifactBridge({ host, artifactId: "a", contentHash: "h", vaultKey: "v", canWrite: () => false, hasPermission: () => true, approveAction: async () => false, openNote: async (path: string) => { opened.push(path); } } as never);
+  const answer = await bridge.dispatch({ type: "query", name: "tasks", args: { query: "not done" } } as never, { trustedGesture: false });
+  assert.ok(answer.ok, JSON.stringify(answer));
+  const rows = answer.data as { words?: { text: string; token?: string }[] }[];
+  assert.equal(rows.length, 50);
+  assert.ok(rows[0]!.words!.length <= 20 && rows.slice(0, 8).every(({ words }) => words), "the rows a card shows have their links");
+  assert.equal((await bridge.dispatch({ type: "action", name: "open-note", args: { token: rows[0]!.words!.find(({ token }) => token)!.token } } as never, { trustedGesture: true })).ok, true);
+  assert.deepEqual(opened, ["N0.md"]);
+});

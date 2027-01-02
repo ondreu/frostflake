@@ -155,6 +155,12 @@ test("a picture names few movements, all of them known, and no more than the app
   }
 });
 
+test("a page sets the time of a movement, never the movement itself", () => {
+  const own = new RegExp(/A name of this artifact's own[^\n]*\n\s*if \(\/(.+?)\/\.test\(name\)/.exec(read("artifact-dom.tsx"))![1]!);
+  assert.ok(own.test("--motion-time") && own.test("--moves-of-mine"));
+  assert.equal(own.test("--moves"), false);
+});
+
 test("a page is told when its window is hidden, and a listener is no reason to stop it", async () => {
   const guest = await runGuest(`const box = document.getElementById("app");
     document.addEventListener("visibilitychange", () => { box.textContent = document.hidden + " " + document.visibilityState; });`);
