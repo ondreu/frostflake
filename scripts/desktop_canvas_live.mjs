@@ -99,6 +99,8 @@ try {
       `, now.x - at[0], now.y - at[1]);
       else break;
     }
+    // At rest it is painted at its new size, some time after the last step.
+    await app.until(`return !document.querySelector(".canvas-frame").hasAttribute("data-moving")`);
     await pause(300);
     assert.ok(Math.abs(now.scale - scale) < 0.01 * scale && Math.abs(now.x - at[0]) < 1.5 && Math.abs(now.y - at[1]) < 1.5, `the board stands at ${scale}: ${JSON.stringify(now)}`);
   };

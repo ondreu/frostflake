@@ -52,7 +52,7 @@ async function vaults() {
   await more();
   await page.locator('[data-sheet-item="vaults"]').click();
   await sheet.getByRole("button", { name: "Garden" }).waitFor();
-  assert.equal(await sheet.locator('[aria-current="true"]').textContent(), "Field notes", "the open one is marked");
+  assert.equal(await sheet.locator('[aria-current="true"] > span:last-child').textContent(), "Field notes", "the open one is marked");
   await page.waitForTimeout(400);
   await shot(page, "vaults-phone");
   await sheet.getByRole("button", { name: "Garden" }).click();
@@ -61,7 +61,7 @@ async function vaults() {
   await more();
   await page.locator('[data-sheet-item="vaults"]').click();
   await sheet.getByRole("button", { name: "Field notes" }).waitFor();
-  assert.equal(await sheet.locator('[aria-current="true"]').textContent(), "Garden", "the other vault is open");
+  assert.equal(await sheet.locator('[aria-current="true"] > span:last-child').textContent(), "Garden", "the other vault is open");
   assert.deepEqual(errors, []);
   await context.close();
 }
