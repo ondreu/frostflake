@@ -143,6 +143,34 @@ impl Vault {
         self.open_daily(date, path, None, settings, now, writable)
     }
 
+    /// [`Vault::daily_note`] for a capture, with nobody there to ask. `None`
+    /// where the note would have to be made and the vault keeps its daily
+    /// notes elsewhere than the settings say: the Daily view asks the user
+    /// about that first. Notes of objects take the template of their type.
+    pub fn daily_note_unasked(
+        &self,
+        date: &str,
+        settings: &DailySettings,
+        now: Option<&str>,
+    ) -> Result<Option<DailyNoteReceipt>, VaultError> {
+        match self.daily_note(date, settings, now, false) {
+            Err(VaultError::ReadOnly) => {}
+            found => return found.map(Some),
+        }
+        if self.rules()?.daily.is_none()
+            && self
+                .detected_daily_settings()
+                .is_some_and(|own| own.folder != settings.folder || own.format != settings.format)
+        {
+            return Ok(None);
+        }
+        let mut settings = settings.clone();
+        if self.notebook_kind()? == NotebookKind::Objects {
+            settings.template = None;
+        }
+        self.daily_note(date, &settings, now, true).map(Some)
+    }
+
     fn open_daily(
         &self,
         date: &str,

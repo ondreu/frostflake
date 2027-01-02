@@ -56,6 +56,8 @@ mod vaults;
 mod video;
 mod video_range;
 mod web_page;
+#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+mod widget_notes;
 
 use std::{
     env, fs, io,
@@ -982,11 +984,12 @@ async fn resolve_citation(
 async fn collect_captures(
     session: tauri::State<'_, Session>,
     config: tauri::State<'_, AppConfig>,
-    settings: captures::CaptureSettings,
+    settings: captures::PageSettings,
 ) -> Result<captures::Collected, CommandError> {
     let (dir, data) = (config.dir.clone(), config.data.clone());
+    let vault = session.get().and_then(|open| open.info().id);
     let result = busy::spawn_blocking(move || {
-        if let Err(error) = captures::write_settings(&data, &settings) {
+        if let Err(error) = captures::keep_settings(&data, vault, settings) {
             log_line!("pkm-desktop: capture settings were not saved: {error}");
         }
         captures::collect_for_page(&dir, &data)

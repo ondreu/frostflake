@@ -29,6 +29,8 @@ class CaptureEntry private constructor(
     @Volatile private var vault: String?,
     /** The user picked it. */
     @Volatile private var chosen: Boolean,
+    /** `daily` for the note of its day, else the Inbox. */
+    @Volatile private var place: String,
 ) {
     private val folder = File(root(context), id)
     private val files = File(folder, "files")
@@ -63,7 +65,7 @@ class CaptureEntry private constructor(
     fun write(text: String, ready: Boolean, durable: Boolean) {
         mark()
         if (!folder.isDirectory && !folder.mkdirs() && !folder.isDirectory) throw IOException("no folder for the capture")
-        val json = JSONObject().put("text", text).put("created", created).put("ready", ready).put("vault", vault ?: "").put("chosen", chosen).toString()
+        val json = JSONObject().put("text", text).put("created", created).put("ready", ready).put("vault", vault ?: "").put("chosen", chosen).put("place", place).toString()
         val temporary = File(folder, ".$ENTRY.tmp")
         FileOutputStream(temporary).use { stream ->
             stream.write(json.toByteArray(Charsets.UTF_8))
@@ -181,11 +183,29 @@ class CaptureEntry private constructor(
         chosen = true
     }
 
+    val isDaily: Boolean get() = place == "daily"
+
+    /** Where a widget sends this capture: to today's note or the Inbox, of its own notebook if it has one. False when that is gone. */
+    fun aim(place: String, vault: String): Boolean {
+        this.place = if (place == "daily") "daily" else "inbox"
+        if (vault.isEmpty()) return true
+        choose(notebooks(context).firstOrNull { it.id == vault } ?: return false)
+        return true
+    }
+
+    /** Goes where [other] was to go: a new entry for the words of one that is saved already. */
+    fun follow(other: CaptureEntry): CaptureEntry = apply {
+        place = other.place
+        vault = other.vault
+        chosen = other.chosen
+    }
+
     /** What to tell the user after a pass over the queue: about this capture, not about others still waiting. */
     fun outcome(result: FrostflakeCore.Collected?): String {
         val refused = result?.refused?.firstOrNull { it.id == id }
         return when {
-            refused != null -> context.getString(R.string.frostflake_capture_saved_without, refused.name)
+            refused != null -> context.getString(if (isDaily) R.string.frostflake_capture_saved_daily_without else R.string.frostflake_capture_saved_without, refused.name)
+            result != null && !exists && isDaily -> context.getString(if (result.noDay) R.string.frostflake_capture_no_day else R.string.frostflake_capture_saved_daily)
             result != null && !exists -> notebook()?.takeIf { chosen }
                 ?.let { context.getString(R.string.frostflake_capture_saved_in, it.name) } ?: context.getString(R.string.frostflake_capture_saved)
             result?.problem?.startsWith("no_vault") == true -> context.getString(R.string.frostflake_capture_waiting)
@@ -220,12 +240,12 @@ class CaptureEntry private constructor(
         fun root(context: Context) = File(context.filesDir, "captures")
 
         fun create(context: Context): CaptureEntry =
-            CaptureEntry(context.applicationContext, UUID.randomUUID().toString().replace("-", ""), now(), opened(context)?.id, false)
+            CaptureEntry(context.applicationContext, UUID.randomUUID().toString().replace("-", ""), now(), opened(context)?.id, false, "inbox")
 
         /** An entry from before, or null when it is no longer waiting. */
         fun open(context: Context, id: String): CaptureEntry? = try {
             val json = JSONObject(File(File(root(context), id), ENTRY).readText())
-            CaptureEntry(context.applicationContext, id, json.optString("created").ifEmpty { now() }, json.optString("vault"), json.optBoolean("chosen"))
+            CaptureEntry(context.applicationContext, id, json.optString("created").ifEmpty { now() }, json.optString("vault"), json.optBoolean("chosen"), json.optString("place"))
         } catch (error: Exception) {
             null
         }

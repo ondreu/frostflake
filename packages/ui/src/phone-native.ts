@@ -15,6 +15,8 @@ export type TakenPhoto = {
   toInbox: () => Promise<void>;
 };
 
+export type PhoneWidget = "capture" | "tasks" | "daily" | "note" | "notes";
+
 export type PhoneNative = {
   /** Opens the capture screen with this text in it, and the camera on top when asked. */
   capture: (text: string, photo: boolean) => Promise<void>;
@@ -22,19 +24,20 @@ export type PhoneNative = {
   takePhoto: (notePath: string) => Promise<TakenPhoto | null>;
   /** Keeps the screen on, or no longer. */
   awake?: (on: boolean) => void;
-  /** Asks Android to put a widget on the home screen: quick capture, or the tasks due. False when this launcher cannot be asked. */
-  addWidget: (kind: "capture" | "tasks") => Promise<boolean>;
+  /** Asks Android to put a widget on the home screen: each is then set up on a screen of its own. False when this launcher cannot be asked. */
+  addWidget: (kind: PhoneWidget) => Promise<boolean>;
 };
 
 /** One pass of the app over the captures on this phone. */
-export type Collected = { saved: string[]; waiting: number; onScreen: number; problem: string | null; refused: { name: string }[] };
+export type Collected = { saved: string[]; waiting: number; onScreen: number; problem: string | null; refused: { name: string }[]; noDay?: boolean };
 
-/** What is still only on this phone, in words; empty when everything is in the notebook. */
-export function stillOnPhone({ waiting, problem, refused }: Collected): string {
+/** What is still only on this phone, in words, or went elsewhere than it was sent; empty when everything is where it belongs. */
+export function stillOnPhone({ waiting, problem, refused, noDay }: Collected): string {
   if (problem?.startsWith("vault_")) return t("capture.away", "{count} captures wait on this phone until their notebook can be written again.", { count: waiting });
   if (waiting) return t("capture.waiting", "{count} captures are still on this phone and will be moved to the Inbox later.", { count: waiting });
   const file = refused[0];
-  return file ? t("capture.refused", "{name} is only on this phone, not in your notebook. Open Quick capture to try again or discard it.", { name: file.name }) : "";
+  if (!file) return noDay ? t("capture.noDay", "The day’s note could not be made, so a capture for it is in the Inbox. Open Daily notes once to choose where they are kept.") : "";
+  return t("capture.refused", "{name} is only on this phone, not in your notebook. Open Quick capture to try again or discard it.", { name: file.name });
 }
 
 let native: PhoneNative | null = null;

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Adds quick capture, the share target, the camera for notes, the widgets
-# for capture and tasks, and the main window's own bridge (its insets, keyboard and Back) to a
+# Adds quick capture, the share target, the camera for notes, the home
+# screen widgets and their setup, and the main window's own bridge (its insets, keyboard and Back) to a
 # generated Tauri Android project: copies
 # apps/desktop/src-tauri/android into it and declares its parts in the
 # manifest. Run after `tauri android init`, before the Gradle build, in any
@@ -131,6 +131,44 @@ parts = f'''
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/frostflake_tasks_widget" />
         </receiver>
+        <receiver
+            android:name=".DailyWidget"
+            android:exported="false"
+            android:label="@string/frostflake_daily_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/frostflake_daily_widget" />
+        </receiver>
+        <receiver
+            android:name=".NoteWidget"
+            android:exported="false"
+            android:label="@string/frostflake_note_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/frostflake_note_widget" />
+        </receiver>
+        <receiver
+            android:name=".NotesWidget"
+            android:exported="false"
+            android:label="@string/frostflake_notes_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/frostflake_notes_widget" />
+        </receiver>
+        <activity
+            android:name=".WidgetSetup"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="@string/frostflake_setup_title"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Frostflake.Setup">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".TaskOpenActivity"
             android:excludeFromRecents="true"

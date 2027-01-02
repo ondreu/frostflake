@@ -561,7 +561,8 @@ Agents capture with the MCP tool `capture` and read the rules with
 that can be written to, and the choice holds for this one capture. The vault that
 is open stays open. When the chosen vault cannot be reached, the capture waits on
 the phone and is saved there later; if that vault was taken out of the app's list,
-it goes to the last one opened.
+it goes to the last one opened. A widget can be set up to save to one vault and to
+today's note instead of the Inbox; the button then reads "To today's note of …".
 
 ### Search
 
@@ -1353,13 +1354,41 @@ it (`--safe-top`, `--safe-bottom`, `--keyboard-inset`).
   phone's own recognizer is used where there is one for the language; otherwise a
   window says first that speech may leave the phone, once. While it listens a line
   says which of the two it is. Frostflake keeps no recording.
-- **Tasks widget** (Android): "Today & overdue" on the home screen, for the notebook
-  quick capture saves to. The box ticks a task, also with the app closed, and
-  ticks it back for half a minute, until the list is made again; the words open the task's window in the app, + the form for a new
-  one, the title the Tasks screen. A task that changed since the list was made is
-  not ticked: the widget says so and shows the list as it is. What has no room is
-  counted ("4 more"). The list is made again after a tick, after the app was in
-  front, and after midnight. Settings → Tasks puts it on the home screen.
+- **Widgets** (Android; user, January 2, 2027): quick capture, Tasks, Today's note,
+  Note and Shortcuts. Each one placed is set up on its own, on a screen that opens
+  when it is added and again with a long press on it. The screen shows the widget as
+  it will be, with "What it shows" above "Look". Nothing is kept before Save, and
+  closing it while adding adds no widget. A widget nobody set up is as it always was.
+  - **Every widget**: the notebook (the one opened last, or a chosen one), theme
+    (System, Light, Dark, and the phone's colors since Android 12), how see-through
+    the background is, and the text size. One row high, a widget is a bar with room
+    above and below it.
+  - **Tasks**: Open, Today & overdue, Upcoming, one tag or one folder, grouped as in
+    the Tasks view. Done tasks: those completed today, in a group at the end. The box
+    ticks a task, also with the app closed, and ticks it back for half a minute, until
+    the list is made again; the words open the task's window in the app, + the form
+    for a new one, the title the Tasks screen.
+  - **Today's note**: its text, with boxes to tick. + opens quick capture for it, a
+    tap opens the note. Looking at it makes no note: that is the first line added.
+  - **Note**: the text of one chosen note; every box in it can be ticked, whether it
+    is a task or not.
+  - **Shortcuts**: up to 12 notes with their icon and the colour of their type; next
+    to each other in one row, below each other when higher.
+  - **Quick capture** saves to the Inbox or to today's note, at its end, with photos
+    under the words. Its looks and buttons are the user's choice: writing and the
+    camera, no microphone ([#390](https://github.com/ondreu/frostflake/pull/390)).
+    Where the day's note cannot be made, or the notebook keeps its daily notes
+    elsewhere than Frostflake is set to, the capture goes to the Inbox and says so.
+  - A line that changed since the list was made is not ticked: the widget says so and
+    shows it as it is. A notebook that was taken out, cannot be reached or read, and a
+    note that was moved or deleted leave only a message that says it, and a tap leads
+    to where it can be put right. What has no room is counted ("4 more"); widgets do
+    not scroll.
+  - The lists are made again after a tick, a capture, after the app was in front and
+    after midnight. What sync brings while the app is closed shows with the next of
+    these: a widget never wakes the phone for it.
+  - Settings puts them on the home screen: Inbox, Tasks, Daily notes, and Workspace
+    for Note and Shortcuts.
 - **Reminders** (desktop and Android; user, December 30): Settings → Tasks →
   Reminders, off until switched on, each device for itself. The user picks the
   dates that count (due, scheduled, start) and what comes: a daily summary, a

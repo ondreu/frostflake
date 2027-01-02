@@ -198,3 +198,35 @@ Synthetic notes, Chromium unless it says otherwise, desktop and phone.
   columns and views of a base and the columns of a board are dragged into order and
   Undo brings them back (`web_note_editor_probe.mjs`, `web_bases.mjs`).
 - Not tested: "Show in folder" in an installed Flatpak.
+
+## January 2, 2027: widgets on Android's home screen
+
+Branch `claude/vibrant-bardeen-x0ijyb`. Synthetic notes only. `scripts/android_widgets.sh`
+in the `widgets` job (run 53314521539, all 13 steps): the widgets are added from Pixel
+Launcher's own list as a user does it, on Android 15, 412 dp wide.
+
+- Two Tasks widgets side by side with their own list, theme, background and text size;
+  the setup again with a long press; one row high and tall.
+- A tick with the app's process ended changes only its line, and taking it back gives every
+  byte back. A plain checkbox in a note changes one character. A box whose line changed
+  meanwhile is not ticked; the widget says so and shows the line as it is.
+- + on Today's note saves a line to it, which then shows; a tap opens the note; shortcuts
+  open theirs.
+- After a restart of the phone the widgets are there and tick. With the notebook's folder
+  gone none of its words are left on the home screen; with it back the tasks are.
+- From beta 0.1.3788 with Tasks and Quick capture placed: same widget before and after,
+  and a tick works. Both packages signed with a key made for the run.
+- Found by it and fixed: with one row's height under the title, the other tasks were
+  dropped without being counted, and with groups the task itself was cut off.
+- Rust: `task_widget_tests.rs`, `captures_tests.rs`. Words, icons, colours, groups and
+  filters are held to the app's by `widget-words.test.ts` and `widget-parity.test.ts`.
+- Not run: a real phone, other launchers, adding from the app's Settings, a phone on its
+  side, photos to today's note from a real camera. A session container has no heavy-job
+  slots, so the local builds ran without `run_heavy.sh`.
+
+Looked at: [setup](../testing/android-widgets-2027-01-02/setup.jpg),
+[tasks](../testing/android-widgets-2027-01-02/tasks.jpg),
+[notes](../testing/android-widgets-2027-01-02/notes.jpg),
+[sizes](../testing/android-widgets-2027-01-02/sizes.jpg),
+[light and dark](../testing/android-widgets-2027-01-02/light-dark.jpg),
+[update, restart, no notebook](../testing/android-widgets-2027-01-02/update.jpg).

@@ -4,12 +4,6 @@ import android.content.Context
 import android.util.Log
 import org.json.JSONObject
 
-/** The tasks widget's list (task_widget.rs). [problem] is a code. */
-class TaskList(val today: String, val rows: List<Row>, val total: Int, val problem: String?) {
-    /** [id] names the task for a tick; [due] is a day as YYYY-MM-DD, [time] as HH:MM or empty. */
-    class Row(val id: Long, val title: String, val due: String, val time: String, val done: Boolean)
-}
-
 /** The app's Rust core, for screens that run without the app's own page (captures.rs, task_widget.rs, reminders.rs, background_sync.rs). */
 object FrostflakeCore {
     private val loaded: Boolean by lazy {
@@ -34,11 +28,13 @@ object FrostflakeCore {
     @JvmStatic private external fun claim(dataDir: String, id: String): Boolean
     @JvmStatic private external fun retry(dataDir: String, id: String, file: String): String?
     @JvmStatic private external fun drop(dataDir: String, id: String, file: String): Boolean
-    @JvmStatic private external fun tasksShown(dataDir: String): String?
-    @JvmStatic private external fun tasksRefresh(dataDir: String, today: String): String?
-    @JvmStatic private external fun taskTick(dataDir: String, today: String, id: Long, done: Boolean): String?
+    @JvmStatic private external fun widgetShown(dataDir: String, key: String): String?
+    @JvmStatic private external fun widgetsRefresh(dataDir: String, today: String, wishes: String): String?
+    @JvmStatic private external fun widgetPreview(dataDir: String, today: String, wish: String): String?
+    @JvmStatic private external fun widgetChoices(dataDir: String, vault: String, kind: String, words: String): String?
+    @JvmStatic private external fun widgetTick(dataDir: String, today: String, key: String, id: Long, done: Boolean): String?
     @JvmStatic private external fun remind(dataDir: String, now: String, look: Boolean): String?
-    @JvmStatic private external fun taskAsk(dataDir: String, kind: String, id: Long)
+    @JvmStatic private external fun widgetAsk(dataDir: String, key: String, kind: String, id: Long)
 
     @JvmStatic private external fun syncWanted(dataDir: String): Boolean
     @JvmStatic private external fun syncStart(context: Context, dataDir: String, network: Boolean, wifi: Boolean, charging: Boolean): Boolean
@@ -56,7 +52,7 @@ object FrostflakeCore {
     class Refused(val id: String, val file: String, val name: String, val problem: String)
 
     /** What happened to the waiting captures. `problem` is a code, then words. */
-    class Collected(val saved: Int, val waiting: Int, val onScreen: Int, val problem: String?, val refused: List<Refused>)
+    class Collected(val saved: Int, val waiting: Int, val onScreen: Int, val problem: String?, val refused: List<Refused>, val noDay: Boolean)
 
     /** Moves waiting captures into the Inbox. Null when the core could not run: they keep waiting. */
     fun collect(context: Context): Collected? {
@@ -88,18 +84,33 @@ object FrostflakeCore {
             if (result.isNull("problem")) null else result.getString("problem"),
             (0 until refused.length()).map { refused.getJSONObject(it) }
                 .map { Refused(it.getString("id"), it.getString("file"), it.getString("name"), it.getString("problem")) },
+            result.optBoolean("noDay"),
         )
     }
 
-    /** The tasks widget's list as it was last made. */
-    fun shownTasks(context: Context): TaskList? = if (ready) tasks(tasksShown(context.dataDir.path)) else null
+    /** The list of a widget as it was last made. */
+    fun shown(context: Context, key: String): WidgetList? = if (ready) list(widgetShown(context.dataDir.path, key)) else null
 
-    /** Reads the notebook and makes the list for [today]. */
-    fun refreshTasks(context: Context, today: String): TaskList? = if (ready) tasks(tasksRefresh(context.dataDir.path, today)) else null
+    /** Reads the notebooks and makes the lists of all widgets for [today]: what each is set up to show, by its key. */
+    fun refresh(context: Context, today: String, wishes: Map<String, JSONObject>): Map<String, WidgetList> {
+        if (!ready) return emptyMap()
+        val lists = JSONObject(widgetsRefresh(context.dataDir.path, today, JSONObject(wishes).toString()) ?: return emptyMap())
+        return wishes.keys.filter { lists.has(it) }.associateWith { WidgetList.of(lists.getJSONObject(it)) }
+    }
 
-    /** Ticks the task of a row or takes the tick back, through the app's own safe write; the list as it is then. */
-    fun tickTask(context: Context, today: String, id: Long, done: Boolean): TaskList? =
-        if (ready) tasks(taskTick(context.dataDir.path, today, id, done)) else null
+    /** What a widget would show; nothing is kept of it. */
+    fun preview(context: Context, today: String, wish: JSONObject): WidgetList? =
+        if (ready) list(widgetPreview(context.dataDir.path, today, wish.toString())) else null
+
+    /** What there is to choose in a notebook: `notes` with these [words], or the `places` tasks are in. */
+    fun choices(context: Context, vault: String, kind: String, words: String): JSONObject? =
+        if (ready) widgetChoices(context.dataDir.path, vault, kind, words)?.let { JSONObject(it) } else null
+
+    /** Ticks the box of a row or takes the tick back, through the app's own safe write; the list as it is then. */
+    fun tick(context: Context, today: String, key: String, id: Long, done: Boolean): WidgetList? =
+        if (ready) list(widgetTick(context.dataDir.path, today, key, id, done)) else null
+
+    private fun list(json: String?): WidgetList? = json?.let { WidgetList.of(JSONObject(it)) }
 
     /** The reminders due at [now], which count as shown from then on; with [look] only when the next one is (reminders.rs). */
     fun remind(context: Context, now: String, look: Boolean): Reminders.Due? {
@@ -114,9 +125,9 @@ object FrostflakeCore {
         )
     }
 
-    /** Remembers what the page is to open: `task`, `add`, `list`, or the `reminder` tapped. */
-    fun askForTask(context: Context, kind: String, id: Long) {
-        if (ready) taskAsk(context.dataDir.path, kind, id)
+    /** Remembers what the page is to open: `task`, `add`, `list`, `note`, `daily`, or the `reminder` tapped. */
+    fun ask(context: Context, key: String, kind: String, id: Long) {
+        if (ready) widgetAsk(context.dataDir.path, key, kind, id)
     }
 
     /** Whether the user wants sync while the app is closed. */
@@ -140,18 +151,6 @@ object FrostflakeCore {
     /** The app came into sight, or went. */
     fun inSight(sight: Boolean) {
         if (ready) syncInSight(sight)
-    }
-
-    private fun tasks(json: String?): TaskList? {
-        val list = JSONObject(json ?: return null)
-        val rows = list.getJSONArray("rows")
-        return TaskList(
-            list.getString("today"),
-            (0 until rows.length()).map { rows.getJSONObject(it) }
-                .map { TaskList.Row(it.getLong("id"), it.getString("title"), it.getString("due"), it.optString("time"), it.getBoolean("done")) },
-            list.getInt("total"),
-            if (list.isNull("problem")) null else list.getString("problem"),
-        )
     }
 
     /** While an entry is on screen nothing moves it. */

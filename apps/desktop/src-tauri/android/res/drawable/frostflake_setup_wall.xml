@@ -1,0 +1,5 @@
+<!-- Behind the preview, so that a see-through background shows: no picture of anyone's own wallpaper. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient android:angle="315" android:startColor="#FF3E6C86" android:centerColor="#FF7FA6A0" android:endColor="#FFD9C7A3" />
+    <corners android:radius="18dp" />
+</shape>

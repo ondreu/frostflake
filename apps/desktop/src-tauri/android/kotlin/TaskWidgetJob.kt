@@ -8,18 +8,18 @@ import android.content.ComponentName
 import android.content.Context
 import java.util.Calendar
 
-/** Makes the tasks widget's list again: after a tick, after the app was used, and when a new day begins. */
+/** Makes the widgets' lists again: after a tick, after the app was used, and when a new day begins. */
 class TaskWidgetJob : JobService() {
     override fun onStartJob(parameters: JobParameters): Boolean {
-        TaskWidget.work.execute {
+        ListWidget.work.execute {
             try {
-                // Without a widget the notebook is not read.
-                if (TaskWidget.placed(applicationContext).isNotEmpty()) {
-                    TaskWidget.draw(applicationContext, FrostflakeCore.refreshTasks(applicationContext, TaskWidget.today()))
+                // Without a widget no notebook is read.
+                if (Placed.any(applicationContext)) {
+                    ListWidget.refresh(applicationContext)
                     schedule(applicationContext, TOMORROW, untilTomorrow(Calendar.getInstance()))
                 }
             } catch (error: Exception) {
-                android.util.Log.e("Frostflake", "tasks widget: ${error.javaClass.simpleName}")
+                android.util.Log.e("Frostflake", "widgets: ${error.javaClass.simpleName}")
             }
             jobFinished(parameters, false)
         }
@@ -35,8 +35,11 @@ class TaskWidgetJob : JobService() {
         const val SLIP = 30_000L
 
         fun soon(context: Context, delay: Long) {
-            if (TaskWidget.placed(context).isNotEmpty()) schedule(context, SOON, delay)
+            if (Placed.any(context)) schedule(context, SOON, delay)
         }
+
+        /** The first widget was set up: its list is made, and the next day is waited for. */
+        fun begin(context: Context) = schedule(context, TOMORROW, untilTomorrow(Calendar.getInstance()))
 
         private fun schedule(context: Context, id: Int, delay: Long) {
             val job = JobInfo.Builder(id, ComponentName(context, TaskWidgetJob::class.java))

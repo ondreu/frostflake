@@ -574,6 +574,7 @@ pub fn opening(data: &Path, id: u64) -> Opening {
         kind: if task.is_some() { "task" } else { "list" }.into(),
         vault,
         task,
+        path: None,
     }
 }
 
