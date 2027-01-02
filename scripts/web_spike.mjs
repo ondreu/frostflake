@@ -1430,10 +1430,9 @@ async function scenario(kind, url, workspace) {
   // unit is unchanged and keeps the text when it is not.
   let current = agentBytes.toString("utf8");
   await openNote(page, DAILY, "preview");
-  // A note has one title (user, December 23): Daily's own first heading
-  // ("Thursday") is it, so the file name is not drawn above it in Preview.
-  // In Source the page heading is back above the raw Markdown.
-  assert.equal(await page.locator(".note-header h1").count(), 0);
+  // The file's name is the title (user, January 2): Daily's own first heading
+  // says something else ("Thursday"), so both are there.
+  assert.equal(await page.locator(".note-header h1").textContent(), DAILY.split("/").at(-1).replace(/\.md$/, ""));
   await openNote(page, DAILY, "preview");
   await previewEdit(page, "Met Zoë", " Then lunch.");
   current = current.replace("with Zoë.\r\n", "with Zoë. Then lunch.\r\n");

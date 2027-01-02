@@ -299,7 +299,9 @@ async function timeline() {
   await check("the last line has the same room under it every day, and an empty day is one line", async () => {
     const rooms = await page.locator(".daily-day").evaluateAll((all) => all.slice(0, 5).map((one) => {
       const lines = [...one.querySelectorAll(".ProseMirror > .unit:not(.day-title-said)")].filter((unit) => unit.innerText.trim());
-      return { room: lines.length ? Math.round(one.getBoundingClientRect().bottom - lines.at(-1).getBoundingClientRect().bottom) : null, height: one.getBoundingClientRect().height };
+      // The newest day of a month has the month's name above it, whichever of these five that is today.
+      const month = one.querySelector(".daily-month"), above = month ? one.querySelector(".day-head").getBoundingClientRect().top - one.getBoundingClientRect().top : 0;
+      return { room: lines.length ? Math.round(one.getBoundingClientRect().bottom - lines.at(-1).getBoundingClientRect().bottom) : null, height: one.getBoundingClientRect().height - above };
     }));
     const written = rooms.filter(({ room }) => room !== null).map(({ room }) => room);
     assert.ok(Math.max(...written) - Math.min(...written) <= 3 && Math.max(...written) <= 56, `the rooms are ${written}`);
