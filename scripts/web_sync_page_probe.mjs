@@ -645,9 +645,9 @@ try {
     // Each of several devices may leave something out for itself, and a server's page does not offer it.
     const own = await visit("mesh");
     await own.getByText("Your own file rules").click();
-    const box = own.getByRole("textbox", { name: "Not on this device" });
-    await box.fill("Medical/\n\n #medical ");
-    await box.blur();
+    const wishes = own.getByRole("textbox", { name: "Not on this device" });
+    await wishes.fill("Medical/\n\n #medical ");
+    await wishes.blur();
     await own.waitForFunction(() => window.kept[".frostflake/this-device.json"]);
     assert.deepEqual(JSON.parse(await own.evaluate(() => window.kept[".frostflake/this-device.json"])), { hide: ["Medical/", "#medical"] });
     assert.equal(await own.evaluate(() => ".frostflake/sync.json" in window.kept), false, "the rule of the vault is not touched");

@@ -73,6 +73,7 @@ export function SyncRules({ host, canWrite = true, onSaved, between = false }: {
   async function hide(text: string) {
     const before = await readHidden();
     const values = patternsOf(text);
+    setHidden(linesOf(values));
     if (values.join("\n") === parseHidden(before).join("\n")) return;
     try {
       await host.writeConfig(DEVICE_CONFIG_PATH, formatHidden(before, values));
