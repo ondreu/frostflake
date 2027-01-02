@@ -174,7 +174,7 @@ async function run({ name, width, height, dark = false, objects = false }) {
     await row("Paint").getByRole("button", { name: "Process Paint" }).click();
     await until("the archive", async () => (await read("Archive/Inbox/Paint.md"))?.includes("processed: true"));
     same(await read("Notes/Paint.md"), null, `${name}: it moved`);
-    await inbox.locator("[data-inbox-undo]").click();
+    await page.locator("[data-inbox-undo]").click();
     await until("the way back", async () => await read("Notes/Paint.md") === paint);
     same(await read("Archive/Inbox/Paint.md"), null, `${name}: Undo takes both back`);
     await row("Paint").waitFor();
@@ -193,8 +193,8 @@ async function run({ name, width, height, dark = false, objects = false }) {
     const kept = async () => Object.fromEntries(Object.entries(await all()).filter(([path]) => !path.startsWith(".trash")));
     const snapshot = await kept();
     const back = async (what) => {
-      await inbox.locator("[data-inbox-undo]").click();
-      await inbox.getByText("Undone.").waitFor();
+      await page.locator("[data-inbox-undo]").click();
+      await page.getByText("Undone.").waitFor();
       const now = await kept();
       delete now[`Daily/${today}.md`];
       same(now, snapshot, `${name}: Undo after ${what} leaves every note as it was`);
@@ -215,7 +215,7 @@ async function run({ name, width, height, dark = false, objects = false }) {
     await until("the task", async () => (await read(`Daily/${today}.md`))?.includes("Call Ada about the pump"));
     ok(/- \[ \] Call Ada about the pump #pump #task\n +She asked for the serial number\n +and two photos/.test(await read(`Daily/${today}.md`)), `${name}: the rest stands under the task: ${await read(`Daily/${today}.md`)}`);
     await inTrash();
-    await inbox.locator("[data-inbox-made]").waitFor();
+    await page.locator("[data-inbox-made]").waitFor();
     await shot("made");
     await back("a task line");
     await convert("Call Ada about the pump", /^Task/);
@@ -277,7 +277,7 @@ async function run({ name, width, height, dark = false, objects = false }) {
     await toInbox();
     await row("Quote").getByRole("button", { name: "Process Quote" }).click();
     await until("the Trash", async () => await read("Notes/Quote.md") === null);
-    await inbox.locator("[data-inbox-undo]").click();
+    await page.locator("[data-inbox-undo]").click();
     await until("the way back", async () => await read("Notes/Quote.md") === before["Notes/Quote.md"]);
 
     // What is a daily note: a folder and a tag.

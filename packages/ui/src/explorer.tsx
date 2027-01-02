@@ -1,3 +1,5 @@
+import { Notice } from "./notice";
+import { objectFileTitle } from "./object-shell-model.ts";
 import { bytesOf, copying } from "./file-upload";
 import { FileIcon } from "./file-icon";
 import { unansweredDraftKey } from "./draft-store";
@@ -12,7 +14,7 @@ import { SideSection } from "./side-section";
 import { Icon, iconFor } from "./icons";
 import { movedStatus } from "./task-actions.ts";
 import { drawingName, withDrawingDeleted, withDrawingSaved, withFolderSaved } from "./drawing-model";
-import { planNewFolder, explorerDeleteNotice, movedCopy, folderErrorSentence, placeholderTitle } from "./display-copy";
+import { planNewFolder, movedCopy, folderErrorSentence, placeholderTitle } from "./display-copy";
 import { knownNoteCount, explorerUndoLabel, failedListing, nextListing, retryBrowserCall, movePath, nextSelection,
   parentFolder, renameTitle, targetFolder, folderAction, folderApplyDecision, folderBlockMessage, folderCollisionMessage,
   folderConfirmText, folderDropTarget, folderMovePath, folderNoteCount, folderRenamePath,
@@ -1178,6 +1180,8 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
   const undoRef = useRef(undo);
   undoRef.current = undo;
   const undoing = useRef(false);
+  /** Its notice was closed or went by itself; Ctrl+Z and the menu still reverse it. */
+  const [unsaid, setUnsaid] = useState<ExplorerUndo | null>(null);
   const undoLabel = undo?.steps ? groupUndoLabel(undo.steps) : explorerUndoLabel(undo?.kind ?? null, undo?.file);
   const objectShell = notebook === "objects";
   const modes = panelModes(notebook, !!host.tagTree);
@@ -1327,11 +1331,9 @@ export function ExplorerPanel({ host, current, open, refresh = 0, disabled, canW
         </div>
         {tools}
       </div>
-      {undo && <p className="explorer-trash-notice" role="status">
-        <button type="button" data-explorer-undo
-          className={`secondary ${undo.kind === "delete" ? "trash-undo" : "explorer-undo"}`}
-          disabled={disabled} onClick={() => void performUndo()}>{undo.kind === "delete" ? explorerDeleteNotice(t) : undoLabel}</button>
-      </p>}
+      {undo && undo !== unsaid && <Notice key={`${undoLabel} ${undo.path ?? undo.to ?? ""}`} text={undo.steps ? t("explorer.groupDone", "Done.") : objectFileTitle(undo.to ?? undo.path ?? "")}
+        undo={() => void performUndo()} undoLabel={undoLabel} busy={disabled} onClose={() => setUnsaid(undo)}
+        mark={{ "data-explorer-undo": "", ...(undo.kind === "delete" ? { "data-trash-undo": "" } : {}) }} />}
       {mode === "files"
         ? <Explorer slot={tools ? undefined : slot} host={host} current={current} refresh={refresh} disabled={disabled} canWrite={canWrite} open={open} openBeside={openBeside} newDrawing={newDrawing} newRecording={newRecording} onMoved={onMoved} onImported={onImported} onInlineProblem={onInlineProblem}
           onUndoChange={setUndo} undoLabel={undoLabel} onDeleted={(path, trashPath) => {

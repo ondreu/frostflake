@@ -1,3 +1,4 @@
+import { Notice } from "./notice";
 import { isBlank } from "./base-model.ts";
 import { diskDates, FILE_DATES } from "./file-dates.ts";
 import { withOwnDay } from "./object-props.ts";
@@ -130,6 +131,6 @@ export default function FileProperties({ host, path, revision, refresh, canWrite
           } catch { return false; }
         }} />
     </div>}
-    {last && <button type="button" className="ghost file-properties-undo" onClick={undo}>{t("panel.undoProperty", "Undo the last change")}</button>}
+    {last && <Notice key={last.revision} text={t("panel.propertiesSaved", "The properties are changed.")} undo={undo} mark={{ "data-property-undo": "" }} onClose={() => setLast(null)} />}
   </div>;
 }

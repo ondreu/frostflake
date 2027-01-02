@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { t } from "../src/i18n.ts";
 import {
-  cardTitle, cellParts, lostPhoneGuidance, movedToTrashUndo, opensHere,
+  cardTitle, cellParts, lostPhoneGuidance, opensHere,
   phoneSetupHint, planNewFolder,
 } from "../src/display-copy.ts";
 
@@ -65,10 +65,6 @@ test("a new folder is planned from a plain name and creates a note to exist", ()
   assert.ok("error" in planNewFolder("", "", []));
 });
 
-test("delete feedback says the note moved to Trash and can be undone", () => {
-  assert.equal(movedToTrashUndo(t), "Moved to Trash · Undo");
-});
-
 test("web setup offers a phone path without a desktop app or a 64-character key", () => {
   const hint = phoneSetupHint(t);
   assert.match(hint, /phone/i);
@@ -83,12 +79,6 @@ test("a stale tab explains a deleted note in plain words", () => {
   assert.equal(copyModule.missingNoteCopy(t, true), "This note was moved to Trash.");
   assert.equal(copyModule.missingNoteCopy(t, false), "This note no longer exists.");
   assert.doesNotMatch(copyModule.missingNoteCopy(t, false), /NotFoundError|not_found/);
-});
-
-test("an Explorer delete shows one Trash status and a plain Undo control", () => {
-  assert.equal(typeof copyModule.explorerDeleteNotice, "function");
-  assert.equal(copyModule.explorerDeleteNotice(t), "Undo");
-  assert.equal(copyModule.movedToTrashUndo(t), "Moved to Trash · Undo", "other delete paths keep their notice");
 });
 
 test("every kind of file with a list of its own opens from it", () => {

@@ -220,10 +220,10 @@ try {
       await openNote(page, "Deleted probe.md");
       const files = page.locator('nav[aria-label="Files"]');
       await files.getByRole("button", { name: "Delete Deleted probe.md" }).click();
-      const notice = page.locator(".explorer-trash-notice");
+      const notice = page.locator(".notice-bar");
       await notice.waitFor();
       // R5-15: one status message only — the undo notice carries just the Undo action.
-      assert.equal(await notice.locator(".trash-undo").count(), 1);
+      assert.equal(await notice.locator("[data-trash-undo]").count(), 1);
       await capture(page, "F22_explorer_undo");
       // Simulate a delete made elsewhere: the tab is still open, so the
       // reload reads a path that is now in the trash.

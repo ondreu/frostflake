@@ -922,7 +922,6 @@ button.inbox-done:is(:hover, :focus-visible):not(:disabled) { background: var(--
 .inbox-choices h4:first-child { margin-top: 0; }
 .inbox-choices .inbox-choice.inbox-choice { display: flex; gap: var(--space-2); }
 .inbox-choice input { flex: 1; width: auto; min-width: 0; }
-.inbox-status[data-said] { min-height: 40px; margin-block: 0; padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-radius: var(--radius-card); background: var(--color-surface-2); color: var(--color-text); }
 .inbox-status > p { flex: 1; min-width: 0; }
 .inbox-status > button { flex: none; }
 /* Level with the check and the title, however tall the buttons are. */
@@ -1219,7 +1218,6 @@ body:has(.phone-foot .phone-find) .update-notice { bottom: calc(152px + var(--sa
 /* Only the answers take the pointer: the centred shell must not swallow a
    click on a card action underneath it while the card is waiting for consent. */
 .artifact-permission-dialog button { pointer-events: auto; margin-right: var(--space-3); margin-top: var(--space-4); }
-.explorer-trash-notice { margin: var(--space-3); font-size: 12px; }
 
 /* Under a peek the main note's sections fold into one group (side-panel.md, phase 2). */
 .ctx .peek-main { margin-block-start: var(--space-3); padding-block-start: var(--space-2); border-top: 1px solid var(--color-border); }

@@ -3110,7 +3110,7 @@ async function noteActions(kind, url) {
     assert.ok((await exportStore(page))["Archive/Moved note.md"], "the preview deleted nothing");
     await confirm.getByRole("button", { name: "Move to trash" }).click();
     await confirm.waitFor({ state: "detached" });
-    assert.equal(await page.locator(".trash-undo").innerText(), "Moved to Trash · Undo",
+    assert.equal(await page.locator("[data-trash-undo]").innerText(), "Undo delete",
       "the undo says the note went to Trash, not that it vanished");
     const afterDelete = await exportStore(page);
     assert.ok(!("Archive/Moved note.md" in afterDelete), "the note left its folder");

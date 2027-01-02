@@ -1,3 +1,4 @@
+import { InNotices, Notice } from "./notice";
 import { fileEdited } from "./file-dates.ts";
 import { focusLater } from "./focus-later";
 import { RecorderPlace } from "./recorder-place";
@@ -121,7 +122,7 @@ import { TASKS_CHANGED_EVENT, TaskDialog, openTaskDialog } from "./task-dialog.t
 import { movedStatus, taskNotice } from "./task-actions.ts";
 import { widgetTask, type WidgetNews, type WidgetOpening } from "./tasks-widget.ts";
 import { TrashView } from "./trash-view";
-import { movedCopy, movedToTrashUndo, missingNoteCopy } from "./display-copy";
+import { movedCopy, missingNoteCopy } from "./display-copy";
 import { showBodyStatus } from "./editor-status.ts";
 import { badgeText, openCount } from "./tasks-model";
 import { importFiles, pickFiles } from "./file-upload.ts";
@@ -2394,12 +2395,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               button inside reads poorly, and replacing its text must not
               strand a separate text node (the desktop sync check clears it). */}
           {!base && <p className="status" role="status">{titleBarSaysSaved && status === t("editor.saved", "Saved.") ? "" : status}</p>}
-          {!base && missingNote?.trashPath && host.restoreFromTrash && <button type="button" className="secondary trash-undo"
+          {!base && missingNote?.trashPath && host.restoreFromTrash && <button type="button" className="secondary"
             disabled={busy} onClick={() => void restoreMissingNote()}>{t("note.restore", "Restore")}</button>}
-          {!base && trashUndo && host.restoreFromTrash && (
-            <button type="button" className="secondary trash-undo" disabled={busy}
-              onClick={() => void undoTrashDelete()}>{movedToTrashUndo(t)}</button>
-          )}
+          {trashUndo && host.restoreFromTrash && <Notice key={trashUndo.trashPath} text={noteName(trashUndo.path)} undoLabel={t("explorer.undoDelete", "Undo delete")} mark={{ "data-trash-undo": "" }}
+            busy={busy} undo={() => void undoTrashDelete()} onClose={() => setTrashUndo(null)} />}
           {note && noteShown && (
             <>
               {canPin && pins && /\.md$/i.test(note.path) && <button type="button" className="icobtn"
@@ -2720,7 +2719,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </>
       )}
     >
-      {said && <div className="said-floating"><Toast key={said.text} said={said} onClose={() => setSaid(null)} onUndone={(next) => { setSaid(next); typesChanged(); }} /></div>}
+      {said && <InNotices><div className="said-floating"><Toast key={said.text} said={said} onClose={() => setSaid(null)} onUndone={(next) => { setSaid(next); typesChanged(); }} /></div></InNotices>}
       {recoveryId && <p className="notice"><a href="#recovery">Review recovery record</a></p>}
 
       {tasksOn && !graphOn && (

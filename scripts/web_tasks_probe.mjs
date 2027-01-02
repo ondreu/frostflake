@@ -91,7 +91,7 @@ async function run({ name, width, height, dark = false }) {
     assert.deepEqual(seen, [], `${name}: ${where} shows how tasks are stored`);
     checks += 1;
   };
-  const toast = page.locator(".task-toast");
+  const toast = page.locator(".notice-bar");
   const undo = async () => { await toast.getByRole("button", { name: "Undo" }).click(); };
   const overview = async () => {
     if (phone) await openScreen(page, "Tasks"); else await page.locator(".tasks-open").first().click();

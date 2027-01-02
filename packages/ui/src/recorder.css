@@ -1,5 +1,5 @@
-/* The bar has the place and the look of a notice (.task-toast). */
-.recorder-bar { width: max-content; padding: var(--space-2) var(--space-3); max-width: min(560px, calc(100vw - 24px)); }
+/* The bar has the place and the look of a notice (.notice-bar). */
+.notice-bar.recorder-bar { width: max-content; padding: var(--space-2) var(--space-3); max-width: min(560px, calc(100vw - 24px)); }
 .recorder-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; }
 .recorder-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--color-text-muted); }
 .recorder-dot[data-on] { background: var(--color-danger); }

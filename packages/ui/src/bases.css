@@ -369,11 +369,9 @@ textarea.bv-code { min-height: 72px; }
 @media (pointer: coarse) { .type-chip { height: 36px; } }
 .phone-shell .bv-rows li:has(> .prop-check) { display: grid; grid-template-columns: auto minmax(0, 1fr); }
 .phone-shell .bv-rows li > .prop-check { grid-row: span 2; margin: 0; }
-.said-floating { position: sticky; z-index: 12; top: 0; height: 0; display: flex; justify-content: center; }
 .ctx .type-panel > .bv-toast { display: flex; }
 .type-panel .bv-toast, .type-new .bv-toast { position: static; margin: 0; padding-inline-start: var(--space-4); }
-.said-floating .bv-toast { position: fixed; bottom: var(--space-6); margin: 0; }
-.phone-shell .said-floating .bv-toast { inset: auto var(--space-5) calc(96px + var(--safe-bottom)); }
+.said-floating .bv-toast { position: static; max-width: min(520px, calc(100vw - 32px)); margin: 0; }
 /* ---------- the kinds of a new property ---------- */
 :is(.kind-several, .type-form > .kind-several) { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 28px; color: var(--color-text-secondary); font-size: var(--type-meta); }
 :is(.type-form, .add-own) > .kind-several > .prop-check { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; }
