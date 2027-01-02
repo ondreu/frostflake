@@ -29,8 +29,9 @@ export function ValuePopover({ host, choice, value, at, title, variables, onSave
   const save = async (next: Json) => {
     if (same(next, value)) { onDone(); return; }
     setSaving(true);
-    if (await onSave(next).catch(() => false) !== false) { onDone(); return; }
-    setRefused({ value: next });
+    const saved = await onSave(next).catch(() => false) !== false;
+    if (saved) onDone(); else setRefused({ value: next });
+    // Also after a save: the same value may have been opened again meanwhile.
     setSaving(false);
   };
   const close = () => {
