@@ -10,7 +10,7 @@ import { setPhoneNative, stillOnPhone, type Collected, type TakenPhoto } from ".
 // refreshes when something landed.
 
 type Bridge = { postMessage: (message: string) => void; onmessage: ((event: { data: string }) => void) | null };
-type Answer = { type: "photo"; id: string | null } | { type: "capture" } | { type: "widget"; asked: boolean } | { type: "voice"; records: boolean };
+type Answer = { type: "photo"; id: string | null } | { type: "capture" } | { type: "widget"; asked: boolean };
 
 const bridge = () => (window as { FrostflakeCapture?: Bridge }).FrostflakeCapture;
 
@@ -37,7 +37,6 @@ export function startPhoneNative() {
     capture: async (text, photo) => { await ask("capture", { text, photo }); },
     awake: keepAwake,
     addWidget: async (kind) => (await ask("widget", { kind })).asked,
-    widgetRecords: async (choice) => (await ask("voice", choice === undefined ? {} : { records: choice })).records,
     async takePhoto(notePath): Promise<TakenPhoto | null> {
       const { id } = await ask("photo", {});
       if (!id) return null;

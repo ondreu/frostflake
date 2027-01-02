@@ -14,14 +14,6 @@
         android:scaleType="center"
         android:src="@drawable/frostflake_ic_write" />
     <ImageView
-        android:id="@+id/widget_voice"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:contentDescription="@string/frostflake_dictate"
-        android:scaleType="center"
-        android:src="@drawable/frostflake_ic_dictate" />
-    <ImageView
         android:id="@+id/widget_photo"
         android:layout_width="match_parent"
         android:layout_height="0dp"
