@@ -50,7 +50,7 @@ pub const DEFAULT_EXCLUDES: &[&str] = &[
 ];
 
 /// The per-vault settings written by Settings → Sync.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct SyncSettings {
     pub sync_obsidian: bool,

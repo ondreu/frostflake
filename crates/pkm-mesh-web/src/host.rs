@@ -264,7 +264,7 @@ pub struct WebDisk<'a> {
 #[derive(Default)]
 struct Insides {
     /// The patterns this is the answer of.
-    rules: String,
+    rules: Option<SyncSettings>,
     /// By path: the revision of the text that decides, and whether the file
     /// is kept here.
     known: HashMap<String, (Option<String>, bool)>,
@@ -303,10 +303,10 @@ impl WebDisk<'_> {
 
     /// Leaves out what is kept here for what is in it.
     async fn look_inside(&self, files: &mut Vec<(String, String)>, rules: &SyncRules) {
-        let asked = format!("{:?}", rules.settings());
+        let asked = Some(rules.settings());
         let revisions: HashMap<String, String> = files.iter().cloned().collect();
         let mut known = INSIDES.with_borrow_mut(|insides| {
-            if insides.rules != asked {
+            if insides.rules.as_ref() != asked {
                 insides.known.clear();
             }
             std::mem::take(&mut insides.known)
@@ -342,7 +342,7 @@ impl WebDisk<'_> {
         }
         files.retain(|(path, _)| !left_out.contains(path));
         INSIDES.set(Insides {
-            rules: asked,
+            rules: asked.cloned(),
             known: next,
             here: revisions.into_keys().collect(),
             left_out,
@@ -446,8 +446,8 @@ impl AsyncDisk for WebDisk<'_> {
             .filter_map(|path| path.as_string())
             .collect();
         let inside = rules.looks_inside();
-        let asked = format!("{:?}", rules.settings());
-        if inside && INSIDES.with_borrow(|insides| insides.rules != asked) {
+        let asked = Some(rules.settings());
+        if inside && INSIDES.with_borrow(|insides| insides.rules.as_ref() != asked) {
             self.list().await?;
         }
         let mut apart = Vec::new();
