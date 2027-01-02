@@ -931,8 +931,13 @@ any card (a template is just an artifact the host copies into
 | List | The checkboxes of one chosen note | checkboxes; toggle task, append to that note |
 | Focus timer | 25 minutes of work, 5 of break | nothing |
 | Clock | Time, week and other cities | nothing |
+| Snowflake | The day's crystal, grown by finished tasks | done days, daily notes |
+| Valley | A village with a lit window for each task due | tasks; toggle task |
+| Constellation | Notes as stars, their links as lines | pinned, recent and frequent notes, note links |
+| Snow globe | An old note in the snow | resurface |
+| Breathe | One minute of slow breaths | nothing |
 
-Behaviour and trust rules: [Hearth, Built-in cards](hearth.md#built-in-cards-december-22-2026). The queries added for them return host tokens, titles, days and plain text, never a path: `frostflake.query.dailyNotes({ from, to })`, `notePreview({ token })` for a token from an earlier query, `resurfaceNote({ skip })`, `dueDays({ from, to })` with the number of open tasks due each day, and `checkboxes({})` for the note chosen for the card. `frostflake.host.clock({ zones })` and `frostflake.host.cities({ text })` give what the sandbox lacks, the 12 or 24 hour clock and time zones; they say nothing about the vault and need no permission. A tasks row carries its note as `{ token, title }`.
+Behaviour and trust rules: [Hearth, Built-in cards](hearth.md#built-in-cards-december-22-2026). The queries added for them return host tokens, titles, days and plain text, never a path: `frostflake.query.dailyNotes({ from, to })`, `notePreview({ token })` for a token from an earlier query, `resurfaceNote({ skip })`, `dueDays({ from, to })` with the number of open tasks due each day, `doneDays({ from, to })` with the number finished each day, `noteLinks({ tokens })` with the links among up to 50 notes the page already has (it reads those notes alone and says nothing of a link to any other), and `checkboxes({})` for the note chosen for the card. `frostflake.host.clock({ zones })` and `frostflake.host.cities({ text })` give what the sandbox lacks, the 12 or 24 hour clock and time zones; they say nothing about the vault and need no permission. A tasks row carries its note as `{ token, title }`.
 
 **Add card with AI** opens the AI chat with a **card-making skill**
 loaded (the artifact types, grid sizes, the bridge API, the Preact+htm

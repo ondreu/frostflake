@@ -76,7 +76,8 @@ export async function findGrantOptions(host?: NoteHost): Promise<GrantOption[]> 
     const artifact = await host.hearthArtifactRead(card.id).catch(() => null);
     if (!artifact) continue;
     // The app's own unchanged cards need no permission, so offer none.
-    const { isLegacyHearthSeed, isTrustedHearthTemplate } = await import("./hearth-templates.ts");
+    const { isLegacyHearthSeed, isTrustedHearthTemplate, loadHearthTemplate } = await import("./hearth-templates.ts");
+    await loadHearthTemplate(card.template).catch(() => undefined);
     if (isTrustedHearthTemplate(card.template, artifact.source) || isLegacyHearthSeed(card.template, artifact.source)) continue;
     const instance = `hearth:${card.id}`;
     if (artifact.source.includes("application/frostflake-manifest+json")) {

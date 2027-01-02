@@ -56,7 +56,7 @@ Seed a new Frostflake vault once. An intentionally empty dashboard stays empty. 
 
 ### Built-in cards (December 22, 2026)
 
-Thirteen tiles under Add a card; Month, List, Focus timer and Clock came on December 25, 2026 (user). Each does one thing, loads by itself and keeps its size when it reloads.
+Under Add a card, thirteen tiles under Everyday and five pictures above them (below); Month, List, Focus timer and Clock came on December 25, 2026 (user). Each does one thing, loads by itself and keeps its size when it reloads.
 
 | Card (template id) | Shows | A press can |
 | --- | --- | --- |
@@ -73,6 +73,24 @@ Thirteen tiles under Add a card; Month, List, Focus timer and Clock came on Dece
 | List (`list`) | The open checkboxes of one chosen note, the ticked ones on request | tick, add an entry at the note's end, open the note |
 | Focus timer (`timer`) | 25 minutes of work, 5 of break, sessions finished today | start, pause, resume, stop |
 | Clock (`clock`) | Time, date, ISO week, up to three other cities | add or remove a city |
+
+**Pictures (user, January 2, 2027).** Cards to look at, with a little to do.
+
+| Card (template id) | Shows | A press can |
+| --- | --- | --- |
+| Snowflake (`snowflake`) | The day's own crystal. Each finished task adds branches in the accent (up to six), a daily note the star inside; the last seven days stand below | look at an earlier day, open its daily note |
+| Valley (`valley`) | A winter village. Sun and moon follow the clock, the season and the real phase, as a mood and no almanac. Each lit window is a task due today or before, seven at most | read a task, complete it, open its note |
+| Constellation (`constellation`) | Up to 40 pinned, last and most opened notes as stars, the links between them as lines; the same notes give the same sky | show the links of one note, open it |
+| Snow globe (`snow-globe`) | Snow that settles over an old note, as Look back finds it | shake it, open the note |
+| Breathe (`breathe`) | A flower that opens for 4 seconds and closes for 6, six times | start, stop |
+
+They are drawn on the card as it is, in mixes of the theme's text, surface and accent; no panel, no colour of their own, and their words are the same row as on other cards (user, January 2, 2027). The accent marks what is the person's: earned branches, lit windows, pinned or chosen stars. Empty vaults get a whole picture and one line that says what will fill it.
+
+What moves is named with `data-motion` from a fixed list and run by the app (`artifact-motion.css`): place, size, turn and opacity alone. It halts out of view and in a hidden window; what goes on and on also halts after a minute without a touch and while another window is used, like the embers. With reduced motion the pictures stand still and Breathe keeps its words and dots. The card's code draws once and waits.
+
+Their sources (`hearth-showcase-sources.ts`) load when the library opens or such a card is on the page; until then the app trusts no card that says it is one of them. Previews in the library run no card.
+
+A link in a task shows the name of the note and opens it (Tasks, This week, Month and List; user, January 2, 2027). The card gets a token that opens that note on a press and reads nothing.
 
 List shows every checkbox of its note. One without the task tag only gets its mark and never shows up in Tasks; one with it is completed like everywhere else. Adding writes to the chosen note alone, also when another note is open, and a new entry carries no tag. Focus timer keeps the moment it ends, so closing Hearth, scrolling away or a restart does not disturb it; it makes no sound and cannot call while Hearth is closed. Focus timer and Clock save their own data in the card's file, only on a press. Cities come from the device's time zones and a short list of other names; nothing is looked up on the network.
 

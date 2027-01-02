@@ -30,6 +30,8 @@ const due = day => {
   if (day > now && day < plus(now, 7)) return DAYS[date.getDay()];
   return MONTHS[date.getMonth()].slice(0, 3) + " " + date.getDate() + (date.getFullYear() === new Date().getFullYear() ? "" : ", " + date.getFullYear());
 };
+const said = item => item.words ? item.words.map(word => word.text).join("") : item.text;
+const titled = item => item.words ? add(make("span", "title"), ...item.words.map(({ text, token }) => token ? button("link", text, open(token), { "aria-label": "Open " + text }) : make("span", undefined, text))) : make("span", "title", item.text);
 const taskRow = (task, dated) => {
   const finished = task.status === "done" || task.status === "cancelled";
   const row = make("div", "row", undefined, finished ? { "data-tone": "done" } : {});
@@ -38,9 +40,9 @@ const taskRow = (task, dated) => {
     row.setAttribute("data-tone", finished ? "on" : "done");
     try { await frostflake.action.toggleTask({ token: task.token }); await load(); }
     catch (error) { await load(); problem(error); }
-  }, { "aria-label": (finished ? "Reopen " : "Complete ") + task.text });
+  }, { "aria-label": (finished ? "Reopen " : "Complete ") + said(task) });
   const text = make("span", "stack");
-  add(text, make("span", "title", task.text));
+  add(text, titled(task));
   const meta = make("span", "meta");
   if (dated && task.due) add(meta, make("span", undefined, due(task.due), !finished && task.due < today() ? { "data-tone": "late" } : {}));
   if (task.note) add(meta, button("link", task.note.title, open(task.note.token), { "aria-label": "Open " + task.note.title }));

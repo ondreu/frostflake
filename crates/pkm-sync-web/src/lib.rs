@@ -8,15 +8,21 @@
 //!
 //! Each call takes the settings and the host and runs one step, so the page
 //! keeps the schedule (debounce after edits, long polls, backoff) and no
-//! Rust state outlives a call.
+//! Rust state outlives a call, but for what rules that look into a note said.
 
-use std::cell::Cell;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+};
 
 use js_sys::{Array, Reflect, Uint8Array};
 use pkm_sync::{
     BlobId, KeyRing, VaultId, VaultKey,
     api::{ApiTransport, Http},
-    engine::{Engine, Replica, StateStore, SyncError, SyncState},
+    engine::{Engine, Replica, StateStore, SyncError, SyncState, revision_of},
+    excludes::{
+        DEVICE_PATH, DeviceSettings, SETTINGS_PATH, SyncRules, SyncSettings, decided_by, text_from,
+    },
 };
 use pkm_sync_keys::{
     chain_trust::PinnedTrust,
@@ -39,6 +45,8 @@ export interface SyncHost {
   list(): Promise<[string, string][]>;
   /** Files the last list() left out for their size. */
   oversized(): Promise<string[]>;
+  /** What is not wanted in this browser; null when nothing was ever said. */
+  deviceSettings(): Promise<Uint8Array | null>;
   read(path: string): Promise<Uint8Array>;
   write(path: string, bytes: Uint8Array, expected: string | null): Promise<void>;
   rename(from: string, to: string, expected: string): Promise<void>;
@@ -76,6 +84,8 @@ extern "C" {
     async fn list(this: &SyncHost) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch)]
     async fn oversized(this: &SyncHost) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(method, catch, js_name = deviceSettings)]
+    async fn device_settings(this: &SyncHost) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch)]
     async fn read(this: &SyncHost, path: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(method, catch)]
@@ -1350,7 +1360,73 @@ fn strings(value: &JsValue) -> Option<Vec<String>> {
     })
 }
 
+/// Per file: the revision of the text that decided, and whether it stays.
+type Known = HashMap<String, (Option<String>, bool)>;
+
 struct HostReplica<'a>(&'a SyncHost);
+
+thread_local! {
+    /// What the patterns that look into a note said: the patterns, and by
+    /// path the revision of the text that decides with the answer.
+    static INSIDES: RefCell<(String, Known)> = RefCell::default();
+}
+
+impl HostReplica<'_> {
+    async fn device(&self) -> Result<Option<Vec<u8>>, SyncError> {
+        let value = self.0.device_settings().await;
+        let value = value.map_err(|error| SyncError::Replica(message(error)))?;
+        Ok(value
+            .dyn_into::<Uint8Array>()
+            .ok()
+            .map(|bytes| bytes.to_vec()))
+    }
+
+    /// Leaves out the files that are kept here for what is in them.
+    async fn look_inside(&self, files: &mut Vec<(String, String)>) {
+        let settings = self.read(SETTINGS_PATH).await.ok();
+        let rules = SyncRules::new(SyncSettings::parse(settings.as_deref()));
+        if !rules.looks_inside() {
+            INSIDES.set(Default::default());
+            return;
+        }
+        let asked = format!("{:?}", rules.settings());
+        let (was, mut known) = INSIDES.take();
+        if was != asked {
+            known.clear();
+        }
+        let revisions: HashMap<String, String> = files.iter().cloned().collect();
+        let mut next = HashMap::new();
+        let mut unsure = Vec::new();
+        for path in revisions.keys() {
+            let decides = decided_by(path);
+            let revision = decides.as_ref().and_then(|path| revisions.get(path));
+            let kept = match (known.remove(path), &decides, revision) {
+                (Some((was, kept)), ..) if was.as_ref() == revision => kept,
+                (_, Some(decides), Some(revision)) => match self.read(decides).await {
+                    Ok(bytes) if revision_of(&bytes) == *revision => {
+                        rules.excluded_with(path, Some(&text_from(&bytes)))
+                    }
+                    // Nothing is known of the text that was listed: the file
+                    // stays here this time, and is asked about again.
+                    _ => {
+                        unsure.push(path.clone());
+                        continue;
+                    }
+                },
+                _ => rules.excluded_with(path, None),
+            };
+            next.insert(path.clone(), (revision.cloned(), kept));
+        }
+        // Kept under no revision, so that the next listing looks again.
+        next.extend(
+            unsure
+                .into_iter()
+                .map(|path| (path, (Some(String::new()), true))),
+        );
+        files.retain(|(path, _)| !next.get(path).is_some_and(|(_, kept)| *kept));
+        INSIDES.set((asked, next));
+    }
+}
 
 impl Replica for HostReplica<'_> {
     async fn list(&self) -> Result<Vec<(String, String)>, SyncError> {
@@ -1363,13 +1439,15 @@ impl Replica for HostReplica<'_> {
         if !Array::is_array(&value) {
             return Err(bad());
         }
-        Array::from(&value)
+        let mut files: Vec<(String, String)> = Array::from(&value)
             .iter()
             .map(|pair| match strings(&pair).as_deref() {
                 Some([path, revision]) => Ok((path.clone(), revision.clone())),
                 _ => Err(bad()),
             })
-            .collect()
+            .collect::<Result<_, _>>()?;
+        self.look_inside(&mut files).await;
+        Ok(files)
     }
 
     async fn oversized(&self) -> Result<Vec<String>, SyncError> {
@@ -1379,6 +1457,28 @@ impl Replica for HostReplica<'_> {
             .await
             .map_err(|e| SyncError::Replica(message(e)))?;
         strings(&value).ok_or_else(|| SyncError::Replica("oversized() must return paths".into()))
+    }
+
+    async fn left_out(&self) -> Result<Vec<String>, SyncError> {
+        Ok(INSIDES.with_borrow(|(_, known)| {
+            let kept = known.iter().filter(|(_, (_, kept))| *kept);
+            kept.map(|(path, _)| path.clone()).collect()
+        }))
+    }
+
+    async fn hides(&self) -> Result<bool, SyncError> {
+        let device = self.device().await?;
+        DeviceSettings::took_away(device.as_deref()).map_err(SyncError::Replica)
+    }
+
+    async fn stop_hiding(&self) -> Result<(), SyncError> {
+        let device = self.device().await?;
+        let Some(text) = DeviceSettings::marked(device.as_deref(), false) else {
+            return Ok(());
+        };
+        let expected = device.as_deref().map(revision_of);
+        self.write(DEVICE_PATH, text.as_bytes(), expected.as_deref())
+            .await
     }
 
     async fn read(&self, path: &str) -> Result<Vec<u8>, SyncError> {

@@ -162,6 +162,22 @@ pub trait Replica {
     async fn oversized(&self) -> Result<Vec<String>, SyncError> {
         Ok(Vec::new())
     }
+    /// Files the last [`Replica::list`] left out for what is in them (a tag
+    /// that is not to sync). They are not sent, they are not deleted, and
+    /// what others write to them waits until they sync again.
+    async fn left_out(&self) -> Result<Vec<String>, SyncError> {
+        Ok(Vec::new())
+    }
+    /// Whether files that other devices have are kept off this one, as the
+    /// sync between devices offers. This engine does not: it brings them back
+    /// first, or their absence would read as a deletion.
+    async fn hides(&self) -> Result<bool, SyncError> {
+        Ok(false)
+    }
+    /// They are all back: nothing is kept off this device any more.
+    async fn stop_hiding(&self) -> Result<(), SyncError> {
+        Ok(())
+    }
     async fn read(&self, path: &str) -> Result<Vec<u8>, SyncError>;
     async fn write(
         &self,
@@ -429,6 +445,11 @@ pub struct SyncState {
     /// The confirmed restore still needs one rewind of the local view.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restore_rewind: bool,
+    /// The files left out for what is in them, by path key, and those of them
+    /// that went from their path since: none of this is a deletion, and what
+    /// they are here stays as it was when they last synced.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub left_out: BTreeSet<String>,
 }
 
 impl SyncState {
@@ -737,6 +758,12 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             self.pull(state, &mut report, &rules, guard).await?;
             self.publish_shared(state).await;
             let changes = self.scan(state, &mut report, &rules).await?;
+            // As that listing left them out, before anything else happens.
+            let left_out = self.left_out_now().await?;
+            if !left_out.is_subset(&state.left_out) {
+                state.left_out.extend(left_out);
+                self.store.save(state).await?;
+            }
             if changes.is_empty() {
                 report.converged = true;
                 return Ok(report);
@@ -764,7 +791,11 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             }
             batches.extend(pool.chunks(PUSH_BATCH).map(|chunk| chunk.to_vec()));
             for batch in batches {
-                let pending = self.prepare_batch(batch).await?;
+                // All of them changed since they were listed: the next scan
+                // sees them as they are.
+                let Some(pending) = self.prepare_batch(batch).await? else {
+                    continue;
+                };
                 state.pending = Some(pending.clone());
                 self.store.save(state).await?;
                 if !self.send(state, pending, &mut report, guard).await? {
@@ -1015,11 +1046,65 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     ) -> Result<(), SyncError> {
         self.check_history(state, guard).await?;
         self.refresh_shared(state).await;
-        let mut local = LocalView::new(self.local_revisions(rules).await?);
+        let listed = self.local_revisions(rules).await?;
+        let left_out = self.left_out_now().await?;
+        let there: BTreeSet<String> = listed.keys().map(|path| path_key(path)).collect();
+        let known: BTreeSet<String> = state.files.values().map(|f| path_key(&f.path)).collect();
+        // Saved before anything else: a later round must know that they were.
+        if !left_out.is_subset(&state.left_out) {
+            state.left_out.extend(left_out.iter().cloned());
+            self.store.save(state).await?;
+        }
+        // Those that sync again meet what the others wrote meanwhile. The
+        // shorter list is saved once they have.
+        let (mut back, waiting): (BTreeSet<String>, BTreeSet<String>) =
+            std::mem::take(&mut state.left_out)
+                .into_iter()
+                .partition(|key| {
+                    !left_out.contains(key) && (there.contains(key) || !known.contains(key))
+                });
+        // No rule keeps any of them here now: those that are not in the folder
+        // either come back.
+        let released = if rules.looks_inside() {
+            BTreeSet::new()
+        } else {
+            // Unless this listing still kept it: the rule may have come since.
+            waiting.difference(&left_out).cloned().collect()
+        };
+        state.left_out = waiting;
+        state.left_out.retain(|key| !released.contains(key));
+        let hides = self.replica.hides().await?;
+        if hides || !released.is_empty() {
+            let left_out = &state.left_out;
+            let oversized = self.replica.oversized().await?;
+            let oversized: BTreeSet<String> = oversized.iter().map(|p| path_key(p)).collect();
+            state.files.retain(|_, file| {
+                let key = path_key(&file.path);
+                let stays = file.deleted
+                    || !file.materialized
+                    || there.contains(&key)
+                    || left_out.contains(&key)
+                    || oversized.contains(&key)
+                    || !syncable(&file.path, rules)
+                    || !(hides || released.contains(&key));
+                if !stays {
+                    back.insert(key);
+                }
+                stays
+            });
+        }
+        let mut local = LocalView::new(listed);
         if state.restore_rewind {
             state.restore_rewind = false;
             self.rewind(state, report, &mut local, rules).await?;
             self.store.save(state).await?;
+        } else if !back.is_empty() {
+            self.catch_up(state, &back, report, &mut local, rules)
+                .await?;
+            self.store.save(state).await?;
+        }
+        if hides {
+            self.replica.stop_hiding().await?;
         }
         let fresh = state.applied == 0 && state.files.is_empty();
         if state.applied == 0 && state.files.is_empty() {
@@ -1093,6 +1178,36 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             .map(|head| (head.seq, head.version.version_id));
     }
 
+    /// Applies what others wrote to the files at `back` while this device
+    /// passed over them. Nothing was lost on the server, as [`Self::rewind`]
+    /// has to assume, so each head is news like any other. What came after
+    /// the last round is left to the change feed.
+    async fn catch_up(
+        &self,
+        state: &mut SyncState,
+        back: &BTreeSet<String>,
+        report: &mut Report,
+        local: &mut LocalView,
+        rules: &SyncRules,
+    ) -> Result<(), SyncError> {
+        let heads = self.transport.heads().await?;
+        let applied = state.applied;
+        for head in heads.heads.iter().filter(|head| head.seq <= applied) {
+            let known = state.files.get(&head.version.file_id);
+            if known.is_some_and(|file| file.version == head.version.version_id) {
+                continue;
+            }
+            let waited = known.is_some_and(|file| back.contains(&path_key(&file.path))) || {
+                let metadata = open_metadata(self.keys, self.vault, &head.version)?;
+                back.contains(&path_key(&metadata.path))
+            };
+            if waited {
+                self.apply(state, head, report, local, rules).await?;
+            }
+        }
+        self.settle(state, report, local).await
+    }
+
     /// The server lost versions this device had applied or pushed. Every
     /// file the server still has is set back to its head there, keeping the
     /// local bytes, so the next scan pushes whatever the server lacks as an
@@ -1119,6 +1234,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 continue;
             };
             kept.insert(version.file_id);
+            let left_out = state.left_out.contains(&path_key(&file.path));
             if file.version == version.version_id {
                 continue;
             }
@@ -1130,7 +1246,10 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             let seen =
                 version.content != Content::Tombstone && self.had(&metadata.revision).await?;
             if !seen {
-                remote.push(head);
+                // One that is left out here takes it once it syncs again.
+                if !left_out {
+                    remote.push(head);
+                }
                 continue;
             }
             // It is the base of the next merge again.
@@ -1142,7 +1261,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             // carries the path); take the server's path when they match, so
             // a later local rename is found as a rename.
             let local_revision = local.get(&file.path);
-            let path = if local_revision.is_some() && local_revision != Some(&metadata.revision) {
+            let differs = local_revision.is_some_and(|ours| *ours != metadata.revision);
+            let path = if left_out || differs {
                 file.path.clone()
             } else {
                 metadata.path.clone()
@@ -1363,7 +1483,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 revision: file.revision.clone(),
             }])
             .await?;
-        state.pending = Some(pending);
+        state.pending = pending;
         if let Some(file) = state.files.get_mut(&id) {
             file.deleted = true;
         }
@@ -1395,7 +1515,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 revision: file.revision.clone(),
             }])
             .await?;
-        state.pending = Some(pending);
+        state.pending = pending;
         self.store.save(&state).await?;
         Ok(true)
     }
@@ -1466,6 +1586,19 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         if !syncable(&metadata.path, rules) {
             // A hidden path, pushed by an older device that carried them:
             // this device keeps its own hidden files and ignores it.
+            return Ok(());
+        }
+        // Left out here: it stays as it last synced, and when it syncs again
+        // the heads are gone through anew (`pull`).
+        let here = known.as_ref().map(|file| path_key(&file.path));
+        if let Some(key) = &here
+            && state.left_out.contains(key)
+        {
+            return Ok(());
+        }
+        if state.left_out.contains(&path_key(&metadata.path)) {
+            // The file it would take the name from waits with it.
+            state.left_out.extend(here);
             return Ok(());
         }
         let deleted = version.content == Content::Tombstone;
@@ -2394,6 +2527,12 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         Ok(())
     }
 
+    /// The path keys of what the last listing left out.
+    async fn left_out_now(&self) -> Result<BTreeSet<String>, SyncError> {
+        let left_out = self.replica.left_out().await?;
+        Ok(left_out.iter().map(|path| path_key(path)).collect())
+    }
+
     async fn collision_base(&self, revision: &str) -> Result<Vec<u8>, SyncError> {
         self.store.load_base(revision).await?.ok_or_else(|| {
             SyncError::State("a collision needs a synced version that is not stored".into())
@@ -3107,6 +3246,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         rules: &SyncRules,
     ) -> Result<Vec<Change>, SyncError> {
         let local = self.local_revisions(rules).await?;
+        let mut left_out = self.left_out_now().await?;
+        left_out.extend(state.left_out.iter().cloned());
         let oversized: BTreeSet<String> = self.replica.oversized().await?.into_iter().collect();
         report.skipped = oversized.iter().cloned().collect();
         let mut claimed: BTreeSet<&str> = BTreeSet::new();
@@ -3140,6 +3281,12 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 // delete or rename; it is simply still on the server.
                 continue;
             }
+            if left_out.contains(&path_key(&file.path)) {
+                // Left out for what is in it, moved away since, or waiting for
+                // a name that such a file has: the others keep what they have.
+                claimed.insert(&file.path);
+                continue;
+            }
             if oversized.contains(&file.path) {
                 // Grew past the size limit: its last synced version stays.
                 continue;
@@ -3157,6 +3304,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             file: *id,
                             parent: file.version,
                             path: file.path.clone(),
+                            listed: revision.clone(),
                         });
                     }
                 }
@@ -3192,6 +3340,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                     file: id,
                     parent: file.version,
                     path: to.clone(),
+                    listed: local[to].clone(),
                 });
                 continue;
             }
@@ -3213,6 +3362,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                             file: id,
                             parent: file.version,
                             path: to,
+                            listed: file.revision.clone(),
                         }
                     } else {
                         Change::Rename {
@@ -3231,9 +3381,12 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
                 }),
             }
         }
-        for path in local.keys() {
+        for (path, revision) in &local {
             if !claimed.contains(path.as_str()) {
-                changes.push(Change::Create { path: path.clone() });
+                changes.push(Change::Create {
+                    path: path.clone(),
+                    listed: revision.clone(),
+                });
             }
         }
         Ok(changes)
@@ -3244,40 +3397,63 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
     /// server requires for multi-version pushes and applies atomically;
     /// a single version needs none. The caller rejects a batch where two
     /// changes touch one file (the server requires a file once per push).
-    async fn prepare_batch(&self, changes: Vec<Change>) -> Result<Pending, SyncError> {
+    /// `None` when every file changed since it was listed.
+    async fn prepare_batch(&self, changes: Vec<Change>) -> Result<Option<Pending>, SyncError> {
         debug_assert!(!changes.is_empty() && changes.len() <= PUSH_BATCH);
-        let group = (changes.len() > 1)
+        let mut prepared = Vec::with_capacity(changes.len());
+        for change in changes {
+            prepared.extend(self.prepare_one(change).await?);
+        }
+        if prepared.is_empty() {
+            return Ok(None);
+        }
+        let group = (prepared.len() > 1)
             .then_some(())
             .map(|()| GroupId::random())
             .transpose()
             .map_err(|error| SyncError::State(error.to_string()))?;
-        let mut versions = Vec::with_capacity(changes.len());
-        let mut records = Vec::with_capacity(changes.len());
-        for change in changes {
-            let (mut version, record) = self.prepare_one(change).await?;
+        let mut versions = Vec::with_capacity(prepared.len());
+        let mut records = Vec::with_capacity(prepared.len());
+        for (mut version, record) in prepared {
             version.group = group;
             versions.push(version);
             records.push(record);
         }
-        Ok(Pending {
+        Ok(Some(Pending {
             push: Push::new(versions),
             records,
-        })
+        }))
     }
 
     /// Seals one change (without a group) into a version and its record;
     /// its blobs go to the outbox. [`Self::prepare_batch`] groups them.
-    async fn prepare_one(&self, change: Change) -> Result<(Version, (String, String)), SyncError> {
+    /// `None` when the file is no longer as it was listed: it may have been
+    /// written since, and now say that it is not to sync.
+    async fn prepare_one(
+        &self,
+        change: Change,
+    ) -> Result<Option<(Version, (String, String))>, SyncError> {
         let version_id =
             VersionId::random().map_err(|error| SyncError::State(error.to_string()))?;
         let (file, parent, path, bytes, content) = match change {
-            Change::Create { path } => {
+            Change::Create { path, listed } => {
                 let file = FileId::random().map_err(|error| SyncError::State(error.to_string()))?;
                 let bytes = self.replica.read(&path).await?;
+                if revision_of(&bytes) != listed {
+                    return Ok(None);
+                }
                 (file, None, path, Some(bytes), None)
             }
-            Change::Edit { file, parent, path } => {
+            Change::Edit {
+                file,
+                parent,
+                path,
+                listed,
+            } => {
                 let bytes = self.replica.read(&path).await?;
+                if revision_of(&bytes) != listed {
+                    return Ok(None);
+                }
                 (file, Some(parent), path, Some(bytes), None)
             }
             Change::Rename {
@@ -3342,7 +3518,7 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             display_time_ms: self.now_ms,
         };
         version.metadata = seal_metadata(self.keys, self.vault, &version, &metadata)?;
-        Ok((version, (path, revision)))
+        Ok(Some((version, (path, revision))))
     }
 }
 
@@ -3350,11 +3526,14 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
 enum Change {
     Create {
         path: String,
+        /// Its revision when it was listed: only these bytes go out.
+        listed: String,
     },
     Edit {
         file: FileId,
         parent: VersionId,
         path: String,
+        listed: String,
     },
     Rename {
         file: FileId,

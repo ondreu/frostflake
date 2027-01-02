@@ -627,6 +627,8 @@ pub struct VaultReplica<'a> {
     max_file_bytes: Option<u64>,
     /// Files over the limit at the last listing.
     oversized: std::sync::Mutex<Vec<String>>,
+    /// Files kept here for what is in them, at the last listing.
+    left_out: std::sync::Mutex<Vec<String>>,
 }
 
 impl<'a> VaultReplica<'a> {
@@ -637,6 +639,7 @@ impl<'a> VaultReplica<'a> {
             vault,
             max_file_bytes,
             oversized: std::sync::Mutex::new(Vec::new()),
+            left_out: std::sync::Mutex::new(Vec::new()),
         }
     }
 }
@@ -664,6 +667,10 @@ impl Replica for VaultReplica<'_> {
             .into_iter()
             .map(|(path, _)| path)
             .collect();
+        *self
+            .left_out
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = listing.left_out;
         Ok(listing
             .files
             .into_iter()
@@ -677,6 +684,22 @@ impl Replica for VaultReplica<'_> {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone())
+    }
+
+    async fn left_out(&self) -> Result<Vec<String>, SyncError> {
+        Ok(self
+            .left_out
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone())
+    }
+
+    async fn hides(&self) -> Result<bool, SyncError> {
+        self.vault.sync_took_away().map_err(SyncError::Replica)
+    }
+
+    async fn stop_hiding(&self) -> Result<(), SyncError> {
+        self.vault.sync_mark_away(false).map_err(vault_error)
     }
 
     async fn read(&self, path: &str) -> Result<Vec<u8>, SyncError> {

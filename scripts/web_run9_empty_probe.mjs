@@ -106,7 +106,7 @@ try {
   const seedPlan = await first.evaluate(() => window.pkmSpike.core.seedPlan("2026-12-20", true, false));
   const seeded = seedPlan.map(({ path, source }) => [path, Buffer.from(source).toString("base64")]);
   assert.equal(seeded.length, 34);
-  assert.equal(fingerprint(seeded), "203775ba2d46ca1a459e3f3d389df6ac8df5fb9c3a5ac0f1408338aac1b9cdd7",
+  assert.equal(fingerprint(seeded), "9c6275ef264d1e345ee385762332f35cf3f63d69b6000094b4c605b39b18d6a5",
     "mandatory object notebook seed bytes or paths changed");
 
   // Synthetic notes and a custom artifact folder. CRLF and non-UTF-8 bytes
