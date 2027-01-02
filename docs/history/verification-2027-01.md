@@ -197,5 +197,4 @@ Synthetic notes, Chromium unless it says otherwise, desktop and phone.
 - A block's handle stays there on a slow way to it, over the gap and down the margin;
   columns and views of a base and the columns of a board are dragged into order and
   Undo brings them back (`web_note_editor_probe.mjs`, `web_bases.mjs`).
-- Not tested: the widget's microphone on a real phone, and "Show in folder" in an
-  installed Flatpak.
+- Not tested: "Show in folder" in an installed Flatpak.

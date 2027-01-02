@@ -22,15 +22,8 @@
         android:textColor="@color/frostflake_text_muted"
         android:textSize="15sp" />
     <ImageView
-        android:id="@+id/widget_voice"
-        android:layout_width="48dp"
-        android:layout_height="match_parent"
-        android:contentDescription="@string/frostflake_dictate"
-        android:scaleType="center"
-        android:src="@drawable/frostflake_ic_dictate" />
-    <ImageView
         android:id="@+id/widget_photo"
-        android:layout_width="48dp"
+        android:layout_width="56dp"
         android:layout_height="match_parent"
         android:contentDescription="@string/frostflake_capture_photo_name"
         android:scaleType="center"
