@@ -57,5 +57,7 @@ test("what is not wanted on this device is kept apart from the rule of the vault
   assert.deepEqual(parseHidden('{"hide":["Medical/","#medical",5]}'), ["Medical/", "#medical"]);
   for (const nothing of [null, "", "{oops", "[]", '{"hide":"x"}']) assert.deepEqual(parseHidden(nothing), [], String(nothing));
   assert.equal(formatHidden('{"later":1,"hide":["a"]}', ["#b"]), '{\n  "later": 1,\n  "hide": [\n    "#b"\n  ]\n}\n');
-  assert.equal(formatHidden("{oops", []), '{\n  "hide": []\n}\n');
+  // What it said about files taken out of the folder is not known any more.
+  for (const lost of ["{oops", null, "[]"]) assert.deepEqual(JSON.parse(formatHidden(lost, [])), { away: true, hide: [] });
+  assert.deepEqual(JSON.parse(formatHidden('{"away":true,"hide":["a"]}', [])), { away: true, hide: [] });
 });

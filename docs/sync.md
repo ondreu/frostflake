@@ -820,6 +820,8 @@ such a pattern for a path and lets the note sync, so update every device first.
 syncs and says what is not wanted on this one device, in the same patterns
 (Settings → Sync, "Not on this device"; only where devices sync with each
 other; sync through a server brings everything back first and empties the list).
+`"away": true` in the same file notes that files were taken out. Do not delete
+the file while it says so: the sync through a server would take them for deleted.
 Such a file leaves the folder here and does not come back while the
 rule is there. It is no deletion: the others keep it, and it is not listed
 under Recently deleted. Nothing leaves before this device's log holds it, and

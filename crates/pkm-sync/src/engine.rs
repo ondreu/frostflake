@@ -1068,7 +1068,8 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         let released = if rules.looks_inside() {
             BTreeSet::new()
         } else {
-            waiting.clone()
+            // Unless this listing still kept it: the rule may have come since.
+            waiting.difference(&left_out).cloned().collect()
         };
         state.left_out = waiting;
         state.left_out.retain(|key| !released.contains(key));

@@ -101,7 +101,7 @@ impl DeviceSettings {
         bytes.map_or(Ok(false), |bytes| {
             serde_json::from_slice::<Self>(bytes)
                 .map(|device| device.away)
-                .map_err(|_| format!("{DEVICE_PATH} is damaged; correct or delete it"))
+                .map_err(|_| format!("{DEVICE_PATH} is damaged; correct it, but do not delete it: it says that files are kept off this device"))
         })
     }
 

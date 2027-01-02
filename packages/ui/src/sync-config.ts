@@ -94,9 +94,11 @@ export function parseHidden(text: string | null | undefined): string[] {
   } catch { return []; }
 }
 
-/** The file with other patterns; what a newer app keeps there stays. */
+/** The file with other patterns; what a newer app keeps there stays. One that
+ * cannot be read may have said that files were taken out of this folder
+ * (`away`), so a new one says it: at worst they are looked for in vain. */
 export function formatHidden(text: string | null | undefined, hide: string[]): string {
-  let others: Record<string, unknown> = {};
+  let others: Record<string, unknown> = { away: true };
   try { const parsed: unknown = JSON.parse(text ?? "null"); if (isObject(parsed)) others = parsed; } catch { /* written anew */ }
   return `${JSON.stringify({ ...others, hide }, null, 2)}\n`;
 }
