@@ -48,11 +48,6 @@ object CaptureBridge {
                 activity.startActivity(CaptureActivity.intent(activity, action).putExtra(CaptureActivity.EXTRA_TEXT, message.optString("text")))
                 reply.postMessage("""{"type":"capture"}""")
             }
-            "voice" -> {
-                // Without a choice in it, it only asks what is chosen.
-                if (message.has("records")) CaptureWidget.setRecords(activity.applicationContext, message.optBoolean("records"))
-                reply.postMessage(JSONObject().put("type", "voice").put("records", CaptureWidget.records(activity)).toString())
-            }
             "widget" -> {
                 val widget = if (message.optString("kind") == "tasks") TaskWidget::class.java else CaptureWidget::class.java
                 val manager = activity.getSystemService(AppWidgetManager::class.java)
