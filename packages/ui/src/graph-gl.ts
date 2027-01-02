@@ -12,6 +12,10 @@ import { namesAt } from "./graph-look.ts";
 import type { FromPainter, PaintScene, ToPainter } from "./graph-painter.ts";
 import { createStage, type Lights, type Stage, type View } from "./graph-stage.ts";
 
+/** Programs that stand in for a graphics card; the page paints faster than they do. */
+const NO_CARD = /swiftshader|llvmpipe|softpipe|software|basic render/i;
+/** Pictures the card is measured on, and how long one may take it, in milliseconds. */
+const TRIED = 5; const SLOW = 14;
 /** One image of the areas fades into the next. */
 const MIX = 160;
 /** The notes of one row of a texture. */
@@ -177,6 +181,8 @@ function glStage(top: HTMLCanvasElement, onLost: () => void, makeWorker: () => W
   const any = (globalThis as { frostflakeGraphGl?: boolean }).frostflakeGraphGl === true;
   const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false, stencil: false, failIfMajorPerformanceCaveat: !any });
   if (!gl) return null;
+  const named = gl.getExtension("WEBGL_debug_renderer_info");
+  if (!any && NO_CARD.test(String(gl.getParameter(named ? named.UNMASKED_RENDERER_WEBGL : gl.RENDERER)))) { gl.getExtension("WEBGL_lose_context")?.loseContext(); return null; }
   const made = {} as Record<Name, { program: WebGLProgram; at: (name: string) => WebGLUniformLocation | null }>;
   for (const name of Object.keys(PROGRAMS) as Name[]) {
     const program = gl.createProgram()!;
@@ -280,6 +286,9 @@ function glStage(top: HTMLCanvasElement, onLost: () => void, makeWorker: () => W
     for (let index = 0; index < notes.length; index += 1) { places[index * 2] = notes[index].x; places[index * 2 + 1] = notes[index].y; }
   };
   let placesOf = -1;
+  /** Not every browser says what draws, so the first pictures are timed. */
+  const took: number[] = [];
+  const point = new Uint8Array(4);
 
   return {
     idle: true,
@@ -313,6 +322,7 @@ function glStage(top: HTMLCanvasElement, onLost: () => void, makeWorker: () => W
       for (const each of [canvas, above]) if (each.width !== wide || each.height !== high) { each.width = wide; each.height = high; }
       if (placesOf !== version) { copyPlaces(notes); placesOf = version; }
       const shown: Scene = { ...scene, places };
+      const began = performance.now();
       const count = notes.length; const links = scene.links.length / 2;
       const { degree, ghosts, slots, current, beside, colors, look: choice, many } = scene;
       if (sent.version !== version) { placeList(count, (into) => into.set(places)); sent.version = version; }
@@ -404,13 +414,19 @@ function glStage(top: HTMLCanvasElement, onLost: () => void, makeWorker: () => W
       gl.uniform3fv(at("uGroups"), [colors.plain, ...colors.groups].flatMap(colorOf));
       for (const pass of passes) { gl.uniform1f(at("uPass"), pass); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count); }
       gl.bindVertexArray(null);
+      if (!any && took.length < TRIED) {
+        // A point can be read only once the picture is done.
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, point);
+        // The first one also makes the card ready.
+        if (took.push(performance.now() - began) === TRIED && Math.min(...took.slice(1)) > SLOW) { queueMicrotask(onLost); }
+      }
 
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalAlpha = 1;
       ctx.clearRect(0, 0, wide, high);
       const placed = spots && glide(spots);
       if (placed?.gliding) arrived = true;
-      drawOver(ctx, shown, seen, { names, groups: placed?.names ?? null, over: view.over, lit: lights.lit, motion }, lights.one);
+      if (drawOver(ctx, shown, seen, { names, groups: placed?.names ?? null, over: view.over, lit: lights.lit, motion }, lights.one)) arrived = true;
       return true;
     },
     stop(): void {

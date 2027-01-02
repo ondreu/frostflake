@@ -439,7 +439,7 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
           if (ctx) {
             const light = { focus: motion.focus, active: view.lights.one, lit: motion.lit, over: motion.over, links: motion.links, pairs: motion.pairs };
             for (const _ of paintPicture(ctx, whole, light, area, areas, () => document.createElement("canvas")));
-            drawOver(ctx, whole, area, { names, groups: placed?.names ?? null, over: overRef.current, lit: view.lights.lit, motion }, view.lights.one);
+            if (drawOver(ctx, whole, area, { names, groups: placed?.names ?? null, over: overRef.current, lit: view.lights.lit, motion }, view.lights.one)) dirtyRef.current = true;
           }
         }
         // A new viewBox lays out every element again, so while the camera moves they only move with it.

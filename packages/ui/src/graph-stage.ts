@@ -222,7 +222,7 @@ export function createStage(makeWorker: () => Worker | null = () => typeof Offsc
       if (grown.length) for (const _ of paintNotes(ctx, shown, light, seen, grown));
       const placed = spots && glide(spots);
       if (placed?.gliding) arrived = true;
-      drawOver(ctx, shown, seen, { names, groups: placed?.names ?? null, over: view.over, lit: lights.lit, motion }, lights.one);
+      if (drawOver(ctx, shown, seen, { names, groups: placed?.names ?? null, over: view.over, lit: lights.lit, motion }, lights.one)) arrived = true;
       return true;
     },
     stop(): void { worker?.terminate(); steps = null; order = null; for (const { image } of layers) drop(image); if (base) drop(base.image); layers = []; base = null; },

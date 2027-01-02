@@ -336,7 +336,43 @@ export type Overlay = {
 const widths = new Map<string, number>();
 let widthsOf = "";
 
-export function drawOver(ctx: CanvasRenderingContext2D, scene: Scene, seen: Window, overlay: Overlay, active: number | null): void {
+/** Names as they were drawn once, side by side in one image: words are the slowest thing to draw, and they only move. */
+type Sprite = { x: number; y: number; wide: number; high: number; fresh: boolean };
+const SHEET = 2048;
+/** So many new names are drawn in one picture; the others come in the next ones. */
+const FRESH = 16;
+let sheet: { ctx: CanvasRenderingContext2D; known: Map<string, Sprite>; x: number; y: number; high: number } | null = null;
+/** The image of a name; null when there can be none, or when it is a new one and may not be drawn `now`. */
+function spriteOf(text: string, font: string, size: number, wide: number, ink: string, back: string, clear: number, now: boolean): Sprite | null {
+  if (!sheet) {
+    const ctx = Object.assign(document.createElement("canvas"), { width: SHEET, height: SHEET }).getContext("2d");
+    if (!ctx) return null;
+    ctx.lineJoin = ctx.lineCap = "round";
+    ctx.textAlign = "center"; ctx.textBaseline = "top";
+    sheet = { ctx, known: new Map(), x: 0, y: 0, high: 0 };
+  }
+  const key = `${font}|${ink}|${back}|${clear}|${text}`;
+  const known = sheet.known.get(key);
+  if (known || !now) return known ?? null;
+  const edge = Math.ceil(size / 4) + 1;
+  const sprite = { x: 0, y: 0, wide: Math.ceil(wide) + edge * 2, high: Math.ceil(size * 1.4) + edge * 2, fresh: true };
+  if (sprite.wide > SHEET) return null;
+  if (sheet.x + sprite.wide > SHEET) { sheet.x = 0; sheet.y += sheet.high; sheet.high = 0; }
+  if (sheet.y + sprite.high > SHEET) { sheet.known.clear(); sheet.ctx.clearRect(0, 0, SHEET, SHEET); sheet.x = sheet.y = sheet.high = 0; }
+  sprite.x = sheet.x; sprite.y = sheet.y;
+  sheet.x += sprite.wide; sheet.high = Math.max(sheet.high, sprite.high);
+  sheet.known.set(key, sprite);
+  const { ctx } = sheet;
+  ctx.font = font;
+  ctx.lineWidth = size / NAME * 3;
+  ctx.strokeStyle = back; ctx.fillStyle = ink;
+  ctx.globalAlpha = 0.8; ctx.strokeText(text, sprite.x + sprite.wide / 2, sprite.y + edge);
+  ctx.globalAlpha = clear; ctx.fillText(text, sprite.x + sprite.wide / 2, sprite.y + edge);
+  return sprite;
+}
+
+/** Draws the rings and names; true when more names wait for the next picture. */
+export function drawOver(ctx: CanvasRenderingContext2D, scene: Scene, seen: Window, overlay: Overlay, active: number | null): boolean {
   const { places, degree, ghosts, slots, look, many, colors, current, beside } = scene;
   const { names, groups, over, lit, motion } = overlay;
   const { scale, px, left, right, top, bottom } = seen;
@@ -431,24 +467,26 @@ export function drawOver(ctx: CanvasRenderingContext2D, scene: Scene, seen: Wind
   const order = [...boxes.filter(({ index }) => key(index)), ...taken, ...boxes.filter(({ index }) => !key(index))];
   const room = roomForNames(order);
   motion.want(new Map((look.names === "all" && !many ? boxes : room).flatMap(({ index }) => index >= 0 ? [[index, clear(index)]] : [])));
-  ctx.lineWidth = 3 * px;
-  ctx.strokeStyle = back;
-  let font = "";
+  // They keep their size on the screen at every zoom, so they stand on its pixels.
+  const zoomed = seen.dpr * scale;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  let fresh = 0; let waits = false;
   for (const index of [...motion.named].sort((a, b) => a - b)) {
     const shown = motion.names[index];
     if (shown < 0.01) continue;
-    const name = short(names[index]);
-    const next = `${weight(index)} ${tall(index)}px ${colors.font}`;
-    if (next !== font) ctx.font = font = next;
     const x = X(index); const y = below(index);
     // A name that fades where it cannot be seen is not drawn.
     if (x < left - 200 * px || x > right + 200 * px || y > bottom || y < top - 40 * px) continue;
-    ctx.globalAlpha = 0.8 * shown;
-    ctx.strokeText(name, x, y);
-    ctx.globalAlpha = (ghosts[index] ? 0.7 : 1) * shown;
-    ctx.fillStyle = index === active ? accent : ink;
-    ctx.fillText(name, x, y);
+    const name = short(names[index]);
+    const high = (degree[index] > 7 ? NAME + 1 : NAME) * seen.dpr;
+    const sprite = spriteOf(name, `${weight(index)} ${high}px ${colors.font}`, high, long(name, weight(index), high), index === active ? accent : ink, back, ghosts[index] ? 0.7 : 1, fresh < FRESH);
+    if (!sprite) { waits = true; continue; }
+    if (sprite.fresh) { sprite.fresh = false; fresh += 1; }
+    ctx.globalAlpha = shown;
+    ctx.drawImage(sheet!.ctx.canvas, sprite.x, sprite.y, sprite.wide, sprite.high,
+      Math.round((x - left) * zoomed - sprite.wide / 2), Math.round((y - top) * zoomed - Math.ceil(high / 4) - 1), sprite.wide, sprite.high);
   }
+  aim(ctx, seen);
 
   // How alike the lit notes are, where that covers no name.
   const shares = scene.similar.flatMap(({ source, target, score }, index) => {
@@ -472,4 +510,5 @@ export function drawOver(ctx: CanvasRenderingContext2D, scene: Scene, seen: Wind
     ctx.fillText(text, x, y + 0.5 * px);
   }
   ctx.globalAlpha = 1;
+  return waits;
 }
