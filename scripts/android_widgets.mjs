@@ -69,7 +69,10 @@ const DENSITY = Number(/(\d+)/.exec(shell("wm density"))[1]) / 160;
 async function home() {
   shell("input keyevent KEYCODE_HOME");
   await until(() => /launcher/i.test(focus()), "the home screen");
-  await pause(1200);
+  await pause(1000);
+  // The first one can only close what is open there; this one goes to the first page.
+  shell("input keyevent KEYCODE_HOME");
+  await pause(1000);
 }
 /** An empty home screen: every widget of before is gone with it. */
 async function empty() {
@@ -104,10 +107,11 @@ async function add(name) {
 }
 const settingUp = () => focus().includes("WidgetSetup");
 
-/** A row of the setup, scrolled to if it must be. */
+/** A row of the setup, scrolled to if it must be; not the title above, which can say the same. */
 async function row(pattern) {
   for (let i = 0; i < 7; i += 1) {
-    const node = nodes().find((one) => says(pattern)(one) && box(one)[3] - box(one)[1] > 8 && box(one)[3] < HEIGHT - 40);
+    const all = nodes(), top = box(all.find((one) => attribute(one, "content-desc") === "Preview"))[3];
+    const node = all.find((one) => says(pattern)(one) && box(one)[1] > top && box(one)[3] - box(one)[1] > 8 && box(one)[3] < HEIGHT - 40);
     if (node) return node;
     const down = i < 4 ? [0.85, 0.6] : [0.55, 0.85];
     shell(`input swipe ${WIDTH / 2} ${Math.round(HEIGHT * down[0])} ${WIDTH / 2} ${Math.round(HEIGHT * down[1])} 500`);
@@ -186,13 +190,14 @@ async function step(name, work) {
   }
 }
 
+// Without the tag a box is no task in a new notebook, as in the app.
 const TASKS = `# Home
 
-- [ ] Buy milk #home 📅 ${today}
-- [ ] Pay the rent ⏫ 📅 ${day(-1)}
-- [ ] Plan the trip #trip 📅 ${day(3)}
-- [ ] Read a book
-- [x] Old thing ✅ ${day(-1)}
+- [ ] Buy milk #task #home 📅 ${today}
+- [ ] Pay the rent #task ⏫ 📅 ${day(-1)}
+- [ ] Plan the trip #task #trip 📅 ${day(3)}
+- [ ] Read a book #task
+- [x] Old thing #task ✅ ${day(-1)}
 `;
 const PACKING = `# Packing
 
@@ -265,7 +270,7 @@ await step("a tick with the app closed", async () => {
   await until(() => read("Home.md") !== before, "the tick in the note");
   const now = read("Home.md");
   assert.deepEqual(now.split("\n").filter((line) => !line.includes("Buy milk")), before.split("\n").filter((line) => !line.includes("Buy milk")));
-  assert.match(now, /- \[x\] Buy milk #home/);
+  assert.match(now, /- \[x\] Buy milk #task #home/);
   await pause(1500);
   shot("tasks-ticked");
   await tapOn(box_("Buy milk"), "its box again");
@@ -433,7 +438,6 @@ await step("after a restart of the phone", async () => {
   attempt(() => shell("wm dismiss-keyguard"));
   await pause(12_000);
   await home();
-  await home();
   assert.equal(placed(), before);
   await find(says(/Pay the rent/), "the tasks", 20);
   shot("after-restart");
@@ -471,13 +475,11 @@ await step("the update from the older version", async () => {
   for (const name of ["Tasks", "Quick capture"]) { await add(name); assert.ok(!settingUp()); }
   await refresh();
   await home();
-  await home();
   await find(says(/Pay the rent/), "the tasks of the older version", 20);
   shot("update-before");
   const before = nodes().filter((node) => /task_title|task_due|tasks_title/.test(attribute(node, "resource-id"))).map((node) => attribute(node, "text"));
   adb("install", "-r", apk);
   await pause(8000);
-  await home();
   await home();
   shot("update-after");
   const after = nodes().filter((node) => /task_title|task_due|tasks_title/.test(attribute(node, "resource-id"))).map((node) => attribute(node, "text"));
