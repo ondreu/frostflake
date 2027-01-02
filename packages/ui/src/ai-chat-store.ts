@@ -19,6 +19,7 @@ import { RULE_TOOL, rulesPrompt, rulesText } from "./ai-rules.ts";
 import { loadedGroups, memorySpecs, resultCarriesVaultContent, runTool, toolSpecs, type ChangeDecision, type ChangePreview, type ProposedChange } from "./ai-tools.ts";
 import { announceWriting, cancelWriting } from "./ai-writing.ts";
 import { scopeOf, selectionRule, type ScopeBox, type SelectionScope } from "./ai-selection.ts";
+import { CHATS_KEY, chatDiskWaits, keepChats, listenToChatDisk, readChats, whenChatsRead } from "./ai-chat-disk.ts";
 import type { DailySettings, NoteHost } from "./host.ts";
 import { t } from "./i18n.ts";
 import { holdsLeave } from "./leave-safely.ts";
@@ -81,7 +82,7 @@ export type ChatState = {
 };
 
 /** Chats from before each vault had its own list. Nothing says which vault they belong to, so they wait here until the user takes them into one. */
-const STORE_KEY = "pkm-ai-chats";
+const STORE_KEY = CHATS_KEY;
 const storeKey = (vault: string) => vault ? `${STORE_KEY}:${vault}` : STORE_KEY;
 /** The open vault; "" while none is named (tests, a page without a vault). */
 let active = "";
@@ -115,7 +116,7 @@ function settled(conversation: Conversation): Conversation {
 
 type Kept = { conversations: Conversation[]; currentId: string | null };
 function readKept(key: string): Kept {
-  try { return parseKept(globalThis.localStorage?.getItem(key)); } catch { return parseKept(null); }
+  try { return parseKept(readChats(key)); } catch { return parseKept(null); }
 }
 function parseKept(raw: string | null | undefined): Kept {
   try {
@@ -144,7 +145,7 @@ function writeGone(vault: string, gone: Record<string, number>) {
 const seen = new Map<string, string | null>();
 /** Vaults whose newest chats did not fit into the browser's storage. */
 const full = new Set<string>();
-const rawList = (vault: string) => { try { return globalThis.localStorage?.getItem(storeKey(vault)) ?? null; } catch { return null; } };
+const rawList = (vault: string) => { try { return readChats(storeKey(vault)); } catch { return null; } };
 
 function load(vault: string): ChatState {
   seen.set(vault, rawList(vault));
@@ -191,7 +192,7 @@ let older: { raw: string | null; list: Conversation[] } | null = null;
 /** Chats from before the lists were apart, newest first; none while no vault is named. */
 export function olderChats(): Conversation[] {
   let raw: string | null = null;
-  try { raw = active ? globalThis.localStorage?.getItem(STORE_KEY) ?? null : null; } catch { raw = null; }
+  try { raw = active ? readChats(STORE_KEY) : null; } catch { raw = null; }
   if (older?.raw !== raw || !older) older = { raw, list: raw ? readKept(STORE_KEY).conversations.filter((item) => item.entries.length) : [] };
   return older.list;
 }
@@ -209,11 +210,8 @@ export function takeOlderChats(ids: readonly string[]): boolean {
   const have = new Set(list.map((item) => item.id));
   const next = { ...current, conversations: [...list, ...wanted.filter((item) => !have.has(item.id)).map(settled)].sort((a, b) => b.updated - a.updated) };
   try {
-    write(active, next.conversations, next.currentId);
-    const written = new Set(readKept(storeKey(active)).conversations.map((item) => item.id));
-    if (!wanted.every((item) => written.has(item.id))) return false;
     const left = readKept(STORE_KEY);
-    globalThis.localStorage.setItem(STORE_KEY, JSON.stringify({ ...left, conversations: left.conversations.filter((item) => !ids.includes(item.id)) }));
+    write(active, next.conversations, next.currentId, [STORE_KEY, JSON.stringify({ ...left, conversations: left.conversations.filter((item) => !ids.includes(item.id)) })]);
   } catch { return false; }
   states.set(active, next);
   announceChatVault();
@@ -227,9 +225,18 @@ function kept(conversation: Conversation): Conversation {
       ? { ...turn, images: turn.images.map(({ name, mime }) => ({ name, mime })) } : turn) } : conversation;
 }
 
-function write(vault: string, conversations: Conversation[], currentId: string | null) {
-  const raw = JSON.stringify({ conversations: conversations.filter((item) => item.entries.length).map(kept), currentId });
-  globalThis.localStorage?.setItem(storeKey(vault), raw);
+/** A chat as it is kept. Only the one that is being answered changes, so the others are not written out again each time. */
+const written = new WeakMap<Conversation, string>();
+function textOf(conversation: Conversation): string {
+  let text = written.get(conversation);
+  if (text === undefined) written.set(conversation, text = JSON.stringify(kept(conversation)));
+  return text;
+}
+
+/** `also` is kept only together with it, and after it. */
+function write(vault: string, conversations: Conversation[], currentId: string | null, also?: [key: string, text: string]) {
+  const raw = `{"conversations":[${conversations.filter((item) => item.entries.length).map(textOf).join(",")}],"currentId":${JSON.stringify(currentId)}}`;
+  keepChats([[storeKey(vault), raw], ...also ? [also] : []]);
   seen.set(vault, raw);
   full.delete(vault);
 }
@@ -268,6 +275,7 @@ function withOthers(vault: string, mine: Conversation[]): Conversation[] {
 }
 
 function persist(vault: string) {
+  if (chatDiskWaits()) return;
   const state = chatState(vault);
   const conversations = withOthers(vault, state.conversations);
   if (conversations !== state.conversations) states.set(vault, { ...state, conversations });
@@ -280,7 +288,10 @@ export const chatsNotKept = () => full.has(active);
 
 /** Another window wrote to the open vault's chats: they show here, too. */
 function fromStorage(event: StorageEvent) {
-  if (event.key !== storeKey(active) || !states.has(active)) return;
+  otherWindow(event.key);
+}
+function otherWindow(key: string | null) {
+  if (key !== storeKey(active) || !states.has(active)) return;
   const state = chatState(active);
   // While a reply is written, its next save brings both together.
   if (state.running) return;
@@ -288,6 +299,21 @@ function fromStorage(event: StorageEvent) {
   seen.set(active, rawList(active));
   set({ ...state, conversations }, false);
 }
+
+listenToChatDisk({
+  ready() { states.clear(); seen.clear(); announceChatVault(); },
+  changed: otherWindow,
+  crossed(key, base) {
+    const vault = [...states.keys()].find((name) => storeKey(name) === key);
+    if (vault === undefined) return;
+    seen.set(vault, base);
+    set({ ...chatState(vault) }, true, vault);
+  },
+  kept(keys, ok) {
+    for (const vault of states.keys()) if (keys.includes(storeKey(vault)) && full.has(vault) === ok) { if (ok) full.delete(vault); else full.add(vault); }
+    announceChatVault();
+  },
+});
 
 // ----- the user's other devices -----
 
@@ -310,6 +336,7 @@ export const chatsMark = (vault: string): unknown => chatState(vault);
 export function takeChatRecord(vault: string, text: string): boolean {
   const record = readChatRecord(text);
   if (!record) return true;
+  if (chatDiskWaits()) return false;
   const state = chatState(vault);
   if (state.running && state.currentId === record.id) return false;
   const here = state.conversations.find((item) => item.id === record.id);
@@ -602,6 +629,7 @@ export async function sendMessage(options: SendOptions) {
   const text = skill ? [`Follow my saved instruction “${skill.name}”:`, skill.instruction.trim(), typed].filter(Boolean).join("\n\n") : typed;
   if (!text || chatState().running) return;
   const vault = active;
+  if (chatDiskWaits()) await whenChatsRead();
   let conversation = currentConversation(vault);
   const wanted = conversation ? conversation.agent ?? FROSTY : options.agent ?? FROSTY;
   let assistant: Assistant = frosty();

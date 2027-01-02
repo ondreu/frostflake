@@ -5578,6 +5578,13 @@ async fn clipboard_files(window: tauri::WebviewWindow) -> Result<Vec<String>, Co
     Ok(files)
 }
 
+/// A command that is not `async` runs inside a call from the webview, where a
+/// panic cannot unwind: it would end the whole app. It ends the command only.
+/// The panic hook has logged it by then.
+fn survive<T>(run: impl FnOnce() -> T, after_a_panic: impl FnOnce() -> T) -> T {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|_| after_a_panic())
+}
+
 fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     let builder = video::register(builder)
         .manage(imports::Imports::default())
@@ -5585,7 +5592,7 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         .manage(uploads::Uploads::default())
         .manage(recordings::Recordings::default())
         .manage(pairing::Joining::default());
-    builder.invoke_handler(tauri::generate_handler![
+    let commands: Box<dyn Fn(tauri::ipc::Invoke) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
         open_url,
         updates::update_state,
         updates::update_look,
@@ -5901,7 +5908,17 @@ fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::W
         attachments::decode_image,
         attachments::open_external,
         attachments::reveal_in_folder
-    ])
+    ]);
+    builder.invoke_handler(move |invoke| {
+        let resolver = invoke.resolver.clone();
+        survive(
+            || commands(invoke),
+            || {
+                resolver.reject(failed("fault", "The app ran into a fault while doing this."));
+                true
+            },
+        )
+    })
 }
 
 /// What the user's own agent starts to reach a vault on this computer.

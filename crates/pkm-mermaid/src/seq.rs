@@ -355,7 +355,7 @@ fn parse_note_line(text: &str, at: usize, after: &str) -> Option<SeqLine> {
     let raw = &text[text_at..];
     let trimmed_start = raw.len() - raw.trim_start().len();
     let trimmed = raw.trim_end();
-    let take = trimmed.len() - trimmed_start;
+    let take = trimmed.len().saturating_sub(trimmed_start);
     let span = (text_at + trimmed_start, text_at + trimmed_start + take);
     Some(SeqLine::Note(NoteOcc {
         position: position.to_owned(),
@@ -419,7 +419,7 @@ fn parse_message_line(text: &str) -> Option<MessageOcc> {
         let raw = &text[at + 1..];
         let trimmed_start = raw.len() - raw.trim_start().len();
         let trimmed = raw.trim_end();
-        let take = trimmed.len() - trimmed_start;
+        let take = trimmed.len().saturating_sub(trimmed_start);
         let span = (at + 1 + trimmed_start, at + 1 + trimmed_start + take);
         (text[span.0..span.1].to_owned(), Some(span), Some(at))
     } else if at >= text.len() {

@@ -331,11 +331,37 @@ pub enum Operation {
 /// Plans `operations` against one fence body: the byte patches in body
 /// coordinates, or the first failure. An empty result changed nothing.
 pub fn plan_edits(body: &str, operations: &[Operation]) -> Result<Vec<Patch>, EditError> {
-    let mut working = Working::new(body);
-    for operation in operations {
-        working.apply(operation)?;
+    // Nothing is written here, so a fault in the planning is only a refusal.
+    // Left alone it would take the whole desktop app down with it.
+    std::panic::catch_unwind(|| {
+        let mut working = Working::new(body);
+        for operation in operations {
+            working.apply(&on_one_line(operation)?)?;
+        }
+        working.finish()
+    })
+    .unwrap_or_else(|_| Err(EditError::invalid_op()))
+}
+
+/// Every statement is one line. A line break in a name or a label would make
+/// two of it, and every place counted after it would be wrong: what is read
+/// gets Mermaid's own break, the rest a space.
+fn on_one_line(operation: &Operation) -> Result<Operation, EditError> {
+    fn clean(key: &str, value: &mut Value) {
+        match value {
+            Value::String(text) if text.contains(['\n', '\r']) => {
+                let read = matches!(key, "label" | "text" | "description" | "alias");
+                let lines: Vec<&str> = text.trim().lines().map(str::trim).collect();
+                *text = lines.join(if read { "<br/>" } else { " " });
+            }
+            Value::Array(list) => list.iter_mut().for_each(|item| clean(key, item)),
+            Value::Object(map) => map.iter_mut().for_each(|(key, item)| clean(key, item)),
+            _ => {}
+        }
     }
-    working.finish()
+    let mut value = serde_json::to_value(operation).map_err(|_| EditError::invalid_op())?;
+    clean("", &mut value);
+    serde_json::from_value(value).map_err(|_| EditError::invalid_op())
 }
 
 /// The working document: the body's lines as texts (endings excluded),

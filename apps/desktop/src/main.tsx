@@ -11,6 +11,7 @@ import { VaultExport } from "../../../packages/ui/src/vault-export";
 import { SafetySettings } from "../../../packages/ui/src/safety-settings";
 import { t } from "../../../packages/ui/src/i18n";
 import { setImportHost } from "../../../packages/ui/src/import-host";
+import { openChatDisk } from "../../../packages/ui/src/ai-chat-disk";
 import { SettingsProvider, useSettings } from "../../../packages/ui/src/settings";
 import { Welcome } from "../../../packages/ui/src/welcome";
 import { ConventionsPanel } from "../../../packages/ui/src/conventions-panel";
@@ -47,6 +48,7 @@ import "katex/dist/katex.min.css";
 
 tauriHost.share = tauriShare;
 
+void openChatDisk();
 const root = createRoot(document.getElementById("root")!);
 
 /** The host's read-only answer, loaded once when the vault settings open. */

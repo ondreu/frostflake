@@ -4,6 +4,7 @@
 // chunk, fetched only when a notebook is opened or created.
 
 import { createRoot, type Root } from "react-dom/client";
+import { openChatDisk } from "../../../packages/ui/src/ai-chat-disk.ts";
 import { SettingsProvider } from "../../../packages/ui/src/settings.tsx";
 import { Welcome, type VaultHost } from "../../../packages/ui/src/welcome.tsx";
 import { setImportHost } from "../../../packages/ui/src/import-host.ts";
@@ -27,6 +28,7 @@ import "katex/dist/katex.min.css";
 
 performance.mark("ff:boot:main");
 
+void openChatDisk();
 const root: Root = createRoot(document.getElementById("root")!);
 let corePromise: Promise<Core> | null = null;
 function loadCoreOnce(): Promise<Core> {
