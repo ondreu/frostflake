@@ -229,6 +229,9 @@ function useAsked(share: NoteHost["share"]): boolean {
 const NEVER = () => () => {};
 /** The text Ctrl+F looks through, when the open view has one (see `findRoot` in find-bar). */
 const hasFindText = () => Array.from(document.querySelectorAll(".doc-scroll:not([hidden]) :is(.source-layer, .preview .ProseMirror)")).some((node) => node.getClientRects().length > 0);
+const SpellingSettings = lazy(() => import("./spelling"));
+// It loads for everyone at the start: when it cannot (no network, a page that is being left), words go unchecked and the app goes on.
+const Spelling = lazy(() => import("./spelling").then((module) => ({ default: module.Spelling }), () => ({ default: () => null })));
 const VaultIdentity = lazy(() => import("./vault-identity"));
 // The object notebook's dialogs (schema, type change, its Inbox) load on demand.
 const TypePanel = lazy(() => import("./type-editor").then((module) => ({ default: module.TypePanel })));
@@ -2570,6 +2573,10 @@ export function Editor({ host: given, subtitle, vaultKey, vaultLocation, vaultSw
       topRight={statusSlot?.(context)}
       commandMenu={{ shortcut: shortcutLabel, open: () => setSwitching(true) }}
       settingsSections={[
+        ...(host.spelling ? [{
+          id: "spelling", name: t("spelling.title", "Spelling"), icon: "type" as const,
+          render: () => <Suspense fallback={null}><SpellingSettings host={host} canWrite={canWrite} /></Suspense>,
+        }] : []),
         ...(vaultSwitcher ? [{
           id: "vault-look", name: t("vault.title", "Vault"), icon: "folder" as const,
           render: () => <Suspense fallback={null}><VaultIdentity name={subtitle ?? t("vault.local", "Local vault")} current={vaultLocation} host={vaultSwitcher} look={vaultLook.look} onLook={vaultLook.change} canWrite={canWrite} onOpened={onVaultOpened} /></Suspense>,
@@ -2618,6 +2625,7 @@ export function Editor({ host: given, subtitle, vaultKey, vaultLocation, vaultSw
           }} />}
           <TaskDialog quick={(done) => <QuickAdd autoFocus roomy onAdded={done} />} />
           <TaskToast />
+          {host.spelling && canWrite && <Suspense fallback={null}><Spelling host={host} refresh={filesVersion} say={setStatus} /></Suspense>}
           {canWrite && host.recordings && <RecorderPlace host={host} />}
           {finding > 0 && note && <Suspense fallback={null}><FindBar again={finding} phone={mobile} onClose={closeFind} /></Suspense>}
           {exportingPdf && note && <Suspense fallback={null}><PdfExport key={note.path} host={host} note={note} vaultKey={vaultKey} phone={mobile} onClose={() => setExportingPdf(false)} /></Suspense>}

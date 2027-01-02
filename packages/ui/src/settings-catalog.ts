@@ -18,7 +18,7 @@ export const PAGE_GROUPS: readonly PageGroup[] = [
 ];
 
 /** Pages that moved into another one: links to the old id still open the right place. */
-const MOVED: Readonly<Record<string, string>> = { "artifact-permissions": "privacy", "vault-look": "vault" };
+const MOVED: Readonly<Record<string, string>> = { "artifact-permissions": "privacy", "vault-look": "vault", spelling: "editor" };
 
 export function pageFor(id: string): string {
   return MOVED[id] ?? id;
@@ -83,7 +83,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "editor", label: t("settings.lineWidth", "Line width"), words: "column readable full width", wide: true },
   { page: "editor", label: t("properties.placement", "Properties placement"), words: "frontmatter metadata yaml" },
   { page: "editor", label: t("settings.relativeDates", "Relative dates"), words: "today yesterday" },
-  { page: "editor", label: t("settings.spellcheck", "Check spelling"), words: "spellcheck dictionary typos" },
+  { page: "editor", label: t("settings.spellcheck", "Check spelling"), words: "spellcheck spelling dictionary typos language" },
   { page: "editor", label: t("settings.canvasWheel", "Mouse wheel on a canvas"), words: "zoom scroll pan trackpad" },
   { page: "files", label: t("settings.attachmentFolder", "Attachment folder"), words: "images pictures paste upload" },
   { page: "files", label: t("settings.excalidrawFolder", "Excalidraw folder"), words: "drawings sketches" },

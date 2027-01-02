@@ -63,7 +63,24 @@ function tapNode(node) {
   const [left, top, right, bottom] = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(node).slice(1).map(Number);
   shell(`input tap ${(left + right) >> 1} ${(top + bottom) >> 1}`);
 }
-const answer = async (button) => tapNode(await find((node) => attribute(node, "resource-id").endsWith(`:id/${button}`), button));
+/**
+ * Android's question is in the tree before it takes touches: a tap that early goes to the screen behind it, and closes
+ * quick capture. It also moves while the keyboard goes away. So it is answered in front and at rest, until it is gone.
+ */
+const answer = async (button) => {
+  const asked = () => /mCurrentFocus=.*permissioncontroller/i.test(attempt(() => shell("dumpsys window")));
+  const named = (one) => attribute(one, "resource-id").endsWith(`:id/${button}`);
+  const seen = () => tree().match(/<node [^>]*>/g)?.find(named);
+  await find(named, button);
+  await until(asked, "the question in front");
+  await until(async () => {
+    const before = seen();
+    await pause(500);
+    const node = seen();
+    if (node && before && attribute(node, "bounds") === attribute(before, "bounds") && asked()) { tapNode(node); await pause(1500); }
+    return !asked();
+  }, "the answer to be taken");
+};
 const allow = () => answer("permission_allow_foreground_only_button");
 
 // --- in a note, with the web view's recorder ---------------------------------

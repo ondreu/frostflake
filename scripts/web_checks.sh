@@ -42,6 +42,7 @@ build() {
   node scripts/web_hearth_abi.mjs apps/web/public/pkm_hearth.wasm
   node scripts/web_attachments_abi.mjs apps/web/public/pkm_attachments.wasm
   node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_import.wasm
+  node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_spell.wasm
   node scripts/web_import_abi.mjs apps/web/public/pkm_import.wasm
   node crates/pkm-syntax/harness/wasm-size.mjs apps/web/public/pkm_sheets.wasm
   node scripts/web_sheets_abi.mjs apps/web/public/pkm_sheets.wasm
@@ -105,6 +106,7 @@ rest4() {
   strict node scripts/web_formula_safety_probe.mjs
   probe node scripts/web_focus_rings.mjs
   probe node scripts/web_note_editor_probe.mjs
+  probe node scripts/web_spelling_probe.mjs
   probe node scripts/web_daily_probe.mjs
   probe node scripts/web_drawings_probe.mjs "$@"
   probe node scripts/web_drawings_probe.mjs --store indexeddb "$@"

@@ -1326,6 +1326,15 @@ export interface NoteHost {
   /** A property can be renamed in the notes a base lists, in any notebook. */
   renameListed?: boolean;
   findFileWrapper?(path: string): Promise<string | null>;
+  /** Spelling after the dictionaries it is given, one for each language. */
+  spelling?: {
+    /** The two files of a Hunspell dictionary, UTF-8. */
+    load(language: string, aff: Uint8Array, dic: Uint8Array): Promise<void>;
+    forget(language: string): Promise<void>;
+    /** Whether the language knows each of the words. */
+    check(language: string, words: string[]): Promise<boolean[]>;
+    suggest(language: string, word: string): Promise<string[]>;
+  };
   /** Makes the File object of a file that came without one; null when its path cannot be linked. */
   giveFileObject?(path: string): Promise<string | null>;
   planFolder?(action: FolderAction): Promise<FolderPlan>;
