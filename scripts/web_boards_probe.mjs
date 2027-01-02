@@ -81,7 +81,21 @@ async function open({ phone = false, dark = false, settings, seed = files, scale
     window.names = [];
     const { fillText, clearRect } = CanvasRenderingContext2D.prototype;
     CanvasRenderingContext2D.prototype.clearRect = function (...args) { if (this.canvas.className === "graph-canvas") window.names = []; return clearRect.apply(this, args); };
-    CanvasRenderingContext2D.prototype.fillText = function (text, ...args) { if (this.canvas.className === "graph-canvas" && this.globalAlpha > 0.05) window.names.push(text); return fillText.call(this, text, ...args); };
+    // A name of a note is drawn once on a sheet, and comes from there as a piece of it.
+    const sheets = new WeakMap();
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, ...args) {
+      if (this.canvas.className === "graph-canvas") { if (this.globalAlpha > 0.05) window.names.push(text); }
+      else if (!this.canvas.isConnected) sheets.set(this.canvas, [...(sheets.get(this.canvas) ?? []), { text, x, y }]);
+      return fillText.call(this, text, x, y, ...args);
+    };
+    const { drawImage } = CanvasRenderingContext2D.prototype;
+    CanvasRenderingContext2D.prototype.drawImage = function (image, sx, sy, sw, sh, ...args) {
+      if (this.canvas.className === "graph-canvas" && this.globalAlpha > 0.05) {
+        const found = sheets.get(image)?.findLast(({ x, y }) => x > sx && x < sx + sw && y >= sy && y < sy + sh);
+        if (found) window.names.push(found.text);
+      }
+      return drawImage.call(this, image, sx, sy, sw, sh, ...args);
+    };
   });
   // Before the app starts: written later, its own first save may replace them.
   if (settings) await context.addInitScript((chosen) => localStorage.setItem("pkm-settings", JSON.stringify(chosen)), settings);

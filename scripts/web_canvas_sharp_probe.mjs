@@ -31,6 +31,9 @@ try {
   await at("still").waitFor();
   await page.waitForTimeout(600);
   for (let i = 0; i < 2; i += 1) { await page.getByRole("button", { name: "Zoom in" }).click(); await page.waitForTimeout(400); }
+  // At rest it is painted at its new size; what is measured before that moves.
+  await page.waitForFunction(() => !document.querySelector(".canvas-frame").hasAttribute("data-moving"));
+  await page.waitForTimeout(200);
   // The other engines do not keep the board as one layer; here they are told to, so that the same rules hold.
   await page.locator(".canvas-frame").evaluate((frame) => frame.setAttribute("data-layer", ""));
   const box = await at("still").boundingBox();

@@ -24,6 +24,8 @@ export type PhoneNative = {
   awake?: (on: boolean) => void;
   /** Asks Android to put a widget on the home screen: quick capture, or the tasks due. False when this launcher cannot be asked. */
   addWidget: (kind: "capture" | "tasks") => Promise<boolean>;
+  /** What the microphone of the quick capture widget does, after choosing it when a choice is given: true records, false writes what is said. */
+  widgetRecords: (choice?: boolean) => Promise<boolean>;
 };
 
 /** One pass of the app over the captures on this phone. */

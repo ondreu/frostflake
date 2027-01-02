@@ -89,7 +89,7 @@ class Window {
     throw new Error(`Timed out waiting for ${script} ${JSON.stringify(args)} (status: ${JSON.stringify(status)})`);
   }
   syncState() {
-    return this.run("return document.querySelector('.sync-state')?.textContent ?? ''");
+    return this.run("return document.querySelector('.sync-state')?.ariaLabel ?? ''");
   }
   /** Calls a Tauri command the way the app does: `{ok}` or `{error}`. */
   invoke(command, args = {}) {
@@ -228,7 +228,7 @@ async function replace(window, folder, text, replacement) {
       sourceState: document.querySelector('.editor textarea.source-input')?.dataset.state ?? null,
       readOnly: document.querySelector('.editor textarea.source-input')?.readOnly ?? null,
       banner: document.querySelector('.draft-conflict')?.textContent?.slice(0, 120) ?? null,
-      sync: document.querySelector('.sync-state')?.textContent ?? null,
+      sync: document.querySelector('.sync-state')?.ariaLabel ?? null,
     })`).catch(() => "(unreadable)");
     throw new Error(`${error.message} editor state: ${state}`);
   }
@@ -245,7 +245,7 @@ async function waitForPendingRecord(window, path, message) {
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   const evidence = await window.run(`return JSON.stringify({
-    sync: document.querySelector('.sync-state')?.textContent ?? null,
+    sync: document.querySelector('.sync-state')?.ariaLabel ?? null,
     status: document.querySelector('p.status')?.textContent ?? null,
     note: document.querySelector('.editor textarea.source-input')?.value?.slice(0, 160) ?? null,
     calls: window.__pkmCalls ?? null,
@@ -332,7 +332,7 @@ try {
   const window = new Window(session);
 
   // 1. The first round fills the empty vault; the panel says so.
-  await window.until("return document.querySelector('.sync-state')?.textContent === 'Synced'");
+  await window.until("return document.querySelector('.sync-state')?.ariaLabel === 'Synced'");
   assert.deepEqual(await files(desktop), await files(laptop));
   assert.deepEqual(Object.keys(await files(desktop)).sort(),
     visible.filter((path) => !path.split("/").some((part) => part.startsWith("."))).sort());
@@ -390,12 +390,12 @@ try {
   // 4. Server down: the edit is saved and the top-bar pill says offline.
   server.kill("SIGKILL");
   await replace(window, desktop, "Draft the outline first", "Draft the outline today");
-  await window.until("return document.querySelector('.sync-state')?.textContent.startsWith('Offline, retrying')");
+  await window.until("return document.querySelector('.sync-state')?.ariaLabel.startsWith('Offline, retrying')");
   assert.equal(await window.run("return document.querySelector('.sync-state').dataset.tone"), "trouble");
   assert.match(await window.syncState(), /changes are saved on this device/);
   const desktopVersion = await readFile(join(desktop, DAILY));
   // Wait for a long backoff, so the laptop surely pushes first.
-  await window.until("return /retrying in ([3-9]|\\d\\d) s/.test(document.querySelector('.sync-state').textContent)");
+  await window.until("return /retrying in ([3-9]|\\d\\d) s/.test(document.querySelector('.sync-state').ariaLabel)");
 
   // 5. After the restart the laptop's overlapping edit lands first; the
   // window's version pends as a record (no copy file) and the vault shows
@@ -416,7 +416,7 @@ try {
   assert.deepEqual(await readFile(join(desktop, DAILY)), encode(daily));
   assert.ok(!Object.keys(await files(desktop)).some((name) => name.includes("(conflict")), "no copy file on the desktop");
   assert.ok(!Object.keys(await files(laptop)).some((name) => name.includes("(conflict")), "no copy file on the laptop");
-  await window.until("return document.querySelector('.sync-state')?.textContent === '1 change to review'");
+  await window.until("return document.querySelector('.sync-state')?.ariaLabel === '1 change to review'");
   await window.click(await window.css(".sync-state"));
   await window.click(await window.css(`[aria-label="Compare ${DAILY}"]`));
   await window.until("return document.querySelector('.pending-conflicts .compare')?.textContent.includes('tomorrow')");
@@ -434,7 +434,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   assert.deepEqual(await files(desktop), await files(laptop));
-  await window.until("return document.querySelector('.sync-state')?.textContent === 'Synced'");
+  await window.until("return document.querySelector('.sync-state')?.ariaLabel === 'Synced'");
   // 5b. The same race again, answered keep_both: the other side at the
   // path, the shown side in history, no record and no copy file left.
   const bothBase = (await readFile(join(desktop, DAILY))).toString("utf8");
@@ -448,8 +448,8 @@ try {
   // (scripts/desktop_sync_pending_race.py old mode: 0/12 desktop records).
   server.kill("SIGKILL");
   await replace(window, desktop, "Draft the outline today", "Draft the outline tonight");
-  await window.until("return document.querySelector('.sync-state')?.textContent.startsWith('Offline, retrying')");
-  await window.until("return /retrying in ([3-9]|\\d\\d) s/.test(document.querySelector('.sync-state').textContent)");
+  await window.until("return document.querySelector('.sync-state')?.ariaLabel.startsWith('Offline, retrying')");
+  await window.until("return /retrying in ([3-9]|\\d\\d) s/.test(document.querySelector('.sync-state').ariaLabel)");
   const desktopBoth = encode(bothBase.replace("Draft the outline today", "Draft the outline tonight"));
   const laptopBoth = bothBase.replace("Draft the outline today", "Draft the outline this morning");
   await writeFile(join(laptop, DAILY), encode(laptopBoth));
@@ -474,7 +474,7 @@ try {
   }
   assert.deepEqual(await files(desktop), await files(laptop));
   assert.ok(!Object.keys(await files(desktop)).some((name) => name.includes("(conflict")), "still no copy file");
-  await window.until("return document.querySelector('.sync-state')?.textContent === 'Synced'");
+  await window.until("return document.querySelector('.sync-state')?.ariaLabel === 'Synced'");
 
   // 6. A file over the 1 MiB limit stays on this device and Settings → Sync says so.
   await window.click(await window.css(".sync-state"));

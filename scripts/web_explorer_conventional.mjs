@@ -176,9 +176,9 @@ try {
   await check("Delete moves to Trash and its Undo restores the note", async () => {
     await page.locator('[data-explorer-note="Inbox/Renamed.md"]').focus();
     await page.keyboard.press("Delete");
-    await page.locator(".trash-undo").waitFor();
+    await page.locator("[data-trash-undo]").waitFor();
     assert.equal(await page.evaluate(() => window.pkmSpike.store.list().then((paths) => !paths.includes("Inbox/Renamed.md"))), true);
-    await page.locator(".trash-undo").click();
+    await page.locator("[data-trash-undo]").click();
     await page.waitForFunction(() => window.pkmSpike.store.list().then((paths) => paths.includes("Inbox/Renamed.md")));
   });
 

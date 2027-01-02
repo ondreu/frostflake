@@ -6,7 +6,7 @@ import {
 } from "../src/ai-config.ts";
 import { runAgent, systemPrompt, WITHHELD } from "../src/ai-agent.ts";
 import { chatState, decideChange, decideShare, reloadChatStore, resetChatStore, selectChat, sendMessage, type Entry } from "../src/ai-chat-store.ts";
-import { ProviderError, sseData, streamChat, type StreamEvent } from "../src/ai-providers.ts";
+import { ProviderError, sseData, streamChat, UNFINISHED, wholeTurns, type ChatTurn, type StreamEvent } from "../src/ai-providers.ts";
 import { readPart } from "../src/ai-change.ts";
 import { planReplace, resolvePath, resultCarriesVaultContent, runTool, toolSpecs, type ProposedChange } from "../src/ai-tools.ts";
 import { prepareAttachments } from "../src/ai-attachments.ts";
@@ -520,4 +520,35 @@ test("a long note is read in parts that join without a gap, and words are looked
   assert.match(readPart(source, { find: "nowhere" }), /none of the 3000 lines/);
   assert.equal(readPart("short\n"), "short\n");
   assert.ok(readPart(`${"x".repeat(50_000)}\nend`).includes("read on with from_line 2"), "one line longer than a part does not stop the reading");
+});
+
+test("a call that was stopped or cut off by a crash is answered, so the chat goes on", async () => {
+  const call = (id: string) => ({ id, name: "read_note", args: { path: "A" } });
+  const turns: ChatTurn[] = [
+    { role: "tool", callId: "lost", name: "read_note", result: "of nothing" },
+    { role: "user", text: "Look" },
+    { role: "assistant", text: "", toolCalls: [call("one"), call("two")] },
+    { role: "tool", callId: "one", name: "read_note", result: "first" },
+    { role: "user", text: "Go on" },
+    { role: "assistant", text: "" },
+    { role: "assistant", text: "", toolCalls: [call("three")] },
+  ];
+  const whole = wholeTurns(turns);
+  assert.deepEqual(whole.map((turn) => turn.role === "tool" ? `${turn.callId}: ${turn.result}` : turn.role),
+    ["user", "assistant", "one: first", `two: ${UNFINISHED}`, "user", "assistant", `three: ${UNFINISHED}`]);
+  assert.deepEqual(wholeTurns(whole), whole, "a whole chat stays as it is");
+  for (const provider of ["openai", "anthropic"] as const) {
+    let body = "";
+    const fetch = (async (_url: string, init: RequestInit) => { body = String(init.body); return sse([]); }) as unknown as typeof globalThis.fetch;
+    for await (const _ of streamChat({ config: { ...readAiConfig(), provider, baseUrl: "https://ai.test", model: "m" }, key: "", system: "", turns, tools: [], fetch })) { /* only what is sent counts */ }
+    assert.equal(body.split("This did not finish").length - 1, 2, provider);
+    assert.ok(!body.includes("of nothing"));
+  }
+});
+
+test("a long chat refused with a plain 400 says that it is too long", async () => {
+  const refuse = (async () => new Response("{}", { status: 400 })) as unknown as typeof globalThis.fetch;
+  const ask = async (text: string) => { for await (const _ of streamChat({ config: { ...readAiConfig(), provider: "openai", baseUrl: "https://ai.test", model: "m" }, key: "", system: "", turns: [{ role: "user", text }], tools: [], fetch: refuse })) { /* refused */ } };
+  await assert.rejects(ask("short"), /answered 400/);
+  await assert.rejects(ask("long ".repeat(70_000)), /too long for this model/);
 });

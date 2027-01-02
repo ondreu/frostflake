@@ -112,7 +112,7 @@ async function run({ name, width, height, dark = false, objects = false }) {
       await inbox.getByRole("button", { name: "Save to Inbox" }).tap();
     }
     const fresh = inbox.locator(".inbox-row", { hasText: "Buy bulbs" });
-    await fresh.waitFor({ timeout: 8000 }).catch(async (error) => { throw new Error(`${name}: ${await inbox.locator(".inbox-status").innerText()} ${JSON.stringify(await page.evaluate(() => window.pkmSpike.store.list()))}`, { cause: error }); });
+    await fresh.waitFor({ timeout: 8000 }).catch(async (error) => { throw new Error(`${name}: ${JSON.stringify(await page.evaluate(() => window.pkmSpike.store.list()))}`, { cause: error }); });
     ok((await fresh.innerText()).includes("Tulips and crocuses"), `${name}: the second line is shown under the title`);
     assert.equal(await box.inputValue(), "", `${name}: the box is empty again`); checks += 1;
 
@@ -122,29 +122,29 @@ async function run({ name, width, height, dark = false, objects = false }) {
     const row = inbox.locator(`ul[aria-label^="To process"] .inbox-row[data-path="${path}"]`);
     await row.getByRole("button", { name: "Process Idea for the garden" }).click();
     await until("the processed mark", async () => /processed: true/.test(await read(path) ?? ""));
-    await inbox.locator("[data-inbox-undo]").waitFor();
+    await page.locator("[data-inbox-undo]").waitFor();
     await row.waitFor({ state: "detached" });
     await shot("processed");
     // Writing something down in between keeps that Undo, and it says what it undoes.
     await box.fill("In between");
     await inbox.getByRole("button", { name: "Save to Inbox" }).click();
     await inbox.locator(".inbox-row", { hasText: "In between" }).waitFor();
-    ok(/^Undo process/.test(await inbox.locator("[data-inbox-undo]").innerText()), `${name}: a new capture keeps the Undo before it`);
-    await inbox.locator("[data-inbox-undo]").click();
-    await inbox.getByText("Undone.").waitFor();
+    ok(/^Undo process/.test(await page.locator("[data-inbox-undo]").innerText()), `${name}: a new capture keeps the Undo before it`);
+    await page.locator("[data-inbox-undo]").click();
+    await page.getByText("Undone.").waitFor();
     assert.equal(await read(path), before, `${name}: Undo restores the exact text`); checks += 1;
     await row.waitFor();
 
     // Undo never takes back what somebody else wrote in the meantime.
     await row.locator("button.inbox-done").click();
-    await inbox.locator("[data-inbox-undo]").waitFor();
+    await page.locator("[data-inbox-undo]").waitFor();
     const theirs = `${await read(path)}\nWritten elsewhere.\n`;
     await page.evaluate(async ([at, source]) => window.pkmSpike.store.put(at, new TextEncoder().encode(source)), [path, theirs]);
-    const said = await inbox.locator(".inbox-status p").innerText();
-    await inbox.locator("[data-inbox-undo]").click();
-    await until("the refusal", async () => ![said, ""].includes((await inbox.locator(".inbox-status p").innerText()).trim()));
+    const said = await page.locator(".notice-bar > span").innerText();
+    await page.locator("[data-inbox-undo]").click();
+    await until("the refusal", async () => ![said, ""].includes((await page.locator(".notice-bar > span").innerText()).trim()));
     ok(await read(path) === theirs, `${name}: Undo keeps a change made elsewhere`);
-    ok(!(await inbox.locator(".inbox-status p").innerText()).includes("Undone"), `${name}: and does not say it was undone`);
+    ok(!(await page.locator(".notice-bar > span").innerText()).includes("Undone"), `${name}: and does not say it was undone`);
     await page.evaluate(async ([at, source]) => window.pkmSpike.store.put(at, new TextEncoder().encode(source)), [path, before]);
     await inbox.getByRole("textbox", { name: "Capture something" }).fill("Refresh");
     await inbox.getByRole("button", { name: "Save to Inbox" }).click();

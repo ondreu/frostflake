@@ -1430,10 +1430,9 @@ async function scenario(kind, url, workspace) {
   // unit is unchanged and keeps the text when it is not.
   let current = agentBytes.toString("utf8");
   await openNote(page, DAILY, "preview");
-  // A note has one title (user, December 23): Daily's own first heading
-  // ("Thursday") is it, so the file name is not drawn above it in Preview.
-  // In Source the page heading is back above the raw Markdown.
-  assert.equal(await page.locator(".note-header h1").count(), 0);
+  // The file's name is the title (user, January 2): Daily's own first heading
+  // says something else ("Thursday"), so both are there.
+  assert.equal(await page.locator(".note-header h1").textContent(), DAILY.split("/").at(-1).replace(/\.md$/, ""));
   await openNote(page, DAILY, "preview");
   await previewEdit(page, "Met Zoë", " Then lunch.");
   current = current.replace("with Zoë.\r\n", "with Zoë. Then lunch.\r\n");
@@ -3110,7 +3109,7 @@ async function noteActions(kind, url) {
     assert.ok((await exportStore(page))["Archive/Moved note.md"], "the preview deleted nothing");
     await confirm.getByRole("button", { name: "Move to trash" }).click();
     await confirm.waitFor({ state: "detached" });
-    assert.equal(await page.locator(".trash-undo").innerText(), "Moved to Trash · Undo",
+    assert.equal(await page.locator("[data-trash-undo]").innerText(), "Undo delete",
       "the undo says the note went to Trash, not that it vanished");
     const afterDelete = await exportStore(page);
     assert.ok(!("Archive/Moved note.md" in afterDelete), "the note left its folder");

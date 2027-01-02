@@ -2,6 +2,7 @@
 // may change elsewhere at any moment. A cell is found again by what is around
 // it, never by its place alone; when that is not certain, nothing is written.
 // No React here, so `node --test` runs it.
+import { fileEdited } from "./file-dates.ts";
 import { csvFences } from "./csv-fence.ts";
 import { displayedOrder } from "./grid-parity.ts";
 import { shiftFormula } from "./grid-formula.ts";
@@ -87,7 +88,9 @@ export async function writeCell(host: CellHost, start: CellPlace, at: Position, 
       : await host.planCsvBlockEdit(note.source, blockIndex, { op: "set_cell", row: at.row, column: at.column, value });
     if (!patch) return { ...place, previous: note.source };
     try {
-      return { note: await host.editNote({ path: note.path, revision: note.revision, patches: [patch] }), blockIndex, previous: note.source };
+      const saved = await host.editNote({ path: note.path, revision: note.revision, patches: [patch] });
+      fileEdited(host as NoteHost, saved.path);
+      return { note: saved, blockIndex, previous: note.source };
     } catch (error) {
       if ((error as { kind?: string } | null)?.kind !== "conflict") throw error;
     }
@@ -222,6 +225,7 @@ async function writeAll(host: CellHost, note: Snapshot, after: string, files: Fi
     for (const file of all) {
       const now = await host.editNote({ path: file.path, revision: file.revision, patches: wholeNotePatches(file.before, file.after) });
       written.push({ ...file, now });
+      fileEdited(host as NoteHost, now.path);
     }
   } catch (error) {
     const left: string[] = [];

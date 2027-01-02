@@ -12,6 +12,7 @@
 // Set FROSTFLAKE_TEST_DIST to probe a bundle outside apps/web/dist.
 import { openScreen } from "./web_phone.mjs";
 import assert from "node:assert/strict";
+import { CHATS } from "./chat_disk.mjs";
 import { createReadStream } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -247,8 +248,9 @@ const places = [
       });
       assert.ok(line <= 4, `the web link is ${line} px off its line`);
       await shot(page, "older-moved");
-      const kept = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("pkm-ai-chats")).map((key) => localStorage.getItem(key)).join(""));
+      const kept = Object.values(await page.evaluate(CHATS)).join("");
       assert.match(kept, /3 by 4 metres/);
+      assert.equal(await page.evaluate(() => localStorage.getItem("pkm-ai-chats")), null, "they left the small storage");
       return "listed, moved, whole";
     });
     await attempt("the chat list is wide enough and never scrolls sideways", async () => {
@@ -263,12 +265,12 @@ const places = [
     });
     await attempt("full storage gives up no chat and says so", async () => {
       const ws = page.locator(".ai-workspace");
-      const lists = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("pkm-ai-chats:")).sort().map((key) => JSON.parse(localStorage.getItem(key)).conversations.length));
+      const lists = async () => Object.entries(await page.evaluate(CHATS)).filter(([key]) => key.startsWith("pkm-ai-chats:")).sort().map(([, text]) => JSON.parse(text).conversations.length);
       const before = await lists();
       await page.evaluate(() => {
-        const real = Storage.prototype.setItem;
-        window.probeRoom = () => { Storage.prototype.setItem = real; };
-        Storage.prototype.setItem = function (key, value) { if (String(key).startsWith("pkm-ai-chats")) throw new DOMException("full", "QuotaExceededError"); return real.call(this, key, value); };
+        const real = IDBObjectStore.prototype.put;
+        window.probeRoom = () => { IDBObjectStore.prototype.put = real; };
+        IDBObjectStore.prototype.put = function (...args) { if (String(args[1]).startsWith("pkm-ai-chats")) throw new DOMException("full", "QuotaExceededError"); return real.apply(this, args); };
       });
       await fresh(ws);
       await send(ws, "No room for this");
@@ -280,8 +282,46 @@ const places = [
       await send(ws, "Now there is");
       await answered(ws, "I heard: Now there is");
       assert.equal(await ws.getByRole("alert").filter({ hasText: "There is no room" }).count(), 0);
-      assert.match(await page.evaluate(() => JSON.stringify({ ...localStorage })), /No room for this/);
+      assert.match(Object.values(await page.evaluate(CHATS)).join(""), /No room for this/);
       return "told, nothing lost, kept once there was room";
+    });
+    await attempt("two windows write to one chat at once, far past the five megabytes of the small storage", async () => {
+      const ws = page.locator(".ai-workspace");
+      await page.evaluate(() => new Promise((resolve, reject) => {
+        const open = indexedDB.open("pkm-ai-chats", 1);
+        open.onsuccess = () => {
+          const tx = open.result.transaction(["texts", "marks"], "readwrite"), texts = tx.objectStore("texts"), keys = texts.getAllKeys();
+          keys.onsuccess = () => {
+            for (const key of keys.result) if (key.startsWith("pkm-ai-chats:")) texts.get(key).onsuccess = ({ target }) => {
+              const all = JSON.parse(target.result);
+              all.conversations.push({ id: "huge", title: "A huge chat", updated: 5, entries: [{ kind: "user", id: "u-huge", text: "Read it all" }], turns: [{ role: "user", at: 5, text: "x".repeat(12_000_000) }] });
+              texts.put(JSON.stringify(all), key); tx.objectStore("marks").put("probe", key);
+            };
+          };
+          tx.oncomplete = () => { open.result.close(); resolve(); };
+          tx.onabort = () => reject(tx.error);
+        };
+      }));
+      await page.reload();
+      await workspace(page);
+      await ws.locator(".ai-history-list").getByText("A huge chat").waitFor();
+      const other = await page.context().newPage();
+      await other.route(/^http:\/\/localhost:11434\//, (route) => route.request().method() === "POST"
+        ? route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "content-type": "text/event-stream" }, body: script(JSON.parse(route.request().postData())) }) : route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } }));
+      await other.goto(page.url());
+      await workspace(other);
+      const ws2 = other.locator(".ai-workspace");
+      await fresh(ws); await fresh(ws2);
+      await Promise.all([send(ws, "From the first window"), send(ws2, "From the second window")]);
+      await Promise.all([answered(ws, "I heard: From the first window"), answered(ws2, "I heard: From the second window")]);
+      await eventually(async () => {
+        const kept = Object.values(await page.evaluate(CHATS)).join("");
+        return kept.length > 12_000_000 && kept.includes("I heard: From the first window") && kept.includes("I heard: From the second window");
+      }, "one window's chat is lost");
+      await ws.locator(".ai-history-list").getByText("From the second window").first().waitFor();
+      assert.equal(await ws.getByRole("alert").filter({ hasText: "There is no room" }).count(), 0);
+      await other.close();
+      return "12 MB kept, both chats are there";
     });
     await attempt("MCP is offered for one's own AI client", async () => {
       await page.locator(".ai-workspace").getByRole("button", { name: "AI settings" }).click();

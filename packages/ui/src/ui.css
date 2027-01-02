@@ -66,7 +66,7 @@ svg.icon {
   }
   .phone-shell .phone-icon:hover { background: var(--panel-2); filter: none; }
   .phone-icon .back-icon { transform: rotate(180deg); }
-  .phone-shell .pill-status { min-height: 44px; }
+  .phone-shell :is(.pill-status, .sync-state) { min-height: 44px; }
   .phone-main { flex: 1; min-height: 0; display: flex; }
   /* The dock floats over the shell; reserve its height once so a scrolled
      control can never end up behind it, including the safe-area inset. */
@@ -233,7 +233,6 @@ textarea { min-height: 120px; padding-block: var(--space-3); resize: vertical; }
 .status { margin: 0 var(--space-3); font-size: 11.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
 .notice { margin: 0 0 var(--space-3); font-size: 12px; }
 .note-header { margin: var(--space-5) 0 var(--space-4); }
-.note-file-name { margin: 0; color: var(--color-text-muted); font-size: var(--type-ui); overflow-wrap: anywhere; }
 .note-header h1 { margin: 0; font-size: var(--type-page); line-height: 1.2; letter-spacing: -.03em; font-weight: 650; overflow-wrap: anywhere; color: var(--color-text); }
 .note-tags { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-block-start: var(--space-2); }
 .note-tags .tag { color: var(--color-accent-ink); background: var(--color-accent-soft); }
@@ -356,8 +355,11 @@ dialog.switcher::backdrop { background: rgba(26, 25, 22, .22); }
 .search-context, .search-ranking { color: var(--muted); font-size: 11px; }
 .search-results p { white-space: pre-wrap; }
 .batch-items code { display: block; }
-.sync-state { font-weight: 600; color: var(--green); }
-.sync-state.trouble { color: var(--clay); }
+.sync-state { --tone: var(--green); display: inline-flex; flex: none; align-items: center; gap: var(--space-2); height: 28px; min-height: 0; padding: 0 var(--space-3); border: 0; border-radius: var(--pill); background: none; color: var(--muted); font-size: var(--type-meta); font-weight: 500; white-space: nowrap; }
+.sync-state[data-tone="busy"] { --tone: var(--sand); }
+.sync-state[data-tone="trouble"] { --tone: var(--clay); color: var(--clay); }
+.sync-state .icon { width: 15px; height: 15px; color: var(--tone); }
+.sync-state:hover:not(:disabled) { background: var(--panel-3); filter: none; }
 .sync-warning { padding: var(--pad-notice); border-radius: var(--r-ctrl); background: var(--sand-soft); color: var(--ink-2); }
 .sync-conflicts { list-style: none; padding: 0; margin: var(--space-3) 0 0; display: grid; gap: var(--space-3); }
 .sync-conflicts button { height: auto; min-height: 30px; padding: var(--space-2) var(--space-4); text-align: left; overflow-wrap: anywhere; }
@@ -562,6 +564,7 @@ button.tag-open.tag-open:not(.tchip) { min-height: 0; height: auto; }
 .chip-x:hover:not(:disabled) { opacity: 1; filter: none; }
 .chip-x svg.icon { width: 11px; height: 11px; }
 .chip-input { width: 90px; min-height: 0; height: 22px; padding: 0 var(--space-2); font-size: 12px; background: transparent; border-radius: 6px; }
+.chip-text { height: auto; min-height: 0; padding: 0; background: none; color: inherit; font: inherit; cursor: text; }
 .chip-input:hover { background: var(--panel-3); }
 .add-prop { justify-self: start; height: 26px; padding: 0 var(--space-3); font-size: 11.5px; }
 .u-props.invalid { display: grid; grid-template-columns: 1fr; gap: var(--space-1); background: var(--sand-soft); }
@@ -922,7 +925,6 @@ button.inbox-done:is(:hover, :focus-visible):not(:disabled) { background: var(--
 .inbox-choices h4:first-child { margin-top: 0; }
 .inbox-choices .inbox-choice.inbox-choice { display: flex; gap: var(--space-2); }
 .inbox-choice input { flex: 1; width: auto; min-width: 0; }
-.inbox-status[data-said] { min-height: 40px; margin-block: 0; padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-radius: var(--radius-card); background: var(--color-surface-2); color: var(--color-text); }
 .inbox-status > p { flex: 1; min-width: 0; }
 .inbox-status > button { flex: none; }
 /* Level with the check and the title, however tall the buttons are. */
@@ -1219,7 +1221,6 @@ body:has(.phone-foot .phone-find) .update-notice { bottom: calc(152px + var(--sa
 /* Only the answers take the pointer: the centred shell must not swallow a
    click on a card action underneath it while the card is waiting for consent. */
 .artifact-permission-dialog button { pointer-events: auto; margin-right: var(--space-3); margin-top: var(--space-4); }
-.explorer-trash-notice { margin: var(--space-3); font-size: 12px; }
 
 /* Under a peek the main note's sections fold into one group (side-panel.md, phase 2). */
 .ctx .peek-main { margin-block-start: var(--space-3); padding-block-start: var(--space-2); border-top: 1px solid var(--color-border); }

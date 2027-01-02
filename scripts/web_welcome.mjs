@@ -302,16 +302,24 @@ try {
   await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "More for Field notes");
   await (await rename("Field notes", "Meadow")).waitFor({ state: "detached" });
   assert.deepEqual((await vaultList()).filter((vault) => vault.id === first).map((vault) => [vault.name, vault.location]), [["Meadow", `notes-${first}`]]);
-  // The open one is renamed from the vault switcher.
+  // The open one is renamed in its settings, where it also gets an icon.
   await recent.getByRole("button", { name: "Meadow", exact: true }).click();
   await page.waitForFunction(() => window.pkmSpike?.store);
-  await page.locator(".vault-trigger").click();
-  await page.getByRole("button", { name: "Rename this vault…" }).click();
+  await page.locator(".side-foot").getByRole("button", { name: "Settings" }).click();
+  await page.locator(".set-nav, .settings-box nav").first().getByRole("button", { name: "Vault", exact: true }).click();
+  const identity = page.locator(".vault-identity");
+  await identity.getByRole("button", { name: "Icon and colour" }).click();
+  await page.getByRole("button", { name: "plant", exact: true }).click();
+  await page.locator(".vault-trigger .vault-mark .icon").waitFor();
+  await page.waitForFunction(async () => (await window.pkmSpike.store.list()).includes(".frostflake/vault.json"));
+  if (options.screenshots) await page.screenshot({ path: join(root, "evidence", "vault-identity.png") });
+  await identity.locator("[data-vault-rename]").click();
   await page.getByLabel("New name").fill("Field notes");
   if (options.screenshots) await page.screenshot({ path: join(root, "evidence", "switcher-rename.png") });
   await page.getByRole("button", { name: "Rename", exact: true }).click();
   await page.waitForFunction(() => document.querySelector("header .subtitle")?.textContent === "Field notes");
   await page.waitForFunction(() => window.pkmSpike?.store);
+  await page.locator(".vault-trigger .vault-mark .icon").waitFor();
   assert.ok((await page.evaluate(() => window.pkmSpike.store.list())).includes("Inbox/Synthetic.md"));
   await page.goto(`${url}?vault=${"0".repeat(32)}`);
   await page.getByRole("button", { name: "New notebook" }).waitFor();

@@ -206,7 +206,37 @@ pub async fn reveal_in_folder(
         })
     })
     .await?;
+    // The sandbox of a Flatpak does not reach the file manager: the portal asks it.
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/.flatpak-info").exists() {
+        return tauri::async_runtime::spawn_blocking(move || reveal_through_portal(&file))
+            .await
+            .map_err(|error| worker_failed("reveal_in_folder", &error))?
+            .map_err(|error| failed("open_failed", error.to_string()));
+    }
     app.opener().reveal_item_in_dir(&file).map_err(opener_error)
+}
+
+/// `OpenDirectory` of the portal opens the folder a file or a folder lies in.
+#[cfg(target_os = "linux")]
+fn reveal_through_portal(
+    file: &std::path::Path,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use std::collections::HashMap;
+    use zbus::zvariant::{Fd, OwnedObjectPath, Value};
+
+    let opened = std::fs::File::open(file)?;
+    zbus::blocking::Connection::session()?
+        .call_method(
+            Some("org.freedesktop.portal.Desktop"),
+            "/org/freedesktop/portal/desktop",
+            Some("org.freedesktop.portal.OpenURI"),
+            "OpenDirectory",
+            &("", Fd::from(&opened), HashMap::<&str, Value>::new()),
+        )?
+        .body()
+        .deserialize::<OwnedObjectPath>()?;
+    Ok(())
 }
 
 #[cfg(test)]

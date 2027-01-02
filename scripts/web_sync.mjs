@@ -247,7 +247,7 @@ try {
   // The top bar shows only whether sync is fine, as one pill.
   await until("the sync pill", () => tab.evaluate(() =>
     document.querySelector(".sync-state")?.dataset.tone === "ok" &&
-    document.querySelector(".sync-state").textContent.includes("Up to date")));
+    document.querySelector(".sync-state").ariaLabel.includes("Up to date")));
 
   // 1b. A round with nothing new reads no file: revisions come from a cache
   // keyed by size and modification time. The engine runs in a worker.

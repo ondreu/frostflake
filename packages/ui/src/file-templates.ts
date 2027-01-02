@@ -2,6 +2,7 @@
 // under Templates/, opened and changed like any other. What one holds, with
 // its properties, is what a new file of its kind starts with. The first is
 // called after its kind; objects.json may name another as the default.
+import { fileEdited } from "./file-dates.ts";
 import { isMissing } from "./base-write.ts";
 import { companionPath } from "./companion.ts";
 import { newDrawingName } from "./drawing-model.ts";
@@ -60,6 +61,7 @@ export async function fileFromTemplate(host: NoteHost, kind: TemplatedKind, temp
   // A page may use double braces for something of its own.
   const { path } = await host.importAttachment!({ bytes: bytes(kind === "artifacts" ? source : filledText(source, sample, kind === "tables" ? /["\n,;\t]/ : undefined)), name });
   if (properties !== null && companionPath(path)) await host.createCompanion!(path, filledText(properties, sample));
+  fileEdited(host, path, true);
   return path;
 }
 

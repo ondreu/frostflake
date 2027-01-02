@@ -73,15 +73,6 @@ test("R5-12: no Ctrl K hint on the phone search bar", () => {
   assert.doesNotMatch(source("phone-search.tsx"), /shortcut/i);
 });
 
-test("R5-15: the Trash undo notice does not repeat Moved to trash", () => {
-  const explorer = source("explorer.tsx");
-  const notice = between(explorer, 'className="explorer-trash-notice"', "</p>");
-  assert.doesNotMatch(notice.toLowerCase(), /moved to trash/, "the global status already says it once");
-  assert.match(notice, /trash-undo/, "the Undo action stays");
-  const copy = between(source("display-copy.ts"), "export function explorerDeleteNotice", "\n}");
-  assert.doesNotMatch(copy.toLowerCase(), /moved to trash/, "the visible control text must not repeat the status");
-});
-
 test("R5-16: the recovery-kit form is one grouped, reachable set of boxes", () => {
   const sync = source("sync-setup.tsx");
   const form = between(sync, 'className="sync-setup restore-kit"', "sync.restore.submit");

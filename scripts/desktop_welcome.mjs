@@ -231,8 +231,9 @@ try {
     const id = known[0].id;
     const meadow = join(places, "Meadow");
     await mkdir(join(places, "Taken"));
-    await window.click(await window.css(".vault-trigger"));
-    await window.click(await window.find("xpath", "//button[normalize-space()='Rename this vault…']"));
+    await window.click(await window.css(".side-foot button[aria-label='Settings']"));
+    await window.click(await window.find("xpath", "//nav[@aria-label='Settings sections']//button[normalize-space()='Vault']"));
+    await window.click(await window.css("[data-vault-rename]"));
     let field = await window.css(".vault-rename input");
     await snap(window, "desktop-rename-first");
     await window.clear(field);

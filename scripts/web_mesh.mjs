@@ -318,7 +318,7 @@ const parts = {
     await native.write("Plan.md", lines("browser", "desk while the browser was offline"));
     await settings(page);
     await until("the relay to be missed", async () => await glance(page).textContent() === "The relay cannot be reached", 60_000);
-    assert.equal(await page.locator(".sync-state").textContent(), "Relay not reached", "not green while nothing syncs");
+    assert.equal(await page.locator(".sync-state").getAttribute("aria-label"), "Relay not reached", "not green while nothing syncs");
     await shot(page, "offline");
     await sleep(6000);
     assert.equal(await native.read("Browser.md"), "made in the browser\n");
@@ -1038,7 +1038,7 @@ const parts = {
     await form.getByRole("button", { name: "Connect", exact: true }).click();
     await until("the server to be on", async () => (await line(one)).startsWith(`On, through http://${address}. Last synced`), 60_000);
     await cardShot(one, "mailbox-on");
-    assert.equal(await one.locator(".sync-state").textContent(), "Synced", "nobody waits for a device that is off");
+    assert.equal(await one.locator(".sync-state").getAttribute("aria-label"), "Synced", "nobody waits for a device that is off");
     await write(one, "Letter.md", "for the other browser\n");
     await write(one, "Attachments/large.bin", "x".repeat(3 * 1024 * 1024));
     await left(one);

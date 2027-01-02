@@ -1,3 +1,4 @@
+import { useReorder } from "./reorder.ts";
 import { typeColor } from "./type-color.ts";
 import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -170,8 +171,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   // Steps of a draft mean nothing once it is gone.
   useEffect(() => { if (!draft) dropDrafts(acts); }, [draft, acts]);
   /** Says what was done, and keeps it for Undo. */
-  function did({ undo, revert, ...said }: Notice & Act) {
-    addAct(acts, { undo, revert });
+  function did({ undo, revert, back, ...said }: Notice & Act) {
+    addAct(acts, { undo, revert, back });
     setNotice({ ...said, ...(undo?.length || revert ? { undoes: true } : {}) });
   }
   const asked = useRef({ question, withRows });
@@ -233,6 +234,14 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     return next;
   }
 
+  const targetNow = useRef(target);
+  targetNow.current = target;
+  /** The open view stays the open one after a view went from one place to another. */
+  const stayOn = (from: number, to: number) => {
+    const view = targetNow.current.view;
+    const next = view === from ? to : from < view && to >= view ? view - 1 : from > view && to <= view ? view + 1 : view;
+    if (next !== view) onTarget({ ...targetNow.current, view: next });
+  };
   const change: Change = (edit) => changeView({ view: target.view, ...edit });
   function changeView(edit: BaseViewEdit, after?: () => void, said?: string): Promise<string | null> {
     const change = makeChange(edit, after, said);
@@ -240,11 +249,13 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     return change;
   }
   async function makeChange(edit: BaseViewEdit, after?: () => void, said = t("bases.viewSaved", "View changed.")): Promise<string | null> {
+    // A view that was moved goes back without another one taking the place of the one that is open.
+    const back = edit.op === "move" ? () => stayOn(edit.to!, edit.view) : undefined;
     try {
       let source: string | null = null;
       if (saves) {
         const step = await inOrder(() => writeView(host, target.base!, edit));
-        if (step) did({ text: said, undo: [step] });
+        if (step) did({ text: said, undo: [step], back });
       } else {
         const automatic = opened === null;
         const old = activeDraft?.source ?? own ?? (automatic ? await composeBase(host, definitionEdit(fresh!)) : await host.readText(target.base!));
@@ -258,11 +269,11 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           };
           if (next !== old) {
             await inOrder(() => write(next, old));
-            did({ text: said, revert: () => write(old, next) });
+            did({ text: said, revert: () => write(old, next), back });
           }
         } else {
           const before = activeDraft;
-          addAct(acts, { draft: true, revert: async () => { setDraft(before); } });
+          addAct(acts, { draft: true, revert: async () => { setDraft(before); }, back });
         }
       }
       // At once, so whoever waited for this change asks by it.
@@ -353,7 +364,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   function undoLast() {
     const act = acts.pop();
     if (!act) return;
-    void (act.revert ? revert(act.revert) : undo(act.undo!));
+    void (act.revert ? revert(act.revert, act.back) : undo(act.undo!, act.back));
   }
   // After an undo the focus may be on nothing: the key still means this base, when it is the page.
   const undoKey = useRef(undoLast);
@@ -368,37 +379,41 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [embedded, print, acts]);
-  function undo(steps: UndoStep[]) {
+  function undo(steps: UndoStep[], back?: () => void) {
     const ofView = steps.some((step) => step.path === target.base);
-    const work = undoNow(steps, ofView);
+    const work = undoNow(steps, ofView, back);
     if (ofView) changing.current = Promise.all([changing.current, work]);
     return work;
   }
-  async function undoNow(steps: UndoStep[], ofView: boolean) {
+  async function undoNow(steps: UndoStep[], ofView: boolean, back?: () => void) {
+    let whole = false;
     setNotice(null);
     try {
       const outcome = await inOrder(() => {
         const going = progress(steps.length, (done, all) => t("bases.undoing", "Undoing {done} of {all}…", { done, all }));
         return undoSteps(host, steps, going);
       });
+      whole = !outcome.refused.length && !outcome.again.length;
       did({ ...undoNotice(outcome, errorMessage), undone: true });
     } catch (problem) {
       setNotice({ text: errorMessage(problem), problem: true });
     }
     flushSync(() => {
+      if (whole) back?.();
       if (ofView) setFiltered((count) => count + 1);
       refreshRows(steps.map((step) => companionOwner(step.path) ?? step.path));
     });
   }
 
-  async function revert(work: () => Promise<Reverted | void>) {
+  async function revert(work: () => Promise<Reverted | void>, back?: () => void) {
     setNotice(null);
     try {
       const { problem, doubt } = await inOrder(work) ?? {};
       const text = [problem ? operationProblem(problem, t) : t("bases.undone", "Undone."), doubt].filter(Boolean).join(" ");
-      did({ text, undone: true, ...(problem || doubt ? { problem: true, stays: true } : {}), ...(problem ? { revert: work } : {}) });
+      did({ text, undone: true, ...(problem || doubt ? { problem: true, stays: true } : {}), ...(problem ? { revert: work, back } : {}) });
+      if (!problem) back?.();
     }
-    catch (problem) { did({ text: operationProblem(problem, t), problem: true, revert: work }); }
+    catch (problem) { did({ text: operationProblem(problem, t), problem: true, revert: work, back }); }
     (object?.onChanged ?? onChanged)?.();
     refreshRows(null);
   }
@@ -479,6 +494,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     ];
   }
 
+  const moveTab = useRef<(from: number, to: number) => void>(() => {});
+  const tabDrag = useReorder(fresh?.views.length ?? 0, (from, to) => moveTab.current(from, to), "across");
   if (!fresh || !drawn || !loaded) return <section className={`${error ? "base-view" : "base-view-loading"}${embedded ? " bv-embedded" : ""}`} aria-label={t("bases.base", "Base")}>
     {/* Where it stays once the rows are there: a name being typed goes on. */}
     {!embedded && documentTitle && <header className="bv-top">{documentTitle}</header>}
@@ -537,6 +554,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     const { type: _own, ...properties } = planNewNote(definition, choices, today, preset).properties;
     object.upload(properties);
   };
+  moveTab.current = (from, to) => void changeOrSay({ view: from, op: "move", to }, () => stayOn(from, to));
   const layoutProps: LayoutProps = {
     host, result: drawn, rows: loaded.rows, print, choices, canWrite, canArrange: canArrange && !embedded, mobile, relative: settings.relativeDates, loadRemote: settings.loadRemote,
     selected: canWrite && !embedded && (!mobile || selected.size > 0) ? selected : null,
@@ -546,6 +564,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
     onCells: canWrite && !host.cardOnly ? setCells : undefined,
     onColumn: (id, event) => setPanel({ kind: "column", id, at: at(event) }),
     onResize: (id, width) => void changeOrSay({ view: target.view, columnSize: { [fileColumn(id)]: width } }),
+    onColumns: (ids) => void changeOrSay({ view: target.view, order: ids.map(fileColumn) }),
+    onGroups: (groupOrder) => void changeOrSay({ view: target.view, groupOrder }),
     onSummary: (id, event) => setPanel({ kind: "summary", id, at: at(event) }),
     onNew: canCreate ? (preset, event) => addNew(event, preset) : undefined,
     onSettings: (event) => setPanel({ kind: layout === "board" ? "group" : "layout", at: at(event) }),
@@ -687,7 +707,7 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
           {views.map((item, index) => {
             const active = index === target.view;
             const menu = active && canArrange && !embedded && opened !== null;
-            return <button key={index} type="button" role="tab" aria-selected={active} tabIndex={active ? 0 : -1} title={menu ? t("bases.viewOptions", "Click again for this view’s options") : undefined}
+            return <button key={index} {...(canArrange && !embedded && !mobile && opened !== null && views.length > 1 ? tabDrag(index) : {})} type="button" role="tab" aria-selected={active} tabIndex={active ? 0 : -1} title={menu ? t("bases.viewOptions", "Click again for this view’s options") : undefined}
               aria-haspopup={menu ? "dialog" : undefined}
               onClick={(event) => menu ? setPanel({ kind: "view", at: at(event) }) : pickTab(index)}>
               <Icon name={LAYOUTS.find((entry) => entry.layout === item.layout)?.icon ?? "table"} /><span>{item.name}</span>

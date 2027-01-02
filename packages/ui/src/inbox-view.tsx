@@ -1,3 +1,4 @@
+import { Notice } from "./notice";
 import { badgeText } from "./tasks-model.ts";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { errorMessage, type NoteHost, type ObjectType } from "./host";
@@ -277,12 +278,12 @@ export function InboxView({ host, canWrite, refresh, selectedPath, onSelect, onO
         <p className="inbox-sub">{notes ? notes.length > 0 && t("inbox.waiting", "{count} to process", { count: notes.length }) : !problem && t("inbox.loading", "Loading…")}</p>
       </header>
       {canWrite && host.captureNote && <InboxCapture host={host} busy={busy} onSave={saveCapture} />}
-      <div className="inbox-status" data-said={said ? "" : undefined}><p role="status">{said?.text || problem}</p>
-        {said?.open && <button type="button" className="link" data-inbox-made onClick={() => onOpen(said.open!)}>{t("inbox.openMade", "Open")}</button>}
-        {said?.undo && <button type="button" className="ghost" data-inbox-undo disabled={busy} onClick={() => void actions.undo(t("inbox.undone", "Undone."))}>
-          <Icon name="undo" />{said.undoes ?? t("common.undo", "Undo")}</button>}
-        {!said && problem && <button type="button" className="secondary" onClick={() => open("inbox")}>{t("inbox.settings", "Inbox settings")}</button>}
-      </div>
+      {problem && !said && <div className="inbox-status"><p role="status">{problem}</p>
+        <button type="button" className="secondary" onClick={() => open("inbox")}>{t("inbox.settings", "Inbox settings")}</button></div>}
+      {said && <Notice key={`${said.text} ${said.undoes ?? ""} ${version}`} text={said.text} problem={said.problem} busy={busy} stays={!!said.undo} undoLabel={said.undoes} mark={{ "data-inbox-undo": "" }}
+        undo={said.undo && (() => void actions.undo(t("inbox.undone", "Undone.")))} onClose={() => actions.say(null)}>
+        {said.open && <button type="button" className="ghost" data-inbox-made onClick={() => onOpen(said.open!)}>{t("inbox.openMade", "Open")}</button>}
+      </Notice>}
       {notes && notes.length === 0 && !problem && <InboxEmpty />}
       <InboxDays items={notes ?? []} label={t("inbox.toProcess", "To process")} row={(note, when) => (
         <InboxRow key={note.path} leaving={pending === note.path} path={note.path} title={note.title} excerpt={note.excerpt} source={note.source} created={note.created} when={when}

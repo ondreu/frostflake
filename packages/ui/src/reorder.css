@@ -1,0 +1,6 @@
+/* Where what is dragged would land. */
+[data-over="before"] { box-shadow: inset 0 2px 0 var(--color-accent-strong); }
+[data-over="after"] { box-shadow: inset 0 -2px 0 var(--color-accent-strong); }
+[data-over="before-across"] { box-shadow: inset 2px 0 0 var(--color-accent-strong); }
+[data-over="after-across"] { box-shadow: inset -2px 0 0 var(--color-accent-strong); }
+.type-grip { flex: none; }

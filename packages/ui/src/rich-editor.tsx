@@ -1,3 +1,4 @@
+import { fileEdited } from "./file-dates.ts";
 import { OfferNote } from "./follow-link.ts";
 import { createContext, memo, startTransition, useCallback, useContext, useDeferredValue, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, lazy, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { BASES } from "./object-shell-model.ts";
@@ -472,7 +473,7 @@ class CodeUnitView implements NodeView {
   readonly contentDOM: HTMLElement;
   private node: PMNode;
 
-  constructor(node: PMNode, rename: ((language: string) => void) | null) {
+  constructor(node: PMNode, rename: ((language: string) => void) | null, place: () => void) {
     this.node = node;
     const outer = document.createElement("div");
     outer.className = "unit k-fence";
@@ -512,6 +513,13 @@ class CodeUnitView implements NodeView {
     pre.append(code);
     figure.append(pre);
     outer.append(figure);
+    // The room beside the language, and an empty block, hold no text a press could hit: it goes into the code.
+    figure.addEventListener("mousedown", (event) => {
+      const at = event.target as Element;
+      if (event.button || event.shiftKey || at.closest("input, button") || (pre.contains(at) && this.node.content.size)) return;
+      event.preventDefault();
+      place();
+    });
     this.dom = outer;
     this.contentDOM = code;
   }
@@ -1160,7 +1168,10 @@ class NoteController {
       },
       renderHTML: () => ["pre", ["code", 0]],
       addNodeView() {
-        return ({ node, getPos }) => new CodeUnitView(node, ctl.canWriteNote() ? (language) => ctl.setLanguage(getPos(), language) : null);
+        return ({ node, getPos, editor }) => new CodeUnitView(node, ctl.canWriteNote() ? (language) => ctl.setLanguage(getPos(), language) : null, () => {
+          const at = getPos();
+          if (at !== undefined) editor.chain().setTextSelection(at + 1).focus(undefined, { scrollIntoView: false }).run();
+        });
       },
     });
     const atomNodeView = ReactNodeViewRenderer(AtomUnitNode, { stopEvent: () => true });
@@ -6169,6 +6180,7 @@ export default function RichEditor(props: PreviewProps) {
       if (kind === "drawing") {
         if (!host.createDrawing) throw { kind: "failed", code: "read_only", message: t("insert.drawingUnavailable", "This app cannot create drawings.") };
         const made = await createDrawing(host, settings.excalidrawFolder, drawingNameFor(note.path));
+        fileEdited(host, made.path, true);
         onFilesImported?.();
         return made.path;
       }
@@ -6647,7 +6659,7 @@ export default function RichEditor(props: PreviewProps) {
   // and comes after them, except in a side panel, where it is the title.
   const firstEntry = controller.entries.findIndex((entry) => entry.unit !== null);
   const firstDom = firstEntry === 0 ? controller.domAt(0) : null;
-  const titleBlock = firstDom && !controller.titleHidden() && controller.entries[0]?.unit?.kind === "heading" && (controller.entries[0].unit.level === 1 || props.beside || props.tagsTarget === undefined)
+  const titleBlock = firstDom && !props.titleAbove && !controller.titleHidden() && controller.entries[0]?.unit?.kind === "heading" && (controller.entries[0].unit.level === 1 || props.beside || props.tagsTarget === undefined)
     ? (firstDom.matches(".unit") ? firstDom : firstDom.querySelector<HTMLElement>(".unit")) : null;
   const phoneType = phone ? declaredObjectType : null;
   const phoneChips = phone && !dayPage && !objectPage && !host.cardOnly && base !== null ? <PhoneNoteChips count={propertyCount} card={propertyCard || null}

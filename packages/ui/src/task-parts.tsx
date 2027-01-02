@@ -1,3 +1,4 @@
+import { Notice } from "./notice";
 import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { MenuItem, Popover, boxOf } from "./base-popover";
@@ -583,25 +584,18 @@ export function TaskInline({ task, label, canWrite, open }: { task: VaultTask; l
 /** What just happened to a task, with Undo; one place for every surface. */
 export function TaskToast() {
   const [notice, setNotice] = useState<TaskNotice | null>(null);
+  /** The same words may be said again: each time anew. */
+  const said = useRef(0);
   useEffect(() => {
-    const show = (event: Event) => setNotice((event as CustomEvent<TaskNotice>).detail);
+    const show = (event: Event) => { said.current += 1; setNotice((event as CustomEvent<TaskNotice>).detail); };
     window.addEventListener(NOTICE_EVENT, show);
     return () => window.removeEventListener(NOTICE_EVENT, show);
   }, []);
-  useEffect(() => {
-    if (!notice || notice.stays) return;
-    const timer = window.setTimeout(() => setNotice((current) => (current === notice ? null : current)), notice.undo || notice.problem ? 8000 : 3500);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
   if (!notice) return null;
   async function undo(run: () => Promise<boolean>) {
     const refused = t("tasks.undoRefused", "It changed since, so it was not undone.");
     const ok = await run().catch(() => false);
     setNotice(ok ? { text: t("tasks.undone", "Undone.") } : { text: refused, problem: true });
   }
-  return createPortal(<div className="task-toast" role={notice.problem ? "alert" : "status"} data-problem={notice.problem || undefined}>
-    <span>{notice.text}</span>
-    {notice.undo && <button type="button" className="ghost" onClick={() => void undo(notice.undo!)}>{t("common.undo", "Undo")}</button>}
-    <button type="button" className="icobtn" aria-label={t("common.dismiss", "Dismiss")} onClick={() => setNotice(null)}><Icon name="x" /></button>
-  </div>, document.body);
+  return <Notice key={said.current} text={notice.text} problem={notice.problem} stays={notice.stays} undo={notice.undo && (() => void undo(notice.undo!))} onClose={() => setNotice((now) => (now === notice ? null : now))} />;
 }

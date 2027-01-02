@@ -89,7 +89,7 @@ export function createStage(makeWorker: () => Worker | null = () => typeof Offsc
   const tell = (message: ToPainter) => {
     if (worker) worker.postMessage(message);
     else if (message.op === "scene") here!.change(message.scene);
-    else steps = here!.paint(message.order, on);
+    else if (message.op === "paint") steps = here!.paint(message.order, on);
   };
 
   function take(image: Image, found: PlacedSpot[] | null): void {
@@ -222,7 +222,7 @@ export function createStage(makeWorker: () => Worker | null = () => typeof Offsc
       if (grown.length) for (const _ of paintNotes(ctx, shown, light, seen, grown));
       const placed = spots && glide(spots);
       if (placed?.gliding) arrived = true;
-      drawOver(ctx, shown, seen, { names, groups: placed?.names ?? null, over: view.over, lit: lights.lit, motion }, lights.one);
+      if (drawOver(ctx, shown, seen, { names, groups: placed?.names ?? null, over: view.over, lit: lights.lit, motion }, lights.one)) arrived = true;
       return true;
     },
     stop(): void { worker?.terminate(); steps = null; order = null; for (const { image } of layers) drop(image); if (base) drop(base.image); layers = []; base = null; },

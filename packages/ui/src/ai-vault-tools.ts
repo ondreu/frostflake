@@ -1,6 +1,8 @@
 // The chat's tools for canvases, drawings, artifacts, objects and tasks: the
 // same core planners and host calls the app and MCP use. Reads return at
 // once; every write is a proposed change with a card.
+import { companionPath } from "./companion.ts";
+import { fileEdited } from "./file-dates.ts";
 import { bytes, changeId, list, needs, patchChange, planReplace, record, removeCreated, resolvePath, str, type ProposedChange } from "./ai-change.ts";
 import { findPaths, MOST, pathsOf } from "./vault-paths.ts";
 import { ARTIFACT_RULES, DATA_RULES } from "./ai-artifact-rules.ts";
@@ -203,6 +205,7 @@ function newFile(host: NoteHost, { name, folder, path }: ReturnType<typeof fileF
     async apply() {
       const saved = await host.importAttachment!({ name, folder, bytes: new TextEncoder().encode(content) });
       preview.path = saved.path;
+      if (companionPath(saved.path)) fileEdited(host, saved.path, true);
       return removeCreated(host, saved.path, (await host.readNote(saved.path)).revision);
     } };
 }

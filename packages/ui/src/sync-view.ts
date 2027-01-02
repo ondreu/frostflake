@@ -1,3 +1,5 @@
+import type { IconName } from "./icons";
+import { ONLY_THIS, WAITING } from "./devices.ts";
 import { meshSummary, seenAgo, type DeviceMap } from "./devices.ts";
 import { PUBLIC_RELAY, type RelayStanding } from "./pairing-copy.ts";
 import { t } from "./i18n.ts";
@@ -144,4 +146,12 @@ export function browserSummary(map: DeviceMap, relay: RelayStanding | null, mail
 /** The host name of a server address, or null when it is not an address. */
 export function serverHost(address: string | null | undefined): string | null {
   try { return address ? new URL(address).host || null : null; } catch { return null; }
+}
+
+/** What the small sign beside the settings shows of `label`, which says all of it. */
+export function syncMark({ tone, state, review, label }: { tone: "ok" | "busy" | "trouble"; state?: string; review?: boolean; label: string }): { icon: IconName; word: string } {
+  if (review) return { icon: "eye", word: t("sync.mark.review", "Review") };
+  if (tone === "ok") return label === ONLY_THIS ? { icon: "device", word: "" } : { icon: "check", word: t("sync.mark.ok", "Synced") };
+  if (tone === "busy") return label === WAITING ? { icon: "clock", word: t("sync.mark.waiting", "Waiting") } : { icon: "sync", word: t("sync.mark.busy", "Syncing") };
+  return state === "retrying" ? { icon: "alert", word: t("sync.mark.offline", "Offline") } : { icon: "alert", word: t("sync.mark.problem", "Problem") };
 }

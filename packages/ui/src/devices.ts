@@ -73,6 +73,9 @@ export function addedLine(device: MapDevice): string {
   return "First device, set up with the recovery kit";
 }
 
+export const ONLY_THIS = "Only this device";
+export const WAITING = "Waiting for your other devices";
+
 /**
  * Sync at a glance for the top bar: ok only when the last round worked and
  * another device synced recently (or there is no other device yet).
@@ -82,10 +85,10 @@ export function meshSummary(map: DeviceMap, /** The user's own server takes chan
   if (map.removal_unsaved || map.state === "error") return { tone: "trouble", label: "Sync problem" };
   if (map.state === "starting") return { tone: "busy", label: "Connecting" };
   const members = map.devices.filter((device) => device.status === "member");
-  if (!members.length) return { tone: "ok", label: "Only this device" };
+  if (!members.length) return { tone: "ok", label: ONLY_THIS };
   if (members.some((device) => device.active)) return { tone: "ok", label: "Synced" };
   if (server) return { tone: "ok", label: "Synced" };
-  return { tone: "busy", label: "Waiting for your other devices" };
+  return { tone: "busy", label: WAITING };
 }
 
 /** The members that came in through `device`, for the removal question. */

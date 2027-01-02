@@ -1,3 +1,4 @@
+import { InNotices } from "./notice";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import "./file-page.css";
 import { isRemoteSource } from "./attachment-paths";
@@ -115,7 +116,7 @@ export function FileFrame<T extends string>(props: {
         onClick={(event) => setMenuAt(event.currentTarget.getBoundingClientRect())}><Icon name="dots" /></button>
       {menuAt && <PopMenu at={menuAt} items={items} label={title} onClose={() => setMenuAt(null)} />}
       {versions && <Suspense><FileVersions file={file} tools={tools} canWrite={canWrite} onClose={() => setVersions(false)} onRestored={setSaid} /></Suspense>}
-      {said && <div className="said-floating"><Toast key={said.text} said={said} onClose={() => setSaid(null)} onUndone={setSaid} /></div>}
+      {said && <InNotices><div className="said-floating"><Toast key={said.text} said={said} onClose={() => setSaid(null)} onUndone={setSaid} /></div></InNotices>}
     </header>
     <div className="annotate-body">
       <div className="annotate-notices">

@@ -8364,7 +8364,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Move one note (or sheet, canvas, base, or plain drawing) to the trash at its expected_revision: the file moves to `.trash/<its path>` (numbered on repeats) instead of being removed, so it stays restorable with list_trash and restore_from_trash. Inbound links are not rewritten: they break, and the result lists them as broken_links (path, link, target, start_byte, end_byte) and trash_path. First call with dry_run true: the result lists broken_links and trash_path without writing; it works on a read-only server. Then call again with dry_run false, the same path and expected_revision, and a new batch_id. A stale expected_revision returns a conflict and moves nothing. Resending the same batch_id after an interrupted reply finishes the delete and reports the first outcome. Writing needs a server that may write and batch state.",
+        description = "Move one note (or sheet, canvas, base, or plain drawing) to the trash at its expected_revision: the file moves to `.trash/<its path>` (numbered on repeats) instead of being removed, so it stays restorable with list_trash and restore_from_trash. Inbound links are not rewritten: they break, and the result lists them as broken_links (path, link, target, start_byte, end_byte) and trash_path. The file of a File object goes along (file_trash_path). First call with dry_run true: the result lists broken_links and trash_path without writing; it works on a read-only server. Then call again with dry_run false, the same path and expected_revision, and a new batch_id. A stale expected_revision returns a conflict and moves nothing. Resending the same batch_id after an interrupted reply finishes the delete and reports the first outcome. Writing needs a server that may write and batch state.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -8415,10 +8415,18 @@ impl Server {
         let vault = Arc::clone(&self.vault);
         let index_paths = vec![path];
         let result = tokio::task::spawn_blocking(move || {
+            let file = vault.file_of_object(&index_paths[0]);
             let result = vault.apply_batch(request)?;
             let mut value =
                 serde_json::to_value(only_item(&result.items)?).map_err(io::Error::other)?;
             value["dry_run"] = json!(false);
+            // A File object and its file are one thing. The note is gone by now,
+            // whatever becomes of the file.
+            if value["status"] == "applied"
+                && let Some(Ok(Some(trash))) = file.map(|file| vault.trash_file_of_object(&file))
+            {
+                value["file_trash_path"] = json!(trash);
+            }
             if value["status"] == "applied"
                 && let Some(status) = index_after_write(&vault, index_paths)
             {

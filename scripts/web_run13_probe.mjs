@@ -144,7 +144,7 @@ try {
     // Seed a real action: with nothing to undo the Undo entry must be hidden.
     await contextMenuOn(page, '[data-explorer-note="People/Routine.md"]', 140, 260);
     await page.locator('[data-menu-command="delete"]').click();
-    await page.locator(".trash-undo").waitFor();
+    await page.locator("[data-trash-undo]").waitFor();
     await contextMenuOn(page, '[data-explorer-note="Inbox/Welcome capture.md"]', 140, 220);
     const rows = await menuRows(page);
     const trash = rows.find((row) => row.id === "delete");
@@ -157,7 +157,7 @@ try {
     assert.equal(await page.locator(".app-context-menu [data-menu-divider]").count(), 1, "Undo stands apart from what is about the file");
     await page.screenshot({ path: join(evidence, "note-menu-1440x900-light.png"), animations: "disabled" });
     await page.keyboard.press("Escape");
-    await page.locator(".trash-undo").click();
+    await page.locator("[data-trash-undo]").click();
     await page.locator('[data-explorer-note="People/Routine.md"]').waitFor();
   });
 
@@ -217,7 +217,7 @@ try {
   await check("R13-12: Ctrl+Z restores a deleted note with its exact bytes and keeps other bytes", async () => {
     await contextMenuOn(page, '[data-explorer-note="People/Routine.md"]', 140, 260);
     await page.locator('[data-menu-command="delete"]').click();
-    await page.locator(".trash-undo").waitFor();
+    await page.locator("[data-trash-undo]").waitFor();
     await page.locator('[data-explorer-empty="root"]').click();
     await page.keyboard.press("Control+z");
     await page.locator('[data-explorer-note="People/Routine.md"]').waitFor();
@@ -230,7 +230,7 @@ try {
   await check("R13-12: the empty-area menu names Undo delete and restores a second deletion", async () => {
     await contextMenuOn(page, '[data-explorer-note="People/Routine.md"]', 140, 260);
     await page.locator('[data-menu-command="delete"]').click();
-    await page.locator(".trash-undo").waitFor();
+    await page.locator("[data-trash-undo]").waitFor();
     await contextMenuOn(page, '[data-explorer-empty="root"]', 120, 700);
     const rows = await menuRows(page);
     const undo = rows.find((row) => row.id === "explorerUndo");
@@ -244,7 +244,7 @@ try {
     // undo must consume only the typed text and leave the pending Trash undo.
     await contextMenuOn(page, '[data-explorer-note="People/Routine.md"]', 140, 260);
     await page.locator('[data-menu-command="delete"]').click();
-    await page.locator(".trash-undo").waitFor();
+    await page.locator("[data-trash-undo]").waitFor();
     await page.locator('[data-explorer-note="Keep.md"]').click();
     await page.locator(".preview .unit").first().waitFor();
     const unit = page.locator(".preview .unit", { hasText: "Untouched" }).first();
@@ -271,10 +271,10 @@ try {
     await waitText("ZZUNDO", true);
     await page.keyboard.press("Control+z");
     await waitText("ZZUNDO", false);
-    assert.equal(await page.locator(".trash-undo").count(), 1, "the Explorer undo is still pending");
+    assert.equal(await page.locator("[data-trash-undo]").count(), 1, "the Explorer undo is still pending");
     assert.equal(await page.locator('[data-explorer-note="People/Routine.md"]').count(), 0,
       "the text undo did not restore the deleted note");
-    await page.locator(".trash-undo").click();
+    await page.locator("[data-trash-undo]").click();
     await page.locator('[data-explorer-note="People/Routine.md"]').waitFor();
   });
   await desktop.close();
