@@ -114,6 +114,17 @@ async function openTypeSettings(page, phone, type) {
   // A region beside the workspace on desktop, a full-screen dialog on the phone.
   const settings = page.getByRole(phone ? "dialog" : "region", { name: "Settings" });
   await settings.getByRole("button", { name: "Objects", exact: true }).click();
+  // Each type keeps its colour here, the same as in the sidebar; a menu draws its other icons gray.
+  await settings.locator(".bv-item svg.icon[data-type-color]").first().waitFor();
+  const gray = await settings.locator(".bv-item svg.icon[data-type-color]:not([data-type-color=gray])").evaluateAll((icons) => icons.filter((icon) => {
+    const probe = icon.ownerDocument.createElement("i");
+    probe.style.color = getComputedStyle(icon).getPropertyValue("--type-color");
+    icon.ownerDocument.body.append(probe);
+    const wanted = getComputedStyle(probe).color;
+    probe.remove();
+    return getComputedStyle(icon).color !== wanted;
+  }).map((icon) => icon.closest("button").textContent));
+  assert.deepEqual(gray, [], "these types lost the colour of their icon");
   await settings.locator(".type-settings .bv-menu").getByRole("button", { name: new RegExp(`^${type}`) }).click();
   const editor = settings.locator(`[data-type-panel="${type}"]`);
   await editor.waitFor();

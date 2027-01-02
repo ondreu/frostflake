@@ -186,6 +186,29 @@ const title = [
   },
 ];
 
+const properties = [
+  ...[false, true].map((phone) => ({
+    name: `properties: an item of a list is written anew in its place (${phone ? "phone" : "desktop"})`, phone,
+    notes: { "List.md": "---\nplaces:\n  - Brno\n  - Prag\n  - Ostrava\n---\nText.\n" },
+    async run(r) {
+      await r.note("List.md");
+      const item = (name) => r.page.getByRole("button", { name: `Edit ${name}`, exact: true });
+      // Folded under the title until they are wanted.
+      if (!await item("Prag").isVisible()) await r.page.getByText(/^Properties · 1$/).click();
+      await item("Prag").click();
+      const field = r.page.getByRole("textbox", { name: "Edit Prag", exact: true });
+      await field.fill("Praha");
+      await field.press("Enter");
+      await r.saved("---\nplaces: [Brno, Praha, Ostrava]\n---\nText.\n");
+      await item("Brno").click();
+      await r.page.getByRole("textbox", { name: "Edit Brno", exact: true }).fill("Nowhere");
+      await r.page.keyboard.press("Escape");
+      await item("Brno").waitFor();
+      await r.saved("---\nplaces: [Brno, Praha, Ostrava]\n---\nText.\n");
+    },
+  })),
+];
+
 const code = [
   ...[false, true].map((phone) => ({
     name: `code: a press anywhere in an empty block writes into it (${phone ? "phone" : "desktop"})`, phone,
@@ -942,4 +965,4 @@ const looks = [
   },
 ];
 
-export const cases = [...drag, ...title, ...code, ...slash, ...dates, ...mentions, ...embeds, ...tasks, ...find, ...looks];
+export const cases = [...drag, ...title, ...properties, ...code, ...slash, ...dates, ...mentions, ...embeds, ...tasks, ...find, ...looks];

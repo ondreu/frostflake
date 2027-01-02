@@ -158,7 +158,22 @@ function ListField({ label, items, tags, canWrite, onCommit }: {
 }) {
   const [draft, setDraft] = useState("");
   const [refused, setRefused] = useState(false);
+  /** The item that is being written anew, and its text so far. */
+  const [editing, setEditing] = useState<{ index: number; item: string; text: string } | null>(null);
   const { base, send, remove, add: addAll } = usePendingList(items, onCommit);
+  const keep = () => {
+    if (!editing) return;
+    const { index, item } = editing;
+    const text = editing.text.trim().replace(tags ? /^#/ : /^$/, "");
+    setEditing(null);
+    const list = base();
+    // The list may have changed meanwhile: the item is looked for, never a place in it.
+    const at = list[index] === item ? index : list.indexOf(item);
+    if (!text || text === item || at < 0) return;
+    void send(list.includes(text) ? list.filter((_, i) => i !== at) : list.map((each, i) => (i === at ? text : each))).then((saved) => {
+      if (!saved) setEditing((now) => now ?? { index: at, item, text });
+    });
+  };
   const add = () => {
     const values = draft.split(",").map((item) => item.trim().replace(tags ? /^#/ : /^$/, "")).filter(Boolean);
     const typed = draft;
@@ -180,7 +195,18 @@ function ListField({ label, items, tags, canWrite, onCommit }: {
     <span className="chips" role="group" aria-label={label}>
       {items.map((item, index) => (
         <span key={`${item}:${index}`} className={tags ? "u-tag" : "chip"}>
-          {tags ? <TagLink tag={item} className="u-tag-name" /> : item}
+          {editing?.index === index && editing.item === item
+            ? <input className="chip-input chip-edit" autoFocus aria-label={t("properties.editItem", "Edit {item}", { item })} value={editing.text}
+              style={{ width: `${Math.min(40, Math.max(4, editing.text.length + 2))}ch` }}
+              onFocus={(event) => event.currentTarget.select()} onChange={(event) => setEditing({ ...editing, text: event.currentTarget.value })} onBlur={keep}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Enter") { event.preventDefault(); keep(); }
+                if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setEditing(null); }
+              }} />
+            : tags ? <TagLink tag={item} className="u-tag-name" />
+              : canWrite ? <button type="button" className="chip-text" aria-label={t("properties.editItem", "Edit {item}", { item })} onClick={() => setEditing({ index, item, text: item })}>{item}</button>
+                : item}
           {canWrite && (
             <button type="button" className="chip-x" aria-label={`Remove ${item} from ${label}`}
               onClick={() => remove(item)}><Icon name="x" /></button>
