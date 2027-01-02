@@ -206,8 +206,8 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   }, [notice]);
 
   const fresh = loaded && loaded.opened === opened && loaded.view === target.view ? loaded.result : null;
-  /** The last value saved from a cell's editor, and what the cell had when it was opened. */
-  const justSaved = useRef<{ cell: string; from: string; to: string } | null>(null);
+  /** The last value saved from a cell's editor. */
+  const justSaved = useRef<{ cell: string; value: string } | null>(null);
   const choices = useMemo(() => {
     const plain = fresh ? propertyChoices(fresh, registry.types) : [];
     return object && fresh ? typedChoices(plain, object.type, object.types) : plain;
@@ -613,7 +613,6 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
   /** Saves what an editor gave, unless the value changed elsewhere while it was open. */
   async function saveCell(row: Row, id: string, name: string, next: Json): Promise<boolean> {
     const wanted = JSON.stringify(next);
-    const opened = JSON.stringify(cellOf(fresh!, row, id) ?? null);
     const cell = `${row.path}\n${id}`;
     let now = "gone";
     try {
@@ -621,14 +620,14 @@ export function BaseView({ host, target, canWrite, refresh, onOpen, onTarget, ap
       if (found) now = JSON.stringify(cellOf(fresh!, found.row, id) ?? null);
     } catch (problem) { setNotice({ text: t("bases.notSaved", "Not saved – {failed}", { failed: errorMessage(problem) }), problem: true }); return false; }
     // Opened again before the table had the value just saved here: that change is not from elsewhere.
-    const own = justSaved.current;
-    if (now !== wanted && now !== opened && !(own?.cell === cell && own.from === opened && own.to === now)) {
+    const own = justSaved.current?.cell === cell && justSaved.current.value === now;
+    if (now !== wanted && !own && now !== JSON.stringify(cellOf(fresh!, row, id) ?? null)) {
       setNotice({ text: t("bases.changedElsewhere", "“{name}” of {note} changed elsewhere, so “{value}” was not saved.",
         { name, note: rowTitle(row), value: Array.isArray(next) ? next.join(", ") : String(next ?? "") }), problem: true });
       return true;
     }
     const before = justSaved.current;
-    justSaved.current = { cell, from: opened, to: wanted };
+    justSaved.current = { cell, value: wanted };
     const saved = await setValues([row.path], id, next);
     if (!saved) justSaved.current = before;
     return saved;
