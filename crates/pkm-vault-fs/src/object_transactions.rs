@@ -1383,7 +1383,7 @@ impl Vault {
         if is_note || self.file_info(file).is_err() || self.find_file_wrapper(file)?.is_some() {
             return Ok(None);
         }
-        let plan = self.plan_folder(crate::FolderAction::Delete { path: file.into() })?;
+        let plan = self.plan_folder(crate::folders::FolderAction::Delete { path: file.into() })?;
         if !plan.problems.is_empty() || !plan.collisions.is_empty() {
             return Ok(None);
         }

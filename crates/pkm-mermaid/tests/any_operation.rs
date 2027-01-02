@@ -11,6 +11,9 @@ use serde_json::{Value, json};
 static FAULTS: AtomicUsize = AtomicUsize::new(0);
 
 #[test]
+/// Its type, its text and its fields with their kinds.
+type Operation = (String, String, Vec<(String, String)>);
+
 fn a_label_of_two_lines_stays_one_line() {
     let body =
         "flowchart TD\n    A[Start] --> B\n    B --> C[A rather long label at the end of it]\n";
@@ -92,7 +95,7 @@ fn no_operation_is_a_fault() {
         .next()
         .unwrap();
     // The operations and their fields, as the planner itself declares them.
-    let mut operations: Vec<(String, String, Vec<(String, String)>)> = Vec::new();
+    let mut operations: Vec<Operation> = Vec::new();
     let mut group = String::new();
     for line in shape.lines().map(str::trim) {
         if let Some(name) = line.strip_prefix("// ") {
@@ -106,10 +109,10 @@ fn no_operation_is_a_fault() {
                 snake.extend(letter.to_lowercase());
             }
             operations.push((group.clone(), snake, Vec::new()));
-        } else if let Some((name, kind)) = line.trim_end_matches(',').split_once(": ") {
-            if let Some((_, _, fields)) = operations.last_mut() {
-                fields.push((name.to_owned(), kind.to_owned()));
-            }
+        } else if let Some((name, kind)) = line.trim_end_matches(',').split_once(": ")
+            && let Some((_, _, fields)) = operations.last_mut()
+        {
+            fields.push((name.to_owned(), kind.to_owned()));
         }
     }
     assert!(operations.len() > 40, "{operations:?}");
