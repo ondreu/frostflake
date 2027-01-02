@@ -10,22 +10,45 @@ import { builtInAccess, builtInMay } from "../src/hearth-builtin-access.ts";
 import { FIRST_HABITS, habitKeys, habitSource, readHabitSetup, type HabitSetup } from "../src/hearth-habit-template.ts";
 
 register(new URL("./fixtures/raw-loader.mjs", import.meta.url), import.meta.url);
-const { HEARTH_TEMPLATES, getHearthTemplate, isTrustedHearthTemplate, normalizeHearthTemplateSource } = await import("../src/hearth-templates.ts");
+const { HEARTH_TEMPLATES, SHOWCASE_TEMPLATES, getHearthTemplate, isLateTemplate, isTrustedHearthTemplate, loadHearthTemplate, normalizeHearthTemplateSource } = await import("../src/hearth-templates.ts");
+// Before anything loads them.
+const early = SHOWCASE_TEMPLATES.map(({ id }) => [id, isLateTemplate(id), getHearthTemplate(id), isTrustedHearthTemplate(id, "")]);
+await loadHearthTemplate("valley");
+const SHIPPED = [...HEARTH_TEMPLATES, ...SHOWCASE_TEMPLATES.map(({ id }) => getHearthTemplate(id)!)];
 const read = (name: string) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
 
 test("the built-in cards are few, named once and each trusted only as shipped", () => {
-  assert.ok(HEARTH_TEMPLATES.length <= 13);
-  for (const { id, source } of [...HEARTH_TEMPLATES, getHearthTemplate("habit-csv")!]) {
+  assert.ok(HEARTH_TEMPLATES.length <= 13 && SHOWCASE_TEMPLATES.length <= 6);
+  assert.equal(new Set(SHIPPED.map(({ id }) => id)).size, SHIPPED.length);
+  for (const { id, source } of [...SHIPPED, getHearthTemplate("habit-csv")!]) {
     assert.ok(isTrustedHearthTemplate(id, source), id);
     assert.equal(isTrustedHearthTemplate(id, source.replace("let turn = 0;", "let turn = 1;")), false, `${id}: one changed byte ends the trust`);
     assert.equal(isTrustedHearthTemplate(id === "tasks" ? "notes" : "tasks", source), false, `${id} is not another card`);
   }
 });
 
+test("the source of a picture card is a file of its own, and no such card is trusted before it is there", () => {
+  for (const [id, late, template, trusted] of early) assert.deepEqual([late, template, trusted], [true, undefined, false], String(id));
+  for (const { id } of SHOWCASE_TEMPLATES) assert.equal(isLateTemplate(id), false, id);
+  assert.equal(isLateTemplate("tasks"), false);
+  assert.equal(isLateTemplate(undefined), false);
+  assert.doesNotMatch(read("hearth-templates.ts"), /^import .*hearth-showcase-sources/m);
+  for (const file of ["artifact-grants.ts", "ai-artifact-check.tsx"]) assert.match(read(file), /await loadHearthTemplate\(card\.template\)/, `${file} waits for it before it asks whether a card is trusted`);
+});
+
+test("the picture cards and their previews are drawn with the theme and bring no colour of their own", () => {
+  const css = read("hearth-library.css").split("\n").filter((line) => line.startsWith(".hearth-preview")).join("\n") + read("artifact-motion.css") + read("hearth-previews.tsx");
+  for (const [name, text] of [...SHOWCASE_TEMPLATES.map(({ id }) => [id, getHearthTemplate(id)!.source]), ["previews", css]]) {
+    assert.doesNotMatch(text!, /#[0-9a-f]{3,8}\b(?=[";,\s)])|\b(?:rgba?|hsla?|oklch)\(|\b(?:white|black)\b(?!-)/i, name);
+    const used = new Set([...text!.matchAll(/var\(--color-([\w-]+)/g)].map((match) => match[1]!));
+    for (const token of used) assert.ok(["text", "surface", "accent", "focus"].includes(token), `${name} uses --color-${token}`);
+  }
+});
+
 test("a built-in card may do exactly what its own code asks for", () => {
   const names: Record<string, string> = { completeTask: "toggle-task" };
   const dash = (name: string) => names[name] ?? name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-  for (const { id, source } of [...HEARTH_TEMPLATES, getHearthTemplate("habit-csv")!]) {
+  for (const { id, source } of [...SHIPPED, getHearthTemplate("habit-csv")!]) {
     const used = new Set([...source.matchAll(/frostflake\.(query|action)\.(\w+)/g)].map(([, type, name]) => `vault:${type}:${dash(name)}`));
     // One Habits program serves both places; its setup decides which half runs.
     if (id.startsWith("habit")) for (const name of [...used]) if (/csv/.test(name) !== (id === "habit-csv")) used.delete(name);
@@ -120,6 +143,10 @@ test("untouched earlier built-in cards show the current one; an edited card is n
   const earlier = readFileSync(new URL("./fixtures/hearth-notes-20261215.html", import.meta.url), "utf8");
   assert.equal(normalizeHearthTemplateSource("notes", earlier), getHearthTemplate("notes")!.source);
   assert.equal(normalizeHearthTemplateSource("notes", earlier.replace("Load notes", "Load my notes")).includes("Load my notes"), true);
+  // Saved before tasks showed their links (January 2, 2027).
+  const tasks = readFileSync(new URL("./fixtures/hearth-tasks-20261225.html", import.meta.url), "utf8");
+  assert.ok(isTrustedHearthTemplate("tasks", tasks));
+  assert.equal(normalizeHearthTemplateSource("tasks", tasks), getHearthTemplate("tasks")!.source);
 });
 
 const base = { artifactId: "card", contentHash: "hash", vaultKey: "vault", canWrite: () => true, hasPermission: () => true, approveAction: async () => true };
@@ -242,4 +269,48 @@ test("a failed restore keeps its dialog and never claims success", () => {
   const hearth = read("hearth.tsx"), restore = hearth.slice(hearth.indexOf("function confirmRestore"), hearth.indexOf("function useStarters"));
   assert.doesNotMatch(restore, /\.catch\([\s\S]*?\)\.then\(/, "a swallowed failure would run the success branch");
   assert.match(restore, /\.then\(\(\) => \{[\s\S]*restored[\s\S]*\}, \(\) => \{/);
+});
+
+test("finished tasks come as a number a day, and only for the days asked for", async () => {
+  const queries: string[] = [], asked: string[] = [];
+  const done = (completion?: string) => ({ path: "Secret/Plan.md", text: "Private words", status: "done", completion, tags: [], line: 1, start_byte: 0, end_byte: 1, revision: "1" }) as unknown as VaultTask;
+  const host = { ...simpleReader, queryTasks: async (query: string) => { queries.push(query); return { tasks: [done("2026-12-21"), done("2026-12-20"), done("2026-12-21"), done()], groups: [], errors: [] }; } } as unknown as NoteHost;
+  const make = (granted: boolean, answer = true) => createArtifactBridge({ host, artifactId: "a", contentHash: "h", vaultKey: "v", canWrite: () => false, hasPermission: () => granted, approveAction: async (capability) => { asked.push(capability); return answer; } });
+  const call = (bridge: ReturnType<typeof make>, args: Record<string, unknown>) => bridge.dispatch({ type: "query", name: "done-days", args }, { trustedGesture: false });
+  const range = { from: "2026-12-16", to: "2026-12-22" };
+  const answer = await call(make(true), range);
+  assert.deepEqual(answer.ok && answer.data, [{ day: "2026-12-20", count: 1 }, { day: "2026-12-21", count: 2 }]);
+  assert.match(queries[0]!, /done on or after 2026-12-16\ndone on or before 2026-12-22/);
+  assert.equal((await call(make(false, false), range)).ok, false);
+  assert.deepEqual(asked, ["vault:query:done-days"]);
+  assert.equal(queries.length, 1, "nothing is read after a refusal");
+  for (const wrong of [{}, { from: "x", to: "2026-12-22" }, { ...range, path: "Secret/Plan.md" }]) assert.equal((await call(make(true), wrong)).ok, false, JSON.stringify(wrong));
+});
+
+test("links are told only between notes the page was given, as tokens, while it may still see them", async () => {
+  const notes: Record<string, string> = { "A/One.md": "[[Two]] [[Hidden]] [[Two|again]]", "Two.md": "[back](A/One.md) and [[Three#Part]]", "Three.md": "[[Three]] [[Nowhere]]", "Hidden.md": "[[One]]" };
+  const reads: string[] = [], looked: string[] = [];
+  const blocks = async (source: string) => (await simpleReader.blocks(source)).map((unit) => ({ ...unit, inline: [...source.matchAll(/\[\[([^\]]+)\]\]|\[([^\]]+)\]\(([^)]+)\)/g)]
+    .map(([, target, , href]) => target ? { t: "wikilink", target: target.split("|")[0] } : { t: "link", href, children: [] }) }));
+  const host = { ...simpleReader, blocks, listPaths: async () => Object.keys(notes), readNote: async (path: string) => { reads.push(path); return { path, source: notes[path] ?? "", revision: "1" }; },
+    resolveLink: async (_from: string, target: string) => { looked.push(target); const path = Object.keys(notes).find((name) => name.endsWith(`${target.replace(/#.*/, "").replace(/\.md$/, "")}.md`)); return path ? { path } : null; } } as unknown as NoteHost;
+  let may = new Set(["vault:query:recent-notes", "vault:query:note-links"]);
+  const asked: string[] = [];
+  const bridge = createArtifactBridge({ host, artifactId: "a", contentHash: "h", vaultKey: "v", canWrite: () => false, hasPermission: (capability) => may.has(capability),
+    approveAction: async (capability) => { asked.push(capability); return false; }, recentNotes: async () => ["A/One.md", "Two.md", "Three.md"].map((path) => ({ path, title: path })) } as never);
+  const call = (name: string, args: Record<string, unknown>) => bridge.dispatch({ type: "query", name, args } as never, { trustedGesture: false });
+  const recent = await call("recent-notes", {});
+  assert.ok(recent.ok);
+  const [one, two, three] = (recent.data as { token: string }[]).map(({ token }) => token);
+  const result = await call("note-links", { tokens: [one, two, three] });
+  assert.ok(result.ok);
+  const pairs = (result.data as { from: string; to: string }[]).map(({ from, to }) => [from, to].sort().join());
+  assert.deepEqual(pairs.sort(), [[one, two].sort().join(), [two, three].sort().join()].sort(), "each pair once, and no word of the note it was not given");
+  assert.ok(!reads.includes("Hidden.md") && !looked.some((target) => /Hidden|Nowhere/.test(target)), "only the chosen notes are read, and only their names looked up");
+  for (const tokens of [["A/One.md"], [one, "0".repeat(32)], "all", Array.from({ length: 51 }, () => one)]) assert.equal((await call("note-links", { tokens })).ok, false);
+  may = new Set(["vault:query:recent-notes"]);
+  assert.equal((await call("note-links", { tokens: [one, two] })).ok, false);
+  assert.deepEqual(asked, ["vault:query:note-links"]);
+  may = new Set(["vault:query:note-links"]);
+  assert.equal((await call("note-links", { tokens: [one, two] })).ok, false, "a token dies with the permission it came from");
 });

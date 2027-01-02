@@ -27,7 +27,7 @@ const NAMES_OTHERS = /\.(base|canvas)$/i;
 const IN_TEXT = /\[\[([^[\]\n]+)\]\]/g;
 
 /** What a note leads to, as it names it. A link between angle brackets or in code is none: the core says what is one. */
-async function namedIn(host: Host, path: string, source: string): Promise<{ target: string; shown: boolean; exact: boolean }[]> {
+export async function namedIn(host: Host, path: string, source: string): Promise<{ target: string; shown: boolean; exact: boolean }[]> {
   const found: { target: string; shown: boolean; exact: boolean }[] = [];
   const wiki = (target: string, shown: boolean) => { if (!target.trim().startsWith("#")) found.push({ target: target.trim(), shown, exact: false }); };
   if (isDrawingPath(path)) {

@@ -76,6 +76,8 @@ export function previewData() {
       case "query.selected-note": return notes[0];
       case "query.daily-note": return { exists: true, day: day(0), token: "n0", title: day(0), preview: "A made-up daily note." };
       case "query.daily-notes": return [-2, -1, 0].map((offset) => ({ day: day(offset), token: `d${offset}`, title: day(offset) }));
+      case "query.done-days": return [[-5, 2], [-4, 1], [-2, 4], [-1, 3], [0, 2]].map(([offset, count]) => ({ day: day(offset!), count }));
+      case "query.note-links": return [[0, 1], [0, 2], [1, 3], [2, 3]].flatMap(([from, to]) => input.tokens?.[from!] && input.tokens?.[to!] ? [{ from: input.tokens[from!], to: input.tokens[to!] }] : []);
       case "query.note-preview": return { title: NOTES[0], text: "The first lines of a made-up note." };
       case "query.resurface-note": return { token: "n2", title: NOTES[2], reason: null, total: 1 };
       case "query.frontmatter": return { status: "active" };

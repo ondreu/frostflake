@@ -15,7 +15,7 @@ import { isDrawing } from "./excalidraw.ts";
 type VaultApiModule = typeof import("./artifact-vault-api.ts");
 
 /** Limits are deliberately small: bridge replies are delivered into a live frame. */
-export const ARTIFACT_BRIDGE_LIMITS = { requestBytes: 16_384, replyBytes: 64_000, rows: 50, excerpt: 240 } as const;
+export const ARTIFACT_BRIDGE_LIMITS = { requestBytes: 16_384, replyBytes: 64_000, rows: 50, linkedNotes: 50, noteLinks: 200, excerpt: 240 } as const;
 
 /** Supplied by ArtifactView only after the trusted source declares a valid manifest. */
 export type VaultBridgeBinding = { manifest: VaultManifest; module: VaultApiModule };
@@ -57,7 +57,7 @@ const NOT_ALLOWED = "Permission denied.";
 
 const queryNames = new Set<ArtifactQuery>([
   "tasks", "search", "recent-notes", "frequent-notes", "pinned-notes", "selected-note", "daily-note", "frontmatter", "base",
-  "daily-notes", "due-days", "checkboxes", "note-preview", "resurface-note",
+  "daily-notes", "due-days", "done-days", "note-links", "checkboxes", "note-preview", "resurface-note",
   "daily-properties", "csv-rows",
 ]);
 const actionNames = new Set<ArtifactAction>([
@@ -115,8 +115,8 @@ function mix(text: string): number {
 }
 
 function safeHit(hit: SearchHit) { return { title: clip(hit.title, 160), excerpt: clip(hit.excerpt, ARTIFACT_BRIDGE_LIMITS.excerpt) }; }
-function safeTask(task: VaultTask, token: string, note: { token: string; title: string } | null) {
-  return { token, note, text: clip(task.text, 500), status: task.status, due: task.due ?? null, priority: task.priority ?? null };
+function safeTask(task: VaultTask, token: string, note: { token: string; title: string } | null, words: object) {
+  return { token, note, ...words, text: clip(task.text, 500), status: task.status, due: task.due ?? null, priority: task.priority ?? null };
 }
 function randomToken(): string {
   const data = new Uint8Array(16);
@@ -143,6 +143,20 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
 
   function vaultBinding(): VaultBridgeBinding | undefined {
     return typeof options.vaultApi === "function" ? options.vaultApi() : options.vaultApi;
+  }
+  // A link in a task's words: it opens its note on a press and is no token for reading it.
+  const linkTokens = new Map<string, { from: string; target: string; source: ArtifactCapability }>();
+  /** The words of a task that holds Markdown as a reader sees them, in pieces. Where a link leads is looked up when it is pressed. */
+  async function wordsIn(task: Pick<VaultTask, "path" | "text" | "title">, source: ArtifactCapability): Promise<{ words?: { text: string; token?: string }[] }> {
+    if (task.title === undefined || task.title === task.text) return {};
+    const { taskPieces } = await import("./task-words.ts");
+    const pieces = (await taskPieces(options.host, task.path, clip(task.text, 500))).slice(0, 20);
+    return pieces.length ? { words: pieces.map(({ text, target }) => {
+      if (!target) return { text };
+      const token = randomToken(); linkTokens.set(token, { from: task.path, target, source });
+      if (linkTokens.size > ARTIFACT_BRIDGE_LIMITS.rows * 8) linkTokens.delete(linkTokens.keys().next().value!);
+      return { text, token };
+    }) } : {};
   }
   function rememberNote(path: string, source: ArtifactCapability) {
     if (!isNotePath(path)) throw new Error("This note is unavailable.");
@@ -241,8 +255,8 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       if (!source) throw new Error("A task query is required.");
       if (!await allowed(capability, "Allow this artifact to query tasks?")) throw new Error(NOT_ALLOWED);
       const result = await options.host.queryTasks(source, options.today?.());
-      return result.tasks.slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map((task) => safeTask(task, rememberTask(task),
-        isNotePath(task.path) ? { token: rememberNote(task.path, capability), title: safeNoteTitle(task.path) } : null));
+      return Promise.all(result.tasks.slice(0, ARTIFACT_BRIDGE_LIMITS.rows).map(async (task) => safeTask(task, rememberTask(task),
+        isNotePath(task.path) ? { token: rememberNote(task.path, capability), title: safeNoteTitle(task.path) } : null, await wordsIn(task, capability))));
     }
     if (name === "search") {
       const text = boundedString(args.text, 300);
@@ -309,6 +323,32 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       for (const { due } of found.tasks) if (due) counts.set(due, (counts.get(due) ?? 0) + 1);
       return [...counts].sort(([a], [b]) => a < b ? -1 : 1).slice(0, 400).map(([day, count]) => ({ day, count }));
     }
+    if (name === "done-days") {
+      if (!options.host.queryTasks) throw new Error("Task queries are unavailable.");
+      const { from, to } = days(args);
+      if (!await allowed(capability, "Allow this artifact to see how many tasks you finished each day?")) throw new Error(NOT_ALLOWED);
+      const found = await options.host.queryTasks(`done\ndone on or after ${from}\ndone on or before ${to}`, options.today?.());
+      const counts = new Map<string, number>();
+      for (const { completion } of found.tasks) if (completion) counts.set(completion, (counts.get(completion) ?? 0) + 1);
+      return [...counts].sort(([a], [b]) => a < b ? -1 : 1).slice(0, 400).map(([day, count]) => ({ day, count }));
+    }
+    if (name === "note-links") {
+      const tokens = args.tokens;
+      if (!Array.isArray(tokens) || tokens.length > ARTIFACT_BRIDGE_LIMITS.linkedNotes || tokens.some((token) => !boundedString(token, 64))) {
+        throw new Error(`Name up to ${ARTIFACT_BRIDGE_LIMITS.linkedNotes} notes by their tokens.`);
+      }
+      // Only among notes this page was given, and only while it may still see them.
+      const chosen = new Map<string, string>();
+      for (const token of tokens as string[]) {
+        const note = noteTokens.get(token);
+        if (!note || !options.hasPermission(note.source)) throw new Error("Choose a note from a query permission that is still enabled.");
+        if (!chosen.has(note.path)) chosen.set(note.path, token);
+      }
+      if (!await allowed(capability, "Allow this artifact to see which of its notes link to each other?")) throw new Error(NOT_ALLOWED);
+      const { linksAmong } = await import("./note-links.ts");
+      return (await linksAmong(options.host, [...chosen.keys()])).slice(0, ARTIFACT_BRIDGE_LIMITS.noteLinks)
+        .map(({ from, to }) => ({ from: chosen.get(from)!, to: chosen.get(to)! }));
+    }
     if (name === "checkboxes") {
       const { noteTasks, taskFilter } = options.host;
       if (!noteTasks) throw new Error("Checkboxes are unavailable.");
@@ -319,13 +359,14 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       const { source, revision } = await options.host.readNote(path);
       const [all, filter] = await Promise.all([noteTasks.call(options.host, source, path, ""), taskFilter?.call(options.host) ?? ""]);
       // A task of the vault is completed like everywhere else; any other checkbox only gets its mark.
-      const tasks = filter ? new Map((await noteTasks.call(options.host, source, path, filter)).map((task) => [task.start_byte, task.text])) : null;
+      const tasks = filter ? new Map((await noteTasks.call(options.host, source, path, filter)).map((task) => [task.start_byte, task])) : null;
       const boxes = all.filter((task) => !task.object).sort((a, b) => a.start_byte - b.start_byte)
         .map((task) => ({ task: { ...task, revision }, done: task.status === "done" || task.status === "cancelled" }));
       const open = boxes.filter(({ done }) => !done), ticked = boxes.filter(({ done }) => done);
       const shown = [...open, ...ticked].slice(0, ARTIFACT_BRIDGE_LIMITS.rows);
       return { token: rememberNote(path, capability), title: safeNoteTitle(path), open: open.length, done: ticked.length,
-        items: shown.map(({ task, done }) => ({ token: rememberTask(task, capability, tasks !== null && !tasks.has(task.start_byte)), text: clip(tasks?.get(task.start_byte) ?? task.text, 500), done })) };
+        items: await Promise.all(shown.map(async ({ task, done }) => ({ token: rememberTask(task, capability, tasks !== null && !tasks.has(task.start_byte)), text: clip((tasks?.get(task.start_byte) ?? task).text, 500), done,
+          ...await wordsIn(tasks?.get(task.start_byte) ?? task, capability) }))) };
     }
     if (name === "note-preview") {
       const token = boundedString(args.token, 64);
@@ -423,7 +464,14 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
       return { opened: true };
     }
     if (name === "open-note") {
-      const token = boundedString(args.token, 64), note = token ? noteTokens.get(token) : undefined;
+      const token = boundedString(args.token, 64), link = token ? linkTokens.get(token) : undefined;
+      let note = token ? noteTokens.get(token) : undefined;
+      if (link && options.hasPermission(link.source)) {
+        if (!await allowed(capability, "Allow this card to open the note you choose?")) throw new Error(NOT_ALLOWED);
+        const path = (await options.host.resolveLink(link.from, link.target))?.path;
+        if (!path || !isNotePath(path) || !await isThere(options.host, path)) throw new Error("There is no note with this name yet.");
+        note = { path, source: link.source };
+      }
       if (!note || !options.hasPermission(note.source) || !isNotePath(note.path) || !options.openNote) throw new Error("frostflake.action.openNote() was refused: this token is not from a query of this page. Pass { token } as a query such as tasks, search or recentNotes returned it (for a task: task.note.token). A path or a title is not a token.");
       if (!await allowed(capability, "Allow this card to open the note you choose?")) throw new Error(NOT_ALLOWED);
       await options.host.readNote(note.path);
@@ -579,7 +627,7 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
           if (!queryNames.has(input.name as ArtifactQuery)) throw new Error("Unknown query.");
           const allowedKeys: Record<ArtifactQuery, string[]> = {
             tasks: ["query"], search: ["text"], "recent-notes": [], "frequent-notes": [], "pinned-notes": [],
-            "selected-note": [], "daily-note": [], "daily-notes": ["from", "to"], "due-days": ["from", "to"], checkboxes: [], "note-preview": ["token"], "resurface-note": ["skip"], frontmatter: ["token"], base: ["name", "view"],
+            "selected-note": [], "daily-note": [], "daily-notes": ["from", "to"], "due-days": ["from", "to"], "done-days": ["from", "to"], "note-links": ["tokens"], checkboxes: [], "note-preview": ["token"], "resurface-note": ["skip"], frontmatter: ["token"], base: ["name", "view"],
             "daily-properties": ["from", "to", "keys"], "csv-rows": ["from", "to", "columns"],
           };
           if (Object.keys(args).some((key) => !allowedKeys[input.name as ArtifactQuery].includes(key))) throw new Error("Invalid query arguments.");
@@ -599,6 +647,6 @@ export function createArtifactBridge(options: ArtifactBridgeOptions) {
         return { id, ok: false, error: bridgeErrorText(error) };
       }
     },
-    clearTokens() { taskTokens.clear(); noteTokens.clear(); },
+    clearTokens() { taskTokens.clear(); noteTokens.clear(); linkTokens.clear(); },
   };
 }

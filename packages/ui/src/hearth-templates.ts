@@ -2,7 +2,8 @@ import type { IconName } from "./icons";
 export type HearthTemplateId =
   | "tasks" | "notes" | "quick-capture" | "daily-note" | "selected-note"
   | "pinned-notes" | "habit" | "habit-csv" | "upcoming" | "resurface"
-  | "month" | "list" | "timer" | "clock";
+  | "month" | "list" | "timer" | "clock"
+  | "snowflake" | "valley" | "constellation" | "snow-globe" | "breathe";
 
 export type HearthLibraryTemplate = Readonly<{
   id: HearthTemplateId;
@@ -22,13 +23,14 @@ import capture from "../../../crates/pkm-core/src/hearth_templates/quick-capture
 import daily from "../../../crates/pkm-core/src/hearth_templates/daily-note.html?raw";
 
 /**
- * Marks of the untouched built-in cards from before December 22, 2026. A card
+ * Marks of the untouched built-in cards the app shipped before: from before
+ * December 22, 2026, and the ones with tasks from before January 2, 2027. A card
  * that still holds one of them shows the current version of the same card. The
  * mark is not a trust check: it only picks a source this app ships, in memory,
  * and the saved file is never rewritten.
  */
 const EARLIER: Record<string, readonly number[]> = {
-  tasks: [6862722329806372],
+  tasks: [6862722329806372, 3006351729759382],
   notes: [2675571665235404, 209849021809601],
   "quick-capture": [2291785496618071, 8283320190655708],
   "daily-note": [7655342819776058],
@@ -36,8 +38,10 @@ const EARLIER: Record<string, readonly number[]> = {
   "pinned-notes": [6396665696860667],
   habit: [5459452699424890],
   "habit-csv": [2843756983542887],
-  upcoming: [2769184988645899],
+  upcoming: [2769184988645899, 7229949939323770],
   resurface: [1345987234347285],
+  month: [2661482459412935],
+  list: [2150185453294521],
 };
 
 function mark(text: string): number {
@@ -80,11 +84,31 @@ export const HEARTH_TEMPLATES: readonly HearthLibraryTemplate[] = [
   { id: "clock", title: "Clock", icon: "clock", description: "The time, the week and up to three other cities.", source: worldClock },
 ];
 
+/** Cards that are pictures first. Their sources are a file of their own, loaded by `loadHearthTemplate`. */
+export const SHOWCASE_TEMPLATES: readonly Omit<HearthLibraryTemplate, "source">[] = [
+  { id: "snowflake", title: "Snowflake", icon: "spark", description: "Each day grows its own crystal from the tasks you finish." },
+  { id: "valley", title: "Valley", icon: "image", description: "A winter village. Every lit window is a task for today." },
+  { id: "constellation", title: "Constellation", icon: "graph", description: "Your recent and pinned notes as stars, joined by their links." },
+  { id: "snow-globe", title: "Snow globe", icon: "refresh", description: "Shake it and an old note turns up in the snow." },
+  { id: "breathe", title: "Breathe", icon: "clock", description: "One calm minute: a slow flower to breathe with." },
+];
+const showcase = new Map<string, HearthLibraryTemplate>();
+/** Whether the card's source is another file that is not here yet. */
+export const isLateTemplate = (id: string | undefined): boolean => !showcase.has(id ?? "") && SHOWCASE_TEMPLATES.some((template) => template.id === id);
+/** Makes `getHearthTemplate` and the trust check know a showcase card. Other cards are always known. */
+export async function loadHearthTemplate(id: string | undefined): Promise<HearthLibraryTemplate | undefined> {
+  if (isLateTemplate(id)) {
+    const { SHOWCASE_SOURCES } = await import("./hearth-showcase-sources.ts");
+    for (const template of SHOWCASE_TEMPLATES) showcase.set(template.id, { ...template, source: SHOWCASE_SOURCES[template.id]! });
+  }
+  return getHearthTemplate(id);
+}
+
 /** The Habits card whose ticks live in a table file; the Habits setup offers it. */
 const HABIT_FILE: HearthLibraryTemplate = { ...HEARTH_TEMPLATES.find(({ id }) => id === "habit")!, id: "habit-csv", source: habitCsv };
 
 export function getHearthTemplate(id: string | undefined): HearthLibraryTemplate | undefined {
-  return id === HABIT_FILE.id ? HABIT_FILE : HEARTH_TEMPLATES.find((template) => template.id === id);
+  return id === HABIT_FILE.id ? HABIT_FILE : HEARTH_TEMPLATES.find((template) => template.id === id) ?? showcase.get(id ?? "");
 }
 
 const STATE_OPEN = '<script type="application/json" data-frostflake-state="ndjson">';

@@ -147,3 +147,32 @@ without the fix. `web_vault_page_probe.mjs` pressed on a page that was just draw
 itself anew; it now presses again, and its page keeps what it said (32 runs).
 `web_close_flush.mjs` failed in 5 of 48 runs because it read the page at the moment the
 file was right; the sentence was on the page at most 42 ms later, in 48 of 48 runs.
+
+## January 2, 2027: picture cards of Hearth, and links in tasks
+
+`web_hearth_showcase_probe.mjs` uses Snowflake, Valley, Constellation, Snow globe and
+Breathe as a first-time user: library, search, adding, pressing, the keyboard. Desktop
+1440×1180 and phone 412×915, light and dark, an empty vault, a small one and one of
+10,000 notes; four card sizes in both themes. No permission question, no request to
+another machine, every note the same until a press, and Undo of a completed task puts
+every byte back. Out of view, in a hidden window and with another window active nothing
+moves; in a hidden window the page does not change for 4 seconds. With reduced motion
+no movement is made.
+
+Found on the way: a size in parts of the height was 0 in Chromium until the picture had a
+basis of 0; falling snow took the presses meant for the windows; the two cards that listen
+for a hidden window stopped with an error when they were told. The probe or a unit test
+fails without each fix.
+
+Movement, `--measure`, processor 4 times slower, no graphics card: desktop with all five
+cards 59.7 pictures a second, 95% within 16.8 ms, worst 50 ms, no long task; each card
+alone on a phone 59.8 to 60.2, worst 33 ms. Script 12 to 18 ms and style 145 to 394 ms of
+each second, no layout.
+
+With 10,000 notes in the browser each card was there 1 to 3 seconds after it was added; a
+query of tasks alone takes about 2 seconds there, as for the Tasks card.
+
+Links in tasks: the Tasks card showed `[[Note]]` as it is written. `task-links.test.ts`
+runs over the real core: names instead of brackets, a press opens the note, the token
+reads nothing and ends with its permission, a note that is not there says so. Saved cards
+of the version before show the new one.
