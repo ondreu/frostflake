@@ -135,6 +135,19 @@ struct Memory {
     lists: Cell<usize>,
     /// A file changed by someone else just before the engine's next write.
     external_edits: RefCell<Vec<(String, String)>>,
+    /// Notes with `#private` in them are left out, as by a rule of the vault.
+    private: Cell<bool>,
+    left_out: RefCell<Vec<String>>,
+    /// Something is kept off this device, as the sync between devices offers.
+    hides: Cell<bool>,
+    /// A file changed by someone else right after the engine listed them for
+    /// the given time.
+    after_listing: RefCell<Option<(usize, String, String)>>,
+}
+
+const PRIVATE: &[u8] = b"#private";
+fn is_private(bytes: &[u8]) -> bool {
+    bytes.windows(PRIVATE.len()).any(|part| part == PRIVATE)
 }
 
 impl Memory {
@@ -178,13 +191,40 @@ impl Replica for Memory {
     async fn list(&self) -> Result<Vec<(String, String)>, SyncError> {
         self.lists.set(self.lists.get() + 1);
         let limit = self.limit.get().unwrap_or(usize::MAX);
-        Ok(self
+        let listed = self
             .files
             .borrow()
             .iter()
             .filter(|(_, bytes)| bytes.len() <= limit)
+            .filter(|(_, bytes)| !(self.private.get() && is_private(bytes)))
             .map(|(path, bytes)| (path.clone(), revision_of(bytes)))
-            .collect())
+            .collect();
+        *self.left_out.borrow_mut() = self
+            .files
+            .borrow()
+            .iter()
+            .filter(|(_, bytes)| self.private.get() && is_private(bytes))
+            .map(|(path, _)| path.clone())
+            .collect();
+        let now = self.lists.get();
+        let edit = self
+            .after_listing
+            .borrow_mut()
+            .take_if(|(at, ..)| *at == now);
+        if let Some((_, path, text)) = edit {
+            self.put(&path, &text);
+        }
+        Ok(listed)
+    }
+    async fn left_out(&self) -> Result<Vec<String>, SyncError> {
+        Ok(self.left_out.borrow().clone())
+    }
+    async fn hides(&self) -> Result<bool, SyncError> {
+        Ok(self.hides.get())
+    }
+    async fn stop_hiding(&self) -> Result<(), SyncError> {
+        self.hides.set(false);
+        Ok(())
     }
     async fn oversized(&self) -> Result<Vec<String>, SyncError> {
         let limit = self.limit.get().unwrap_or(usize::MAX);
@@ -433,6 +473,208 @@ fn settle(devices: &[&Device]) {
     for device in &devices[1..] {
         assert_eq!(device.replica.snapshot(), first, "{} differs", device.name);
     }
+}
+
+const RULE: &str = ".frostflake/sync.json";
+
+/// Home and work with the same notes; at work `#private` does not sync.
+fn home_and_work(world: &World) -> [Device<'_>; 2] {
+    let (home, work) = (world.device("Home"), world.device("Work"));
+    work.replica.private.set(true);
+    home.replica.put("A.md", "one\ntwo\nthree\n");
+    home.replica.put("B.md", "other\n");
+    home.replica.put(RULE, r##"{"exclude":["#private"]}"##);
+    settle(&[&home, &work]);
+    assert_eq!(home.replica.snapshot(), work.replica.snapshot());
+    [home, work]
+}
+
+/// As [`settle`], where the devices do not have to hold the same.
+fn rounds(devices: &[&Device]) {
+    for _ in 0..3 {
+        for device in devices {
+            device.sync();
+        }
+    }
+}
+
+#[test]
+fn a_private_tag_keeps_a_note_here_and_deletes_it_nowhere() {
+    let world = World::new();
+    let [home, work] = home_and_work(&world);
+    work.replica.put("A.md", "one\ntwo\nthree #private\n");
+    work.replica.put("New.md", "#private too\n");
+    rounds(&[&home, &work]);
+    assert_eq!(
+        home.replica.text("A.md").as_deref(),
+        Some("one\ntwo\nthree\n")
+    );
+    assert_eq!(home.replica.text("New.md"), None);
+    // What is written at home meanwhile waits, and comes together with what
+    // was written here once the tag is gone.
+    home.replica.put("A.md", "ONE\ntwo\nthree\n");
+    rounds(&[&home, &work]);
+    assert_eq!(
+        work.replica.text("A.md").as_deref(),
+        Some("one\ntwo\nthree #private\n")
+    );
+    assert!(work.pending().is_empty(), "there is nothing to review");
+    work.replica.put("A.md", "one\ntwo\nthree, and more\n");
+    rounds(&[&home, &work]);
+    for device in [&home, &work] {
+        let text = device.replica.text("A.md");
+        assert_eq!(text.as_deref(), Some("ONE\ntwo\nthree, and more\n"));
+    }
+}
+
+#[test]
+fn a_private_note_that_is_renamed_stays_with_the_others() {
+    let world = World::new();
+    let [home, work] = home_and_work(&world);
+    work.replica.put("A.md", "one #private\n");
+    rounds(&[&home, &work]);
+    // At home: work keeps its own, and home keeps the new name.
+    let text = home.replica.files.borrow_mut().remove("A.md").unwrap();
+    home.replica
+        .files
+        .borrow_mut()
+        .insert("Plan.md".into(), text);
+    rounds(&[&home, &work]);
+    assert!(home.replica.text("Plan.md").is_some());
+    assert_eq!(work.replica.text("A.md").as_deref(), Some("one #private\n"));
+    assert_eq!(work.replica.text("Plan.md"), None, "it waits");
+    // Once it syncs again it is one note under the new name.
+    work.replica.put("A.md", "one\ntwo\nthree\nfour\n");
+    settle(&[&home, &work]);
+    assert_eq!(work.replica.text("A.md"), None);
+    let text = work.replica.text("Plan.md");
+    assert_eq!(text.as_deref(), Some("one\ntwo\nthree\nfour\n"));
+    // Here: the others keep what they have, also over many rounds.
+    work.replica.put("B.md", "other #private\n");
+    rounds(&[&home, &work]);
+    let text = work.replica.files.borrow_mut().remove("B.md").unwrap();
+    work.replica.files.borrow_mut().insert("C.md".into(), text);
+    rounds(&[&home, &work]);
+    rounds(&[&home, &work]);
+    assert_eq!(home.replica.text("B.md").as_deref(), Some("other\n"));
+    assert_eq!(home.replica.text("C.md"), None);
+}
+
+#[test]
+fn a_note_waits_for_a_name_that_a_private_one_has() {
+    let world = World::new();
+    let [home, work] = home_and_work(&world);
+    work.replica.put("Own.md", "mine #private\n");
+    rounds(&[&home, &work]);
+    let text = home.replica.files.borrow_mut().remove("A.md").unwrap();
+    home.replica
+        .files
+        .borrow_mut()
+        .insert("Own.md".into(), text);
+    rounds(&[&home, &work]);
+    assert_eq!(
+        work.replica.text("Own.md").as_deref(),
+        Some("mine #private\n")
+    );
+    // Written here meanwhile: it waits, and every round still ends well.
+    work.replica.put("A.md", "one\ntwo\nthree\nfour\n");
+    rounds(&[&home, &work]);
+    assert_eq!(
+        home.replica.text("Own.md").as_deref(),
+        Some("one\ntwo\nthree\n")
+    );
+    work.replica.put("Own.md", "mine\n");
+    settle(&[&work, &home]);
+    let files = home.replica.snapshot();
+    let texts: Vec<&[u8]> = files.values().map(Vec::as_slice).collect();
+    assert!(
+        texts.contains(&&b"one\ntwo\nthree\nfour\n"[..]),
+        "{files:?}"
+    );
+    assert!(texts.contains(&&b"mine\n"[..]), "{files:?}");
+}
+
+#[test]
+fn without_the_rule_a_private_note_that_is_gone_here_comes_back() {
+    let world = World::new();
+    let [home, work] = home_and_work(&world);
+    work.replica.put("B.md", "other #private\n");
+    rounds(&[&home, &work]);
+    work.replica.files.borrow_mut().remove("B.md");
+    home.replica.put("B.md", "other, and more\n");
+    rounds(&[&home, &work]);
+    assert_eq!(work.replica.text("B.md"), None);
+    assert!(home.replica.text("B.md").is_some());
+    home.replica.put(RULE, "{}");
+    work.replica.private.set(false);
+    settle(&[&home, &work]);
+    assert_eq!(
+        work.replica.text("B.md").as_deref(),
+        Some("other, and more\n")
+    );
+}
+
+#[test]
+fn a_server_restored_from_a_backup_takes_nothing_from_a_private_note() {
+    for after in ["newer, two\n", "newer, two\nand here\n"] {
+        let world = World::new();
+        let [home, work] = home_and_work(&world);
+        let saved = tempfile::tempdir().unwrap();
+        backup(world._root.path(), saved.path());
+        work.replica.put("A.md", "newer, two\n");
+        settle(&[&work, &home]);
+        work.replica.put("A.md", "newer, two #private\n");
+        rounds(&[&work, &home]);
+        let restored = Store::open(saved.path()).unwrap();
+        work.transport.store.set(&restored);
+        home.transport.store.set(&restored);
+        work.sync();
+        work.replica.put("A.md", after);
+        settle(&[&work, &home]);
+        assert_eq!(home.replica.text("A.md").as_deref(), Some(after));
+    }
+}
+
+#[test]
+fn a_note_made_private_after_it_was_listed_is_not_sent() {
+    // After each listing of a round: the one a push goes by is among them.
+    for listing in 1..=4 {
+        for (path, before) in [("Diary.md", "mine\n"), ("B.md", "other, longer\n")] {
+            let world = World::new();
+            let [home, work] = home_and_work(&world);
+            work.replica.put(path, before);
+            let text = format!("{before}a secret #private\n");
+            let at = work.replica.lists() + listing;
+            *work.replica.after_listing.borrow_mut() = Some((at, path.into(), text.clone()));
+            rounds(&[&work, &home]);
+            assert!(work.replica.after_listing.borrow().is_none());
+            assert_eq!(work.replica.text(path), Some(text));
+            let told = home.replica.text(path).unwrap_or_default();
+            assert!(!told.contains("secret"), "{path}, {listing}: {told}");
+        }
+    }
+}
+
+#[test]
+fn what_was_kept_off_this_device_comes_back_before_it_reads_as_deleted() {
+    let world = World::new();
+    let [home, work] = home_and_work(&world);
+    // The devices synced with each other for a while, and work hid a note.
+    work.replica.files.borrow_mut().remove("A.md");
+    work.replica.hides.set(true);
+    work.replica.put("B.md", "other, from work\n");
+    settle(&[&work, &home]);
+    for device in [&home, &work] {
+        let text = device.replica.text("A.md");
+        assert_eq!(text.as_deref(), Some("one\ntwo\nthree\n"));
+        let text = device.replica.text("B.md");
+        assert_eq!(text.as_deref(), Some("other, from work\n"));
+    }
+    assert!(!work.replica.hides.get(), "nothing is hidden any more");
+    // From then on a deletion is one again.
+    work.replica.files.borrow_mut().remove("A.md");
+    settle(&[&work, &home]);
+    assert_eq!(home.replica.text("A.md"), None);
 }
 
 #[test]

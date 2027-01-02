@@ -5,7 +5,7 @@ import { photoIntoNote, stillOnPhone, type PhoneNative } from "../src/phone-nati
 function phone(taken = true) {
   const log: string[] = [];
   const native: PhoneNative = {
-    capture: async () => {}, addWidget: async () => true,
+    capture: async () => {}, addWidget: async () => true, widgetRecords: async (choice) => choice ?? false,
     takePhoto: async (path) => taken ? { embed: `![[${path}.jpg]]`, kept: async () => { log.push("kept"); }, toInbox: async () => { log.push("inbox"); } } : null,
   };
   return { native, log };

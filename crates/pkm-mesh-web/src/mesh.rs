@@ -447,7 +447,7 @@ impl Inner {
         conn: &mut impl AsyncConn,
         initiator: bool,
     ) -> Result<(MemberKey, Mark), String> {
-        let mut snapshot = {
+        let (mut snapshot, meeting) = {
             let mut state = timeout(BUSY, self.state.lock())
                 .await
                 .map_err(|_| "busy".to_owned())?;
@@ -457,7 +457,8 @@ impl Inner {
             // Edits made since the last pass go out in this session. What
             // the copy holds is saved, so it may leave.
             self.reconcile(&mut state).await?;
-            state.device.session_snapshot()
+            let meeting = state.applied.meets();
+            (state.device.session_snapshot(), meeting)
         };
         // Ends the session once this device learned that the other one was
         // removed.
@@ -493,6 +494,7 @@ impl Inner {
         state.flush(&self.host).await?;
         let peer = outcome.map_err(|error| format!("{error:?}"));
         if let Ok(outcome) = &peer {
+            state.applied.met(meeting);
             let since = (now(), snapshot.replica.frontier());
             self.mailbox.met.borrow_mut().insert(outcome.peer, since);
             let (received, sent) = (outcome.received, outcome.sent);

@@ -346,7 +346,7 @@ function SyncSettingsView({ host, conflicts, open, busy, canWrite, refreshFiles,
   }, [!status]);
   const live = status && (syncStore.sync()?.current() ?? status);
   const server = serverHost(loadSyncPublicConfig(statePrefix)?.server);
-  const rules = <SyncRules host={host} onSaved={refreshFiles} />;
+  const rules = <SyncRules host={host} onSaved={refreshFiles} between={hasMesh} />;
   const reviews = <>
       <ConflictReview host={host} store={conflicts} canWrite={canWrite} busy={busy}
         open={(path) => { close(); open(path); }} onChanged={refreshFiles} />
