@@ -91,7 +91,7 @@ class WidgetSetup : Activity() {
             asButton(this)
             setOnClickListener { save() }
         }
-        bar.addView(save, LinearLayout.LayoutParams(WRAP, px(48)).apply { setMargins(px(8), px(4), px(8), px(4)) })
+        bar.addView(save, LinearLayout.LayoutParams(WRAP, px(48)).apply { setMargins(px(8), px(4), px(16), px(4)) })
         page.addView(bar)
         // Nothing in the preview can be tapped: a tick there would be a real one.
         preview = object : FrameLayout(this) {

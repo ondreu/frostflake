@@ -116,7 +116,9 @@ const bytesOf = (page, path) => page.evaluate(async (path) => {
 }, path);
 const pathsOf = (page) => page.evaluate(async () => (await window.pkmSpike.store.list()).map((entry) => typeof entry === "string" ? entry : entry.path)
   // The first answer writes down the connection for the other devices, at its own time.
-  .filter((path) => !path.startsWith(".frostflake/connections/")));
+  .filter((path) => !path.startsWith(".frostflake/connections/"))
+  // So does a file that is there the note with its created and updated: `Canvases/.Map.canvas.properties.md`.
+  .filter((path, _, all) => { const of = /^(.*\/)?\.([^/]+)\.properties\.md$/.exec(path); return !of || !all.includes(`${of[1] ?? ""}${of[2]}`); }));
 const put = (page, path, text) => page.evaluate(async ([path, text]) => { await window.pkmSpike.store.put(path, new TextEncoder().encode(text)); }, [path, text]);
 async function eventually(check, message, ms = 10000) {
   const end = Date.now() + ms;

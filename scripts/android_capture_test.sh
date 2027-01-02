@@ -111,6 +111,7 @@ assert width <= 40 and 56 < height <= 110, (width, height)
 for name in ("frostflake_capture_widget", "frostflake_capture_widget_wide"):
     ids = {part.get(android + "id") for part in ET.parse(res / f"layout/{name}.xml").iter()}
     assert {"@+id/widget_text", "@+id/widget_photo"} <= ids, (name, ids)
+    assert "@+id/widget_voice" not in ids, (name, "the widget has no microphone of its own")
 # What the widgets draw and tap is in their layouts, and the heights are those the row count uses.
 drawn = (code / "WidgetDraw.kt").read_text()
 names = {*re.findall(r"R\.layout\.(\w+)", drawn), *(path.stem for path in res.glob("layout/frostflake_preview_*.xml"))}

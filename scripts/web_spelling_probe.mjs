@@ -81,7 +81,12 @@ try {
   await page.mouse.click(...await at("hwere"), { button: "right" });
   await menu.getByRole("menuitem", { name: /^Add “hwere”/ }).click();
   await until("taught", ["příliz", "slpet"]);
-  const kept = JSON.parse(await page.evaluate(async (path) => new TextDecoder().decode(await window.pkmSpike.store.readBytes(path)), SETTINGS));
+  // The word is right at once; the file follows.
+  let kept;
+  for (let tries = 0; tries < 50 && !kept?.words.includes("hwere"); tries += 1) {
+    if (tries) await page.waitForTimeout(100);
+    kept = JSON.parse(await page.evaluate(async (path) => new TextDecoder().decode(await window.pkmSpike.store.readBytes(path)), SETTINGS));
+  }
   if (!values.real) assert.deepEqual(kept, { version: 1, languages: ["cs", "en"], words: ["hwere", "test"], later: 1 });
 
   // Without a language nothing is marked, and its words go from the settings as well.
