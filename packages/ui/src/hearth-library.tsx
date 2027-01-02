@@ -3,7 +3,7 @@ import { newId } from "./id.ts";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useAiSetup } from "./ai-settings";
 import type { ArtifactRecord } from "./artifact-types";
-import type { HearthLibraryTemplate } from "./hearth-templates";
+import { loadHearthTemplate, SHOWCASE_TEMPLATES, type HearthLibraryTemplate } from "./hearth-templates";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { plainArtifactDescription } from "./artifact-grants.ts";
@@ -15,6 +15,7 @@ import "./hearth-library.css";
 import { shownName } from "./note-names.ts";
 
 const HearthCreate = lazy(() => import("./hearth-create"));
+const HearthPreview = lazy(() => import("./hearth-previews"));
 
 export type { HearthLibraryTemplate } from "./hearth-templates";
 
@@ -198,6 +199,18 @@ export function HearthLibrary({ open, onClose, host, canWrite, phone = false, re
   const visible = useMemo(() => (tab === "templates" ? templates : items).filter((item) =>
     !query || `${item.title} ${item.description}`.toLocaleLowerCase().includes(query)), [tab, templates, items, query]);
 
+  const pictures = useMemo(() => tab !== "templates" ? [] : SHOWCASE_TEMPLATES.filter((item) =>
+    !query || `${item.title} ${item.description}`.toLocaleLowerCase().includes(query)), [tab, query]);
+  // So that the card is there when it is pressed.
+  useEffect(() => { if (open) void loadHearthTemplate(SHOWCASE_TEMPLATES[0]!.id).catch(() => undefined); }, [open]);
+
+  async function addPicture(id: string) {
+    setError(null);
+    const item = await loadHearthTemplate(id).catch(() => undefined);
+    if (item) await addItem(item, "template");
+    else setError(t("hearth.library.addFailed", "The artifact could not be added. Try again."));
+  }
+
   async function addItem(item: HearthAddItem, source: HearthAddMeta["source"], state?: ArtifactRecord[], cardSetup?: CardSetup) {
     if (pending) return;
     setPending(true); setError(null); setSuccess(null);
@@ -327,7 +340,15 @@ export function HearthLibrary({ open, onClose, host, canWrite, phone = false, re
       </>}
     </section>}
     <div id="hearth-library-panel" className="hearth-library__list" data-tab={tab} role="tabpanel" aria-label={tab === "templates" ? t("hearth.library.templates", "Built in") : t("hearth.library.mine", "My cards")}>
-      {visible.length === 0 ? <div className="hearth-library__empty">
+      {pictures.length > 0 && <><h3 className="hearth-library__group">{t("hearth.library.pictures", "Pictures")}</h3>
+        <div className="hearth-library__pictures">{pictures.map((item) => <article className="hearth-library__item hearth-library__picture" key={item.id}>
+          <div className="hearth-library__preview" aria-hidden="true"><Suspense fallback={null}><HearthPreview id={item.id} /></Suspense></div>
+          <div className="hearth-library__item-content"><h3>{item.title}</h3><p>{item.description}</p></div>
+          <button type="button" className="hearth-library__primary" disabled={pending}
+            aria-label={t("hearth.library.addItem", "Add {title}", { title: item.title })} onClick={() => void addPicture(item.id)}>{t("hearth.library.add", "Add")}</button>
+        </article>)}</div>
+        {visible.length > 0 && <h3 className="hearth-library__group">{t("hearth.library.everyday", "Everyday")}</h3>}</>}
+      {visible.length === 0 ? pictures.length === 0 && <div className="hearth-library__empty">
         <Icon name={tab === "templates" ? "spark" : "file"} />
         <p>{query ? t("hearth.library.noMatches", "No card matches your search.") : tab === "templates" ? t("hearth.library.noTemplates", "No templates are available.") : t("hearth.library.emptyMine", "Save an artifact from a card or import an HTML file to build your personal library.")}</p>
       </div> : visible.map((item) => {

@@ -48,10 +48,11 @@ export type AskIcon = "tasks" | "file" | "calendar" | "check" | "plus" | "link" 
 const WORDS: [names: string[], icon: AskIcon, text: string][] = [
   [[VAULT_CHANGE], "file", "Read and change your vault"],
   [[VAULT_READ], "file", "Read your vault"],
-  [["query.tasks", "query.due-days"], "tasks", "Read your tasks"],
+  [["query.tasks", "query.due-days", "query.done-days"], "tasks", "Read your tasks"],
   [["query.search"], "search", "Search your notes"],
   [["query.recent-notes", "query.frequent-notes", "query.pinned-notes", "query.selected-note"], "file", "See the names of recent, pinned or often used notes"],
   [["query.note-preview", "query.resurface-note", "query.frontmatter"], "file", "Read the first lines or properties of notes"],
+  [["query.note-links"], "link", "See which of its notes link to each other"],
   [["query.checkboxes"], "check", "Read the checkboxes of a note you choose"],
   [["query.base"], "file", "Read one of your bases"],
   [["query.daily-note", "query.daily-notes", "query.daily-properties"], "calendar", "Read your daily notes"],

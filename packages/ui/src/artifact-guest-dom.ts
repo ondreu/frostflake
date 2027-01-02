@@ -506,6 +506,12 @@ export const GUEST_DOM = String.raw`
       fire(target, trusted(type, Boolean(input.gesture), { ...more, dataTransfer: kept }));
       return;
     }
+    if (type === "visibilitychange") {
+      document.hidden = input.value === "hidden";
+      document.visibilityState = document.hidden ? "hidden" : "visible";
+      fire(root, trusted(type, false, {}));
+      return;
+    }
     if (type === "refresh") {
       fire(target, trusted(type, false, more));
       if (typeof vault.onchange === "function") guarded(vault.onchange, vault);
@@ -708,6 +714,8 @@ export const GUEST_DOM = String.raw`
       dailyNote: args => request("query.daily-note", [args || {}]),
       dailyNotes: args => request("query.daily-notes", [args || {}]),
       dueDays: args => request("query.due-days", [args || {}]),
+      doneDays: args => request("query.done-days", [args || {}]),
+      noteLinks: args => request("query.note-links", [args || {}]),
       checkboxes: args => request("query.checkboxes", [args || {}]),
       notePreview: args => request("query.note-preview", [args || {}]),
       resurfaceNote: args => request("query.resurface-note", [args || {}]),

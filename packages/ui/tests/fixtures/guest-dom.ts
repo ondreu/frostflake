@@ -3,13 +3,16 @@ import vm from "node:vm";
 
 /** Enough of a document to run a card's own shipped script in Node. */
 export class GuestNode {
+  parent: GuestNode | null = null;
   tag: string; attrs: Record<string, string> = {}; childNodes: GuestNode[] = [];
   handlers = new Map<string, (() => unknown)[]>(); value = ""; #text = "";
   constructor(tag: string) { this.tag = tag; }
   setAttribute(name: string, value: string) { this.attrs[name] = String(value); if (name === "value") this.value = String(value); }
   getAttribute(name: string) { return this.attrs[name] ?? null; }
   removeAttribute(name: string) { delete this.attrs[name]; }
-  appendChild(child: GuestNode) { this.childNodes.push(child); return child; }
+  appendChild(child: GuestNode) { child.remove(); child.parent = this; this.childNodes.push(child); return child; }
+  remove() { if (this.parent) this.parent.childNodes = this.parent.childNodes.filter((child) => child !== this); this.parent = null; }
+  replaceChild(child: GuestNode, old: GuestNode) { child.parent = this; old.parent = null; this.childNodes = this.childNodes.map((node) => node === old ? child : node); return old; }
   addEventListener(type: string, handler: () => unknown) { this.handlers.set(type, [...(this.handlers.get(type) ?? []), handler]); }
   get textContent(): string { return this.#text || this.childNodes.map((child) => child.textContent).join(""); }
   set textContent(value: string) { this.#text = String(value); this.childNodes = []; }
@@ -44,5 +47,6 @@ export async function runCard(source: string, frostflake: Record<string, any>, n
   /** Lets the one waiting timer run, as after its delay. */
   const tick = async () => { const waiting = timers.filter((timer) => !timer.cleared); assert.equal(waiting.length, 1, "one timer waits"); waiting[0].cleared = true; await waiting[0].run(); await settle(); return waiting[0].delay; };
   const waiting = () => timers.filter((timer) => !timer.cleared).length;
-  return { tick, waiting, get: (id: string) => { const node = ids.get(id); assert.ok(node, `the card has #${id}`); return node; }, refresh: () => document.fire("refresh") };
+  return { tick, waiting, get: (id: string) => { const node = ids.get(id); assert.ok(node, `the card has #${id}`); return node; }, refresh: () => document.fire("refresh"),
+    hide: (hidden: boolean) => { Object.defineProperty(document, "hidden", { configurable: true, value: hidden }); return document.fire("visibilitychange"); } };
 }

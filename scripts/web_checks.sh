@@ -156,6 +156,7 @@ rest2() {
   probe node scripts/web_hearth_first_view_probe.mjs
   probe node scripts/web_hearth_arrange_probe.mjs
   probe node scripts/web_hearth_more_cards_probe.mjs
+  probe node scripts/web_hearth_showcase_probe.mjs
   probe node scripts/web_hearth_follow_probe.mjs
   probe node scripts/web_settings_about.mjs "$@"
   probe node scripts/web_updates_look.mjs

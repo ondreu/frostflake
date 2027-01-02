@@ -23,14 +23,15 @@ const open = token => () => { frostflake.action.openNote({ token }).catch(proble
 const ready = () => $("card").setAttribute("aria-busy", "false");
 let turn = 0;
 `;
-const DAYS = String.raw`const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+export const DAYS = String.raw`const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const at = day => { const [year, month, date] = day.split("-").map(Number); return new Date(year, month - 1, date, 12); };
 const iso = date => date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
 const today = () => iso(new Date());
 const plus = (day, days) => { const date = at(day); date.setDate(date.getDate() + days); return iso(date); };
 `;
-const TASK_ROW = String.raw`const due = day => {
+/** A day as a reader says it. */
+export const DUE = String.raw`const due = day => {
   const now = today();
   if (day === now) return "Today";
   if (day === plus(now, 1)) return "Tomorrow";
@@ -39,7 +40,12 @@ const TASK_ROW = String.raw`const due = day => {
   if (day > now && day < plus(now, 7)) return DAYS[date.getDay()];
   return MONTHS[date.getMonth()].slice(0, 3) + " " + date.getDate() + (date.getFullYear() === new Date().getFullYear() ? "" : ", " + date.getFullYear());
 };
-const taskRow = (task, dated) => {
+`;
+/** The words of a task or a checkbox: `said` for a name, `titled` with its links. */
+export const TITLED = String.raw`const said = item => item.words ? item.words.map(word => word.text).join("") : item.text;
+const titled = item => item.words ? add(make("span", "title"), ...item.words.map(({ text, token }) => token ? button("link", text, open(token), { "aria-label": "Open " + text }) : make("span", undefined, text))) : make("span", "title", item.text);
+`;
+const TASK_ROW = DUE + TITLED + String.raw`const taskRow = (task, dated) => {
   const finished = task.status === "done" || task.status === "cancelled";
   const row = make("div", "row", undefined, finished ? { "data-tone": "done" } : {});
   const check = button("check", "", async () => {
@@ -47,9 +53,9 @@ const taskRow = (task, dated) => {
     row.setAttribute("data-tone", finished ? "on" : "done");
     try { await frostflake.action.toggleTask({ token: task.token }); await load(); }
     catch (error) { await load(); problem(error); }
-  }, { "aria-label": (finished ? "Reopen " : "Complete ") + task.text });
+  }, { "aria-label": (finished ? "Reopen " : "Complete ") + said(task) });
   const text = make("span", "stack");
-  add(text, make("span", "title", task.text));
+  add(text, titled(task));
   const meta = make("span", "meta");
   if (dated && task.due) add(meta, make("span", undefined, due(task.due), !finished && task.due < today() ? { "data-tone": "late" } : {}));
   if (task.note) add(meta, button("link", task.note.title, open(task.note.token), { "aria-label": "Open " + task.note.title }));
@@ -60,7 +66,7 @@ const taskRow = (task, dated) => {
 const NOTE_ROW = String.raw`const noteRow = note => button("note", note.title, open(note.token));
 `;
 
-function artifact(markup: string, app: string): string {
+export function artifact(markup: string, app: string): string {
   return `<!doctype html><meta charset="utf-8"><main id="card" aria-busy="true">${markup}<p id="status" role="status" data-ui="empty" hidden></p></main><script>${CARD_HEAD}${app}</script>${DATA_SECTION}`;
 }
 
@@ -242,7 +248,7 @@ void load();
 
 export const list = artifact(
   '<h2>List</h2><div id="rows" data-ui="list"></div><div id="actions" data-ui="actions" hidden><button id="ticked" data-ui="link" hidden></button><button id="open" data-ui="link"></button></div><div id="entry" data-ui="entry" hidden><input id="line" data-ui="field" aria-label="Add to the list" placeholder="Add to the list" maxlength="400"><button id="add" data-ui="primary">Add</button></div>',
-  String.raw`let token = "", ticked = false, busy = false;
+  TITLED + String.raw`let token = "", ticked = false, busy = false;
 const itemRow = item => {
   const row = make("div", "row", undefined, item.done ? { "data-tone": "done" } : {});
   const check = button("check", "", async () => {
@@ -250,8 +256,8 @@ const itemRow = item => {
     row.setAttribute("data-tone", item.done ? "on" : "done");
     try { await frostflake.action.toggleTask({ token: item.token }); await load(); }
     catch (error) { await load(); problem(error); }
-  }, { "aria-label": (item.done ? "Untick " : "Tick ") + item.text });
-  return add(row, check, add(make("span", "stack"), make("span", "title", item.text)));
+  }, { "aria-label": (item.done ? "Untick " : "Tick ") + said(item) });
+  return add(row, check, add(make("span", "stack"), titled(item)));
 };
 async function load() {
   const mine = ++turn;

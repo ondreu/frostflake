@@ -14,7 +14,7 @@ import { runVault } from "./artifact-runs.ts";
 import { createArtifactBridgeGuard } from "./hearth-bridge-guard.ts";
 import { builtInMay } from "./hearth-builtin-access.ts";
 import { hearthUsage } from "./hearth-history.ts";
-import { isTrustedHearthTemplate, normalizeHearthTemplateSource } from "./hearth-templates.ts";
+import { isTrustedHearthTemplate, loadHearthTemplate, normalizeHearthTemplateSource } from "./hearth-templates.ts";
 import { cities, clock } from "./artifact-clock.ts";
 import { shownName } from "./note-names.ts";
 import { artifactBusy, artifactDomElements, droppedStyles, parseArtifactHtml } from "./artifact-dom";
@@ -22,6 +22,7 @@ import { loadArtifactProfile } from "./artifact-profile";
 import { startArtifactVm } from "./artifact-vm";
 import type { ArtifactDomElementNode, ArtifactDomNode } from "./artifact-vm-types";
 import "./hearth-cards.css";
+import "./artifact-motion.css";
 
 const WIDTHS = [640, 360];
 const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -145,6 +146,7 @@ export async function checkArtifact(source: string, signal?: AbortSignal, answer
 export const tryCard: CardTrier = async (host, card, signal) => {
   const instance = card.path ?? `hearth:${card.id}`, vaultKey = runVault();
   const saved = card.path ? await host.readArtifact!(card.path, { kind: "file" }) : await host.hearthArtifactRead!(card.id);
+  await loadHearthTemplate(card.template).catch(() => undefined);
   const source = normalizeHearthTemplateSource(card.template, saved.source), hash = saved.trustRevision;
   const trusted = !card.path && isTrustedHearthTemplate(card.template, source);
   const allowed = allowedAsks(vaultKey, instance);
