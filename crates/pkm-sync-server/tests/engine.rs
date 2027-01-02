@@ -140,8 +140,9 @@ struct Memory {
     left_out: RefCell<Vec<String>>,
     /// Something is kept off this device, as the sync between devices offers.
     hides: Cell<bool>,
-    /// A file changed by someone else right after the engine listed them.
-    after_listing: RefCell<Option<(String, String)>>,
+    /// A file changed by someone else right after the engine listed them for
+    /// the given time.
+    after_listing: RefCell<Option<(usize, String, String)>>,
 }
 
 const PRIVATE: &[u8] = b"#private";
@@ -205,7 +206,12 @@ impl Replica for Memory {
             .filter(|(_, bytes)| self.private.get() && is_private(bytes))
             .map(|(path, _)| path.clone())
             .collect();
-        if let Some((path, text)) = self.after_listing.borrow_mut().take() {
+        let now = self.lists.get();
+        let edit = self
+            .after_listing
+            .borrow_mut()
+            .take_if(|(at, ..)| *at == now);
+        if let Some((_, path, text)) = edit {
             self.put(&path, &text);
         }
         Ok(listed)
@@ -533,6 +539,13 @@ fn a_private_note_that_is_renamed_stays_with_the_others() {
     rounds(&[&home, &work]);
     assert!(home.replica.text("Plan.md").is_some());
     assert_eq!(work.replica.text("A.md").as_deref(), Some("one #private\n"));
+    assert_eq!(work.replica.text("Plan.md"), None, "it waits");
+    // Once it syncs again it is one note under the new name.
+    work.replica.put("A.md", "one\ntwo\nthree\nfour\n");
+    settle(&[&home, &work]);
+    assert_eq!(work.replica.text("A.md"), None);
+    let text = work.replica.text("Plan.md");
+    assert_eq!(text.as_deref(), Some("one\ntwo\nthree\nfour\n"));
     // Here: the others keep what they have, also over many rounds.
     work.replica.put("B.md", "other #private\n");
     rounds(&[&home, &work]);
@@ -546,15 +559,21 @@ fn a_private_note_that_is_renamed_stays_with_the_others() {
 
 #[test]
 fn a_note_made_private_after_it_was_listed_is_not_sent() {
-    let world = World::new();
-    let [home, work] = home_and_work(&world);
-    for (path, before) in [("Diary.md", "mine\n"), ("B.md", "other, longer\n")] {
-        work.replica.put(path, before);
-        let text = format!("{before}a secret #private\n");
-        *work.replica.after_listing.borrow_mut() = Some((path.into(), text));
-        rounds(&[&home, &work]);
-        let told = home.replica.text(path).unwrap_or_default();
-        assert!(!told.contains("secret"), "{path}: {told}");
+    // After each listing of a round: the one a push goes by is among them.
+    for listing in 1..=4 {
+        for (path, before) in [("Diary.md", "mine\n"), ("B.md", "other, longer\n")] {
+            let world = World::new();
+            let [home, work] = home_and_work(&world);
+            work.replica.put(path, before);
+            let text = format!("{before}a secret #private\n");
+            let at = work.replica.lists() + listing;
+            *work.replica.after_listing.borrow_mut() = Some((at, path.into(), text.clone()));
+            rounds(&[&work, &home]);
+            assert!(work.replica.after_listing.borrow().is_none());
+            assert_eq!(work.replica.text(path), Some(text));
+            let told = home.replica.text(path).unwrap_or_default();
+            assert!(!told.contains("secret"), "{path}, {listing}: {told}");
+        }
     }
 }
 

@@ -1049,36 +1049,44 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
         let listed = self.local_revisions(rules).await?;
         let left_out = self.left_out_now().await?;
         let there: BTreeSet<String> = listed.keys().map(|path| path_key(path)).collect();
-        // One that syncs again meets what the others wrote meanwhile.
-        if state.left_out.iter().any(|key| there.contains(key)) {
-            state.restore_rewind = true;
-        }
         let known: BTreeSet<String> = state.files.values().map(|f| path_key(&f.path)).collect();
-        let before = state.left_out.clone();
-        state
-            .left_out
-            .retain(|key| !there.contains(key) && known.contains(key));
-        state.left_out.extend(left_out);
-        // Before anything else: a later round must know that they were.
-        if state.left_out != before {
+        // Saved before anything else: a later round must know that they were.
+        if !left_out.is_subset(&state.left_out) {
+            state.left_out.extend(left_out.iter().cloned());
             self.store.save(state).await?;
         }
+        // Those that sync again meet what the others wrote meanwhile. The
+        // shorter list is saved once they have.
+        let (mut back, waiting): (BTreeSet<String>, BTreeSet<String>) =
+            std::mem::take(&mut state.left_out)
+                .into_iter()
+                .partition(|key| {
+                    !left_out.contains(key) && (there.contains(key) || !known.contains(key))
+                });
+        state.left_out = waiting;
         let hides = self.replica.hides().await?;
         if hides {
-            let (left_out, before) = (&state.left_out, state.files.len());
+            let left_out = &state.left_out;
             state.files.retain(|_, file| {
                 let key = path_key(&file.path);
-                file.deleted
+                let stays = file.deleted
                     || !file.materialized
                     || there.contains(&key)
-                    || left_out.contains(&key)
+                    || left_out.contains(&key);
+                if !stays {
+                    back.insert(key);
+                }
+                stays
             });
-            state.restore_rewind |= state.files.len() < before;
         }
         let mut local = LocalView::new(listed);
         if state.restore_rewind {
             state.restore_rewind = false;
             self.rewind(state, report, &mut local, rules).await?;
+            self.store.save(state).await?;
+        } else if !back.is_empty() {
+            self.catch_up(state, &back, report, &mut local, rules)
+                .await?;
             self.store.save(state).await?;
         }
         if hides {
@@ -1154,6 +1162,36 @@ impl<T: Transport, R: Replica, S: StateStore> Engine<'_, T, R, S> {
             .iter()
             .find(|head| head.seq == heads.sequence)
             .map(|head| (head.seq, head.version.version_id));
+    }
+
+    /// Applies what others wrote to the files at `back` while this device
+    /// passed over them. Nothing was lost on the server, as [`Self::rewind`]
+    /// has to assume, so each head is news like any other. What came after
+    /// the last round is left to the change feed.
+    async fn catch_up(
+        &self,
+        state: &mut SyncState,
+        back: &BTreeSet<String>,
+        report: &mut Report,
+        local: &mut LocalView,
+        rules: &SyncRules,
+    ) -> Result<(), SyncError> {
+        let heads = self.transport.heads().await?;
+        let applied = state.applied;
+        for head in heads.heads.iter().filter(|head| head.seq <= applied) {
+            let known = state.files.get(&head.version.file_id);
+            let waited = match known.map(|file| path_key(&file.path)) {
+                Some(key) if back.contains(&key) => true,
+                _ => {
+                    let metadata = open_metadata(self.keys, self.vault, &head.version)?;
+                    known.is_none() && back.contains(&path_key(&metadata.path))
+                }
+            };
+            if waited {
+                self.apply(state, head, report, local, rules).await?;
+            }
+        }
+        self.settle(state, report, local).await
     }
 
     /// The server lost versions this device had applied or pushed. Every
