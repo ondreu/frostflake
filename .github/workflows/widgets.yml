@@ -15,8 +15,6 @@ on:
       - apps/desktop/src-tauri/android/kotlin/TaskRows.kt
       - apps/desktop/src-tauri/android/res/**
       - scripts/android_widgets.*
-  push:
-    branches: [claude/vibrant-bardeen-x0ijyb]
   workflow_dispatch:
 
 concurrency:
