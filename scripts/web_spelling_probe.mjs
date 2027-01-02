@@ -95,5 +95,16 @@ try {
   await r.note("A.md");
   await page.waitForFunction(() => Array.from(CSS.highlights.get("frostflake-spelling") ?? [], (range) => range.toString()).includes("dlouho"));
   assert.deepEqual(r.errors ?? [], []);
+
+  // Its part of the app cannot be loaded: the app stands all the same. (Without the service worker, which would have it.)
+  const other = await (await browser.newContext({ serviceWorkers: "block" })).newPage();
+  let refused = 0;
+  await other.route(/\/assets\/spelling-[^/]*\.js/, (route) => { refused += 1; return route.abort(); });
+  await other.goto(url);
+  await other.waitForFunction(() => window.pkmSpike?.store);
+  for (let tries = 0; !refused && tries < 50; tries += 1) await other.waitForTimeout(100);
+  await other.waitForTimeout(500);
+  assert.ok(refused > 0, "the part was asked for");
+  assert.ok(await other.locator(".side-foot").isVisible(), "the app stands without it");
   console.log("spelling: passed");
 } finally { await browser.close(); server.close(); }

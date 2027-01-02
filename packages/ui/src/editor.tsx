@@ -230,7 +230,8 @@ const NEVER = () => () => {};
 /** The text Ctrl+F looks through, when the open view has one (see `findRoot` in find-bar). */
 const hasFindText = () => Array.from(document.querySelectorAll(".doc-scroll:not([hidden]) :is(.source-layer, .preview .ProseMirror)")).some((node) => node.getClientRects().length > 0);
 const SpellingSettings = lazy(() => import("./spelling"));
-const Spelling = lazy(() => import("./spelling").then((module) => ({ default: module.Spelling })));
+// It loads for everyone at the start: when it cannot (no network, a page that is being left), words go unchecked and the app goes on.
+const Spelling = lazy(() => import("./spelling").then((module) => ({ default: module.Spelling }), () => ({ default: () => null })));
 const VaultIdentity = lazy(() => import("./vault-identity"));
 // The object notebook's dialogs (schema, type change, its Inbox) load on demand.
 const TypePanel = lazy(() => import("./type-editor").then((module) => ({ default: module.TypePanel })));
