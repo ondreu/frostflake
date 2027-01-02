@@ -1,4 +1,6 @@
 import "./hearth-cards.css";
+import "./artifact-motion.css";
+import { followMotion } from "./artifact-motion.ts";
 import { newId } from "./id.ts";
 import { createStableHeartbeat } from "./heartbeat-timer.ts";
 import type { ArtifactDomNode } from "./artifact-vm-types";
@@ -273,6 +275,10 @@ export function ArtifactRunner({
   const page = useRef<HTMLDivElement | null>(null);
   const showing = running && !failure && !tooLarge;
   const draggable = showing && uses.has("drag");
+  // What moves in the page stops while nobody sees it, and its code is told.
+  const told = source.includes("visibilitychange");
+  useEffect(() => showing && page.current ? followMotion(page.current, told ? (seen) =>
+    vm.current?.dispatch({ type: "visibilitychange", targetId: "root", gesture: false, eventId: "", value: seen ? "visible" : "hidden" }) : undefined) : undefined, [showing, told]);
   useEffect(() => {
     if (!draggable || !page.current) return;
     const following = followDrags(page.current, (step) => {

@@ -5087,6 +5087,7 @@ dependencies = [
  "pkm-profile",
  "pkm-retrieval",
  "pkm-rules",
+ "pkm-spell",
  "pkm-sync",
  "pkm-sync-native",
  "pkm-syntax",
@@ -5326,6 +5327,13 @@ dependencies = [
  "pkm-retrieval",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pkm-spell"
+version = "0.1.0"
+dependencies = [
+ "spellbook",
 ]
 
 [[package]]
@@ -6836,6 +6844,16 @@ dependencies = [
  "hkdf 0.12.4",
  "rand_core 0.6.4",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "spellbook"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d204abcbdf8e88729306a8d0ca01a79d8a49969fe1f84696909d6dbc4321c1a"
+dependencies = [
+ "foldhash",
+ "hashbrown 0.17.2",
 ]
 
 [[package]]

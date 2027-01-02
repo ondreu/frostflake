@@ -805,6 +805,33 @@ any path component, and a trailing slash covers a folder and its contents. An
 include always wins over an exclude. This default list is a proposal pending
 confirmation.
 
+A pattern may also look into a note: `#private` is a tag, with those below it
+(`#private/letters`), `status: private` a property with that value (or one of a
+list, or a link to it), and `private:` a property that is filled in. A canvas,
+drawing or table goes by the properties kept beside it; a picture or another
+file has none and goes by its path. A note such a pattern keeps here is no
+deletion elsewhere, also when it is renamed on either side. What the others
+write meanwhile waits, and is merged with what was written here once the note
+syncs again. Earlier versions written while it was kept here are not shown to
+other devices. A note that cannot be read stays here until it can. An app older than January 2, 2027 takes
+such a pattern for a path and lets the note sync, so update every device first.
+
+`.frostflake/this-device.json` (`{"hide": ["Medical/", "#medical"]}`) never
+syncs and says what is not wanted on this one device, in the same patterns
+(Settings → Sync, "Not on this device"; only where devices sync with each
+other; sync through a server brings everything back first and empties the list).
+`"away": true` in the same file notes that files were taken out. Do not delete
+the file while it says so: the sync through a server would take them for deleted.
+Such a file leaves the folder here and does not come back while the
+rule is there. It is no deletion: the others keep it, and it is not listed
+under Recently deleted. Nothing leaves before this device's log holds it, and
+what was written only here stays until a session with another device has ended
+well. The log of the sync, in the app's private folder, still holds these notes,
+so that they are back at once when the rule goes. A file made here under the
+name of a hidden one is another file: both are kept, and the app asks. This keeps notes out of sight
+and out of search, and is no protection against somebody who reads the app's
+own files.
+
 Each vault can change the rule in `.frostflake/sync.json` (which itself always
 syncs): `sync_obsidian`, `sync_obsidian_plugins` and `sync_trash` (all default
 `true`) turn those folders on or off, `exclude` adds patterns and `include`
@@ -820,8 +847,7 @@ The Sync page starts with the status and three choices: Frostflake sync
 (planned), Mesh sync and Self-hosted; each opens its own page. Once sync is set
 up it also shows three switches, "Sync Obsidian settings", "Sync Obsidian
 plugins" and "Sync trash", all on by default, followed by two editable lists:
-extra exclude patterns and extra include patterns, one vault path or glob per
-line. The page reads the vault's `.frostflake/sync.json`; a missing file shows
+extra exclude patterns and extra include patterns, one to a line. The page reads the vault's `.frostflake/sync.json`; a missing file shows
 the defaults, and the first change creates it. Keys this app does not know are
 kept when the file is written. Hosts may only write paths under `.frostflake/`;
 the write goes through the shared core's staged, revision-checked write, so a

@@ -3,3 +3,4 @@ dist/
 public/pkm_web.wasm
 public/pkm_model.wasm
 public/pkm_tables.wasm
+public/pkm_spell.wasm

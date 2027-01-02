@@ -23,7 +23,7 @@ mod tries;
 use std::sync::{Mutex, MutexGuard};
 
 use pkm_core::Revision;
-use pkm_mesh::disk::Disk;
+use pkm_mesh::disk::{Disk, View};
 use pkm_vault_fs::{Vault, VaultError};
 
 /// Conflict copies are found by name in the vault, the same for server
@@ -84,5 +84,21 @@ impl Disk for VaultDisk<'_> {
 
     fn kept_apart<'a>(&self, paths: &[&'a str]) -> Vec<&'a str> {
         self.0.sync_kept_apart(paths)
+    }
+
+    fn kept_apart_of(&self, view: &View) -> Vec<String> {
+        self.0.sync_kept_apart_of(view)
+    }
+
+    fn hides_any(&self) -> bool {
+        self.0.sync_hides_any()
+    }
+
+    fn hidden(&self, view: &View) -> Vec<String> {
+        self.0.sync_hidden(view)
+    }
+
+    fn hide(&self, path: &str, expected: &str) -> Result<(), VaultError> {
+        self.0.sync_hide(path, revision(expected)?)
     }
 }

@@ -23,6 +23,7 @@ import { buildBackup, downloadBackup } from "./backup.ts";
 import type { BackupStatus, SafetySettings } from "../../../packages/ui/src/safety-backup-model.ts";
 import { storagePlace, type StorageUse } from "../../../packages/ui/src/storage-use.ts";
 import { SyntaxWorker } from "./syntax.ts";
+import { browserSpelling } from "./spelling.ts";
 import { uniqueImportName } from "../../../packages/ui/src/import-names.ts";
 import { planNewTask, queryResult, readTaskSettings, taskMethods, taskPatch } from "../../../packages/ui/src/task-api.ts";
 import { runConflictExit, workingStore } from "../../../packages/ui/src/conflict-host.ts";
@@ -1330,6 +1331,7 @@ export function browserHost(
   const host: NoteHost = {
     ...(readOnly ? {} : { ...folders, ...objectNotebookMethods(core, store, onWrite, () => sessions.clear()) }),
     notebookKind: () => notebookKind(core, store),
+    spelling: browserSpelling(),
     async findFileWrapper(path) {
       if (await notebookKind(core, store) !== "objects") return null;
       const link = `[[${path}]]`;

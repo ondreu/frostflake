@@ -1,3 +1,4 @@
+import { useOwnSpelling } from "./own-spelling.ts";
 import { useNotebook } from "./notebook-kind";
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { t } from "./i18n";
@@ -96,6 +97,7 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
   const start = useRef(defaults);
   const systemDark = useSystemDark();
   const dark = settings.mode === "dark" || (settings.mode === "system" && systemDark);
+  const ownSpelling = useOwnSpelling();
   const applied = useRef<string[]>([]);
   // Before the children draw: every date below is written through it.
   setDateFormats(settings);
@@ -116,11 +118,11 @@ export function SettingsProvider({ children, sections = [], defaults = {}, works
     if (gap) root.style.setProperty("--block-gap", gap); else root.style.removeProperty("--block-gap");
     root.dataset.caretBlink = settings.caretBlink;
     root.dataset.caretMotion = settings.caretMotion;
-    if (settings.spellcheck) root.removeAttribute("spellcheck"); else root.setAttribute("spellcheck", "false");
+    if (settings.spellcheck && !ownSpelling) root.removeAttribute("spellcheck"); else root.setAttribute("spellcheck", "false");
     if (settings.reduceMotion) root.dataset.motion = "reduce"; else delete root.dataset.motion;
     applied.current = Object.keys(vars);
     keepPaint(settings.mode, dark, keepsSettings(vaultKey, start.current));
-  }, [settings, dark, lineMode, vaultKey]);
+  }, [settings, dark, lineMode, vaultKey, ownSpelling]);
 
   // What is changed elsewhere, in another window or on another of the user's devices, shows here at once.
   useEffect(() => {
@@ -519,12 +521,12 @@ function SettingsContent({ initial, extra, onClose, phone = false }: SettingsVie
           <div className="set-scroll" ref={body}><div className="set-page" data-page={section}>
             {section === "privacy" && <PrivacyPage />}
             {section === "inbox" && <InboxPage />}
+            {section === "editor" && <EditorPage phone={phone} />}
             {extra.filter((item) => pageFor(item.id) === section).map((item) => <Fragment key={item.id}>{item.render()}</Fragment>)}
             {section === "vault" && <SetCard>{importRow}</SetCard>}
             {section === "ai" && <AiSettings />}
             {section === "workspace" && <WorkspacePage>{!hasVaultPage && <SetCard>{importRow}</SetCard>}</WorkspacePage>}
             {section === "appearance" && <AppearancePage />}
-            {section === "editor" && <EditorPage phone={phone} />}
             {section === "files" && <FilesPage />}
             {section === "keyboard" && <KeyboardPage />}
             {section === "about" && <AboutPage />}
@@ -724,7 +726,7 @@ function EditorPage({ phone }: { phone: boolean }) {
       <Row title={dates} hint={t("settings.relativeDatesHint", "Show date links such as [[2026-12-05]] as Today, Yesterday, or 3 days ago. The note keeps the date.")}>
         <Toggle label={dates} on={settings.relativeDates} onChange={(relativeDates) => update({ relativeDates })} />
       </Row>
-      <Row title={spelling} hint={t("settings.spellcheckHint", "Underline misspelled words, where your browser or device offers it.")}>
+      <Row title={spelling} hint={t("settings.spellcheckHint", "Underline misspelled words: in the languages chosen below, or else as your browser or device offers it.")}>
         <Toggle label={spelling} on={settings.spellcheck} onChange={(spellcheck) => update({ spellcheck })} />
       </Row>
     </SetCard>

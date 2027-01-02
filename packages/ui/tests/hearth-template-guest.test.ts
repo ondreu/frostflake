@@ -36,6 +36,21 @@ test("Tasks shows eight rows, names late dates and completes only on a press", a
   assert.deepEqual(toggled, ["Late"]);
 });
 
+test("a link in a task is a link by its name, which opens its note, on every card with tasks", async () => {
+  const words = [{ text: "Ask " }, { text: "Eva", token: "l1" }, { text: " about it" }], opened: string[] = [];
+  const linked = { ...task("Ask [[People/Eva|Eva]] about it", "2026-12-22"), words };
+  const action = { openNote: async ({ token }: { token: string }) => { opened.push(token); } };
+  const query = { tasks: async () => [linked], dailyNotes: async () => [], dueDays: async () => [],
+    checkboxes: async () => ({ token: "n", title: "List", open: 1, done: 0, items: [{ token: "c", text: linked.text, words, done: false }] }) };
+  for (const [name, source] of [["tasks", seed("tasks")], ["week", thisWeek], ["month", month], ["list", list]]) {
+    const card = await runCard(source!, { query, action }), rows = card.get("rows");
+    assert.equal(rows.part("title")[0]!.textContent, "Ask Eva about it", name);
+    assert.ok(button(rows, name === "list" ? "Tick Ask Eva about it" : "Complete Ask Eva about it"), name);
+    await button(rows, "Open Eva").fire();
+  }
+  assert.deepEqual(opened, ["l1", "l1", "l1", "l1"]);
+});
+
 test("a slow answer for an old view never replaces the new one", async () => {
   let release: (value: unknown[]) => void = () => {};
   const card = await runCard(seed("notes"), { query: {

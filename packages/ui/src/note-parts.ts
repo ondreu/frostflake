@@ -100,7 +100,7 @@ export function linkWords(target: string): string {
 const TAG = /<!--[\s\S]*?-->|<\/?[a-z][^<>]*>/gi;
 
 /** What a reader sees of one inline piece: a link its words, a comment or a field nothing. */
-function said(node: Inline, pictures: boolean): string {
+export function said(node: Inline, pictures: boolean): string {
   switch (node.t) {
     case "text": return node.text.replace(TAG, "");
     case "code": case "glyph": return node.text;

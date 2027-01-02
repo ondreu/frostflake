@@ -22,6 +22,11 @@ const ACCESS: Record<string, readonly ArtifactCapability[]> = {
   month: ["vault:query:daily-notes", "vault:query:due-days", "vault:query:tasks", "vault:action:toggle-task", OPEN],
   // Adding goes to the chosen note alone: `append-note` without a path allows nothing.
   list: ["vault:query:checkboxes", "vault:action:toggle-task", "vault:action:append-note", OPEN],
+  snowflake: ["vault:query:done-days", "vault:query:daily-notes", OPEN],
+  valley: ["vault:query:tasks", "vault:action:toggle-task", OPEN],
+  constellation: ["vault:query:pinned-notes", "vault:query:recent-notes", "vault:query:frequent-notes", "vault:query:note-links", OPEN],
+  "snow-globe": ["vault:query:resurface-note", OPEN],
+  breathe: [],
   timer: [],
   clock: [],
   habit: HABIT,

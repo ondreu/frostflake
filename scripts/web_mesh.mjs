@@ -331,6 +331,23 @@ const parts = {
     await shot(page, "synced");
     say(part, "offline and back: both edits arrive");
 
+    // What is not wanted in this browser leaves it and stays on the desk, and is back when it is wanted again.
+    await native.write("Medical/Teeth.md", "one\n");
+    await native.write("Tagged.md", "about #medical things\n");
+    await until("both notes", async () => await read(page, "Medical/Teeth.md") === "one\n" && await read(page, "Tagged.md") !== null);
+    const hide = (patterns) => write(page, ".frostflake/this-device.json", JSON.stringify({ hide: patterns }));
+    await hide(["Medical/", "#medical"]);
+    await until("both gone here", async () => await read(page, "Medical/Teeth.md") === null && await read(page, "Tagged.md") === null, 60_000);
+    await native.write("Medical/Teeth.md", "one\ntwo\n");
+    await sleep(6000);
+    assert.equal(await read(page, "Medical/Teeth.md"), null, "a newer version does not come either");
+    assert.equal(await native.read("Tagged.md"), "about #medical things\n");
+    assert.equal(await native.read(".frostflake/this-device.json"), null, "the choice stays in this browser");
+    await hide([]);
+    await until("both back", async () => await read(page, "Medical/Teeth.md") === "one\ntwo\n" && await read(page, "Tagged.md") !== null, 60_000);
+    assert.equal(await native.read("Medical/Teeth.md"), "one\ntwo\n");
+    say(part, "what is not wanted here leaves this browser only");
+
     // A relay that does not work changes nothing.
     await page.getByRole("button", { name: "Change link" }).click();
     await page.getByLabel("Relay link").fill(`https://127.0.0.1:1/#token=${"ab".repeat(32)}`);

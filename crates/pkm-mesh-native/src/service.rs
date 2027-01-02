@@ -723,7 +723,12 @@ impl MeshService {
         if pkm_mesh::disk::stays_here(path) || !self.vault.sync_kept_apart(&[path]).is_empty() {
             return None;
         }
-        let kept = self.vault.note_snapshots(path);
+        let mut kept = self.vault.note_snapshots(path);
+        // Not one written while the note was to stay here.
+        kept.retain(|row| {
+            let bytes = self.vault.read_note_snapshot(row);
+            bytes.is_ok_and(|bytes| self.vault.sync_may_tell(path, &bytes))
+        });
         match question {
             Question::Versions { .. } => {
                 let rows: Vec<AskedVersion> = kept.into_iter().map(listed).collect();

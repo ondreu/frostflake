@@ -34,6 +34,7 @@ const SVG_ATTRS: Record<string, string> = {
   d: "d", points: "points", cx: "cx", cy: "cy", r: "r", rx: "rx", ry: "ry", transform: "transform", fill: "fill", "fill-opacity": "fillOpacity", "fill-rule": "fillRule", stroke: "stroke",
   "stroke-width": "strokeWidth", "stroke-linecap": "strokeLinecap", "stroke-linejoin": "strokeLinejoin", "stroke-dasharray": "strokeDasharray", "stroke-dashoffset": "strokeDashoffset",
   "stroke-opacity": "strokeOpacity", opacity: "opacity", "text-anchor": "textAnchor", "dominant-baseline": "dominantBaseline", "font-size": "fontSize", "font-weight": "fontWeight",
+  "vector-effect": "vectorEffect",
 };
 const DROP_CONTENT = new Set(["script", "style", "template", "iframe", "object", "embed", "audio", "video", "canvas", "head", "title", "math"]);
 const MAX_NODES = 2500;
@@ -61,9 +62,20 @@ const POSITIONS = new Set(["static", "relative", "absolute", "sticky"]);
  * value is dropped; none of them carries behaviour.
  */
 const PARTS = new Set((
-  "actions big check chip chips date day dot empty entry field habit lead link list meta month nav note primary row spacer " +
-  "stack streak tick title week"
+  "actions big check chip chips date day dot empty entry field habit lead link list meta month nav note primary row scene " +
+  "shelf spacer spot stack streak tick title week"
 ).split(" "));
+/**
+ * Movements an artifact may name with `data-motion`. The app runs them, by
+ * place, size and opacity alone (artifact-motion.css), and stops them when
+ * nobody can see them. The first line goes on, the second happens once.
+ */
+const MOTIONS = new Set((
+  "drift fall rise sway turn twinkle " +
+  "appear close grow open shake swirl"
+).split(" "));
+/** Each is a picture of its own for the graphics card. */
+const MAX_MOTIONS = 80;
 const TONES = new Set(["done", "due", "late", "on", "today"]);
 const STATES: Record<string, readonly string[]> = {
   "aria-busy": ["true", "false"], "aria-pressed": ["true", "false"],
@@ -226,7 +238,7 @@ function safeStyle(value: string): CSSProperties {
     const text = entry.slice(stop + 1).trim().replace(/\s*!important$/i, "");
     if (name === "position" && !POSITIONS.has(text.toLowerCase())) continue;
     // A name of this artifact's own; the app's names stay the app's.
-    if (/^--(?!color-|space-|radius-|type-|font-|ui-|pad-)[\w-]{1,40}$/.test(name) && /^[a-z0-9\s.,#%()+/*_-]+$/i.test(text) && !/(?:url|expression)\s*\(/i.test(text)) { output[name] = text; continue; }
+    if (/^--(?!moves$|color-|space-|radius-|type-|font-|ui-|pad-)[\w-]{1,40}$/.test(name) && /^[a-z0-9\s.,#%()+/*_-]+$/i.test(text) && !/(?:url|expression)\s*\(/i.test(text)) { output[name] = text; continue; }
     if (STYLES.has(name) && /^[a-z0-9\s.,#%()+/*_"'-]+$/i.test(text) && !/(?:url|image|image-set|expression|element|src)\s*\(/i.test(text)) {
       output[name.replace(/-([a-z])/g, (_, next: string) => next.toUpperCase())] = text;
     }
@@ -241,6 +253,7 @@ export function artifactDomElements(
 ): ReactNode {
   let nodes = 0;
   let text = 0;
+  let motions = 0;
   const ids = new Set<string>();
   // Names in the page for the pointer and the keys, where it uses them.
   const marked = artifactHears(tree).size > 0;
@@ -273,6 +286,9 @@ export function artifactDomElements(
       const value = get(name);
       if (value !== null) props[name] = value.slice(0, 512);
     }
+    // A whole drawing moves as one picture; a shape inside it would be drawn anew for every frame.
+    const motion = !svg || tag === "svg" ? get("data-motion") : null;
+    if (motion !== null && MOTIONS.has(motion) && ++motions <= MAX_MOTIONS) props["data-moves"] = motion;
     if (svg) {
       for (const [name, value] of Object.entries(attributes)) {
         const known = Object.hasOwn(SVG_ATTRS, name.toLowerCase()) ? SVG_ATTRS[name.toLowerCase()] : undefined;

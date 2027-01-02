@@ -179,8 +179,8 @@ export function layoutWithPlaces(layout: HearthLayout, base: Places, places: Pla
 
 export function addCardGeometry(layout: HearthLayout, card: Pick<HearthCard, "id" | "title" | "template">): HearthCard {
   const phoneOrder = Math.max(-1, ...layout.cards.map((item) => item.phoneOrder)) + 1;
-  // Six weeks and the chosen day need more than the usual height.
-  const h = card.template === "month" ? 6 : 4;
+  // Six weeks and the chosen day need more than the usual height, and a picture a little more.
+  const h = card.template === "month" ? 6 : /^(?:snowflake|valley|constellation|snow-globe|breathe)$/.test(card.template ?? "") ? 5 : 4;
   const place = (medium: boolean, w: number): HearthGridRect => {
     const existing = [...projectCards(layout.cards, medium).values()];
     const gap = Math.max(0, ...existing.map((item) => item.y + item.h));

@@ -91,6 +91,19 @@ const until = async (what, test) => {
   for (let tries = 0; tries < 200; tries += 1) { if (await test()) return; await pause(100); }
   assert.fail(what);
 };
+/** In CI now and then something stands still for 25 s, the time a call on the desktop's bus may take: longer than `app.until` waits. What took long, and what the player says when it never comes, is printed. */
+const patiently = async (script) => {
+  const began = Date.now();
+  for (let tries = 1; ; tries += 1) {
+    try { await app.until(script); break; }
+    catch (error) {
+      if (tries < 3) continue;
+      const player = await app.run(`const one = document.querySelector("audio"); return one && { ready: one.readyState, network: one.networkState, length: String(one.duration), error: one.error?.message ?? null }`);
+      throw new Error(`${error.message}; the player: ${JSON.stringify(player)}`);
+    }
+  }
+  if (Date.now() - began > 5_000) console.log(`waited ${Math.round((Date.now() - began) / 1_000)} s for ${script}`);
+};
 const shot = async (name) => {
   if (!evidence) return;
   // A notice has come in by then.
@@ -127,8 +140,8 @@ try {
   assert.equal((await staged()).length, 0, "nothing stays outside the vault");
   // WebKitGTK takes every second Ogg file for one of no length; the player asks again.
   for (let time = 0; time < 4; time += 1) {
-    if (time) { await press(row("Start.md")); await app.until(`return !document.querySelector("audio")`); await press(row(`Attachments/${first}`)); }
-    await app.until(`return document.querySelector("audio")?.duration > 0`);
+    if (time) { await press(row("Start.md")); await patiently(`return !document.querySelector("audio")`); await press(row(`Attachments/${first}`)); }
+    await patiently(`return document.querySelector("audio")?.duration > 0`);
     const length = await app.run(`return document.querySelector("audio").duration`);
     assert.ok(Math.abs(length - made.seconds) < 0.5, `the player knows its length: ${length}`);
   }

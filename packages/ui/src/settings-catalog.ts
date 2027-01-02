@@ -18,7 +18,7 @@ export const PAGE_GROUPS: readonly PageGroup[] = [
 ];
 
 /** Pages that moved into another one: links to the old id still open the right place. */
-const MOVED: Readonly<Record<string, string>> = { "artifact-permissions": "privacy", "vault-look": "vault" };
+const MOVED: Readonly<Record<string, string>> = { "artifact-permissions": "privacy", "vault-look": "vault", spelling: "editor" };
 
 export function pageFor(id: string): string {
   return MOVED[id] ?? id;
@@ -83,7 +83,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "editor", label: t("settings.lineWidth", "Line width"), words: "column readable full width", wide: true },
   { page: "editor", label: t("properties.placement", "Properties placement"), words: "frontmatter metadata yaml" },
   { page: "editor", label: t("settings.relativeDates", "Relative dates"), words: "today yesterday" },
-  { page: "editor", label: t("settings.spellcheck", "Check spelling"), words: "spellcheck dictionary typos" },
+  { page: "editor", label: t("settings.spellcheck", "Check spelling"), words: "spellcheck spelling dictionary typos language" },
   { page: "editor", label: t("settings.canvasWheel", "Mouse wheel on a canvas"), words: "zoom scroll pan trackpad" },
   { page: "files", label: t("settings.attachmentFolder", "Attachment folder"), words: "images pictures paste upload" },
   { page: "files", label: t("settings.excalidrawFolder", "Excalidraw folder"), words: "drawings sketches" },
@@ -111,8 +111,8 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "vault", label: t("tags.renameHeading", "Rename tag"), words: "tags maintenance" },
   { page: "sync", label: t("backgroundSync.on", "Sync while the app is closed"), words: "background battery wi-fi charging notification", rare: true },
   { page: "sync", label: t("sync.rules.trash", "Sync trash"), words: "deleted", part: "rules" },
-  { page: "sync", label: t("sync.rules.exclude", "Extra exclude patterns"), words: "ignore skip files", part: "rules" },
-  { page: "sync", label: t("sync.rules.include", "Extra include patterns"), words: "files", part: "rules" },
+  { page: "sync", label: t("sync.rules.exclude", "Extra exclude patterns"), words: "ignore skip files tag property hide not on this device", part: "rules" },
+  { page: "sync", label: t("sync.rules.include", "Extra include patterns"), words: "files tag property", part: "rules" },
   { page: "safety", label: t("safety.dailyBackup", "Daily backup"), words: "zip copy" },
   { page: "safety", label: t("restore.title", "Restore a backup"), words: "zip copy bring back recover" },
   { page: "safety", label: t("safety.folder", "Backup folder"), words: "zip location" },

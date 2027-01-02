@@ -83,7 +83,8 @@ const host = {
   pairing: async () => window.takenBack ? null : showing, serverPairing: async () => pairing, serverAddDevice: async () => pairing, serverCancelPairing: async () => {}, cancelPairing: async () => { if (!window.cancelTakes) return; await new Promise((done) => setTimeout(done, window.cancelTakes)); window.takenBack = true; },
   serverDevices: async () => [{ device: "1", name: "Laptop", revoked: false }, { device: "2", name: "Phone", revoked: false }, { device: "3", name: "Old tablet", revoked: true }],
 };
-const notes = { listPaths: async () => [], readText: async () => { throw new Error("none"); }, writeConfig: async () => {} };
+const kept = window.kept = {};
+const notes = { listPaths: async () => [], readText: async (path) => { if (path in kept) return kept[path]; throw new Error("none"); }, writeConfig: async (path, text) => { kept[path] = text; } };
 const base = { state: "idle", pending: false, last_success_seconds_ago: 120, last_error: null, retry_in_seconds: null, rewound: false };
 const now = 1000000, key = (c) => c.repeat(16);
 const map = { as_of: now, state: "running", this_removed: false, removal_unsaved: false, last_round_at: now, next_round_at: null, writes: 0, devices: [
@@ -115,11 +116,12 @@ const closedHost = { load: async () => closed, noticed: async (ask) => { if (ask
   save: async (next) => { if (query.has("fail")) throw new Error("The choice could not be saved."); closed = next; } };
 const devices = h(SetCard, { title: "Devices" }, h(ServerDevices, { host, thisDevice: "Laptop" }), h(ServerAddDevice, { host }));
 const rules = h(SyncRules, { host: notes });
+const between = h(SyncRules, { host: notes, between: true });
 // The page of one choice is open at first, as after a click on it; \`top\` stays on the choices.
 const start = (way) => query.has("top") ? null : way;
 const server = (change, extra = {}) => h(SyncWays, { now: "server", start: start("server"), mesh: { why: "This vault syncs through your server." },
   status: h(SyncStatusCard, { glance: serverGlance({ ...base, ...change }, "sync.example.com"), ...extra }), server: { page: [devices, rules] } });
-const meshed = (change, ...page) => h(SyncWays, { now: "mesh", start: start("mesh"), status: h(SyncStatusCard, { glance: meshGlance({ ...map, ...change }) }), server: { page: null }, mesh: { page: [...page, rules] } });
+const meshed = (change, ...page) => h(SyncWays, { now: "mesh", start: start("mesh"), status: h(SyncStatusCard, { glance: meshGlance({ ...map, ...change }) }), server: { page: null }, mesh: { page: [...page, between] } });
 function Off({ host }) {
   const setup = useSetupState(host);
   const page = (way) => [h(SyncSetup, { key: way, host, way, setup, onStarted() {} }), rules];
@@ -640,6 +642,17 @@ try {
     assert.equal(await unsaved.locator(".sync-glance h3").textContent(), "The removal is not saved yet");
     await look(unsaved, "mesh-unsaved");
     await unsaved.close();
+    // Each of several devices may leave something out for itself, and a server's page does not offer it.
+    const own = await visit("mesh");
+    await own.getByText("Your own file rules").click();
+    const wishes = own.getByRole("textbox", { name: "Not on this device" });
+    await wishes.fill("Medical/\n\n #medical ");
+    await wishes.blur();
+    await own.waitForFunction(() => window.kept[".frostflake/this-device.json"]);
+    assert.deepEqual(JSON.parse(await own.evaluate(() => window.kept[".frostflake/this-device.json"])), { away: true, hide: ["Medical/", "#medical"] });
+    assert.equal(await own.evaluate(() => ".frostflake/sync.json" in window.kept), false, "the rule of the vault is not touched");
+    await look(own, "mesh-not-here");
+    await own.close();
     // Search opens a folded rule.
     if (phone) await tab.getByRole("button", { name: "Back to settings sections" }).click();
     await tab.getByRole("searchbox", { name: "Search settings" }).fill("exclude");

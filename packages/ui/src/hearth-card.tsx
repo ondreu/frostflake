@@ -1,9 +1,10 @@
-import type { ComponentProps } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 import type { HearthCard } from "./hearth-types";
 import type { NoteHost } from "./host";
 import { ArtifactView } from "./artifact-view";
 import { followed } from "./hearth-link.ts";
-import { isTrustedHearthTemplate, normalizeHearthTemplateSource } from "./hearth-templates";
+import { t } from "./i18n";
+import { isLateTemplate, isTrustedHearthTemplate, loadHearthTemplate, normalizeHearthTemplateSource } from "./hearth-templates";
 
 const WHOLE_FILE = { kind: "file" } as const;
 
@@ -31,7 +32,25 @@ export type HearthCardContentProps = {
   refreshKey?: string | number;
 };
 
-export function HearthCardContent({
+/** A card whose source is a file of its own waits for it: until then nobody can say that the card is the app's. */
+export function HearthCardContent(props: HearthCardContentProps) {
+  const id = typeof props.card.template === "string" && !followed(props.card) ? props.card.template : undefined;
+  const [, arrived] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const late = isLateTemplate(id);
+  useEffect(() => {
+    if (!late) return;
+    let live = true;
+    setFailed(false);
+    loadHearthTemplate(id).then(() => { if (live) arrived((count) => count + 1); }, () => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [id, late]);
+  if (late) return failed ? <p className="hearth-card-status" role="alert">{t("hearth.cardNotLoaded", "This card could not load. Open Hearth again to try once more.")}</p>
+    : <div className="artifact-runner"><p role="status" className="artifact-starting">{t("artifact.starting", "Loading card…")}</p></div>;
+  return <HearthCardBody {...props} />;
+}
+
+function HearthCardBody({
   host, card, source: saved, visible = true, allowTemplateAutorun = false, frequentNotes,
   selectedNotePath, onOpenNote, onOpenTasks, onVaultChanged, onTemplateAutorun, ephemeralPermissions, onHeartbeat, onWatchdogTick, onRest, onUndo, refreshKey,
 }: HearthCardContentProps) {
