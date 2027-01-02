@@ -47,6 +47,8 @@ export type PreviewProps = {
   mediaAddsTarget?: HTMLElement | null;
   /** Where the tags go when the title is not in the text: right under it. Without one the note shows no row of tags. */
   tagsTarget?: HTMLElement | null;
+  /** The note's name is its title, above the text: a first H1 is an ordinary heading then. */
+  titleAbove?: boolean;
   /** The note stands in a side panel: a heading of any level at its start is its title there. */
   beside?: boolean;
   commentsTarget?: HTMLElement | null;

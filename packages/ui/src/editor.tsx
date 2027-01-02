@@ -374,7 +374,7 @@ function markText(section: HTMLElement | null, text: boolean) {
   return () => { for (const element of around) element.removeAttribute("data-text"); };
 }
 
-function DocHeader({ path, name, hideName = false, fileName = false, tags = [], onRename, chip, tagsSlot }: { chip?: ReactNode; /** Holds the tags the editor shows and changes; without it they are only shown. */ tagsSlot?: (element: HTMLDivElement | null) => void; path: string; name: string; hideName?: boolean; fileName?: boolean; tags?: readonly string[]; onRename?: (name: string) => Promise<void> }) {
+function DocHeader({ path, name, hideName = false, tags = [], onRename, chip, tagsSlot }: { chip?: ReactNode; /** Holds the tags the editor shows and changes; without it they are only shown. */ tagsSlot?: (element: HTMLDivElement | null) => void; path: string; name: string; hideName?: boolean; tags?: readonly string[]; onRename?: (name: string) => Promise<void> }) {
   return (
     <header className="note-header" data-path={path}>
       {chip ?? (path.includes("/") && (
@@ -384,10 +384,7 @@ function DocHeader({ path, name, hideName = false, fileName = false, tags = [], 
           ))}
         </p>
       ))}
-      {/* The body's title heading is the one title. A file named otherwise says its name in small, never as a second title. */}
-      {hideName
-        ? fileName && <p className="note-file-name"><DocumentTitle key={path} name={name} onRename={onRename} /></p>
-        : <h1><DocumentTitle key={path} name={name} onRename={onRename} /></h1>}
+      {!hideName && <h1><DocumentTitle key={path} name={name} onRename={onRename} /></h1>}
       {tagsSlot ? <div ref={tagsSlot} /> : tags.length > 0 && <div className="note-tags" aria-label="Tags">
         {tags.map((tag) => <TagLink className="tag" key={tag} tag={tag} />)}
       </div>}
@@ -1747,17 +1744,19 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     void restoreTab(open);
   }
 
-  // In Preview, a first H1 is the note's title, whatever the file is called:
-  // a page heading above it would be a second title.
+  // In Preview, a first H1 that says the file's name is the note's title: a
+  // page heading above it would be the title twice. One that says something
+  // else is a heading of the text, under the name.
   const richPage = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing;
   const reading = useNoteReading(host, note ?? null);
   // Not known yet: no name either, or a note with its title in the text would show both for a moment.
-  const titleInBody = richPage && (reading ? reading.heading !== null : /\.md$/i.test(note.path));
+  const templateType = note && objects.types.find((type) => type.template === note.path || type.templates?.includes(note.path));
+  const isTemplate = !!templateType;
   const typePattern = reading?.type ? objects.types.find(({ name }) => name === reading.type)?.file_name : undefined;
-  // The file is named otherwise, and no rename to the title is on its way. A file whose type names it
-  // (by a pattern like `{{date}} {{title}}`), or that only adds a day to the title, says nothing new.
-  const ownFileName = titleInBody && !!reading && !hasCaptureName(note.path) && titled !== note.path && titleCommit !== note.path
-    && !namedForTitle(reading.heading, fileStem(note.path), typePattern);
+  // No rename to the heading is on its way, and it is not what a type's pattern (like `{{date}} {{title}}`) or a day adds to.
+  const namedOtherwise = !!reading && !hasCaptureName(note!.path) && titled !== note!.path && titleCommit !== note!.path
+    && !namedForTitle(reading.heading, fileStem(note!.path), typePattern);
+  const titleInBody = richPage && (reading ? reading.heading !== null && (!namedOtherwise || isTemplate) : /\.md$/i.test(note.path));
   // A note shown with its title as the first H1 is tracked for renames.
   useEffect(() => {
     // Only what is read from this very text may change what the file is called.
@@ -1938,8 +1937,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           if (/\.md$/i.test(note.path)) void host.readNote(note.path).then((saved) => setNote((current) => current?.path === saved.path ? saved : current), () => {});
         }} /></Suspense></PropertiesSection>;
   const phoneNote = !!note && noteShown && !activeTab.workbook;
-  const templateType = note && objects.types.find((type) => type.template === note.path || type.templates?.includes(note.path));
-  const isTemplate = !!templateType;
   const templateOrigin = useRef<{ path: string; settings: boolean; view: number } | null>(null);
   const templateSave = useRef<() => Promise<boolean>>(null);
   const [savingTemplate, setSavingTemplate] = useState(false);
@@ -2849,7 +2846,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           <OnGone run={() => { if (titledRef.current === note.path) commitTitleRename(note.path); }} />
           {!mobile && <div className="note-toolbar" ref={setToolbarTarget} />}
           <div ref={setMediaTarget} />
-          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} fileName={ownFileName && !isTemplate} tags={reading?.tags} tagsSlot={richPage ? setTagsTarget : undefined}
+          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} tags={reading?.tags} tagsSlot={richPage ? setTagsTarget : undefined}
             chip={noteType || (objectShell && isTemplate) ? <>
               <div className="note-type-line">
                 {typeChip}
@@ -2896,7 +2893,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
               onChangeType={canWrite && objectShell && host.previewTypeChange ? () => setChangingType(true) : undefined}
               objects={pageObjects}
-              propertiesTarget={mobile ? undefined : propertiesTarget} mediaTarget={mediaTarget} mediaAddsTarget={mediaAddsTarget} tagsTarget={tagsTarget}
+              propertiesTarget={mobile ? undefined : propertiesTarget} mediaTarget={mediaTarget} mediaAddsTarget={mediaAddsTarget} tagsTarget={tagsTarget} titleAbove={!titleInBody}
               toolbarTarget={mobile ? undefined : toolbarTarget} taskRefresh={filesVersion}
               onAbandonedBlockDraft={keepBlockDraft}
               onFilesImported={refreshFiles} onOpenWorkbook={openWorkbook} openPath={openFromNote} />

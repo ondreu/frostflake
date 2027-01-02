@@ -33,6 +33,7 @@ let writing: Map<string, string> | null = null;
 export const listenToChatDisk = (to: DiskNews) => { news = to; };
 /** Whether the chats are still being read: until then nothing is known and nothing is written. */
 export const chatDiskWaits = () => !!opening && !db;
+export const chatsOnDisk = () => !!db;
 export const whenChatsRead = () => opening ?? Promise.resolve();
 
 export function readChats(key: string): string | null {
@@ -76,7 +77,7 @@ async function write() {
           mark.onsuccess = () => {
             const settled = () => {
               if (--left || crossed.size) return;
-              for (const [name, text] of now) { store.texts.put(text, name); store.marks.put(marks.get(name), name); }
+              try { for (const [name, text] of now) { store.texts.put(text, name); store.marks.put(marks.get(name), name); } } catch { tx.abort(); }
             };
             if ((mark.result ?? null) === (onDisk.get(key)?.mark ?? null)) { settled(); return; }
             const text = store.texts.get(key);

@@ -16,6 +16,7 @@
 // on the desk, and says so when the desk is off. A removed device gets nothing.
 // No key may be in a file, a log, the page or readable storage of either side.
 import assert from "node:assert/strict";
+import { CHATS } from "./chat_disk.mjs";
 import { spawn } from "node:child_process";
 import { X509Certificate } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -320,7 +321,7 @@ try {
   await dialog.getByRole("button", { name: "Close settings" }).first().click();
   assert.equal(await phone.evaluate(() => JSON.parse(localStorage.getItem("pkm-ai")).searcher), "tavily");
   await desk.closeSettings();
-  await until("the phone's chat on the desk", () => desk.run("return Object.keys(localStorage).some((name) => name.startsWith('pkm-ai-chats:') && localStorage[name].includes('Hello from the phone'))"));
+  await until("the phone's chat on the desk", () => desk.run(`return ${CHATS}.then((chats) => Object.entries(chats).some(([name, text]) => name.startsWith("pkm-ai-chats:") && text.includes("Hello from the phone")))`));
   say("the AI answers on the phone with the key from the desk, and the chat is on the desk");
 
   // Another address is asked about, and the key waits with it.
@@ -438,7 +439,7 @@ try {
   // Back on, the desk catches up. Then the phone is removed.
   await desk.launch();
   await desk.until("the notebook", "return document.querySelector('header .subtitle')?.textContent === 'Garden'");
-  await until("the chat written meanwhile", () => desk.run("return Object.keys(localStorage).some((name) => name.startsWith('pkm-ai-chats:') && localStorage[name].includes('The desk is off'))"), 90_000);
+  await until("the chat written meanwhile", () => desk.run(`return ${CHATS}.then((chats) => Object.entries(chats).some(([name, text]) => name.startsWith("pkm-ai-chats:") && text.includes("The desk is off")))`), 90_000);
   await until("the text size set meanwhile", async () => (await deskLook()).bodySize === 18);
   await desk.settings("Sync");
   await desk.button("Mesh sync");

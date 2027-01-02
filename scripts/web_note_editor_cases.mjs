@@ -169,21 +169,39 @@ const title = [
     },
   },
   {
-    name: "title: it is drawn once, whatever the file is called",
+    name: "title: the file's name, or the heading that says the same, and never both",
     notes: { "Meeting notes.md": "# Meeting: notes\n\nBody.\n", "2026-12-05.md": "# Saturday\n\nBody.\n", "Bare.md": "Body.\n" },
     async run(r) {
       const big = () => r.page.locator(".note-header h1, .preview h1").allInnerTexts();
       await r.note("Meeting notes.md");
       assert.deepEqual(await big(), ["Meeting: notes"]);
-      assert.equal(await r.page.locator(".note-file-name").count(), 0, "the same name is not said twice");
       await r.note("2026-12-05.md");
-      assert.deepEqual(await big(), ["Saturday"]);
-      assert.equal(await r.page.locator(".note-file-name").innerText(), "2026-12-05", "another file name stands small above it");
+      assert.deepEqual(await big(), ["2026-12-05", "Saturday"], "another name is the title, and the heading one of the text");
+      const [name, tags, heading] = await Promise.all([".note-header h1", ".note-tags", ".preview h1"].map((part) => r.page.locator(part).first().boundingBox()));
+      assert.ok(name.y < tags.y && tags.y < heading.y, "the tags belong to the title");
       await r.shot("title-other-file-name");
       await r.note("Bare.md");
       assert.deepEqual(await big(), ["Bare"]);
     },
   },
+];
+
+const code = [
+  ...[false, true].map((phone) => ({
+    name: `code: a press anywhere in an empty block writes into it (${phone ? "phone" : "desktop"})`, phone,
+    notes: { "Code.md": "Before.\n\n```\n```\n\n```js\n\n```\n\nAfter.\n" },
+    async run(r) {
+      await r.note("Code.md");
+      for (const [index, part] of [[0, .12], [1, .9]]) {
+        const box = await r.page.locator(".k-fence .u-code").nth(index).boundingBox();
+        const at = [box.x + box.width * .8, box.y + box.height * part];
+        await (phone ? r.page.touchscreen.tap(...at) : r.page.mouse.click(...at));
+        await r.wait(150);
+        await r.page.keyboard.type(`line ${index}`);
+      }
+      await r.saved("Before.\n\n```\nline 0\n```\n\n```js\nline 1\n```\n\nAfter.\n");
+    },
+  })),
 ];
 
 const menu = (r) => r.page.locator(".slash-menu");
@@ -924,4 +942,4 @@ const looks = [
   },
 ];
 
-export const cases = [...drag, ...title, ...slash, ...dates, ...mentions, ...embeds, ...tasks, ...find, ...looks];
+export const cases = [...drag, ...title, ...code, ...slash, ...dates, ...mentions, ...embeds, ...tasks, ...find, ...looks];

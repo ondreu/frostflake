@@ -19,7 +19,7 @@ import { RULE_TOOL, rulesPrompt, rulesText } from "./ai-rules.ts";
 import { loadedGroups, memorySpecs, resultCarriesVaultContent, runTool, toolSpecs, type ChangeDecision, type ChangePreview, type ProposedChange } from "./ai-tools.ts";
 import { announceWriting, cancelWriting } from "./ai-writing.ts";
 import { scopeOf, selectionRule, type ScopeBox, type SelectionScope } from "./ai-selection.ts";
-import { CHATS_KEY, chatDiskWaits, keepChats, listenToChatDisk, readChats, whenChatsRead } from "./ai-chat-disk.ts";
+import { CHATS_KEY, chatDiskWaits, chatsOnDisk, keepChats, listenToChatDisk, readChats, whenChatsRead } from "./ai-chat-disk.ts";
 import type { DailySettings, NoteHost } from "./host.ts";
 import { t } from "./i18n.ts";
 import { holdsLeave } from "./leave-safely.ts";
@@ -238,7 +238,8 @@ function write(vault: string, conversations: Conversation[], currentId: string |
   const raw = `{"conversations":[${conversations.filter((item) => item.entries.length).map(textOf).join(",")}],"currentId":${JSON.stringify(currentId)}}`;
   keepChats([[storeKey(vault), raw], ...also ? [also] : []]);
   seen.set(vault, raw);
-  full.delete(vault);
+  // On the disk it is known later.
+  if (!chatsOnDisk()) full.delete(vault);
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -310,8 +311,11 @@ listenToChatDisk({
     set({ ...chatState(vault) }, true, vault);
   },
   kept(keys, ok) {
-    for (const vault of states.keys()) if (keys.includes(storeKey(vault)) && full.has(vault) === ok) { if (ok) full.delete(vault); else full.add(vault); }
-    announceChatVault();
+    for (const [vault, state] of [...states]) {
+      if (!keys.includes(storeKey(vault)) || full.has(vault) !== ok) continue;
+      if (ok) full.delete(vault); else full.add(vault);
+      set({ ...state }, false, vault);
+    }
   },
 });
 
