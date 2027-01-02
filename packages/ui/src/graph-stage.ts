@@ -89,7 +89,7 @@ export function createStage(makeWorker: () => Worker | null = () => typeof Offsc
   const tell = (message: ToPainter) => {
     if (worker) worker.postMessage(message);
     else if (message.op === "scene") here!.change(message.scene);
-    else steps = here!.paint(message.order, on);
+    else if (message.op === "paint") steps = here!.paint(message.order, on);
   };
 
   function take(image: Image, found: PlacedSpot[] | null): void {

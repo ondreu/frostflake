@@ -91,12 +91,20 @@ function paint(ctx: Context, areas: Areas, { groups, plain }: Colors): void {
 
 export type Board = HTMLCanvasElement | OffscreenCanvas;
 type Picture = { image: Board; key: string; x: number; y: number; wide: number; high: number };
+/** So large an image of the areas is made at most; fewer notes are seen from closer. */
+const GROUND_SIZE = { many: 2048, few: 3072 };
 const pictures = new WeakMap<Path2D, Picture>();
 /** The areas of thousands of notes are painted once: their outline is too long to draw on every frame. */
 function picture(areas: Areas, places: Scene["places"], colors: Colors, board: (width: number, height: number) => Board): Picture {
   const key = [...colors.groups, colors.plain].join();
   const known = pictures.get(areas.rim);
   if (known?.key === key) return known;
+  const made = ground(areas, places, colors, board, true);
+  pictures.set(areas.rim, { ...made, key });
+  return { ...made, key };
+}
+/** The areas as one image, and where it lies. */
+export function ground(areas: Areas, places: Scene["places"], colors: Colors, board: (width: number, height: number) => Board, many: boolean): Omit<Picture, "key"> {
   const edge = areas.trim * 2;
   let left = Infinity; let right = -Infinity; let top = Infinity; let bottom = -Infinity;
   for (let at = 0; at < places.length; at += 2) {
@@ -104,9 +112,9 @@ function picture(areas: Areas, places: Scene["places"], colors: Colors, board: (
     top = Math.min(top, places[at + 1]); bottom = Math.max(bottom, places[at + 1]);
   }
   const wide = right - left + edge * 2; const high = bottom - top + edge * 2;
-  const unit = Math.min(1, 2048 / Math.max(wide, high));
+  const unit = Math.min(many ? 1 : 2, GROUND_SIZE[many ? "many" : "few"] / Math.max(wide, high));
   const image = board(Math.ceil(wide * unit), Math.ceil(high * unit));
-  const made: Picture = { image, key, x: left - edge, y: top - edge, wide, high };
+  const made = { image, x: left - edge, y: top - edge, wide, high };
   const ctx = image.getContext("2d") as Context | null;
   if (ctx) {
     ctx.scale(unit, unit);
@@ -116,17 +124,16 @@ function picture(areas: Areas, places: Scene["places"], colors: Colors, board: (
     ctx.globalCompositeOperation = "destination-out";
     ctx.stroke(areas.rim);
   }
-  pictures.set(areas.rim, made);
   return made;
 }
 
 /** Close enough that an outline can be made out. */
-const closeOf = ({ many }: Scene, { scale }: Window) => !many || scale > 0.35;
+export const closeOf = ({ many }: Scene, { scale }: Window) => !many || scale > 0.35;
 /** How much of a note, a link or a name is left when others are lit. */
 const restOf = (focus: number, least: number, part: number) => 1 - (1 - least) * focus * (1 - part);
 const sizeOf = ({ degree, look, many }: Scene, px: number, over: Light["over"]) =>
   (index: number) => drawnRadius(degree[index], look, px, many) * (1 + 0.2 * (over?.[index] ?? 0));
-const thickOf = ({ look }: Scene, { scale, px }: Window) => Math.max(0.7, Math.min(1.5, scale ** 0.4)) * px * look.linkWidth / 100;
+export const thickOf = ({ look }: Scene, { scale, px }: Window) => Math.max(0.7, Math.min(1.5, scale ** 0.4)) * px * look.linkWidth / 100;
 
 /** Links, all of one shade and color in one path. `only` are their numbers; without it all are drawn but those of the note `but`. */
 export function* paintLinks(ctx: Context, scene: Scene, light: Light, seen: Window, only: readonly number[] | null = null, but = -1): Generator<void> {
@@ -218,6 +225,28 @@ function paintSimilar(ctx: Context, scene: Scene, light: Light, seen: Window): v
     ctx.beginPath(); ctx.moveTo(ax, ay); ctx.quadraticCurveTo(x, y, bx, by); ctx.stroke();
   });
   ctx.setLineDash([]);
+}
+
+/** The dots of the arcs between similar notes that are seen, for the graphics card: x, y and how clear each is. */
+export function similarDots(scene: Scene, light: Pick<Light, "focus" | "pairs">, seen: Window): number[] {
+  const always = (scene.look.similarWhen === "always" || scene.look.unlinked) && closeOf(scene, seen);
+  const dots: number[] = [];
+  const thick = thickOf(scene, seen);
+  const { left, right, top, bottom } = seen;
+  scene.similar.forEach(({ source, target, opacity }, index) => {
+    const alpha = between(always ? opacity * restOf(light.focus, 0.2, 0) : 0, 0.95, light.pairs[index] ?? 0);
+    if (alpha < 0.01) return;
+    const { ax, ay, bx, by, x, y } = bend(scene, source, target);
+    if (Math.max(ax, bx, x) < left || Math.min(ax, bx, x) > right || Math.max(ay, by, y) < top || Math.min(ay, by, y) > bottom) return;
+    // The arc is almost straight, so equal steps along it look alike.
+    const steps = Math.min(4000, Math.floor((Math.hypot(ax - bx, ay - by) + Math.hypot(ax - x, ay - y) + Math.hypot(bx - x, by - y)) / 2 / (5.6 * thick)));
+    for (let step = 0; step <= steps; step += 1) {
+      const part = step / Math.max(1, steps); const rest = 1 - part;
+      const px = rest * rest * ax + 2 * rest * part * x + part * part * bx; const py = rest * rest * ay + 2 * rest * part * y + part * part * by;
+      if (px > left - thick && px < right + thick && py > top - thick && py < bottom + thick) dots.push(px, py, alpha);
+    }
+  });
+  return dots;
 }
 
 /** Notes, all of one shade and color at once. */
