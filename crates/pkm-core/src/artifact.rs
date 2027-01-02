@@ -110,27 +110,35 @@ pub fn plan_daily_append(source: &str, line: &str) -> Result<Patch, ArtifactErro
     if line.trim().is_empty() || line.contains(['\n', '\r']) || line.len() > 16 * 1024 {
         return Err(ArtifactError::InvalidLine);
     }
+    Ok(plan_append(source, line))
+}
+
+/// The same for text of any length, which the caller knows not to be empty:
+/// its line endings become those of the note.
+pub fn plan_append(source: &str, text: &str) -> Patch {
     let eol = if source.contains("\r\n") {
         "\r\n"
     } else {
         "\n"
     };
+    let text = text.lines().collect::<Vec<_>>().join(eol);
+    let first = text.lines().next().unwrap_or_default();
     let last = source.lines().next_back().unwrap_or_default();
     let ended = source.is_empty() || source.ends_with('\n');
     // Markdown joins a line to the paragraph or list item right above it, so
     // a line of its own needs an empty line there. An item after an item is
     // the same list.
-    let apart = !last.trim().is_empty() && !(is_list_item(last) && is_list_item(line));
+    let apart = !last.trim().is_empty() && !(is_list_item(last) && is_list_item(first));
     let prefix = format!(
         "{}{}",
         if ended { "" } else { eol },
         if apart { eol } else { "" }
     );
-    Ok(Patch {
+    Patch {
         start_byte: source.len(),
         end_byte: source.len(),
-        replacement: format!("{prefix}{line}{eol}"),
-    })
+        replacement: format!("{prefix}{text}{eol}"),
+    }
 }
 
 /// Whether a line starts a bulleted or numbered list item.
@@ -380,6 +388,14 @@ mod tests {
         assert_eq!(add("1. a\n", "2. b"), "1. a\n2. b\n");
         assert_eq!(add("# Day\n\n", "one"), "# Day\n\none\n");
         assert_eq!(add("a\r\n", "one"), "a\r\n\r\none\r\n");
+    }
+
+    #[test]
+    fn several_lines_take_the_line_endings_of_the_note() {
+        let add = |source: &str, text: &str| plan_append(source, text).replacement;
+        assert_eq!(add("a\r\n", "one\n\ntwo"), "\r\none\r\n\r\ntwo\r\n");
+        assert_eq!(add("- a\n", "- b\n  more"), "- b\n  more\n");
+        assert_eq!(add("", "one\r\ntwo"), "one\ntwo\n");
     }
 
     #[test]

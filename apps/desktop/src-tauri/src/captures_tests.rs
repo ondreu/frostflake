@@ -696,3 +696,159 @@ fn a_chosen_notebook_gets_the_capture_and_the_open_one_stays_open() {
         "the open notebook stays the open one"
     );
 }
+
+const DAY: &str = "Daily/2026-12-22.md";
+
+/// As [`Phone::entry`], for the note of the day.
+fn for_the_day(phone: &Phone, n: u8, text: &str) -> PathBuf {
+    let path = phone.entry(n, text, true);
+    let file = path.join(ENTRY);
+    let mut json: serde_json::Value = read_json(&file).unwrap();
+    json["place"] = "daily".into();
+    fs::write(file, json.to_string()).unwrap();
+    path
+}
+
+fn day(vault: &Path) -> String {
+    fs::read_to_string(vault.join(DAY)).unwrap()
+}
+
+#[test]
+fn a_capture_for_the_day_is_added_to_its_note() {
+    let phone = Phone::new();
+    let vault = phone.vault("Notes");
+    for_the_day(&phone, 1, "Slept well.\nDreamt of snow.");
+    let result = phone.collect();
+    assert_eq!(result.saved, [DAY], "{result:?}");
+    assert!(!result.no_day);
+    assert!(day(&vault).ends_with("Slept well.\nDreamt of snow.\n"));
+    assert!(phone.queue_is_empty());
+    assert!(!vault.join("Inbox").exists());
+    // What is there keeps every byte and its line endings.
+    let before = "---\r\nmood: good\r\ndate: 2026-12-22\r\n---\r\n\r\nMorning.";
+    fs::write(vault.join(DAY), before).unwrap();
+    let entry = for_the_day(&phone, 2, "Evening.\nTea.");
+    fs::write(entry.join(FILES).join("01 tea.jpg"), PHOTO).unwrap();
+    assert_eq!(phone.collect().saved, [DAY]);
+    let now = day(&vault);
+    assert!(
+        now.starts_with(&format!("{before}\r\n\r\nEvening.\r\nTea.\r\n\r\n![")),
+        "{now:?}"
+    );
+    assert_eq!(
+        tree(&vault).values().filter(|file| *file == PHOTO).count(),
+        1
+    );
+}
+
+#[test]
+fn the_day_s_note_is_where_the_app_keeps_it() {
+    let phone = Phone::new();
+    let vault = phone.vault("Notes");
+    let id = Registry::new(phone.data().to_path_buf()).list()[0]
+        .id
+        .clone();
+    let page = |json: &str| serde_json::from_str::<PageSettings>(json).unwrap();
+    let own = r#"{"attachmentFolder":"Files","daily":{"folder":"Journal","format":"YYYY/MM-DD","template":null,"carryOver":false}}"#;
+    keep_settings(phone.data(), Some(id.clone()), page(own)).unwrap();
+    // Another notebook, and a page that has none open, leave it as it is.
+    keep_settings(
+        phone.data(),
+        Some("other".into()),
+        page(r#"{"daily":{"folder":"D"}}"#),
+    )
+    .unwrap();
+    keep_settings(phone.data(), None, page("{}")).unwrap();
+    let settings = read_settings(phone.data());
+    assert_eq!(settings.daily.len(), 2);
+    assert_eq!(settings.daily_of(&id).unwrap().folder, "Journal");
+    for_the_day(&phone, 1, "Here");
+    assert_eq!(phone.collect().saved, ["Journal/2026/12-22.md"]);
+    assert!(vault.join("Journal/2026/12-22.md").is_file());
+    // Settings no note can be named by: the words still reach the notebook.
+    let broken = r#"{"daily":{"folder":"Journal","format":"Q"}}"#;
+    keep_settings(phone.data(), Some(id), page(broken)).unwrap();
+    for_the_day(&phone, 2, "Still kept");
+    let result = phone.collect();
+    assert_eq!(result.saved, ["Inbox/202612221405.md"], "{result:?}");
+    assert!(result.no_day);
+}
+
+#[test]
+fn a_save_to_the_day_that_was_cut_short_is_neither_lost_nor_doubled() {
+    let phone = Phone::new();
+    let vault = phone.vault("Notes");
+    fs::create_dir_all(vault.join("Daily")).unwrap();
+    fs::write(vault.join(DAY), "---\ndate: 2026-12-22\n---\nTea\n").unwrap();
+    let id = Registry::new(phone.data().to_path_buf()).list()[0]
+        .id
+        .clone();
+    let revision = |vault: &Path| {
+        let vault = Vault::open(vault).unwrap();
+        vault.read_note(DAY).unwrap().revision().to_string()
+    };
+    let cut = |entry: &Path, revision: String| {
+        let state = State {
+            vault: id.clone(),
+            adding: Some(Adding {
+                path: DAY.into(),
+                revision,
+                times: 1,
+            }),
+            ..State::default()
+        };
+        write_json(&entry.join(STATE), &state).unwrap();
+    };
+    // Before the write: the note is still as it was.
+    let entry = for_the_day(&phone, 1, "Tea");
+    let before = revision(&vault);
+    cut(&entry, before.clone());
+    phone.collect();
+    assert_eq!(day(&vault), "---\ndate: 2026-12-22\n---\nTea\n\nTea\n");
+    // After the write, before the entry was removed.
+    let entry = for_the_day(&phone, 2, "Tea");
+    cut(&entry, before.clone());
+    assert_eq!(phone.collect().saved, [DAY]);
+    assert_eq!(day(&vault), "---\ndate: 2026-12-22\n---\nTea\n\nTea\n");
+    assert!(phone.queue_is_empty());
+    // Before the write, and then sync changed the note: the words are added.
+    fs::write(
+        vault.join(DAY),
+        "---\ndate: 2026-12-22\n---\nTea\n\nFrom the other device.\n",
+    )
+    .unwrap();
+    let entry = for_the_day(&phone, 3, "Tea");
+    cut(&entry, before);
+    phone.collect();
+    assert_eq!(
+        day(&vault),
+        "---\ndate: 2026-12-22\n---\nTea\n\nFrom the other device.\n\nTea\n"
+    );
+}
+
+#[test]
+fn a_file_the_notebook_refuses_waits_while_the_words_are_in_the_day() {
+    let phone = Phone::new();
+    let vault = phone.vault("Notes");
+    let entry = for_the_day(&phone, 1, "With a file");
+    fs::write(entry.join(FILES).join("01 tea.jpg"), PHOTO).unwrap();
+    let state = State {
+        vault: Registry::new(phone.data().to_path_buf()).list()[0]
+            .id
+            .clone(),
+        refused: BTreeMap::from([("01 tea.jpg".to_owned(), "No.".to_owned())]),
+        ..State::default()
+    };
+    write_json(&entry.join(STATE), &state).unwrap();
+    let result = phone.collect();
+    assert_eq!(result.refused.len(), 1);
+    assert_eq!(result.refused[0].note, DAY);
+    let once = day(&vault);
+    assert!(once.contains("With a file\n"));
+    phone.collect();
+    assert_eq!(day(&vault), once, "not added again");
+    let result = retry_refused(phone.data(), phone.data(), &key(&entry), "01 tea.jpg");
+    assert_eq!(day(&vault), once);
+    let note = fs::read_to_string(vault.join(&result.saved[0])).unwrap();
+    assert!(note.contains("Belongs to [[2026-12-22]]"), "{note}");
+}

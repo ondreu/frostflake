@@ -1436,6 +1436,64 @@ impl Vault {
         }
     }
 
+    /// Ticks a checkbox as a list showed it, or takes the tick back. One that
+    /// is a task of the vault goes the way of [`Vault::edit_seen_task`]; of an
+    /// ordinary one only the character in its brackets changes. `None`: it is
+    /// not certain any more which one is meant, and nothing was written.
+    /// Otherwise where its line starts now.
+    pub fn check_seen(
+        &self,
+        seen: &SeenTask,
+        done: bool,
+        today: &str,
+    ) -> Result<Option<usize>, VaultError> {
+        let path = &seen.task.path;
+        let note = match self.read_note(path) {
+            Err(VaultError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            other => other?,
+        };
+        let now: Vec<_> = note_tasks(path, note.source(), None)
+            .iter()
+            .map(|task| query_task(path, task, None))
+            .collect();
+        let Some(at) = seen.position_in(&now, &note.revision().to_string()) else {
+            return Ok(None);
+        };
+        let (start, end) = (now[at].start_byte, now[at].end_byte);
+        let filter = self.task_filter()?;
+        let own = note_tasks(path, note.source(), Some(&filter))
+            .into_iter()
+            .find(|task| task.object == now[at].object && task.start_byte == start);
+        if let Some(task) = own {
+            let changes = TaskChanges {
+                status: Some(if done { "done" } else { "open" }.to_owned()),
+                today: today_of(Some(today))?,
+                filter,
+                ..TaskChanges::default()
+            };
+            return self
+                .write_task(path, &note, &task, changes, None, false)
+                .map(|receipt| Some(receipt.start_byte));
+        }
+        let patch = metadata::plan_task_edit(note.source(), start, end, &TaskEdit::Check { done })
+            .map_err(|code| {
+                VaultError::InvalidTaskText(format!("the task edit was refused: {code}"))
+            })?;
+        let Some(patch) = patch else {
+            return Ok(Some(start));
+        };
+        let written = self.edit_note_with_reason(
+            path,
+            note.revision(),
+            patch.start_byte..patch.end_byte,
+            &patch.replacement,
+            None,
+        )?;
+        Ok(Some(written.saved_at(patch.start_byte)))
+    }
+
     /// The one way a task is written, for a note just read and a task in it.
     fn write_task(
         &self,
