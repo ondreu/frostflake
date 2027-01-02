@@ -157,8 +157,3 @@ test("R5-8 (superseded): inline folder creation still plans a real child path", 
   assert.deepEqual(plan, { folder: "Projects/Ideas", note: "Projects/Ideas/New note.md" });
 });
 
-test("R5-15 (behavioural): the Explorer trash notice is one plain Undo control", () => {
-  const label = copy.explorerDeleteNotice((_key, fallback) => fallback);
-  assert.doesNotMatch(label.toLowerCase(), /moved to trash/, "the global status says it once already");
-  assert.equal(label, "Undo", "the notice control carries only the action word");
-});

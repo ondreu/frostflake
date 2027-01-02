@@ -1,3 +1,4 @@
+import { fileEdited } from "./file-dates.ts";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { csvFromTableFence, noteEol } from "./csv-fence";
 import { gridAddress, GridMenuItem } from "./grid-controls";
@@ -146,6 +147,7 @@ export default function WorkbookView({ host, note, location, canWrite, onNote, o
       redo.current.length = 0;
     }
     snapshot.current = saved;
+    fileEdited(host, saved.path);
     if (select && nextSheets) {
       // The save may also have written the note's date: the same sheets, a little further on.
       const sheets = projected === saved.source ? nextSheets : await readSheets(host, saved.source);

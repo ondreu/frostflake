@@ -260,12 +260,12 @@ try {
   await check("Trash in the tab menu is undoable and keeps other notes byte-exact", async () => {
     await contextMenuOn(page, '[data-workspace-tab="file:Kept.md"]', 120, 30);
     await page.locator('[data-menu-command="delete"]').click();
-    await page.locator(".trash-undo").waitFor();
+    await page.locator("[data-trash-undo]").waitFor();
     assert.equal(await text(page, "Kept.md"), null, "the note is in Trash, not gone");
     const after = await Promise.all(["Inbox/Target.md", "Projects/Plan.md", "Untouched.md"]
       .map((path) => text(page, path)));
     assert.deepEqual(after, untouchedBefore, "notes outside the trash kept their exact bytes");
-    await page.locator(".trash-undo").click();
+    await page.locator("[data-trash-undo]").click();
     let restored = null;
     for (let attempt = 0; attempt < 40 && !restored; attempt += 1) {
       restored = await text(page, "Kept.md");

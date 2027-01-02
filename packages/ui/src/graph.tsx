@@ -276,7 +276,7 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
     let ready = !large;
     setArranging(large);
     Promise.all([large ? import("./graph-far") : import("./graph-force"), import("./graph-draw"), import("./graph-areas"),
-      graph.nodes.length > PAINTED ? import("./graph-stage") : null])
+      graph.nodes.length > PAINTED ? import("./graph-gl") : null])
       .then(([engine, { colorsOf, drawOver, paintPicture, windowOf }, { areaKeeper, spotGlide }, painted]) => {
       if (cancelled) return;
       const places = placesRef.current;
@@ -286,7 +286,7 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
       const options = { seed: 42, start: places, ...forcesOf(viewRef.current.look, large), groups: viewRef.current.together };
       const hosts = links.filter(({ source, target }) => graph.nodes[source].ghost || graph.nodes[target].ghost);
       const areasOf = areaKeeper(hosts, graph.nodes.map((node) => node.ghost));
-      stage = painted?.createStage() ?? null;
+      stage = canvasRef.current && painted ? painted.createGraphStage(canvasRef.current) : null;
       const names = graph.nodes.map((node) => node.name);
       const fixed = {
         degree: Int32Array.from(graph.nodes, (node) => node.degree), ghosts: Uint8Array.from(graph.nodes, (node) => node.ghost ? 1 : 0), many: large,
@@ -439,7 +439,7 @@ export function GraphView({ host, current: open, beside = null, refresh, onOpen,
           if (ctx) {
             const light = { focus: motion.focus, active: view.lights.one, lit: motion.lit, over: motion.over, links: motion.links, pairs: motion.pairs };
             for (const _ of paintPicture(ctx, whole, light, area, areas, () => document.createElement("canvas")));
-            drawOver(ctx, whole, area, { names, groups: placed?.names ?? null, over: overRef.current, lit: view.lights.lit, motion }, view.lights.one);
+            if (drawOver(ctx, whole, area, { names, groups: placed?.names ?? null, over: overRef.current, lit: view.lights.lit, motion }, view.lights.one)) dirtyRef.current = true;
           }
         }
         // A new viewBox lays out every element again, so while the camera moves they only move with it.

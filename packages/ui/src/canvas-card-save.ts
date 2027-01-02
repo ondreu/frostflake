@@ -6,6 +6,7 @@
 // Self-contained apart from type imports and canvas.ts, so
 // `node --experimental-strip-types --test` runs it directly.
 
+import { fileEdited } from "./file-dates.ts";
 import { newCanvasId, parseCanvas, type Rect, type TextSize } from "./canvas.ts";
 import type { CanvasChange, NoteHost, Snapshot } from "./host";
 
@@ -53,6 +54,7 @@ export async function writeCardText(host: Pick<NoteHost, "readNote" | "planCanva
       const written = patch
         ? await host.editNote({ path, revision: before.revision, patches: [patch] })
         : before;
+      if (patch) fileEdited(host as NoteHost, path);
       return added ? { kind: "rescued", id: added, before, written } : { kind: "saved", before, written };
     } catch (error) {
       // Someone wrote in between: read the file and compare again.

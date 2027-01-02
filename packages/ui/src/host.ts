@@ -1326,6 +1326,8 @@ export interface NoteHost {
   /** A property can be renamed in the notes a base lists, in any notebook. */
   renameListed?: boolean;
   findFileWrapper?(path: string): Promise<string | null>;
+  /** Makes the File object of a file that came without one; null when its path cannot be linked. */
+  giveFileObject?(path: string): Promise<string | null>;
   planFolder?(action: FolderAction): Promise<FolderPlan>;
   moveFolder?(plan: FolderPlan): Promise<FolderReceipt>;
   renameFolder?(plan: FolderPlan): Promise<FolderReceipt>;

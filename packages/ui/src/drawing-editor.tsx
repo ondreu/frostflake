@@ -1,3 +1,4 @@
+import { fileEdited } from "./file-dates.ts";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "./icons";
 import { t } from "./i18n";
@@ -113,6 +114,7 @@ export function DrawingEditor({ host, note, canWrite, vaultKey, title, back, onN
     baseline.current = text;
     if (pending.current === null) dropKept();
     drawingSaved(saved.path);
+    fileEdited(host, saved.path);
     if (saved.recovery_id) handlers.current.onRecovery?.(saved.recovery_id);
     // Only the file with this path takes it, also when this editor is gone and another one shows the file.
     handlers.current.onNote(saved);

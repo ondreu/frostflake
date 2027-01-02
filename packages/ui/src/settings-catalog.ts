@@ -18,7 +18,7 @@ export const PAGE_GROUPS: readonly PageGroup[] = [
 ];
 
 /** Pages that moved into another one: links to the old id still open the right place. */
-const MOVED: Readonly<Record<string, string>> = { "artifact-permissions": "privacy" };
+const MOVED: Readonly<Record<string, string>> = { "artifact-permissions": "privacy", "vault-look": "vault" };
 
 export function pageFor(id: string): string {
   return MOVED[id] ?? id;
@@ -104,6 +104,7 @@ export const SETTING_ENTRIES: readonly SettingEntry[] = [
   { page: "tasks", label: t("tasks.showCompletedInList", "Show completed tasks in List"), words: "done finished" },
   { page: "tasks", label: t("tasks.urgentWithin", "Matrix urgency in days"), words: "eisenhower due" },
   { page: "tasks", label: t("reminders.on", "Remind me of tasks"), words: "reminder notification alert daily morning summary due scheduled start time" },
+  { page: "vault", label: t("vault.nameAndIcon", "Name and icon"), words: "rename vault notebook picture colour letter" },
   { page: "vault", label: t("import.settingsTitle", "Import notes…"), words: "notion obsidian folder migrate" },
   { page: "vault", label: t("vaultExport.row", "One ZIP with every file"), words: "export my vault download save copy backup everything" },
   { page: "vault", label: t("atRest.title", "Encryption at rest"), words: "security disk lost" },

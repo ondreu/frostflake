@@ -108,6 +108,19 @@ pub fn file_wrapper(attachment: &str) -> Option<(String, String)> {
     Some((path, format!("---\ntype: File\nfile: {link}\n---\n")))
 }
 
+/// The plain File object of a file anywhere in the vault: the name it would
+/// like to have, and its text, the same on every device. `None` for a path a
+/// link cannot hold.
+pub fn object_of_file(file: &str) -> Option<(String, String)> {
+    if file.contains(['\\', '[', ']', '|', '#', '\r', '\n']) {
+        return None;
+    }
+    let name = file.rsplit('/').next().filter(|name| !name.is_empty())?;
+    let path = NotebookKind::Objects.file_path(&format!("{name}.md"), Some("Files"));
+    let link = serde_json::Value::String(format!("[[{file}]]"));
+    Some((path, format!("---\ntype: File\nfile: {link}\n---\n")))
+}
+
 /// Whether a note is the File object of the attachment.
 pub fn is_object_of(source: &str, attachment: &str) -> bool {
     let fields = crate::frontmatter_block(source)

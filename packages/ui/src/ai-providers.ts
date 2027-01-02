@@ -138,19 +138,47 @@ const hasImages = (request: ChatRequest) => request.turns.some((turn) => turn.ro
 
 async function send(request: ChatRequest, url: string, headers: Record<string, string>, body: unknown): Promise<Response> {
   const run = request.fetch ?? globalThis.fetch.bind(globalThis);
+  const sent = JSON.stringify(body);
   let response: Response;
   try {
-    response = await run(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: request.signal });
+    response = await run(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: sent, signal: request.signal });
   } catch (error) {
     if ((error as Error)?.name === "AbortError") throw error;
     throw new ProviderError("Could not reach the provider. Check the address, that it is running, and that it allows requests from this app (CORS).");
   }
-  if (!response.ok) throw await failure(response, hasImages(request));
+  if (!response.ok) {
+    const problem = await failure(response, hasImages(request));
+    // Some servers give no reason a program can read when a chat is too long for the model.
+    throw problem.status === 400 && (!problem.kind || problem.kind === "request") && sent.length > 300_000 ? providerProblem(413, null) : problem;
+  }
   if (!response.body) throw new ProviderError("The provider sent no answer.");
   return response;
 }
 
 const gone = (image: TurnImage) => `[The image ${image.name} was sent earlier and is not kept.]`;
+
+/** What the model is told about a call that was never answered: the reply was stopped, or the app closed. */
+export const UNFINISHED = "This did not finish: the reply was stopped or the app was closed. It may have been done or not. Look first before doing it again.";
+
+/**
+ * The turns as every provider takes them. They refuse a chat, each time and
+ * with a plain 400, when a tool call has no result, a result has no call, or
+ * a message of the model is empty.
+ */
+export function wholeTurns(turns: readonly ChatTurn[]): ChatTurn[] {
+  const out: ChatTurn[] = [];
+  for (let index = 0; index < turns.length; index++) {
+    const turn = turns[index];
+    if (turn.role === "tool") continue;
+    if (turn.role === "user") { out.push(turn); continue; }
+    if (!turn.text && !turn.toolCalls?.length) continue;
+    out.push(turn);
+    const results = new Map<string, ChatTurn>();
+    for (let next = turns[index + 1]; next?.role === "tool"; next = turns[++index + 1]) if (!results.has(next.callId)) results.set(next.callId, next);
+    for (const call of turn.toolCalls ?? []) out.push(results.get(call.id) ?? { role: "tool", callId: call.id, name: call.name, result: UNFINISHED });
+  }
+  return out;
+}
 
 function openaiMessages(system: string, turns: ChatTurn[]) {
   const out: unknown[] = [{ role: "system", content: system }];
@@ -287,7 +315,8 @@ async function* anthropicStream(request: ChatRequest): AsyncGenerator<StreamEven
   yield { type: "done", reason };
 }
 
-export function streamChat(request: ChatRequest): AsyncGenerator<StreamEvent> {
+export function streamChat(asked: ChatRequest): AsyncGenerator<StreamEvent> {
+  const request = { ...asked, turns: wholeTurns(asked.turns) };
   return request.config.provider === "anthropic" ? anthropicStream(request) : openaiStream(request);
 }
 

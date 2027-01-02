@@ -1,3 +1,4 @@
+import { Notice } from "./notice";
 import { newId } from "./id.ts";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
@@ -766,14 +767,10 @@ export function ArtifactView({ host, path, selection, fence, fallbackSource = ""
   // stacks above every card and stays inside the viewport.
   const permissionOverlay = permissionDialog ? createPortal(permissionDialog, document.body) : null;
   /** What the page just did, with the way back; the page keeps its place under it. */
-  const undoBar = undo && createPortal(<div className="artifact-undo" role="status">
-    <span>{undo.text}</span>
-    <button type="button" className="ghost" onClick={() => {
-      setUndo(null);
-      void undo.run().then(() => setUndone(""), (error) => setUndone(errorMessage(error)));
-    }}>{t("artifact.undo", "Undo")}</button>
-    <button type="button" className="ghost" aria-label={t("common.dismiss", "Dismiss")} onClick={() => setUndo(null)}>×</button>
-  </div>, document.body);
+  const undoBar = undo && <Notice text={undo.text} undo={() => {
+    setUndo(null);
+    void undo.run().then(() => setUndone(""), (error) => setUndone(errorMessage(error)));
+  }} onClose={() => setUndo(null)} />;
   const undoProblem = undone && <p role="alert" className="hearth-card-status">{undone}</p>;
   if (embedded) return <div className="artifact-view-embedded">
     {message && snapshot && <p role="status">{message}</p>}

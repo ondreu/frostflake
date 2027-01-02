@@ -1,3 +1,4 @@
+import { fileEdited } from "./file-dates.ts";
 import { OfferNote } from "./follow-link.ts";
 import { bytesOf } from "./file-upload";
 import { useContext,
@@ -266,7 +267,9 @@ async function writeChanges(host: NoteHost, note: Snapshot, changes: CanvasChang
     const patch = await host.planCanvasChanges(latest.source, changes);
     if (!patch) return latest;
     try {
-      return await host.editNote({ path: latest.path, revision: latest.revision, patches: [patch] });
+      const saved = await host.editNote({ path: latest.path, revision: latest.revision, patches: [patch] });
+      fileEdited(host, saved.path);
+      return saved;
     } catch (error) {
       if ((error as { kind?: string } | null)?.kind !== "conflict") throw error;
       latest = await host.readNote(latest.path);
@@ -691,6 +694,7 @@ export function CanvasView({ host, note, canWrite, onNote, onStatus, onOpen, ref
         if (direction === "undo") { stack.popUndo(); stack.pushRedo(entry); } else { stack.popRedo(); stack.pushUndo(entry); }
         setHistoryTick((tick) => tick + 1);
         latest.current = written;
+        fileEdited(host, written.path);
         // The step may have changed the open card's text: that is no outside change.
         const open = editingRef.current?.id;
         const base = open ? cardBases.current.get(open) : undefined;

@@ -181,14 +181,14 @@ export function SyncStatusPill({ reread }: { reread: () => void }) {
     const summary = meshSummary(mesh, mailboxWorks(mailbox));
     const tone = error || (reviewCount && summary.tone !== "trouble") ? "trouble" : summary.tone;
     const label = reviewCount && summary.tone !== "trouble" ? reviewLabel(reviewCount) : summary.label;
-    return <SyncPill tone={tone} label={label} detail={error || undefined} state={mesh.state} />;
+    return <SyncPill tone={tone} label={label} detail={error || undefined} state={mesh.state} review={!error && !!reviewCount && summary.tone !== "trouble"} />;
   }
   if (!status) return null;
   const trouble = status.state === "retrying" || status.state === "stopped";
   const tone = reviewCount || trouble || error ? "trouble" : status.state === "idle" && !status.pending ? "ok" : "busy";
   const detail = error || status.last_error || undefined;
   const label = reviewCount && !trouble ? reviewLabel(reviewCount) : syncSummary(status);
-  return <SyncPill tone={tone} label={label} detail={detail} state={status.state} />;
+  return <SyncPill tone={tone} label={label} detail={detail} state={status.state} review={!error && !!reviewCount && !trouble} />;
 }
 
 /** Settings → Sync: the details, files that stay here, and conflict copies. */

@@ -4,6 +4,7 @@
 // chunk, fetched only when a notebook is opened or created.
 
 import { createRoot, type Root } from "react-dom/client";
+import { openChatDisk } from "../../../packages/ui/src/ai-chat-disk.ts";
 import { SettingsProvider } from "../../../packages/ui/src/settings.tsx";
 import { Welcome, type VaultHost } from "../../../packages/ui/src/welcome.tsx";
 import { setImportHost } from "../../../packages/ui/src/import-host.ts";
@@ -50,6 +51,8 @@ async function mountVault(): Promise<void> {
   if (mountedVault) return;
   mountedVault = true;
   registerAppServiceWorker();
+  // Not before: the way to a private session goes over the welcome screen and leaves nothing.
+  void openChatDisk();
   // Keep the step shown by the create flow ("Almost ready") instead of
   // replacing it with the generic loading label.
   if (document.getElementById("boot-shell")?.dataset.stage !== "ready") bootStage("loading");

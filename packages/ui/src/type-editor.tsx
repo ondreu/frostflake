@@ -1,3 +1,5 @@
+import { Colors, IconPicker } from "./icon-picker";
+import { Grip } from "./grip";
 import { reordered, useReorder } from "./reorder.ts";
 import { KnownObjects } from "./file-icon";
 import { FILE_KINDS, inOrder, kindLook, PLAIN, renamedRow, toneKey, typeId, withLook, withTone } from "./object-look.ts";
@@ -21,7 +23,7 @@ import { useFound } from "./use-paths";
 import type { BulkChange, Json, NoteHost, ObjectProperty, ObjectType, SchemaChange, SchemaChangePlan } from "./host";
 import { t } from "./i18n";
 import { AllowSeveral, KindTiles } from "./kind-tiles";
-import { Icon, iconFor, PLAIN_ICONS, TYPE_ICONS } from "./icons";
+import { Icon, iconFor, PLAIN_ICONS } from "./icons";
 import type { Box } from "./menu-anchor.ts";
 import { useIsMobile } from "./mobile";
 import { Toast, type Said } from "./said";
@@ -56,13 +58,6 @@ function useUsage(host: NoteHost, type: ObjectType | undefined, version: number)
   return usage;
 }
 
-function Colors({ value, onPick }: { value?: string; onPick: (color: TypeColor | null) => void }) {
-  return <div className="type-colors" role="group" aria-label={t("objects.color", "Colour")}>
-    <button type="button" className="ghost" aria-pressed={!value} onClick={() => onPick(null)}>{t("objects.colorAuto", "Auto")}</button>
-    {TYPE_COLORS.map((item) => <button key={item} type="button" className="type-color" data-type-color={item} aria-label={COLOR_NAMES[item]} title={COLOR_NAMES[item]}
-      aria-pressed={item === value} onClick={() => onPick(item)} />)}</div>;
-}
-
 /** The dot before an option: its colour, and where another one is chosen. */
 function OptionColor({ name, disabled }: { name: string; disabled?: boolean }) {
   const { arrangement, arrange } = useContext(KnownObjects);
@@ -75,33 +70,6 @@ function OptionColor({ name, disabled }: { name: string; disabled?: boolean }) {
       <Colors value={arrangement?.tones?.[toneKey(name)]} onPick={(color) => { setAt(null); arrange!((now) => withTone(now, name, color)); }} />
       <p className="bv-faint">{t("objects.optionColorHint", "An option of this name has the same colour everywhere.")}</p></Popover>}</>;
 }
-
-/** Without `color` the app picks one, which `auto` is. */
-function IconPicker({ value, color, auto, disabled, own, onPick, onColor }: {
-  /** An icon only this one has, offered first. */
-  own?: string;
-  value: string; color?: string; auto: TypeColor; disabled?: boolean; onPick: (icon: string) => void; onColor: (color: TypeColor | null) => void;
-}) {
-  const [at, setAt] = useState<Box | null>(null);
-  const mobile = useIsMobile();
-  const label = t("objects.iconAndColor", "Icon and colour");
-  const chosen = TYPE_COLORS.find((item) => item === color);
-  return <>
-    <button type="button" className="type-icon" data-type-color={chosen ?? auto} aria-label={label} title={label} aria-haspopup="dialog" disabled={disabled} onClick={(event) => setAt(boxOf(event.currentTarget))}>
-      <Icon name={iconFor(value)} /><Icon name="chevron" className="bv-caret" /></button>
-    {at && <Popover label={label} title={label} anchor={at} sheet={mobile} onClose={() => setAt(null)}>
-      <Colors value={chosen} onPick={(next) => { setAt(null); if (next !== (chosen ?? null)) onColor(next); }} />
-      <div className="type-icons">{(own ? [iconFor(own), ...TYPE_ICONS.filter((icon) => icon !== own)] : TYPE_ICONS).map((icon) => <button key={icon} type="button" className="icobtn" aria-label={icon} aria-pressed={icon === value}
-        data-autofocus={icon === value || undefined} onClick={() => { setAt(null); onPick(icon); }}><Icon name={icon} /></button>)}</div>
-    </Popover>}
-  </>;
-}
-const COLOR_NAMES: Record<TypeColor, string> = {
-  blue: t("color.blue", "Blue"), teal: t("color.teal", "Teal"), green: t("color.green", "Green"), amber: t("color.amber", "Amber"),
-  orange: t("color.orange", "Orange"), rose: t("color.rose", "Rose"), violet: t("color.violet", "Violet"), gray: t("color.gray", "Gray"),
-};
-
-const Grip = () => <span className="type-grip" aria-hidden="true" />;
 
 function LookSelect({ value, types, target, disabled, onChange }: {
   value: PropertyLook; target: string; types: readonly ObjectType[]; disabled?: boolean; onChange: (look: PropertyLook, target: string) => void;
@@ -302,7 +270,7 @@ export function PropertyWindow({ host, types, type, propertyKey: key, at, onClos
   if (removing) return <RemoveProperty host={host} type={type} property={property!} onClose={onClose} onRemoved={onChanged} />;
   const run = (changes: SchemaChange[]) => changeProperty(host, type, changes, onChanged);
   return <Popover label={title} title={title} anchor={at} sheet={mobile} onClose={onClose}>
-    <PropertyForm host={host} types={types} type={type} property={property} usage={usage} onSave={run} onRemove={() => setRemoving(true)}
+    <PropertyForm host={host} types={types} type={type} property={property} usage={usage} onSave={run} onRemove={named ? () => setRemoving(true) : undefined}
       onMove={named ? (before) => void run([{ action: "move", key: property!.key, ...(before ? { before } : {}) }]) : undefined} />
   </Popover>;
 }
@@ -389,7 +357,9 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
   /** The Files row has the look, and its name and its place are the app's. */
   const builtIn = type.name === "File" || isKindType(type);
   const shown = withOwnDay(type);
-  const added = shown.properties.length - type.properties.length;
+  /** The dates the app keeps of a file stand after its own properties, the day of a daily note before them. */
+  const own = (index: number) => index >= 0 && index < type.properties.length;
+  const added = Math.max(0, shown.properties.indexOf(type.properties[0]));
   const templates = templatesOf(type);
   const sample = sampleNow(type.name, placeholderTitle(type));
   return <section className="type-panel" aria-label={t("objects.editType", "Edit type")} data-type-panel={type.name}>
@@ -418,8 +388,8 @@ export function TypePanel({ host, types, type, canWrite, refresh, onChanged, onR
       {shown.properties.map((property, at) => {
         const index = at - added;
         const target = property.target ? types.find((item) => item.name === property.target) : undefined;
-        return <li key={property.key} data-property={property.key} {...(usable && !mobile && index >= 0 ? rows(index) : {})}>
-          {usable && !mobile && (index >= 0 ? <Grip /> : <span className="type-grip" data-fixed aria-hidden="true" />)}
+        return <li key={property.key} data-property={property.key} {...(usable && !mobile && own(index) ? rows(index) : {})}>
+          {usable && !mobile && (own(index) ? <Grip /> : <span className="type-grip" data-fixed aria-hidden="true" />)}
           <button type="button" disabled={!usable || busy} title={mobile ? undefined : t("objects.reorderHint", "Drag, or press Alt and an arrow, to move it")}
             onClick={(event) => setEditing({ key: property.key, at: boxOf(event.currentTarget) })}>
             <Icon name={target ? iconFor(target.icon) : LOOK_ICONS[lookOf(property)]} color={target && typeColor(target)} /><span>{propertyLabel(property.key)}</span><small>{propertyDetail(property, type)}</small><Icon name="chevron" /></button></li>;

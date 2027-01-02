@@ -4,6 +4,7 @@
 // its template; a canvas has no such place, so objects.json keeps it. The
 // values are beside each file, and a template's are what a new file starts
 // with. No React: node --test covers it.
+import { FILE_DATES } from "./file-dates.ts";
 import { isBlank } from "./base-model.ts";
 import { rowsOf, someRows } from "./base-rows.ts";
 import { readProperties, type UndoStep, undoWrite, writeProperty } from "./base-write.ts";
@@ -34,7 +35,7 @@ export function kindType(kind: TemplatedKind, arrangement: Arrangement, template
 const HIDDEN = /^(type|frostflake|excalidraw-.*|cover|picture|tags|aliases)$/;
 /** What a template written before kinds had properties of their own holds, as properties. */
 export function propertiesOfTemplate(found: readonly (readonly [string, Json])[], registered: Record<string, string>): ObjectProperty[] {
-  return found.filter(([key]) => !HIDDEN.test(key)).map(([key, value]) => {
+  return found.filter(([key]) => !HIDDEN.test(key) && !FILE_DATES.some((date) => date.key === key)).map(([key, value]) => {
     const word = registered[key];
     const kind: ObjectProperty["kind"] = word === "number" || word === "checkbox" ? word : word === "date" || word === "datetime" ? "date"
       : word === "multitext" || Array.isArray(value) ? "list" : typeof value === "number" ? "number" : typeof value === "boolean" ? "checkbox"
@@ -49,7 +50,7 @@ export function changedProperties(properties: readonly ObjectProperty[], change:
   if (change.action === "rename_type" || change.action === "remove_type") return fail("unsupported");
   const at = properties.findIndex(({ key }) => key === change.key);
   if (change.action === "add") {
-    if (at >= 0) fail("property_exists");
+    if (at >= 0 || FILE_DATES.some(({ key }) => key === change.key)) fail("property_exists");
     return [...properties, described(change)];
   }
   if (at < 0) fail("unknown_property");

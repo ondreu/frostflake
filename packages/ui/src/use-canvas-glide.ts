@@ -107,6 +107,15 @@ function paintEdge(curve: Curve, item: SVGElement) {
 
 /** How long after its last move was shown the view is at rest. */
 const REST = 120;
+/**
+ * In a lasting layer another zoom is painted anew at rest, and nothing moves
+ * meanwhile: 40 ms and more on a fast graphics card, several frames on a
+ * laptop. Between two notches of a wheel that was felt as a stutter with each
+ * of them, so it waits until the zooming is over.
+ */
+const REST_ZOOMED = 450;
+/** A glide has done 95% of its way in the time it was given. */
+const PULL = 3;
 /** Below this zoom a card's words are under 3 points high: nobody reads them, and they are not drawn. */
 const FAR = 0.2;
 /**
@@ -185,6 +194,8 @@ export function useBoardView(frame: RefObject<HTMLElement | null>, floats: Canva
   const draw = useCallback(() => {
     const [board, plane, { x, y, scale }] = [frame.current, planeOf(frame), shown.current];
     if (!board || !plane) return;
+    /** What is on the plane may change now: it is painted anew with this picture, or costs little. */
+    let anew = !LASTING_LAYER;
     if (LASTING_LAYER) {
       const camera = plane.parentElement!;
       // Painted on the way only when far too large, so that the picture of the whole board does not fill the memory. Each time costs many frames.
@@ -192,6 +203,7 @@ export function useBoardView(frame: RefObject<HTMLElement | null>, floats: Canva
       const resting = !board.hasAttribute("data-moving");
       if (camera.style.transform === "" || zoomed < 0.15 || (resting && (zoomed !== 1 || !whole.current))) {
         painted.current = shown.current;
+        anew = true;
         // Painted on the way it stands between two pixels, which is not sharp either.
         whole.current = resting;
         plane.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
@@ -200,8 +212,10 @@ export function useBoardView(frame: RefObject<HTMLElement | null>, floats: Canva
       camera.style.transform = `translate(${at.x}px, ${at.y}px) scale(${at.scale})`;
       floats?.draw(at, painted.current!);
     } else plane.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+    // In a lasting layer it would have the whole board painted in the middle of a move.
+    if (!anew && board.hasAttribute("data-moving")) { /* At rest. */ }
     // The words go at once, and come back when the board is at rest: drawing those of every card takes longer than a frame.
-    if (scale < FAR) { if (!board.hasAttribute("data-far")) board.setAttribute("data-far", ""); }
+    else if (scale < FAR) { if (!board.hasAttribute("data-far")) board.setAttribute("data-far", ""); }
     else if (!board.hasAttribute("data-moving")) board.removeAttribute("data-far");
     const texture = board.querySelector<HTMLElement>(":scope > .canvas-texture");
     if (texture) {
@@ -246,7 +260,7 @@ export function useBoardView(frame: RefObject<HTMLElement | null>, floats: Canva
     // Counted from the next frame: on a slow machine one takes longer than the
     // rest, and the board would be painted anew between two steps of the hand,
     // which makes the next frame later still.
-    rest.current.frame = requestAnimationFrame(() => { rest.current.timer = window.setTimeout(settle, REST); });
+    rest.current.frame = requestAnimationFrame(() => { rest.current.timer = window.setTimeout(settle, LASTING_LAYER && painted.current && painted.current.scale !== next.scale ? REST_ZOOMED : REST); });
   }, [frame, draw, settle, restless]);
 
   const stop = useCallback(() => { cancelAnimationFrame(run.current); run.current = 0; goal.current = null; }, []);
@@ -262,11 +276,12 @@ export function useBoardView(frame: RefObject<HTMLElement | null>, floats: Canva
     const from = shown.current;
     goal.current = to;
     const start = performance.now();
+    // Fast at first, then ever slower: another notch of the wheel meets a view that still moves, and adds to it.
     const step = (now: number) => {
-      const part = Math.min(1, Math.max(0, now - start) / ms);
-      move(viewBetween(from, to, 1 - (1 - part) ** 3));
-      if (part < 1) run.current = requestAnimationFrame(step);
-      else stop();
+      const left = Math.exp(-Math.max(0, now - start) * PULL / ms);
+      move(left < 0.003 ? to : viewBetween(from, to, 1 - left));
+      if (left < 0.003) stop();
+      else run.current = requestAnimationFrame(step);
     };
     run.current = requestAnimationFrame(step);
   }, [move, stop]);

@@ -209,15 +209,15 @@ try {
         // click so the same Explorer delete path is exercised.
         await target.first().dispatchEvent("click");
       }
-      await page.locator(".explorer-trash-notice").waitFor({ timeout: 15000 });
-      const notice = await page.locator(".explorer-trash-notice").textContent();
+      await page.locator(".notice-bar").waitFor({ timeout: 15000 });
+      const notice = await page.locator(".notice-bar").textContent();
       const exactStatuses = await page.evaluate(() => [...document.querySelectorAll("p,span,button,[role=status]")]
         .filter((el) => el.children.length === 0 && /^moved to trash\.?$/i.test((el.textContent ?? "").trim())).length);
       const duplicateBars = await page.evaluate(() => [...document.querySelectorAll("button")]
         .filter((el) => /^moved to trash\s*·\s*undo$/i.test((el.textContent ?? "").trim())).length);
       measure.push({ config: label, kind: "R5-15", notice: notice?.trim(), exactStatusMessages: exactStatuses, duplicateUndoBars: duplicateBars });
       check(`${label}: one visible moved-to-trash message`, () => {
-        assert.equal(notice?.trim(), "Undo", "the notice control is a plain Undo action");
+        assert.match(notice ?? "", /Undo delete$/, "the notice names the note and has the Undo");
         assert.doesNotMatch((notice ?? "").toLowerCase(), /moved to trash/, "the notice must not repeat the status");
         assert.ok(exactStatuses <= 1, `${exactStatuses} separate moved-to-trash status messages`);
         assert.equal(duplicateBars, 0, "the editor must not add a second Moved to Trash · Undo bar");

@@ -93,8 +93,8 @@ own.
 
 ### Renaming a vault
 
-"Rename…" in a vault's menu on the welcome screen and "Rename this vault…" in
-the vault switcher show one form (`vault-rename.tsx`). On a computer and in a
+"Rename…" in a vault's menu on the welcome screen and in Settings → Vault, where
+the open vault also gets its icon (`.frostflake/vault.json`), show one form (`vault-rename.tsx`). On a computer and in a
 folder of the phone the folder gets the name too (`vault_rename.rs`): the vault
 is closed, its folder renamed, the list saved, and what the app keeps by the
 folder's place goes with it (drafts, backup settings, agents, profile). It is
@@ -118,7 +118,7 @@ In a browser only the name in the list changes.
 | Pinned | Pinned notes, shown once there is one, each with the icon and colour of its object; stored in the vault (`.frostflake/` settings) so they sync. |
 | Explorer: Files / Objects / Tags | Files is the folder tree: a file stands under the icons of the folders beside it, one step in for each folder it is in. One New control on the heading's line makes things and imports a folder. Objects lists object types, each opening its base. Tags is the nested tag tree; a tag opens the list of its notes. Bases are also ordinary files in the tree, so Obsidian sees them. |
 | Graph | Opens the graph view in a tab. |
-| Settings | Appearance contains theme and density. The sync pill stays in navigation. |
+| Settings | Appearance contains theme and density. The sync sign (an icon, its colour and at most one word) stands beside the settings. |
 
 ### Document panel
 

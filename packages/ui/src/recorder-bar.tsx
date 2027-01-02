@@ -1,6 +1,6 @@
 import "./recorder.css";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { InNotices } from "./notice";
 import { shortDate, clockTime } from "./date-format";
 import { clock } from "./embed-edit";
 import { errorMessage, type LeftRecording, type NoteHost } from "./host";
@@ -117,7 +117,7 @@ export default function RecorderBar({ host }: { host: NoteHost }) {
   }, [host]);
   const own = phase !== "none" && !form;
   if (!own && (phase !== "none" || !left.length)) return null;
-  return createPortal(<div className="task-toast recorder-bar" data-recorder-bar>
+  return <InNotices><div className="notice-bar recorder-bar" data-recorder-bar>
     {own ? <RecorderRow /> : <LeftRow key={left[0].id} host={host} left={left[0]} onDone={() => setLeft((all) => all.slice(1))} />}
-  </div>, document.body);
+  </div></InNotices>;
 }

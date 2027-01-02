@@ -1,3 +1,8 @@
+import { keepPaired, pairedHost } from "./file-pairs.ts";
+import { useReorder } from "./reorder.ts";
+import { useVaultLook } from "./use-vault-look.ts";
+import { InNotices, Notice } from "./notice";
+import { fileEdited } from "./file-dates.ts";
 import { focusLater } from "./focus-later";
 import { RecorderPlace } from "./recorder-place";
 import { useTidyVersions } from "./storage-settings";
@@ -120,7 +125,7 @@ import { TASKS_CHANGED_EVENT, TaskDialog, openTaskDialog } from "./task-dialog.t
 import { movedStatus, taskNotice } from "./task-actions.ts";
 import { widgetTask, type WidgetNews, type WidgetOpening } from "./tasks-widget.ts";
 import { TrashView } from "./trash-view";
-import { movedCopy, movedToTrashUndo, missingNoteCopy } from "./display-copy";
+import { movedCopy, missingNoteCopy } from "./display-copy";
 import { showBodyStatus } from "./editor-status.ts";
 import { badgeText, openCount } from "./tasks-model";
 import { importFiles, pickFiles } from "./file-upload.ts";
@@ -224,6 +229,7 @@ function useAsked(share: NoteHost["share"]): boolean {
 const NEVER = () => () => {};
 /** The text Ctrl+F looks through, when the open view has one (see `findRoot` in find-bar). */
 const hasFindText = () => Array.from(document.querySelectorAll(".doc-scroll:not([hidden]) :is(.source-layer, .preview .ProseMirror)")).some((node) => node.getClientRects().length > 0);
+const VaultIdentity = lazy(() => import("./vault-identity"));
 // The object notebook's dialogs (schema, type change, its Inbox) load on demand.
 const TypePanel = lazy(() => import("./type-editor").then((module) => ({ default: module.TypePanel })));
 const TypeSettings = lazy(() => import("./type-editor").then((module) => ({ default: module.TypeSettings })));
@@ -374,7 +380,7 @@ function markText(section: HTMLElement | null, text: boolean) {
   return () => { for (const element of around) element.removeAttribute("data-text"); };
 }
 
-function DocHeader({ path, name, hideName = false, fileName = false, tags = [], onRename, chip, tagsSlot }: { chip?: ReactNode; /** Holds the tags the editor shows and changes; without it they are only shown. */ tagsSlot?: (element: HTMLDivElement | null) => void; path: string; name: string; hideName?: boolean; fileName?: boolean; tags?: readonly string[]; onRename?: (name: string) => Promise<void> }) {
+function DocHeader({ path, name, hideName = false, tags = [], onRename, chip, tagsSlot }: { chip?: ReactNode; /** Holds the tags the editor shows and changes; without it they are only shown. */ tagsSlot?: (element: HTMLDivElement | null) => void; path: string; name: string; hideName?: boolean; tags?: readonly string[]; onRename?: (name: string) => Promise<void> }) {
   return (
     <header className="note-header" data-path={path}>
       {chip ?? (path.includes("/") && (
@@ -384,10 +390,7 @@ function DocHeader({ path, name, hideName = false, fileName = false, tags = [], 
           ))}
         </p>
       ))}
-      {/* The body's title heading is the one title. A file named otherwise says its name in small, never as a second title. */}
-      {hideName
-        ? fileName && <p className="note-file-name"><DocumentTitle key={path} name={name} onRename={onRename} /></p>
-        : <h1><DocumentTitle key={path} name={name} onRename={onRename} /></h1>}
+      {!hideName && <h1><DocumentTitle key={path} name={name} onRename={onRename} /></h1>}
       {tagsSlot ? <div ref={tagsSlot} /> : tags.length > 0 && <div className="note-tags" aria-label="Tags">
         {tags.map((tag) => <TagLink className="tag" key={tag} tag={tag} />)}
       </div>}
@@ -411,8 +414,10 @@ function OnGone({ run }: { run: () => void }) {
   return null;
 }
 
-export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, titleBarSaysSaved, nativeDesktop, syncedVault, initialSettings, externalVault,
+export function Editor({ host: given, subtitle, vaultKey, vaultLocation, vaultSwitcher, onVaultOpened, titleBar, titleBarSaysSaved, nativeDesktop, syncedVault, initialSettings, externalVault,
   sidebar, panels, attention, searchExtras, mobilePanels, mobileDock, status: statusSlot, settings, onCaptures, onTasksWidget, onFileDrop, syncChanges }: EditorProps) {
+  // A file and its File object go to the trash, and come back, together.
+  const host = useMemo(() => pairedHost(given), [given]);
   useAiVault(vaultKey ?? vaultLocation, nativeDesktop ? vaultLocation : null, host.mcpProgram, host);
   const mobile = useIsMobile();
   const panelId = useId();
@@ -598,6 +603,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   /** Object notebook (Objects only, typed New, schema in Settings) or folder notebook (Explorer). */
   const notebook = useNotebookKind(host, filesVersion);
   const objectShell = notebook === "objects";
+  const vaultLook = useVaultLook(host, vaultSwitcher && vaultLocation, filesVersion);
   /** The switcher names an object's type in an object notebook (and leaves templates out). */
   const arranging = useArrangement(host, objectShell, filesVersion, (problem) => setStatus(problem));
   const fileTemplates = useFound(host, objectShell ? [FILE_TEMPLATES] : [], filesVersion);
@@ -713,6 +719,8 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     return () => { live = false; };
   }, [host]);
   const canWrite = capabilities.write;
+  // A file that came by sync or from another program gets its object by itself.
+  useEffect(() => objectShell && canWrite && host.giveFileObject && !host.cardOnly ? keepPaired(host, () => setFilesVersion((version) => version + 1)) : undefined, [host, objectShell, canWrite]);
   /** Also makes, moves and deletes files; the guest of a shared note only changes its text. */
   const canMake = canWrite && !capabilities.textOnly;
   const taskStore = useTaskStoreValue({ host, canWrite, state: tasks, onChanged: noteWritten,
@@ -815,6 +823,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     const template = objectShell ? from ?? templatesFor("drawings")[0] : undefined;
     try {
       const path = template ? await fileFromTemplate(host, "drawings", template) : (await createDrawing(host, folder)).path;
+      fileEdited(host, path, true);
       setFilesVersion((version) => version + 1);
       await objectCreated(path, "Drawing created.");
     } catch (error) {
@@ -834,6 +843,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       const seed = newFileSeed(kind);
       const path = template ? await fileFromTemplate(host, listed, template)
         : (await host.importAttachment({ bytes: new TextEncoder().encode(seed.text), name: seed.name, ...(objectShell ? {} : { folder: "" }) })).path;
+      fileEdited(host, path, true);
       await objectCreated(path, kind === "table" ? t("objects.tableCreated", "Table created.") : kind === "artifact" ? t("objects.artifactCreated", "Artifact created.") : t("objects.canvasCreated", "Canvas created."));
     } catch (error) {
       setStatus(errorMessage(error));
@@ -1747,17 +1757,19 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
     void restoreTab(open);
   }
 
-  // In Preview, a first H1 is the note's title, whatever the file is called:
-  // a page heading above it would be a second title.
+  // In Preview, a first H1 that says the file's name is the note's title: a
+  // page heading above it would be the title twice. One that says something
+  // else is a heading of the text, under the name.
   const richPage = !!note && view === "preview" && !isSheet(note.path) && !isCanvas(note.path) && !drawing;
   const reading = useNoteReading(host, note ?? null);
   // Not known yet: no name either, or a note with its title in the text would show both for a moment.
-  const titleInBody = richPage && (reading ? reading.heading !== null : /\.md$/i.test(note.path));
+  const templateType = note && objects.types.find((type) => type.template === note.path || type.templates?.includes(note.path));
+  const isTemplate = !!templateType;
   const typePattern = reading?.type ? objects.types.find(({ name }) => name === reading.type)?.file_name : undefined;
-  // The file is named otherwise, and no rename to the title is on its way. A file whose type names it
-  // (by a pattern like `{{date}} {{title}}`), or that only adds a day to the title, says nothing new.
-  const ownFileName = titleInBody && !!reading && !hasCaptureName(note.path) && titled !== note.path && titleCommit !== note.path
-    && !namedForTitle(reading.heading, fileStem(note.path), typePattern);
+  // No rename to the heading is on its way, and it is not what a type's pattern (like `{{date}} {{title}}`) or a day adds to.
+  const namedOtherwise = !!reading && !hasCaptureName(note!.path) && titled !== note!.path && titleCommit !== note!.path
+    && !namedForTitle(reading.heading, fileStem(note!.path), typePattern);
+  const titleInBody = richPage && (reading ? reading.heading !== null && (!namedOtherwise || isTemplate) : /\.md$/i.test(note.path));
   // A note shown with its title as the first H1 is tracked for renames.
   useEffect(() => {
     // Only what is read from this very text may change what the file is called.
@@ -1865,9 +1877,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
   };
   const vaultTop = <VaultSwitcher name={subtitle ?? t("vault.local", "Local vault")}
     kind={capabilityHost !== host ? t("vault.opening", "Opening…") : !canWrite ? t("vault.readOnly", "Read-only") : syncedVault ? t("vault.synced", "Synced vault") : t("vault.local", "Local vault")}
-    current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} canOfferEditing={externalVault && !canWrite} />;
+    current={vaultLocation} host={vaultSwitcher} onOpened={onVaultOpened} canOfferEditing={externalVault && !canWrite} look={vaultLook.look} />;
+  const pinDrag = useReorder(pins?.length ?? 0, (from, to) => void changePins(() => host.movePinned!(pins![from].path, to)));
   const pinnedNotes = host.listPinned && (!!pins?.length || pinError) && <SideSection id="pinned" title={t("workspace.pinned", "Pinned")}>
-      {pins?.map((pin, index) => <div className="pin-row" key={pin.path}>
+      {pins?.map((pin, index) => <div className="pin-row" key={pin.path} {...(canPin && host.movePinned && !pinBusy && !mobile ? pinDrag(index) : {})}>
         <button type="button" className="row" title={shownPath(pin.path)} disabled={working || pin.missing}
           aria-current={pin.path === note?.path} onClick={(event) => chooseFile(pin.path, event.ctrlKey)}>
           <FileIcon path={pin.path} name={isArtifactPath(pin.path) ? "artifact" : undefined} /><span>{noteName(pin.path)}</span>
@@ -1938,8 +1951,6 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           if (/\.md$/i.test(note.path)) void host.readNote(note.path).then((saved) => setNote((current) => current?.path === saved.path ? saved : current), () => {});
         }} /></Suspense></PropertiesSection>;
   const phoneNote = !!note && noteShown && !activeTab.workbook;
-  const templateType = note && objects.types.find((type) => type.template === note.path || type.templates?.includes(note.path));
-  const isTemplate = !!templateType;
   const templateOrigin = useRef<{ path: string; settings: boolean; view: number } | null>(null);
   const templateSave = useRef<() => Promise<boolean>>(null);
   const [savingTemplate, setSavingTemplate] = useState(false);
@@ -2394,12 +2405,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               button inside reads poorly, and replacing its text must not
               strand a separate text node (the desktop sync check clears it). */}
           {!base && <p className="status" role="status">{titleBarSaysSaved && status === t("editor.saved", "Saved.") ? "" : status}</p>}
-          {!base && missingNote?.trashPath && host.restoreFromTrash && <button type="button" className="secondary trash-undo"
+          {!base && missingNote?.trashPath && host.restoreFromTrash && <button type="button" className="secondary"
             disabled={busy} onClick={() => void restoreMissingNote()}>{t("note.restore", "Restore")}</button>}
-          {!base && trashUndo && host.restoreFromTrash && (
-            <button type="button" className="secondary trash-undo" disabled={busy}
-              onClick={() => void undoTrashDelete()}>{movedToTrashUndo(t)}</button>
-          )}
+          {trashUndo && host.restoreFromTrash && <Notice key={trashUndo.trashPath} text={noteName(trashUndo.path)} undoLabel={t("explorer.undoDelete", "Undo delete")} mark={{ "data-trash-undo": "" }}
+            busy={busy} undo={() => void undoTrashDelete()} onClose={() => setTrashUndo(null)} />}
           {note && noteShown && (
             <>
               {canPin && pins && /\.md$/i.test(note.path) && <button type="button" className="icobtn"
@@ -2561,6 +2570,10 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
       topRight={statusSlot?.(context)}
       commandMenu={{ shortcut: shortcutLabel, open: () => setSwitching(true) }}
       settingsSections={[
+        ...(vaultSwitcher ? [{
+          id: "vault-look", name: t("vault.title", "Vault"), icon: "folder" as const,
+          render: () => <Suspense fallback={null}><VaultIdentity name={subtitle ?? t("vault.local", "Local vault")} current={vaultLocation} host={vaultSwitcher} look={vaultLook.look} onLook={vaultLook.change} canWrite={canWrite} onOpened={onVaultOpened} /></Suspense>,
+        }] : []),
         ...(vaultKey ? [{
           id: "artifact-permissions", name: t("artifactPermissions.title", "Artifact permissions"), icon: "objects" as const,
           render: () => <ArtifactPermissionsSettingsSection vaultKey={vaultKey} host={host} canWrite={canMake} />,
@@ -2720,7 +2733,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
         </>
       )}
     >
-      {said && <div className="said-floating"><Toast key={said.text} said={said} onClose={() => setSaid(null)} onUndone={(next) => { setSaid(next); typesChanged(); }} /></div>}
+      {said && <InNotices><div className="said-floating"><Toast key={said.text} said={said} onClose={() => setSaid(null)} onUndone={(next) => { setSaid(next); typesChanged(); }} /></div></InNotices>}
       {recoveryId && <p className="notice"><a href="#recovery">Review recovery record</a></p>}
 
       {tasksOn && !graphOn && (
@@ -2849,7 +2862,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
           <OnGone run={() => { if (titledRef.current === note.path) commitTitleRename(note.path); }} />
           {!mobile && <div className="note-toolbar" ref={setToolbarTarget} />}
           <div ref={setMediaTarget} />
-          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} fileName={ownFileName && !isTemplate} tags={reading?.tags} tagsSlot={richPage ? setTagsTarget : undefined}
+          {!(drawing && view === "preview") && <DocHeader path={note.path} name={noteName(note.path)} hideName={titleInBody} tags={reading?.tags} tagsSlot={richPage ? setTagsTarget : undefined}
             chip={noteType || (objectShell && isTemplate) ? <>
               <div className="note-type-line">
                 {typeChip}
@@ -2896,7 +2909,7 @@ export function Editor({ host, subtitle, vaultKey, vaultLocation, vaultSwitcher,
               onNote={acceptNote} onStatus={setStatus} onRecovery={setRecoveryId} anchor={anchor} activation={noteActivation}
               onChangeType={canWrite && objectShell && host.previewTypeChange ? () => setChangingType(true) : undefined}
               objects={pageObjects}
-              propertiesTarget={mobile ? undefined : propertiesTarget} mediaTarget={mediaTarget} mediaAddsTarget={mediaAddsTarget} tagsTarget={tagsTarget}
+              propertiesTarget={mobile ? undefined : propertiesTarget} mediaTarget={mediaTarget} mediaAddsTarget={mediaAddsTarget} tagsTarget={tagsTarget} titleAbove={!titleInBody}
               toolbarTarget={mobile ? undefined : toolbarTarget} taskRefresh={filesVersion}
               onAbandonedBlockDraft={keepBlockDraft}
               onFilesImported={refreshFiles} onOpenWorkbook={openWorkbook} openPath={openFromNote} />

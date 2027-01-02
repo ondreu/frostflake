@@ -114,6 +114,17 @@ async function openTypeSettings(page, phone, type) {
   // A region beside the workspace on desktop, a full-screen dialog on the phone.
   const settings = page.getByRole(phone ? "dialog" : "region", { name: "Settings" });
   await settings.getByRole("button", { name: "Objects", exact: true }).click();
+  // Each type keeps its colour here, the same as in the sidebar; a menu draws its other icons gray.
+  await settings.locator(".bv-item svg.icon[data-type-color]").first().waitFor();
+  const gray = await settings.locator(".bv-item svg.icon[data-type-color]:not([data-type-color=gray])").evaluateAll((icons) => icons.filter((icon) => {
+    const probe = icon.ownerDocument.createElement("i");
+    probe.style.color = getComputedStyle(icon).getPropertyValue("--type-color");
+    icon.ownerDocument.body.append(probe);
+    const wanted = getComputedStyle(probe).color;
+    probe.remove();
+    return getComputedStyle(icon).color !== wanted;
+  }).map((icon) => icon.closest("button").textContent));
+  assert.deepEqual(gray, [], "these types lost the colour of their icon");
   await settings.locator(".type-settings .bv-menu").getByRole("button", { name: new RegExp(`^${type}`) }).click();
   const editor = settings.locator(`[data-type-panel="${type}"]`);
   await editor.waitFor();
@@ -255,7 +266,7 @@ async function objectNotebook(browser, kind, viewport, theme) {
     await until("the value on its row", async () => /Navy/.test(await organization.innerText()));
     await shot(page, `${label}-8-convert`);
     await convert.locator("button[type=submit]").click();
-    await inbox.locator("[data-inbox-made]").waitFor();
+    await page.locator("[data-inbox-made]").waitFor();
     const personText = await text(page, "People/Grace Hopper.md");
     assert.match(personText, /type: Person\n/);
     assert.match(personText, /organization: Navy\n/);
@@ -272,7 +283,7 @@ async function objectNotebook(browser, kind, viewport, theme) {
     const picker = page.getByRole("dialog", { name: "Append to…" });
     await picker.getByRole("searchbox").fill("Atlas");
     await picker.locator('[data-pick-path="Projects/Atlas.md"]').click();
-    await inbox.getByText("Added Follow up to Atlas. The capture is in Trash.").waitFor();
+    await page.getByText("Added Follow up to Atlas. The capture is in Trash.").waitFor();
     // Adding to Atlas is an edit of it, so its Updated is written with it.
     const dated = await text(page, "Projects/Atlas.md");
     assert.equal(dated.match(/^updated: 20.*\n/gm)?.length, 1, `${label}: Atlas says when it was changed`);
@@ -284,19 +295,19 @@ async function objectNotebook(browser, kind, viewport, theme) {
     await trashed(follow.path);
     await shot(page, `${label}-10-appended`);
     // Undo the append: both files return to their exact bytes.
-    await inbox.locator("[data-inbox-undo]").click();
-    await inbox.getByText("Undone.").waitFor();
+    await page.locator("[data-inbox-undo]").click();
+    await page.getByText("Undone.").waitFor();
     assert.equal(await text(page, "Projects/Atlas.md"), atlasBefore, `${label}: Undo append restored Atlas`);
     assert.equal(await text(page, follow.path), followBefore, `${label}: and the capture`);
 
     const later = await capture(page, inbox, "Read later");
     const laterBefore = await text(page, later.path);
     await later.row.locator("button.inbox-done").click();
-    await inbox.locator("[data-inbox-undo]").waitFor();
+    await page.locator("[data-inbox-undo]").waitFor();
     assert.match(await text(page, "Inbox/Read later.md"), /processed: true\n/);
     await shot(page, `${label}-11-marked`);
-    await inbox.locator("[data-inbox-undo]").click();
-    await inbox.getByText("Undone.").waitFor();
+    await page.locator("[data-inbox-undo]").click();
+    await page.getByText("Undone.").waitFor();
     assert.equal(await text(page, later.path), laterBefore, `${label}: Undo mark processed restored the bytes`);
 
     if (!phone) {

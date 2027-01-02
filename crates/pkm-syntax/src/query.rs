@@ -315,6 +315,12 @@ fn heading_text(raw: &str) -> String {
 /// names say nothing; the cells of a table's row are set apart by a dot. One
 /// space stands for every gap.
 pub fn words(source: &str, tree: &Tree, range: Range<usize>) -> String {
+    words_in(source, tree, range, false)
+}
+
+/// `in_cell`: the range is a table's cell. A row of one cell and no `|` takes the
+/// same place as its cell, and would be read inside it again without end.
+fn words_in(source: &str, tree: &Tree, range: Range<usize>, in_cell: bool) -> String {
     let mut out = String::new();
     let mut from = range.start;
     for id in tree.nodes() {
@@ -341,13 +347,13 @@ pub fn words(source: &str, tree: &Tree, range: Range<usize>) -> String {
             Kind::Escape => out.push_str(&raw[1..]),
             Kind::Content => out.push_str(&raw[quote_marks(source, tree, id)..]),
             Kind::Text | Kind::Tag | Kind::Entity => out.push_str(raw),
-            Kind::TableRow => {
+            Kind::TableRow if !in_cell => {
                 let mut first = true;
                 for cell in tree.children(id) {
                     if tree.kind(cell) != Kind::TableCell {
                         continue;
                     }
-                    let said = words(source, tree, tree.range(cell));
+                    let said = words_in(source, tree, tree.range(cell), true);
                     if !said.is_empty() {
                         if !first {
                             out.push_str(" \u{b7} ");
@@ -590,6 +596,24 @@ mod tests {
         "\n",
         "%% #hidden %%\n",
     );
+
+    /// It read such a row inside its own cell without end, until the stack was
+    /// full and the app was gone.
+    #[test]
+    fn a_row_that_is_one_cell_is_read_once() {
+        for note in [
+            "a | b\n--- | ---\nalone\n| x |\n",
+            "| a |\n| - |\nalone\n",
+            "| a |\n| - |\n alone **word** \n> text\n",
+            "- | a |\n  | - |\n  alone\n",
+        ] {
+            let tree = parse(note);
+            let read = words(note, &tree, 0..note.len());
+            assert!(read.contains("alone"), "{note:?}: {read}");
+            let at = note.find("alone").unwrap();
+            assert_eq!(words(note, &tree, at..at + 5), "alone", "{note:?}");
+        }
+    }
 
     #[test]
     fn links_keep_their_target_alias_subpath_and_range() {

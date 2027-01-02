@@ -180,7 +180,7 @@ function MeshPill({ host, reread, conflicts }: { host: NoteHost; reread: () => v
   if (!map) return null;
   const summary = browserSummary(map, status?.relay ?? null, status?.mailbox ?? null);
   const review = reviewCount > 0 && summary.tone !== "trouble";
-  return <SyncPill tone={review ? "trouble" : summary.tone} label={review ? reviewLabel(reviewCount) : summary.label} state={map.state} />;
+  return <SyncPill tone={review ? "trouble" : summary.tone} label={review ? reviewLabel(reviewCount) : summary.label} state={map.state} review={review} />;
 }
 
 function ServerSyncPill({ host, reread, conflicts }: {
@@ -210,7 +210,7 @@ function ServerSyncPill({ host, reread, conflicts }: {
   const tone = trouble || reviewCount ? "trouble"
     : status.other_tab || (status.state === "idle" && !status.pending) ? "ok" : "busy";
   const label = reviewCount && !trouble ? reviewLabel(reviewCount) : syncSummary(status);
-  return <SyncPill tone={tone} label={label} detail={status.last_error || undefined} state={status.state} />;
+  return <SyncPill tone={tone} label={label} detail={status.last_error || undefined} state={status.state} review={!!reviewCount && !trouble} />;
 }
 
 /** Settings → Sync: a form, then the state in words. */
@@ -224,7 +224,6 @@ function VaultSettings({ vault, detail, host, directory, canWrite }: {
   return (
     <section className="vault-settings-view" aria-label="Vault">
       <section className="vault-about">
-        <h3>{directory?.name ?? vault?.name ?? "Browser vault"}</h3>
         <p className="instruction">{detail}</p>
         {(vault || directory) && (
           <button type="button" className="secondary" onClick={() => location.assign(WELCOME_URL)}>

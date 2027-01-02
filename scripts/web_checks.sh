@@ -128,6 +128,7 @@ rest4() {
   probe node scripts/web_large_graph_probe.mjs --notes 1200
   probe node scripts/web_large_graph_probe.mjs --notes 1200 --phone
   probe node scripts/web_graph_speed_probe.mjs
+  probe node scripts/web_graph_card_probe.mjs
 }
 
 rest2() {

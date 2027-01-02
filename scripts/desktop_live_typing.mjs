@@ -92,7 +92,7 @@ class Window {
         const text = banner.innerText.trim().slice(0, 160);
         if (text && !window.seenTrouble.includes(text)) window.seenTrouble.push(text);
       }
-      const pill = document.querySelector('.sync-state')?.textContent ?? '';
+      const pill = document.querySelector('.sync-state')?.ariaLabel ?? '';
       if (/conflict|review/i.test(pill) && !window.seenTrouble.includes(pill)) window.seenTrouble.push(pill); };
       new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true }); return true`);
   }

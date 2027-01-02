@@ -58,7 +58,7 @@ async function run(name, options) {
   panel = await settings("canvases");
   // The same rows as a type of object has; what an older template holds are its properties.
   await panel.locator('[data-property="started"]').waitFor();
-  assert.deepEqual(await panel.locator("[data-property]").evaluateAll((all) => all.map((each) => `${each.dataset.property}: ${each.querySelector("small").textContent}`)), ["status: Text", "started: Date"]);
+  assert.deepEqual(await panel.locator("[data-property]").evaluateAll((all) => all.map((each) => `${each.dataset.property}: ${each.querySelector("small").textContent}`)), ["status: Text", "started: Date", "created: Filled in for you", "updated: Filled in for you"]);
   await panel.locator('[data-property="status"] > button').click();
   assert.match(await page.locator("dialog[open] .type-preset").innerText(), /open/, "what a new one starts with");
   await page.keyboard.press("Escape");
@@ -77,6 +77,7 @@ async function run(name, options) {
     assert.ok(made.includes(`Plan of ${day}`), made);
     await until("with its properties", () => text("Canvases/.New canvas.canvas.properties.md"));
     assert.match(await text("Canvases/.New canvas.canvas.properties.md"), new RegExp(`status: open\\nstarted: "?${day}`));
+    await until("with the days it was made and changed", async () => new RegExp(`created: "?${day}T[^]*updated: "?${day}T`).test(await text("Canvases/.New canvas.canvas.properties.md")));
     await shot("canvas-made");
     // Another default.
     panel = await settings("canvases");

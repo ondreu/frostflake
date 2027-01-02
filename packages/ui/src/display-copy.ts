@@ -146,10 +146,6 @@ export function unlinkedCopy(translate: typeof t, paths: readonly string[], seve
     : translate("note.unlinked", "A link to it in {files} could not be updated. Change it there by hand.", { files });
 }
 
-export function movedToTrashUndo(translate: typeof t): string {
-  return translate("trash.movedUndo", "Moved to Trash · Undo");
-}
-
 export function phoneSetupHint(translate: typeof t): string {
   return translate("sync.webPhoneHint", "To use your notes on your phone or another computer, set up a sync server here, then open the join link there.");
 }
@@ -164,8 +160,3 @@ export function missingNoteCopy(translate: typeof t, inTrash: boolean): string {
     : translate("note.noLongerExists", "This note no longer exists.");
 }
 
-/** The Explorer's undo control carries only the action word: the shell's
- *  global status has already said the note moved to trash. */
-export function explorerDeleteNotice(translate: typeof t): string {
-  return translate("explorer.trashUndo", "Undo");
-}

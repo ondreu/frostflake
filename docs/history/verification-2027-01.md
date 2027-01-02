@@ -176,3 +176,26 @@ Links in tasks: the Tasks card showed `[[Note]]` as it is written. `task-links.t
 runs over the real core: names instead of brackets, a press opens the note, the token
 reads nothing and ends with its permission, a note that is not there says so. Saved cards
 of the version before show the new one.
+
+## January 2, 2027: what a day of use found in beta 0.1.3788
+
+Synthetic notes, Chromium unless it says otherwise, desktop and phone.
+
+- Two crashes of the Linux app, both found in its journal, with their input as a test:
+  a label of two lines in a diagram (`any_operation.rs`), a search in a table row of
+  one cell. A fault in a command now ends that command only.
+- A chat whose last answer was cut off in a tool call was refused with "400" from then
+  on (`wholeTurns`). Chats are kept in IndexedDB, no longer in the 5 MB of localStorage.
+- Flake on the graphics card shows the picture the page paints
+  (`web_graph_card_probe.mjs`: 1 of 255 apart), and the page takes over when the card
+  goes away. Canvas in the real app, a window of 2880x1768 on an AMD card: no pause
+  over 25 ms between the notches of a wheel, 19 in two gestures before
+  ([numbers](../perf/2027-01-02-canvas-and-flake.md)).
+- A file and its File object: to the trash and back in both directions, one file shown
+  by two objects, a name a link cannot hold, a file ahead of its object in sync
+  (`file-pairs.test.ts` with the real core; `object_notebook.rs`).
+- A block's handle stays there on a slow way to it, over the gap and down the margin;
+  columns and views of a base and the columns of a board are dragged into order and
+  Undo brings them back (`web_note_editor_probe.mjs`, `web_bases.mjs`).
+- Not tested: the widget's microphone on a real phone, and "Show in folder" in an
+  installed Flatpak.

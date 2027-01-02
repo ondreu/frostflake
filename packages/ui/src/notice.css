@@ -1,0 +1,8 @@
+.notices { position: fixed; z-index: 90; inset-inline: 0; bottom: var(--space-7); display: flex; flex-direction: column-reverse; align-items: center; gap: var(--space-3); pointer-events: none; }
+.notices > * { pointer-events: auto; }
+.notice-bar { display: flex; align-items: center; gap: var(--space-3); box-sizing: border-box; width: max-content; max-width: min(520px, calc(100vw - 32px)); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5); border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); color: var(--color-text); box-shadow: var(--elevation-dialog); font-size: var(--type-ui); }
+.notice-bar > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.notice-bar[data-problem] { border-color: var(--color-danger); }
+.notice-bar .ghost { color: var(--color-accent-ink); font-weight: 600; }
+@media (max-width: 820px) { .notices { bottom: calc(96px + var(--safe-bottom)); } .notice-bar button { min-height: 44px; } }
+@media print { .notices { display: none; } }

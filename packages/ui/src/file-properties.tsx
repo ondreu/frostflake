@@ -1,3 +1,7 @@
+import { Notice } from "./notice";
+import { isBlank } from "./base-model.ts";
+import { diskDates, FILE_DATES } from "./file-dates.ts";
+import { withOwnDay } from "./object-props.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readProperties, type UndoStep, undoWrite, writeProperty } from "./base-write";
 import { withDrawingSaved } from "./drawing-model";
@@ -17,6 +21,8 @@ import { findPaths } from "./vault-paths";
  * same card a note has. What is filled in is kept in the hidden note beside
  * the file, which is first made then; a drawing that is a note keeps its own.
  */
+const DATES = FILE_DATES.map(({ key }) => key);
+
 export default function FileProperties({ host, path, revision, refresh, canWrite, onOpen, onChanged, onImported }: {
   host: NoteHost;
   path: string;
@@ -40,6 +46,19 @@ export default function FileProperties({ host, path, revision, refresh, canWrite
   const found = fileKindOf(path);
   const kind = found === "tables" || found === "drawings" || found === "canvases" ? found : null;
   const asObject = useKindType(host, kind, refresh + written);
+  // A file made before its dates were kept shows what the disk knows, until it is edited.
+  const [disk, setDisk] = useState<{ path: string; dates: Record<string, string | undefined> } | null>(null);
+  const undated = !!asObject && !!properties && DATES.some((key) => !properties.properties?.some(([name, value]) => name === key && !isBlank(value)));
+  useEffect(() => {
+    if (!undated) return;
+    let live = true;
+    diskDates(host, path).then((dates) => { if (live) setDisk({ path, dates }); }, () => {});
+    return () => { live = false; };
+  }, [host, path, revision, undated]);
+  const dated = (own: NonNullable<Properties["properties"]>) => [...own, ...DATES.flatMap((key): typeof own => {
+    const known = disk?.path === path ? disk.dates[key] : undefined;
+    return known && !own.some(([name]) => name === key) ? [[key, known]] : [];
+  })];
   const saving = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => {
     let live = true;
@@ -91,7 +110,7 @@ export default function FileProperties({ host, path, revision, refresh, canWrite
   const objects = useNotebook() === "objects" && !declared && kind && !/^Templates\//.test(path) ? asObject : null;
   return <div className="properties-target file-properties">
     {problem && <p role="alert" className="notice">{problem}</p>}
-    {properties && objects && <ObjectProperties key={path} host={objects.host} bare pictures={false} type={objects.type} types={[objects.type, ...types]} properties={{ ...properties, properties: own ?? [] }} media={{ ...media, host: objects.host }} canWrite={canEdit}
+    {properties && objects && <ObjectProperties key={path} host={objects.host} bare pictures={false} type={withOwnDay(objects.type)} types={[objects.type, ...types]} properties={{ ...properties, properties: dated(own ?? []) }} media={{ ...media, host: objects.host }} canWrite={canEdit}
       propertyTypes={registry.types} relativeDates={settings.relativeDates} onEdit={edit} onOpen={onOpen} onTypeChanged={(next) => { setSaid(next); setWritten((count) => count + 1); onChanged(); }} />}
     {said && <Toast said={said} onClose={() => setSaid(null)} onUndone={(next) => { setSaid(next); setWritten((count) => count + 1); onChanged(); }} />}
     {properties && !objects && <div className="unit k-frontmatter">
@@ -112,6 +131,6 @@ export default function FileProperties({ host, path, revision, refresh, canWrite
           } catch { return false; }
         }} />
     </div>}
-    {last && <button type="button" className="ghost file-properties-undo" onClick={undo}>{t("panel.undoProperty", "Undo the last change")}</button>}
+    {last && <Notice key={last.revision} text={t("panel.propertiesSaved", "The properties are changed.")} undo={undo} mark={{ "data-property-undo": "" }} onClose={() => setLast(null)} />}
   </div>;
 }

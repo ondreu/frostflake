@@ -1,6 +1,8 @@
 // A proposed change: what the card shows, how it is written once the user
 // applies it, and how it is taken back. Every write goes through the
 // revision-checked host calls the app itself uses.
+import { companionPath } from "./companion.ts";
+import { fileEdited } from "./file-dates.ts";
 import { undoPatches, type BytePatch } from "./history.ts";
 import { findPaths, MOST } from "./vault-paths.ts";
 import type { NoteHost } from "./host.ts";
@@ -170,6 +172,8 @@ export function patchChange(host: NoteHost, path: string, revision: string, sour
       const current = await host.readNote(path);
       needs(current.revision === revision, `${path} changed since this was proposed; nothing was written.`);
       const saved = await host.editNote({ path, revision, patches: [{ startByte, endByte, replacement }] });
+      // A drawing that is a note has its dates in its own text: writing them would take this Undo away.
+      if (companionPath(path)) fileEdited(host, path);
       return async () => {
         const now = await host.readNote(path);
         needs(now.revision === saved.revision, `${path} changed after the AI edit; undo it in the note's history instead.`);

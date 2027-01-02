@@ -65,7 +65,7 @@ class Window {
       if (value) return value;
       await new Promise((done) => setTimeout(done, 100));
     }
-    const pill = await this.run("return document.querySelector('.sync-state')?.textContent ?? ''");
+    const pill = await this.run("return document.querySelector('.sync-state')?.ariaLabel ?? ''");
     throw new Error(`Timed out waiting for ${script} ${JSON.stringify(args)} (pill: ${pill})`);
   }
 }
@@ -161,7 +161,7 @@ try {
   const window = new Window(session);
 
   // 1. The laptop's vault arrives byte for byte; the pill says Synced.
-  await window.until("return document.querySelector('.sync-state')?.textContent === 'Synced'");
+  await window.until("return document.querySelector('.sync-state')?.ariaLabel === 'Synced'");
   for (let attempt = 0; attempt < 100; attempt++) {
     if (Object.keys(await files(desktop.vault)).length === visible.length) break;
     await new Promise((done) => setTimeout(done, 100));
@@ -218,7 +218,7 @@ try {
   // device before the welcome screen shows, so another process can use it.
   await window.run(`[...document.querySelectorAll('.settings-workspace .set-nav button')]
     .find((button) => button.textContent === 'Vault').click()`);
-  await window.until("return document.querySelector('.vault-settings-view h3')?.textContent === 'desktop'");
+  await window.until("return document.querySelector('.vault-identity h3')?.textContent === 'desktop'");
   await window.run(`[...document.querySelectorAll('.vault-settings-view button')]
     .find((button) => button.textContent === 'Switch vault…').click()`);
   await window.until("return document.querySelector('.welcome-head h1')?.textContent === 'Frostflake'");

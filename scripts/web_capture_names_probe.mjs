@@ -208,8 +208,8 @@ async function run({ name, width, height, dark = false }) {
     // The second gets the same title, numbered.
     await inbox.locator(`.inbox-row[data-path="${other}"]`).getByRole("button", { name: `Process ${TITLE}` }).click();
     await until("the numbered note", async () => `Inbox/${NAMED} 2.md` in await all());
-    await inbox.locator("[data-inbox-undo]").click();
-    await inbox.getByText("Undone.").waitFor();
+    await page.locator("[data-inbox-undo]").click();
+    await page.getByText("Undone.").waitFor();
     same(await all(), after, `${name}: one Undo takes the whole step back, to the byte`);
 
     // A title changed in the Inbox is only a title.

@@ -258,7 +258,15 @@ function ListEditor({ name, options, value, onSave, flush }: {
   const initial = useMemo(() => Array.isArray(value) ? value : isBlank(value) ? [] : [value as Json], []);
   const [items, setItems] = useState<Json[]>(initial);
   const [text, setText] = useState("");
+  /** The entry that is being written anew. */
+  const [editing, setEditing] = useState<{ index: number; text: string } | null>(null);
   const done = useRef(false);
+  const edited = (): Json[] => {
+    const entry = editing?.text.trim().replace(name.toLowerCase() === "tags" ? /^#/ : /^$/, "");
+    if (!editing || !entry || entry === String(items[editing.index])) return items;
+    return items.includes(entry) ? items.filter((_, at) => at !== editing.index) : items.map((item, at) => (at === editing.index ? entry : item));
+  };
+  const keep = () => { setItems(edited()); setEditing(null); };
   const add = (entry: string) => {
     const clean = entry.trim().replace(name.toLowerCase() === "tags" ? /^#/ : /^$/, "");
     if (clean && !items.includes(clean)) setItems([...items, clean]);
@@ -266,7 +274,8 @@ function ListEditor({ name, options, value, onSave, flush }: {
   };
   flush.current = () => {
     const last = text.trim().replace(/^#/, "");
-    const next = last && !items.includes(last) ? [...items, last] : items;
+    const now = edited();
+    const next = last && !now.includes(last) ? [...now, last] : now;
     if (done.current || JSON.stringify(next) === JSON.stringify(initial)) return;
     done.current = true;
     onSave(next.length ? next : null);
@@ -275,7 +284,18 @@ function ListEditor({ name, options, value, onSave, flush }: {
   const shown = options.filter((option) => !items.includes(option) && plainLink(option).toLowerCase().includes(query)).slice(0, 30);
   return <div className="bv-menu" onKeyDown={arrows}>
     <div className="bv-tokens">
-      {items.map((item, index) => <span key={index} className="bv-chip">{typeof item === "string" ? plainLink(item) : String(item)}
+      {items.map((item, index) => <span key={index} className="bv-chip">{editing?.index === index
+        ? <input className="chip-edit" autoFocus aria-label={t("properties.editItem", "Edit {item}", { item: String(item) })} value={editing.text}
+          style={{ width: `${Math.min(30, Math.max(4, editing.text.length + 2))}ch` }}
+          onFocus={(event) => event.currentTarget.select()} onChange={(event) => setEditing({ index, text: event.currentTarget.value })} onBlur={keep}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); keep(); }
+            if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setEditing(null); }
+          }} />
+        // A link is chosen anew, not typed: its text would be how it is written in the file.
+        : isLink(item) ? plainLink(item as string)
+          : <button type="button" className="chip-text" aria-label={t("properties.editItem", "Edit {item}", { item: String(item) })} onClick={() => setEditing({ index, text: String(item) })}>{String(item)}</button>}
         <button type="button" aria-label={t("bases.removeNamed", "Remove {name}", { name: typeof item === "string" ? plainLink(item) : String(item) })}
           onClick={() => setItems(items.filter((_, at) => at !== index))}><Icon name="x" /></button></span>)}
       <input autoFocus data-autofocus aria-label={t("bases.addTo", "Add to {name}", { name })} value={text} placeholder={t("bases.add", "Add…")}

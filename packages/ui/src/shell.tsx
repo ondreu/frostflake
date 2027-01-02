@@ -1,3 +1,4 @@
+import { syncMark } from "./sync-view.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { focusLater } from "./focus-later";
@@ -335,7 +336,7 @@ function Frame({ top, topRight, commandMenu, sidebar, sidebarTop, sidebarTop2, s
         {!showSide && <button type="button" className="rail-space" tabIndex={-1} aria-label={sidebarAction} onClick={toggleSide} />}
         <div className="side-foot">
           <ShellButton icon="gear" label={settingsLabel} onClick={() => openSettings()} />
-          <span className="grow" />{topRight}
+          {topRight}<span className="grow" />
           {commandMenu && <ShellButton icon="command" label={t("workspace.commandMenu", "Command menu ({shortcut})", { shortcut: commandMenu.shortcut })} onClick={commandMenu.open} />}
         </div>
         {showSide && !narrowSide && grip("side", t("workspace.resizeSidebar", "Resize sidebar"), sideWidth)}
@@ -421,19 +422,22 @@ function Frame({ top, topRight, commandMenu, sidebar, sidebarTop, sidebarTop2, s
   );
 }
 
-/** A labelled status pill: ok (synced), busy, trouble, or neutral. */
 /**
- * Sync at a glance in the top bar: fine, working, or trouble, with the
- * error in words when there is one. Opens Settings → Sync for the rest.
+ * Sync at a glance, beside the settings: an icon, its colour and at most one
+ * word. The whole sentence is its name for assistive tech and its tooltip.
+ * Opens Settings → Sync for the rest.
  */
-export function SyncPill({ tone, label, detail, state }: {
+export function SyncPill({ tone, label, detail, state, review }: {
   tone: "ok" | "busy" | "trouble"; label: string; detail?: string; state?: string;
+  /** Changes wait to be looked at. */
+  review?: boolean;
 }) {
   const { open } = useSettings();
+  const { icon, word } = syncMark({ tone, state, review, label });
   return (
-    <button type="button" className="pill-status sync-state" data-tone={tone} data-state={state}
+    <button type="button" className="sync-state" data-tone={tone} data-state={state} data-icon={icon} aria-label={label}
       title={detail ? `${label}. ${detail}` : label} onClick={() => open("sync")}>
-      <i aria-hidden="true" />{label}
+      <Icon name={icon} />{word && <span>{word}</span>}
     </button>
   );
 }

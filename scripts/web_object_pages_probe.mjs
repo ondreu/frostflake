@@ -106,7 +106,7 @@ async function run(browser, phone) {
   await step(`a meeting shows its title once, though its file has the day in its name`, async () => {
     await open(MEETING);
     assert.equal(await page.locator(".doc-inner").getByText("Garden plan", { exact: false }).filter({ visible: true }).count(), 1);
-    assert.equal(await page.locator(".note-file-name").count(), 0);
+    assert.equal(await page.locator(".note-header h1").count(), 0);
   });
   await step(`type, title, tags, properties, text follow each other, with nothing between title and tags`, async () => {
     const [type, title, tags, properties, body] = [await top(".note-header"), await top(".preview .ProseMirror h1"), await top(".note-tags"), await top("[data-object-properties]"), await top(".preview .ProseMirror h2")];
